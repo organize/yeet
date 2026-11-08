@@ -71,8 +71,8 @@ lets the grown-ups speak for themselves.
 With Zod, pass schemas directly when you want validation or hydration:
 
 ```ts
-import * as z from 'zod'
 import { eitherSchema, serializedEitherSchema } from '@big-time/yeet'
+import * as z from 'zod'
 
 const ApiError = z.object({
   code: z.string(),
@@ -167,8 +167,8 @@ directly, but a tiny adapter keeps the README honest and lets you use Zod's
 conversion options.
 
 ```ts
-import * as z from 'zod'
 import { serializedEitherSchema } from '@big-time/yeet'
+import * as z from 'zod'
 
 type JsonSchema = Record<string, unknown>
 type JsonSchemaOptions = {
@@ -213,9 +213,9 @@ TypeBox and TypeMap fit the same hole. Compile or adapt TypeBox schemas into
 validators that expose `~standard`, then pass them in:
 
 ```ts
+import { serializedEitherSchema } from '@big-time/yeet'
 import { Type } from '@sinclair/typebox'
 import { Compile } from '@sinclair/typemap'
-import { serializedEitherSchema } from '@big-time/yeet'
 
 const ApiError = Compile(
   Type.Object({
