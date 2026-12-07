@@ -51,6 +51,32 @@ const result = await either(signal, async function* ({ signal }) {
 `AsyncIterable`, `ArrayBuffer`, and `Uint8Array`-ish views. Direct byte inputs
 are returned without copying; multiple chunks are copied once at the end.
 
+## Reading exact JSON integers
+
+`json` and `ndjson` accept a native JSON reviver. For a numeric token,
+`context.source` preserves the digits the producer sent, even when its value
+exceeds the safe integer range.
+
+```ts
+const payments = ndjson(body, {
+  reviver(key, value, context) {
+    if (
+      key === 'paymentId' &&
+      typeof value === 'number' &&
+      context.source !== undefined
+    ) {
+      return BigInt(context.source)
+    }
+    return value
+  },
+})
+```
+
+A token of `9007199254740993` becomes `9007199254740993n`. A token of
+`12.5` makes `BigInt` throw. Both helpers preserve the thrown cause in a
+`ParseError`, and an NDJSON consumer can continue with the next record.
+Parsed output has type `unknown` until the caller validates it.
+
 ## AI Text Deltas
 
 For token or text streams, `collectText` avoids allocating a `Right` for every

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { type Rejected, type ScopeSignal, type ScopeTask } from './async.ts'
 import { either } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
+import { mulberry32 } from './fuzz-random.test-helper.ts'
 
 type Mode = 'fork' | 'forkAll' | 'forkFirst' | 'forkRace'
 
@@ -640,17 +641,6 @@ function createDeferred<T>(): Deferred<T> {
     reject = rej
   })
   return { promise, resolve, reject }
-}
-
-function mulberry32(seed: number): () => number {
-  let state = seed
-  return () => {
-    state |= 0
-    state = (state + 0x6d2b79f5) | 0
-    let next = Math.imul(state ^ (state >>> 15), 1 | state)
-    next = (next + Math.imul(next ^ (next >>> 7), 61 | next)) ^ next
-    return ((next ^ (next >>> 14)) >>> 0) / 4294967296
-  }
 }
 
 function randomInt(random: () => number, exclusiveMax: number): number {

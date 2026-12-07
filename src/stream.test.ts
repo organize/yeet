@@ -509,6 +509,34 @@ describe('decoding and parsing', () => {
     expectRight(result, { ok: true })
   })
 
+  it('passes original numeric tokens and the native holder to a reviver', async () => {
+    const result = await json(encode('{"id":9007199254740993,"discard":0}'), {
+      reviver(key, value, context) {
+        if (key === 'discard') return undefined
+        if (key !== 'id') return value
+        expect(this).toHaveProperty('discard', 0)
+        return BigInt(context.source ?? '')
+      },
+    })
+    expectRight(result, { id: 9007199254740993n })
+  })
+
+  it('preserves a thrown reviver cause as a JSON parse error', async () => {
+    const cause = new Error('rejected token')
+    const result = await json(encode('42'), {
+      reviver() {
+        throw cause
+      },
+    })
+    expect(result).toMatchObject({
+      _tag: 'Left',
+      error: { _tag: 'ParseError', format: 'json' },
+    })
+    if (result._tag === 'Left' && result.error._tag === 'ParseError') {
+      expect(result.error.cause).toBe(cause)
+    }
+  })
+
   it('returns Left<ParseError> for invalid json', async () => {
     const result = json(encode('{nope'))
 
@@ -569,6 +597,26 @@ describe('lines and structured streams', () => {
     )
 
     expect(result).toEqual([{ a: 1 }, { b: 2 }])
+  })
+
+  it('continues after a reviver rejects a record and revives the final partial line', async () => {
+    const results = await collectEither(
+      ndjson(byteChunks(['12.5\n\n9007199', '254740993']), {
+        reviver(_key, _value, context) {
+          return BigInt(context.source ?? '')
+        },
+      }),
+    )
+    expect(results).toHaveLength(2)
+    expect(results[0]).toMatchObject({
+      _tag: 'Left',
+      error: {
+        _tag: 'ParseError',
+        format: 'ndjson',
+        cause: expect.any(SyntaxError),
+      },
+    })
+    expect(results[1]).toEqual(right(9007199254740993n))
   })
 
   it('returns Left<ParseError> for invalid ndjson', async () => {

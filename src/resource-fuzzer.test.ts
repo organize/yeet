@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { rejected, suppressed } from './async.ts'
 import { either } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
+import { mulberry32 } from './fuzz-random.test-helper.ts'
 
 type Terminal = 'none' | 'left' | 'reject' | 'abort'
 type Body = 'right' | 'left' | 'throw'
@@ -223,14 +224,4 @@ function pick<T>(random: () => number, values: readonly T[]): T {
 
 async function microtasks(count: number): Promise<void> {
   for (let index = 0; index < count; index++) await Promise.resolve()
-}
-
-function mulberry32(seed: number): () => number {
-  return () => {
-    seed |= 0
-    seed = (seed + 0x6d2b79f5) | 0
-    let value = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value
-    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296
-  }
 }

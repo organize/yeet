@@ -100,7 +100,20 @@ export type LineOptions = ByteOptions & {
   readonly fatal?: boolean | undefined
 }
 
-export type JsonOptions = TextOptions
+/** Native JSON.parse reviver. Unmodified primitive tokens have source text. */
+export type JsonReviver = (
+  this: unknown,
+  key: string,
+  value: unknown,
+  context: { readonly source?: string },
+) => unknown
+
+export type JsonOptions = TextOptions & {
+  readonly reviver?: JsonReviver | undefined
+}
+export type NdjsonOptions = LineOptions & {
+  readonly reviver?: JsonReviver | undefined
+}
 
 export type SseEvent = {
   readonly event: string
@@ -232,7 +245,7 @@ export async function json(
 ): Promise<Either<Aborted | StreamError, unknown>> {
   const body = await text(source, options)
   if (body._tag === 'Left') return body
-  return parseJson(body.value)
+  return parseJson(body.value, 'json', options.reviver)
 }
 
 export function chunks(
@@ -503,12 +516,15 @@ export function lines(
 
 export function ndjson(
   source: ByteSource,
-  options: LineOptions = {},
+  options: NdjsonOptions = {},
 ): AsyncGenerator<Either<Aborted | StreamError, unknown>, void, unknown> {
+  const { reviver } = options
   return mapLines(
     source,
     options,
-    parseNdjsonLine,
+    reviver === undefined
+      ? parseNdjsonLine
+      : (line) => parseNdjsonLine(line, reviver),
     undefined,
     CONTINUE_ON_MAPPED_LEFT,
   )
@@ -848,10 +864,12 @@ function flushUtf8Decoder(decoder: TextDecoder): string | Left<DecodeError> {
 
 function parseJson(
   input: string,
-  format: 'json' | 'ndjson' = 'json',
+  format: 'json' | 'ndjson',
+  reviver: JsonReviver | undefined,
 ): Either<ParseError, unknown> {
   try {
-    return right(JSON.parse(input) as unknown)
+    if (reviver === undefined) return right(JSON.parse(input) as unknown)
+    return right(JSON.parse(input, reviver) as unknown)
   } catch (cause) {
     return left(parseError(format, cause))
   }
@@ -863,14 +881,9 @@ function rightLine(line: string): Right<string> {
 
 function parseNdjsonLine(
   line: string,
+  reviver?: JsonReviver,
 ): Either<ParseError, unknown> | undefined {
-  if (line.length === 0) return undefined
-
-  try {
-    return right(JSON.parse(line) as unknown)
-  } catch (cause) {
-    return left(parseError('ndjson', cause))
-  }
+  return line.length === 0 ? undefined : parseJson(line, 'ndjson', reviver)
 }
 
 function concatBytes(
