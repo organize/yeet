@@ -277,10 +277,7 @@ const optimized = await importBenchModule(
 )
 const benchSink = { value: undefined as unknown }
 
-afterAll(async () => {
-  void benchSink.value
-  await cleanupBenchFixtures()
-})
+afterAll(cleanupBenchFixtures)
 
 async function importBenchModule(code: string): Promise<BenchModule> {
   return importBenchFixture<BenchModule>(code, 'index')

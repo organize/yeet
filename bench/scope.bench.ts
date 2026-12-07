@@ -384,8 +384,7 @@ async function yeetSignalOnly(): Promise<Either<never, number>> {
   return await either(
     // oxlint-disable-next-line require-yield
     async function* ({ signal }) {
-      void signal.aborted
-      return 1
+      return signal.aborted ? 0 : 1
     },
   )
 }

@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { describe, expect, it } from 'vitest'
 
 import { either } from './combinators.ts'
@@ -114,6 +115,17 @@ function trackedByteStream(parts: readonly string[]): {
 }
 
 describe('bytes', () => {
+  it('releases abort listeners for immediate byte sources', async () => {
+    const { signal } = new AbortController()
+    const source = encode('hello')
+    for (const maxBytes of [0, source.length]) {
+      await bytes(source, { signal, maxBytes })
+      expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+      await collectEither(chunks(source, { signal, maxBytes }))
+      expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+    }
+  })
+
   it('returns direct Uint8Array input without copying', async () => {
     const input = new Uint8Array([1, 2, 3])
 
@@ -431,6 +443,25 @@ describe('consume', () => {
 })
 
 describe('collectText', () => {
+  it('accepts iterator results with an omitted done flag while observing a signal', async () => {
+    const source: AsyncIterable<string> = {
+      [Symbol.asyncIterator]() {
+        let sent = false
+        return {
+          async next() {
+            if (sent) return { done: true, value: undefined }
+            sent = true
+            return { value: 'hello' }
+          },
+        }
+      },
+    }
+    const result = await collectText(source, {
+      signal: new AbortController().signal,
+    })
+    expect(result).toEqual(right('hello'))
+  })
+
   it('collects text chunks and tees each delta', async () => {
     const deltas: string[] = []
 

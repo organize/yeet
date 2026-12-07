@@ -13,15 +13,6 @@ type Connection = {
   poisoned: boolean
 }
 
-type SweepRow = {
-  readonly abort: 'N-1' | 'N' | 'N+1' | 'N+2'
-  readonly opened: number
-  readonly released: number
-  readonly exposed: boolean
-}
-
-type QueueOrder = 'abort-first' | 'operation-first'
-
 describe('scoped resource ordering', () => {
   it('awaits forkEach child teardown before releasing an outer resource', async () => {
     const { result, events, defects } = await runOwnershipScenario(false)
@@ -52,33 +43,45 @@ describe('scoped resource ordering', () => {
     })
   })
 
-  it('keeps late acquisitions hidden when cancellation is queued first', async () => {
-    const rows: SweepRow[] = []
-    for (const offset of [-1, 0, 1, 2]) {
-      rows.push(await runAcquisitionSweep(offset, 'abort-first'))
-    }
+  it.each(['pending', 'resolved', 'exposed'] as const)(
+    'releases the resource once when aborted at the %s stage',
+    async (stage) => {
+      const controller = new AbortController()
+      const started = deferred<void>()
+      const opened = deferred<number>()
+      const exposed = deferred<void>()
+      const released: number[] = []
+      let received = false
 
-    expect(rows).toEqual([
-      { abort: 'N-1', opened: 1, released: 1, exposed: false },
-      { abort: 'N', opened: 1, released: 1, exposed: false },
-      { abort: 'N+1', opened: 1, released: 1, exposed: false },
-      { abort: 'N+2', opened: 1, released: 1, exposed: false },
-    ])
-  })
+      const outcome = either(controller.signal, async function* ({ signal }) {
+        const value = yield* signal.acquire(
+          // Return the controlled promise itself so its resolution sets the boundary.
+          // oxlint-disable-next-line typescript/promise-function-async
+          () => {
+            started.resolve()
+            return opened.promise
+          },
+          (resource) => {
+            released.push(resource)
+          },
+        )
+        received = true
+        exposed.resolve()
+        await aborted(signal)
+        return value
+      })
 
-  it('moves the acquisition boundary when the operation is queued first', async () => {
-    const rows: SweepRow[] = []
-    for (const offset of [-1, 0, 1, 2]) {
-      rows.push(await runAcquisitionSweep(offset, 'operation-first'))
-    }
+      await started.promise
+      if (stage === 'pending') controller.abort(stage)
+      opened.resolve(42)
+      if (stage === 'exposed') await exposed.promise
+      if (stage !== 'pending') controller.abort(stage)
+      await outcome
 
-    expect(rows).toEqual([
-      { abort: 'N-1', opened: 1, released: 1, exposed: false },
-      { abort: 'N', opened: 1, released: 1, exposed: false },
-      { abort: 'N+1', opened: 1, released: 1, exposed: false },
-      { abort: 'N+2', opened: 1, released: 1, exposed: true },
-    ])
-  })
+      expect(received).toBe(stage === 'exposed')
+      expect(released).toEqual([42])
+    },
+  )
 })
 
 async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
@@ -142,60 +145,6 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   })
 
   return { result, events, defects }
-}
-
-async function runAcquisitionSweep(
-  offset: number,
-  order: QueueOrder,
-): Promise<SweepRow> {
-  const openTicks = 4
-  const controller = new AbortController()
-  let opened = 0
-  let released = 0
-  let exposed = false
-
-  const startAbort = async () => {
-    await microtasks(openTicks + offset)
-    controller.abort({ _tag: 'SweepAbort', offset })
-  }
-
-  const startOperation = async () =>
-    either(controller.signal, async function* ({ signal }) {
-      const resource = yield* signal.acquire(
-        async () => {
-          await microtasks(openTicks)
-          opened++
-          return { id: opened }
-        },
-        () => {
-          released++
-        },
-      )
-      exposed = true
-      return resource
-    })
-
-  const abort = order === 'abort-first' ? startAbort() : undefined
-  const outcome = startOperation()
-  await Promise.all([outcome, abort ?? startAbort()])
-
-  return {
-    abort: formatOffset(offset),
-    opened,
-    released,
-    exposed,
-  }
-}
-
-function formatOffset(offset: number): SweepRow['abort'] {
-  if (offset === -1) return 'N-1'
-  if (offset === 0) return 'N'
-  if (offset === 1) return 'N+1'
-  return 'N+2'
-}
-
-async function microtasks(count: number): Promise<void> {
-  for (let index = 0; index < count; index++) await Promise.resolve()
 }
 
 async function aborted(signal: AbortSignal): Promise<void> {

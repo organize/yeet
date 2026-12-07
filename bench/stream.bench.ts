@@ -170,10 +170,7 @@ const pluginOptimized = await importPluginBenchModule(
   await transformWithPlugin(PLUGIN_BENCH_SOURCE),
 )
 
-afterAll(async () => {
-  void benchSink.value
-  await cleanupBenchFixtures()
-})
+afterAll(cleanupBenchFixtures)
 
 describe('streams: bytes', () => {
   it('run', async ({ bench }) => {

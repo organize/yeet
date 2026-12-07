@@ -1047,7 +1047,7 @@ describe('either scoped signal', () => {
     const result = await either(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
-        for await (const { result } of signal.forkEach(
+        for await (const { index, result } of signal.forkEach(
           [0, 1, 2, 3],
           { concurrency: 4 },
           // oxlint-disable-next-line typescript/promise-function-async
@@ -1058,7 +1058,7 @@ describe('either scoped signal', () => {
             return right('ok' as const)
           },
         )) {
-          seen.push(result)
+          seen[index] = result
         }
         return 'continued' as const
       },
@@ -1068,8 +1068,8 @@ describe('either scoped signal', () => {
     expect(seen).toHaveLength(4)
     expectLeft(seen[0]!, 'DomainFailure')
     expectLeft(seen[1]!, { _tag: 'Rejected', cause: thrown })
-    expectRight(seen[2]!, 'ok')
-    expectLeft(seen[3]!, { _tag: 'Rejected', cause: rejectedCause })
+    expectLeft(seen[2]!, { _tag: 'Rejected', cause: rejectedCause })
+    expectRight(seen[3]!, 'ok')
   })
 
   it('keeps nested cleanup failure Suppressed inside its forkEach completion', async () => {

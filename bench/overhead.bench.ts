@@ -503,10 +503,7 @@ const loweredModule = await importBenchModule(
 )
 const benchSink = { value: undefined as unknown }
 
-afterAll(async () => {
-  void benchSink.value
-  await cleanupBenchFixtures()
-})
+afterAll(cleanupBenchFixtures)
 
 benchFamily('overhead: sync single success', 'singleSuccess')
 benchFamily('overhead: sync two successes', 'twoSuccess')

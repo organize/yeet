@@ -126,7 +126,7 @@ type ReleasableAsyncIterator<T> = AsyncIterator<T> & {
 }
 
 const EMPTY_BYTES = new Uint8Array(0)
-const RIGHT_VOID = right(undefined) as Right<void>
+const RIGHT_VOID: Right<void> = right(undefined)
 const DEFAULT_EVENT = 'message'
 const STREAM_DECODE_OPTIONS = { stream: true }
 const NOOP = (): void => {}
@@ -147,8 +147,9 @@ export async function bytes(
   const stop = createStopState(options)
   if (stop.initial !== undefined) return left(stop.initial)
 
-  const immediate = immediateBytes(source)
+  const immediate = asBytes(source)
   if (immediate !== undefined) {
+    stop.cleanup()
     if (
       options.maxBytes !== undefined &&
       immediate.byteLength > options.maxBytes
@@ -161,18 +162,21 @@ export async function bytes(
   const parts: Uint8Array[] = []
   let total = 0
   const iterator = byteIterator(source)
-  if (iterator instanceof Left) return iterator
+  if (iterator instanceof Left) {
+    stop.cleanup()
+    return iterator
+  }
 
-  let close: 'cancel' | 'release' = 'release'
+  let close: CloseMode = 'release'
   let closeReason: unknown
-  const canStop = stop.promise !== undefined
+  const stopPromise = stop.promise
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<unknown>
-      if (canStop) {
-        const next = await nextOrStop(iterator, stop)
+      if (stopPromise !== undefined) {
+        const next = await nextOrStop(iterator, stopPromise)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -253,8 +257,9 @@ async function* chunksGenerator(
     return
   }
 
-  const immediate = immediateBytes(source)
+  const immediate = asBytes(source)
   if (immediate !== undefined) {
+    stop.cleanup()
     if (
       options.maxBytes !== undefined &&
       immediate.byteLength > options.maxBytes
@@ -268,6 +273,7 @@ async function* chunksGenerator(
 
   const iterator = byteIterator(source)
   if (iterator instanceof Left) {
+    stop.cleanup()
     yield iterator
     return
   }
@@ -276,14 +282,14 @@ async function* chunksGenerator(
   let close: CloseMode = 'release'
   let closeReason: unknown
   let completed = false
-  const canStop = stop.promise !== undefined
+  const stopPromise = stop.promise
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<unknown>
-      if (canStop) {
-        const next = await nextOrStop(iterator, stop)
+      if (stopPromise !== undefined) {
+        const next = await nextOrStop(iterator, stopPromise)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -353,17 +359,17 @@ export async function consume<T, E, E2 = never>(
   const stop = createStopState(options)
   if (stop.initial !== undefined) return left(stop.initial)
 
-  const iterator = streamIterator(source)
+  const iterator = streamIterator<T | Either<E, T>>(source)
   let close: CloseMode = 'release'
   let closeReason: unknown
-  const canStop = stop.promise !== undefined
+  const stopPromise = stop.promise
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
-      let result: IteratorResult<unknown>
-      if (canStop) {
-        const next = await nextOrStop(iterator, stop)
+      let result: IteratorResult<T | Either<E, T>>
+      if (stopPromise !== undefined) {
+        const next = await nextOrStop(iterator, stopPromise)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -380,9 +386,9 @@ export async function consume<T, E, E2 = never>(
       if (item instanceof Left) {
         close = 'cancel'
         closeReason = item.error
-        return item as Left<E>
+        return item
       }
-      const value = item instanceof Right ? item.value : (item as T)
+      const value = item instanceof Right ? item.value : item
 
       let step: void | Left<E2> | undefined
       try {
@@ -422,21 +428,21 @@ export async function collectText<E = never>(
   const stop = createStopState(options)
   if (stop.initial !== undefined) return left(stop.initial)
 
-  const iterator = streamIterator(source)
+  const iterator = streamIterator<string | Either<E, string>>(source)
   const parts: string[] = []
   let chars = 0
   let close: CloseMode = 'release'
   let closeReason: unknown
   const maxChars = options.maxChars
   const tee = options.tee
-  const canStop = stop.promise !== undefined
+  const stopPromise = stop.promise
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
-      let result: IteratorResult<unknown>
-      if (canStop) {
-        const next = await nextOrStop(iterator, stop)
+      let result: IteratorResult<string | Either<E, string>>
+      if (stopPromise !== undefined) {
+        const next = await nextOrStop(iterator, stopPromise)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -453,10 +459,10 @@ export async function collectText<E = never>(
       if (item instanceof Left) {
         close = 'cancel'
         closeReason = item.error
-        return item as Left<E>
+        return item
       }
 
-      const chunk = item instanceof Right ? item.value : (item as string)
+      const chunk = item instanceof Right ? item.value : item
       chars += chunk.length
       if (maxChars !== undefined && chars > maxChars) {
         const error = textTooLarge(maxChars, chars)
@@ -612,12 +618,13 @@ async function* mapLinesGenerator<A>(
     return
   }
 
-  const immediate = immediateBytes(source)
+  const immediate = asBytes(source)
   const iterator =
     immediate === undefined
       ? byteIterator(source)
       : singleChunkIterator(immediate)
   if (iterator instanceof Left) {
+    stop.cleanup()
     yield iterator
     return
   }
@@ -630,15 +637,15 @@ async function* mapLinesGenerator<A>(
   let closeReason: unknown
   let completed = false
   let yieldedError: unknown
-  const canStop = stop.promise !== undefined
+  const stopPromise = stop.promise
   const maxLineBytes = options.maxLineBytes
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<unknown>
-      if (canStop) {
-        const next = await nextOrStop(iterator, stop)
+      if (stopPromise !== undefined) {
+        const next = await nextOrStop(iterator, stopPromise)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -708,11 +715,18 @@ async function* mapLinesGenerator<A>(
 
       if (decoded.length === 0) continue
 
-      carry += decoded
+      let newline = decoded.indexOf('\n')
+      if (newline === -1) {
+        carry += decoded
+        continue
+      }
+
       let start = 0
-      let newline = carry.indexOf('\n')
       while (newline !== -1) {
-        const mapped = map(stripTrailingCrString(carry.slice(start, newline)))
+        const mapped = map(
+          stripTrailingCrString(carry + decoded.slice(start, newline)),
+        )
+        carry = ''
         if (mapped !== undefined) {
           if (mapped._tag === 'Left') {
             yieldedError = mapped.error
@@ -727,10 +741,10 @@ async function* mapLinesGenerator<A>(
         }
 
         start = newline + 1
-        newline = carry.indexOf('\n', start)
+        newline = decoded.indexOf('\n', start)
       }
 
-      carry = start === 0 ? carry : carry.slice(start)
+      carry = decoded.slice(start)
     }
 
     const tail = flushUtf8Decoder(decoder)
@@ -861,24 +875,21 @@ function parseNdjsonLine(
 
 function concatBytes(
   parts: readonly Uint8Array[],
-  totalBytes?: number,
+  totalBytes: number,
 ): Uint8Array {
   if (parts.length === 0) return EMPTY_BYTES
   if (parts.length === 1) return parts[0] as Uint8Array
 
-  const total =
-    totalBytes ?? parts.reduce((sum, part) => sum + part.byteLength, 0)
-  const output = new Uint8Array(total)
+  const output = new Uint8Array(totalBytes)
   let offset = 0
-  for (let index = 0; index < parts.length; index++) {
-    const part = parts[index] as Uint8Array
+  for (const part of parts) {
     output.set(part, offset)
     offset += part.byteLength
   }
   return output
 }
 
-function immediateBytes(source: ByteSource): Uint8Array | undefined {
+function asBytes(source: unknown): Uint8Array | undefined {
   if (source instanceof Uint8Array) return source
   if (source instanceof ArrayBuffer) return new Uint8Array(source)
   if (ArrayBuffer.isView(source)) {
@@ -890,13 +901,7 @@ function immediateBytes(source: ByteSource): Uint8Array | undefined {
 function byteIterator(
   source: ByteSource,
 ): Left<StreamError> | AsyncIterator<unknown> {
-  if (isResponse(source)) {
-    return source.body === null
-      ? singleChunkIterator(EMPTY_BYTES)
-      : readableIterator(source.body)
-  }
-
-  if (isRequest(source)) {
+  if (isResponse(source) || isRequest(source)) {
     return source.body === null
       ? singleChunkIterator(EMPTY_BYTES)
       : readableIterator(source.body)
@@ -909,10 +914,9 @@ function byteIterator(
   return left(invalidChunk(source))
 }
 
-function streamIterator(
-  source: ReadableStream<unknown> | AsyncIterable<unknown>,
-): AsyncIterator<unknown> {
-  return isReadableStream(source)
+function streamIterator<T>(source: StreamSource<T>): AsyncIterator<T> {
+  return typeof ReadableStream !== 'undefined' &&
+    source instanceof ReadableStream
     ? readableIterator(source)
     : source[Symbol.asyncIterator]()
 }
@@ -973,10 +977,6 @@ function asByteChunk(chunk: unknown): Either<StreamError, Uint8Array> {
   return bytes === undefined ? left(invalidChunk(chunk)) : right(bytes)
 }
 
-function asBytes(value: unknown): Uint8Array | undefined {
-  return immediateBytes(value as ByteSource)
-}
-
 function isLeftValue(value: unknown): value is Left<unknown> {
   return value instanceof Left
 }
@@ -1023,18 +1023,9 @@ function createStopState(options: StreamOptions): StopState {
 
 async function nextOrStop<T>(
   iterator: AsyncIterator<T>,
-  stop: StopState,
+  stop: Promise<Aborted | StreamError>,
 ): Promise<RaceResult<IteratorResult<T>>> {
-  if (stop.initial !== undefined) return { done: true, error: stop.initial }
-
-  const next = iterator.next()
-  if (stop.promise === undefined) {
-    return { done: false, result: await next }
-  }
-
-  next.catch(() => {})
-
-  const result = await Promise.race([next, stop.promise])
+  const result = await Promise.race([iterator.next(), stop])
   return isStopError(result)
     ? { done: true, error: result }
     : { done: false, result }
@@ -1043,7 +1034,7 @@ async function nextOrStop<T>(
 function isStopError<T>(
   value: IteratorResult<T> | Aborted | StreamError,
 ): value is Aborted | StreamError {
-  return !('done' in value)
+  return !('done' in value || 'value' in value)
 }
 
 async function closeIterator<T>(
