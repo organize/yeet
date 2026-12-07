@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { mulberry32 } from './fuzz-random.test-helper.ts'
-import { ndjson } from './stream.ts'
+import { ndjson, sse, type SseEvent } from './stream.ts'
 
 const encoder = new TextEncoder()
 
@@ -47,6 +47,38 @@ describe('stream fuzzing', () => {
       }))
         actual.push(item._tag === 'Left' ? item.error._tag : item.value)
       expect(actual, `NDJSON seed ${seed}`).toEqual(expected)
+    }
+  })
+
+  it('preserves SSE event boundaries, IDs and retry fields across chunk splits', async () => {
+    for (let seed = 0; seed < 96; seed++) {
+      const random = mulberry32(seed)
+      let input = ''
+      let id: string | undefined
+      const expected: SseEvent[] = []
+      for (let frame = 0; frame < 8; frame++) {
+        const eol = random() < 0.5 ? '\n' : '\r\n'
+        if (random() < 0.5) {
+          id = String(frame)
+          input += `id: ${id}${eol}`
+        }
+        const retry = Math.floor(random() * 1000)
+        input += `retry: ${retry}${eol}`
+        const invalid = ['', '+2', '1e2', '0x10', ' 3'][
+          Math.floor(random() * 5)
+        ]
+        input += `retry: ${invalid}${eol}data: 🐙${eol}data:${eol}${eol}: heartbeat${eol}${eol}`
+        expected.push({
+          event: 'message',
+          data: '🐙\n',
+          retry,
+          ...(id === undefined ? {} : { id }),
+        })
+      }
+      const actual = []
+      for await (const item of sse(fragment(input, random)))
+        actual.push(item._tag === 'Left' ? item.error : item.value)
+      expect(actual, `SSE seed ${seed}`).toEqual(expected)
     }
   })
 })

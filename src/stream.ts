@@ -537,13 +537,14 @@ export function sse(
   let event = DEFAULT_EVENT
   const data: string[] = []
   let id: string | undefined
+  let receivedId = false
   let retry: number | undefined
 
   const flush = function (): Either<never, SseEvent> | undefined {
     if (
       data.length === 0 &&
       event === DEFAULT_EVENT &&
-      id === undefined &&
+      !receivedId &&
       retry === undefined
     ) {
       return undefined
@@ -559,6 +560,7 @@ export function sse(
 
     event = DEFAULT_EVENT
     data.length = 0
+    receivedId = false
     retry = undefined
     return right(result)
   }
@@ -587,7 +589,7 @@ export function sse(
       switch (fieldEnd) {
         case 5:
           if (line.startsWith('event')) event = value
-          else if (line.startsWith('retry')) {
+          else if (line.startsWith('retry') && /^[0-9]+$/.test(value)) {
             const parsed = Number(value)
             if (Number.isInteger(parsed) && parsed >= 0) retry = parsed
           }
@@ -598,6 +600,7 @@ export function sse(
         case 2:
           if (!line.startsWith('id') || value.includes('\0')) break
           id = value
+          receivedId = true
           break
       }
       return undefined
