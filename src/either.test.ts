@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -246,6 +247,20 @@ describe('toJSON', () => {
       message: 'User not found',
     })
     expect(serialized.error).not.toBeInstanceOf(Error)
+  })
+
+  it('preserves a foreign error and its nested cause on the wire', () => {
+    const error: unknown = runInNewContext(
+      "new TypeError('payment failed', { cause: new Error('offline') })",
+    )
+    expect(JSON.parse(JSON.stringify(left(error)))).toEqual({
+      _tag: 'Left',
+      error: {
+        name: 'TypeError',
+        message: 'payment failed',
+        cause: { name: 'Error', message: 'offline' },
+      },
+    })
   })
 
   it('serializes plain Error values into plain objects', () => {

@@ -232,7 +232,7 @@ function toSerializedPayload<T>(
   seen?: WeakSet<object>,
 ): SerializedPayload<T> {
   if (hasToJSON(value)) return value.toJSON() as SerializedPayload<T>
-  if (value instanceof Error)
+  if (Error.isError(value))
     return serializeError(
       value,
       seen ?? new WeakSet<object>(),
