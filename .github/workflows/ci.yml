@@ -35,5 +35,10 @@ jobs:
       - name: Node unit tests
         run: node node_modules/vitest/vitest.mjs run
 
+      - name: Check backlog example on both runtimes
+        run: |
+          node examples/nightmare-iii.mts
+          bun examples/nightmare-iii.mts
+
       - name: Bun unit tests
         run: bun test ./src/

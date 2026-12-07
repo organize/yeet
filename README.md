@@ -81,10 +81,11 @@ A Nightmare is one executable, overcommitted scenario with a point to prove.
 The inputs are absurd. The ownership, cancellation, backpressure, cleanup, and
 error semantics are not.
 
-| Case                                                       | The question                                                                                                                                         |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [I: Quarterly Synergy Reconciliation](docs/nightmare-i.md) | Can bounded streams, concurrent policy work, recoverable parsing, failed rollback, cancellation, and wire serialization preserve one honest outcome? |
-| [II: The Connection Has Tenure](docs/nightmare-ii.md)      | Can live child scopes finish touching an outer resource before it is released, even when cancellation lands inside acquisition?                      |
+| Case                                                             | The question                                                                                                                                         |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [I: Quarterly Synergy Reconciliation](docs/nightmare-i.md)       | Can bounded streams, concurrent policy work, recoverable parsing, failed rollback, cancellation, and wire serialization preserve one honest outcome? |
+| [II: The Connection Has Tenure](docs/nightmare-ii.md)            | Can live child scopes finish touching an outer resource before it is released, even when cancellation lands inside acquisition?                      |
+| [III: The Backlog That Never Opened](examples/nightmare-iii.mts) | When a retry ends the shift early, does the fresh-job cursor ever open?                                                                              |
 
 They are numbered for the shelf, not because one explains the other. Enter the
 [Nightmare index](docs/nightmares.md) for source, captured output, and the
