@@ -1,7 +1,19 @@
+import { getEventListeners } from 'node:events'
 import { describe, expect, it } from 'vitest'
 
 import { mulberry32 } from './fuzz-random.test-helper.ts'
-import { ndjson, sse, type SseEvent } from './stream.ts'
+import {
+  bytes,
+  chunks,
+  collectText,
+  consume,
+  json,
+  lines,
+  ndjson,
+  sse,
+  text,
+  type SseEvent,
+} from './stream.ts'
 
 const encoder = new TextEncoder()
 
@@ -79,6 +91,48 @@ describe('stream fuzzing', () => {
       for await (const item of sse(fragment(input, random)))
         actual.push(item._tag === 'Left' ? item.error : item.value)
       expect(actual, `SSE seed ${seed}`).toEqual(expected)
+    }
+  })
+
+  it('reports acquisition failures and releases listeners across stream entry points', async () => {
+    const cause = new Error('cursor unavailable')
+    const broken: AsyncIterable<never> = {
+      [Symbol.asyncIterator]() {
+        throw cause
+      },
+    }
+    const locked = new ReadableStream<never>()
+    const owner = locked.getReader()
+    try {
+      for (const source of [broken, locked]) {
+        const { signal } = new AbortController()
+        const options = { signal }
+        const results = [
+          await bytes(source, options),
+          await text(source, options),
+          await json(source, options),
+          await consume(source, { signal, each() {} }),
+          await collectText(source, options),
+          ...(await Array.fromAsync(chunks(source, options))),
+          ...(await Array.fromAsync(lines(source, options))),
+          ...(await Array.fromAsync(ndjson(source, options))),
+          ...(await Array.fromAsync(sse(source, options))),
+        ]
+        expect(results).toHaveLength(9)
+        for (const result of results) {
+          expect(result).toMatchObject({
+            _tag: 'Left',
+            error: {
+              _tag: 'StreamReadError',
+              cause: source === broken ? cause : expect.any(TypeError),
+            },
+          })
+        }
+        expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+        expect(locked.locked).toBe(true)
+      }
+    } finally {
+      owner.releaseLock()
     }
   })
 })

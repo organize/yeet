@@ -373,6 +373,10 @@ export async function consume<T, E, E2 = never>(
   if (stop.initial !== undefined) return left(stop.initial)
 
   const iterator = streamIterator<T | Either<E, T>>(source)
+  if (iterator instanceof Left) {
+    stop.cleanup()
+    return iterator
+  }
   let close: CloseMode = 'release'
   let closeReason: unknown
   const stopPromise = stop.promise
@@ -442,6 +446,10 @@ export async function collectText<E = never>(
   if (stop.initial !== undefined) return left(stop.initial)
 
   const iterator = streamIterator<string | Either<E, string>>(source)
+  if (iterator instanceof Left) {
+    stop.cleanup()
+    return iterator
+  }
   const parts: string[] = []
   let chars = 0
   let close: CloseMode = 'release'
@@ -917,24 +925,34 @@ function asBytes(source: unknown): Uint8Array | undefined {
 function byteIterator(
   source: ByteSource,
 ): Left<StreamError> | AsyncIterator<unknown> {
-  if (isResponse(source) || isRequest(source)) {
-    return source.body === null
-      ? singleChunkIterator(EMPTY_BYTES)
-      : readableIterator(source.body)
+  try {
+    if (isResponse(source) || isRequest(source)) {
+      return source.body === null
+        ? singleChunkIterator(EMPTY_BYTES)
+        : readableIterator(source.body)
+    }
+
+    if (isBlob(source)) return readableIterator(source.stream())
+    if (isReadableStream(source)) return readableIterator(source)
+    if (isAsyncIterable(source)) return source[Symbol.asyncIterator]()
+
+    return left(invalidChunk(source))
+  } catch (cause) {
+    return left(streamReadError(cause))
   }
-
-  if (isBlob(source)) return readableIterator(source.stream())
-  if (isReadableStream(source)) return readableIterator(source)
-  if (isAsyncIterable(source)) return source[Symbol.asyncIterator]()
-
-  return left(invalidChunk(source))
 }
 
-function streamIterator<T>(source: StreamSource<T>): AsyncIterator<T> {
-  return typeof ReadableStream !== 'undefined' &&
-    source instanceof ReadableStream
-    ? readableIterator(source)
-    : source[Symbol.asyncIterator]()
+function streamIterator<T>(
+  source: StreamSource<T>,
+): AsyncIterator<T> | Left<StreamReadError> {
+  try {
+    return typeof ReadableStream !== 'undefined' &&
+      source instanceof ReadableStream
+      ? readableIterator(source)
+      : source[Symbol.asyncIterator]()
+  } catch (cause) {
+    return left(streamReadError(cause))
+  }
 }
 
 function readableIterator<T>(
