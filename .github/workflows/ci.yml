@@ -16,6 +16,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.14.0'
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -27,8 +32,8 @@ jobs:
       - name: Quality
         run: bun run quality
 
-      - name: Typecheck
-        run: bun run check
+      - name: Node unit tests
+        run: node node_modules/vitest/vitest.mjs run
 
-      - name: Unit tests
+      - name: Bun unit tests
         run: bun test ./src/

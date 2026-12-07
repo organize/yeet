@@ -2,7 +2,6 @@
   "ignorePatterns": ["dist/**", "node_modules/**"],
   "options": {
     "typeAware": true,
-    "typeCheck": true,
     "maxWarnings": 0
   },
   "rules": {

@@ -137,6 +137,8 @@ dependencies.
 
 ## Quick Start
 
+Use Node.js 26.0.0 or later, or Bun 1.4.5 or later.
+
 ```ts
 import { either, left, right, type Either } from '@big-time/yeet'
 
