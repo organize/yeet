@@ -87,6 +87,32 @@ type FuzzTask = {
 }
 
 describe('scoped signal fuzzer', () => {
+  it('checks every ordering of two child settlements and parent cancellation', async () => {
+    const abort = { _tag: 'ParentAbort' } as const
+    for (const mode of ['forkAll', 'forkRace', 'forkFirst'] as const) {
+      for (const kind of ['right', 'left', 'reject'] as const) {
+        for (const first of [0, 1]) {
+          for (const abortIndex of [0, 1, 2]) {
+            const operations: Operation[] = [first, 1 - first].map((id) => ({
+              _tag: 'Settle',
+              id,
+              kind: id === 0 ? kind : 'right',
+            }))
+            operations.splice(abortIndex, 0, abort)
+            await runScenario({
+              mode,
+              taskCount: 2,
+              operations,
+              withParent: true,
+              seed: 0,
+              parentReason: { _tag: 'ParentAbort', seed: 0 },
+            })
+          }
+        }
+      }
+    }
+  })
+
   it('fuzzes fork/forkAll/forkFirst/forkRace settlement and abort interleavings', async () => {
     for (let seed = 1; seed <= 240; seed++) {
       const scenario = createScenario(seed)

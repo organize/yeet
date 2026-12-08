@@ -27,6 +27,40 @@ type Scenario = {
 }
 
 describe('signal.acquire lifecycle fuzzer', () => {
+  it.each([0, 1, 2])(
+    'joins every disposer when aborted during release %i',
+    async (boundary) => {
+      const controller = new AbortController()
+      const entered = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      const events: number[] = []
+      const outcome = either(controller.signal, async function* ({ signal }) {
+        for (let id = 0; id < 3; id++) {
+          yield* signal.acquire(
+            () => right(id),
+            async (resource) => {
+              if (resource === boundary) {
+                entered.resolve()
+                await resume.promise
+              }
+              events.push(resource)
+            },
+          )
+        }
+        return 42
+      })
+      await entered.promise
+      try {
+        controller.abort('during cleanup')
+        expect(events).toEqual([2, 1, 0].filter((id) => id > boundary))
+      } finally {
+        resume.resolve()
+      }
+      await outcome
+      expect(events).toEqual([2, 1, 0])
+    },
+  )
+
   it('fuzzes acquisition, abort, nesting, and cleanup precedence', async () => {
     for (let seed = 0; seed < 128; seed++) {
       try {

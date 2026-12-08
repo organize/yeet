@@ -1,3 +1,4 @@
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { transformYeet } from './transform.ts'
@@ -104,6 +105,40 @@ function simplify(value: unknown): unknown {
 }
 
 describe('yeet unplugin transform', () => {
+  it('preserves outcomes and effect order across generated generator bodies', async () => {
+    const statement = fc.constantFrom(
+      '{ const n = yield* right(mark(1)); total += n }',
+      'if (total % 2) { yield* left(mark(2)) }',
+      'if (total > 1) return mark(3)',
+      'try { const n = yield* right(mark(4)); total += n } finally { mark(5) }',
+      'if (total % 3 === 0) throw mark(6)',
+    )
+    await fc.assert(
+      fc.asyncProperty(
+        fc.boolean(),
+        fc.array(statement, { maxLength: 10 }),
+        async (asyncMode, statements) => {
+          const body = `
+          export async function run() {
+            const trace = []
+            const mark = n => { trace.push(n); return n }
+            try {
+              const result = await either(${asyncMode ? 'async ' : ''}function* () {
+                let total = yield* right(${asyncMode ? 'Promise.resolve(mark(0))' : 'mark(0)'})
+                ${statements.join('\n')}
+                return total
+              })
+              return { result, trace }
+            } catch (thrown) { return { thrown, trace } }
+          }`
+          const { runtime, optimized, code } = await runBoth(body)
+          expect(code).not.toContain('function*')
+          expect(simplify(optimized)).toEqual(simplify(runtime))
+        },
+      ),
+    )
+  })
+
   it('evaluates an unbraced return expression exactly once on the selected branch', async () => {
     for (const signature of [
       'either(function*',

@@ -1,3 +1,4 @@
+import * as fc from 'fast-check'
 import { getEventListeners } from 'node:events'
 import { describe, expect, it } from 'vitest'
 
@@ -28,6 +29,60 @@ async function* fragment(input: string, random: () => number) {
 }
 
 describe('stream fuzzing', () => {
+  it('matches a whole-buffer NDJSON parser across byte cuts and consumer stops', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom('{"word":"🐙"}', '42', '{', '', 'false'), {
+          minLength: 1,
+          maxLength: 10,
+        }),
+        fc.nat(1000),
+        fc.array(fc.integer({ min: 1, max: 9 }), {
+          minLength: 1,
+          maxLength: 8,
+        }),
+        fc.integer({ min: 1, max: 12 }),
+        async (records, cut, widths, limit) => {
+          const encoded = new TextEncoder().encode(records.join('\r\n'))
+          const data = encoded.subarray(0, cut % (encoded.length + 1))
+          const expected = new TextDecoder()
+            .decode(data)
+            .split('\n')
+            .filter((line) => line.trim())
+            .map((line) => {
+              try {
+                return JSON.parse(line) as unknown
+              } catch {
+                return 'ParseError'
+              }
+            })
+            .slice(0, limit)
+          let closed = 0
+          async function* source() {
+            try {
+              let offset = 0
+              let chunk = 0
+              while (offset < data.length) {
+                const width = widths[chunk++ % widths.length]!
+                yield data.subarray(offset, offset + width)
+                offset += width
+              }
+            } finally {
+              closed++
+            }
+          }
+          const actual = []
+          for await (const item of ndjson(source())) {
+            actual.push(item._tag === 'Left' ? item.error._tag : item.value)
+            if (actual.length === limit) break
+          }
+          expect(actual).toEqual(expected)
+          expect(closed).toBe(1)
+        },
+      ),
+    )
+  })
+
   it('recovers record by record across arbitrary NDJSON byte boundaries', async () => {
     for (let seed = 0; seed < 96; seed++) {
       const random = mulberry32(seed)
