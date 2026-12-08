@@ -12,77 +12,72 @@ and after lowering.
 
 ## Reproduce It
 
-```sh
-bun run bench --target node bench/overhead.bench.ts
-bun run bench --target bun bench/overhead.bench.ts
-```
-
-For the rest of the suites:
+These measurements use five benchmark files, the quick timing profile, and
+one benchmark worker at a time. Both workers load the modules natively to avoid
+Vite export-getter overhead in the timed code. Run the commands sequentially.
 
 ```sh
-bun run bench
-bun run bench --target node
-bun run bench --target bun
-bun run bench:quick
-bun run bench:memory
+bun run bench --target node --quick
+bun run bench --target bun --quick
 ```
 
-The benchmark runner writes raw Vitest output to `bench-results.<target>.json`
-and a smaller table to `bench-results.<target>.csv`.
+The quick profile requests 1,000 ms of measurement per variant and 300 ms of
+warmup. The runner writes Vitest JSON and a CSV for each runtime. The
+[combined CSV](../bench-results.csv) records sample counts, latency percentiles,
+and relative margins of error for the published run.
 
-## Raw Throughput
+The separate Bun memory benchmark compares retained and transient allocations for
+yeet and better-result. Run `bun run bench:memory` to reproduce the
+[memory report](../memory-results.txt).
 
-These results were captured from the same checkout with Node 26.2.0 and Bun
-1.3.14. Values are operations per second, rounded to keep the table readable.
+## Throughput
 
-### Node 26.2.0
+Rates below are batches per second, calculated as 1,000 divided by mean batch
+latency in milliseconds. One overhead-suite batch invokes the fixture 64 times.
+Each engine uses its own vanilla baseline. The runtime and lowered yeet
+variants are imported from identical source, and their outputs are checked
+before timing.
 
-| Scenario         | Vanilla | `better-result` | `yeet` runtime | `yeet` lowered |
-| ---------------- | ------: | --------------: | -------------: | -------------: |
-| Sync single      | 487,106 |          37,208 |         37,292 |        244,656 |
-| Sync two         | 370,929 |          34,570 |         34,409 |        178,455 |
-| Sync failure     |  12,071 |          30,529 |         31,486 |        266,238 |
-| Async two        | 153,240 |          16,724 |         13,289 |         98,892 |
-| Complex checkout | 187,997 |          15,541 |         18,013 |         72,564 |
+### Node 26.14.0
 
-### Bun 1.3.14
+| Scenario            | Vanilla | better-result | yeet runtime | yeet lowered |
+| ------------------- | ------: | ------------: | -----------: | -----------: |
+| Sync single success | 479,001 |        39,672 |       41,879 |      367,716 |
+| Sync two successes  | 368,262 |        36,403 |       37,543 |      207,638 |
+| Sync failure        |  18,259 |        31,590 |       31,694 |      214,609 |
+| Async two successes | 153,868 |        16,898 |       13,519 |       61,926 |
+| Complex checkout    | 191,487 |        15,954 |       18,710 |      117,799 |
 
-| Scenario         | Vanilla | `better-result` | `yeet` runtime | `yeet` lowered |
-| ---------------- | ------: | --------------: | -------------: | -------------: |
-| Sync single      | 465,889 |          65,739 |         53,347 |        285,042 |
-| Sync two         | 283,709 |          55,031 |         60,712 |        216,631 |
-| Sync failure     |  28,704 |          53,057 |         67,102 |        468,513 |
-| Async two        | 109,974 |          14,871 |         14,466 |         79,186 |
-| Complex checkout | 125,122 |          18,459 |         23,213 |         94,459 |
+### Bun 1.4.5
+
+| Scenario            | Vanilla | better-result | yeet runtime | yeet lowered |
+| ------------------- | ------: | ------------: | -----------: | -----------: |
+| Sync single success | 528,338 |       111,879 |      130,573 |      412,824 |
+| Sync two successes  | 343,029 |        95,685 |      108,233 |      300,976 |
+| Sync failure        |  54,055 |       102,506 |      124,780 |      593,220 |
+| Async two successes | 158,524 |        25,289 |       23,402 |       93,869 |
+| Complex checkout    | 183,196 |        40,471 |       52,973 |      122,991 |
 
 ## What The Transform Buys
 
-Across these flows, lowering is approximately:
+Lowered throughput divided by runtime throughput for each fixture.
 
-| Shape               |                Node |                 Bun |
-| ------------------- | ------------------: | ------------------: |
-| Sync single success | `6.6x` runtime yeet | `5.3x` runtime yeet |
-| Sync two successes  | `5.2x` runtime yeet | `3.6x` runtime yeet |
-| Sync failure        | `8.5x` runtime yeet | `7.0x` runtime yeet |
-| Async two successes | `7.4x` runtime yeet | `5.5x` runtime yeet |
-| Complex checkout    | `4.0x` runtime yeet | `4.1x` runtime yeet |
-
-Vanilla remains the ceiling on these tiny success fixtures. Lowered yeet reaches
-roughly `39-65%` of vanilla throughput on Node and `61-76%` on Bun while keeping
-typed, data-shaped failure. On the failure fixture, exceptions pay for stack
-unwinding and lowered yeet runs `22x` faster on Node and `16x` faster on Bun.
+| Scenario            | Node 26.14.0 | Bun 1.4.5 |
+| ------------------- | -----------: | --------: |
+| Sync single success |        8.78× |     3.16× |
+| Sync two successes  |        5.53× |     2.78× |
+| Sync failure        |        6.77× |     4.75× |
+| Async two successes |        4.58× |     4.01× |
+| Complex checkout    |        6.30× |     2.32× |
 
 ## Streams
 
-| Runtime     | Manual parser | `yeet` stream | `yeet` stream lowered |
-| ----------- | ------------: | ------------: | --------------------: |
-| Node 26.2.0 |         1,503 |           725 |                   966 |
-| Bun 1.3.14  |         1,794 |           941 |                 1,205 |
+Each invocation drains 48 NDJSON records. Each measured batch contains 64 invocations.
 
-The hand-written parser has a smaller job. Yeet's NDJSON helper also performs
-UTF-8 decoding, bounds checks, typed error shaping, cancellation, backpressure,
-and deterministic source cleanup. Lowering removes the generator-consumption
-overhead; it does not make that work disappear.
+| Runtime      | Manual parser | yeet stream | yeet stream lowered |
+| ------------ | ------------: | ----------: | ------------------: |
+| Node 26.14.0 |         1,479 |         682 |                 871 |
+| Bun 1.4.5    |         2,694 |       1,124 |               1,522 |
 
 ## Read With Appropriate Suspicion
 

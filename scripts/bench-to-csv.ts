@@ -1,23 +1,6 @@
+import type { JsonTestResults } from 'vitest/node'
+
 import { readFile, writeFile } from 'node:fs/promises'
-
-interface BenchmarkEntry {
-  name: string
-  hz: number
-  mean: number
-  p75: number
-  p99: number
-  rme: number
-  sampleCount: number
-}
-
-interface BenchmarkGroup {
-  fullName: string
-  benchmarks: BenchmarkEntry[]
-}
-
-interface BenchmarkReport {
-  files: Array<{ groups: BenchmarkGroup[] }>
-}
 
 const RESULT_HEADER = 'suite,name,hz,mean_ms,p75_ms,p99_ms,rme_pct,samples'
 const DEFAULT_INPUT = 'bench-results.json'
@@ -33,31 +16,77 @@ const runtimeVersion = process.env['BENCH_RUNTIME_VERSION']
 const includeTargetColumns =
   target !== undefined || runtimeVersion !== undefined
 
-const report: BenchmarkReport = JSON.parse(await readFile(input, 'utf8'))
-const rows: string[] = []
+interface Measurement {
+  name: string
+  hz: number
+  mean: number
+  p75: number
+  p99: number
+  rme: number
+  sampleCount: number
+}
 
-for (const file of report.files) {
-  for (const group of file.groups) {
-    for (const bench of group.benchmarks) {
-      const targetColumns = includeTargetColumns
-        ? [csv(target ?? ''), csv(runtimeVersion ?? '')]
-        : []
-      rows.push(
-        [
-          ...targetColumns,
-          csv(group.fullName),
-          csv(bench.name),
-          bench.hz.toFixed(0),
-          bench.mean.toFixed(7),
-          bench.p75.toFixed(7),
-          bench.p99.toFixed(7),
-          bench.rme.toFixed(2),
-          String(bench.sampleCount),
-        ].join(','),
-      )
+interface LegacyReport {
+  files: Array<{
+    groups: Array<{ fullName: string; benchmarks: Measurement[] }>
+  }>
+}
+
+function* measurements(report: JsonTestResults | LegacyReport) {
+  if ('files' in report) {
+    for (const file of report.files) yield* file.groups
+    return
+  }
+  if (!report.success) throw new Error('Benchmark suite failed')
+
+  for (const file of report.testResults) {
+    for (const group of file.assertionResults) {
+      if (group.status !== 'passed') continue
+      const entries = group.benchmarks.flatMap((result) => result.tasks)
+      if (!entries.length)
+        throw new Error(`No measurements for ${group.fullName}`)
+      yield {
+        fullName: group.fullName,
+        benchmarks: entries.map(({ name, latency }) => ({
+          name,
+          hz: 1000 / latency.mean,
+          mean: latency.mean,
+          p75: latency.p75,
+          p99: latency.p99,
+          rme: latency.rme,
+          sampleCount: latency.samplesCount,
+        })),
+      }
     }
   }
 }
+
+const report: JsonTestResults | LegacyReport = JSON.parse(
+  await readFile(input, 'utf8'),
+)
+const rows: string[] = []
+const targetColumns = includeTargetColumns
+  ? [csv(target ?? ''), csv(runtimeVersion ?? '')]
+  : []
+for (const group of measurements(report)) {
+  for (const bench of group.benchmarks) {
+    rows.push(
+      [
+        ...targetColumns,
+        csv(group.fullName),
+        csv(bench.name),
+        bench.hz.toFixed(0),
+        bench.mean.toFixed(7),
+        bench.p75.toFixed(7),
+        bench.p99.toFixed(7),
+        bench.rme.toFixed(2),
+        String(bench.sampleCount),
+      ].join(','),
+    )
+  }
+}
+
+if (!rows.length) throw new Error('Benchmark report contains no measurements')
 
 const header = includeTargetColumns
   ? `target,runtime,${RESULT_HEADER}`

@@ -70,13 +70,13 @@ const result = either(function* ({ raise }) {
 Conceptually, that becomes:
 
 ```ts
-import { left, right } from '@big-time/yeet'
+import { left, raise, right } from '@big-time/yeet'
 
 const lowered = (() => {
   const id = input.id
   if (id == null) return left('MissingId' as const)
   if (!(id.length > 0)) return left('EmptyId' as const)
-  const cached = readCache(id)
+  const cached = raise.capture(readCache(id))
   return right({ id, cached })
 })()
 // inferred:
@@ -104,41 +104,69 @@ It lowers these proven shapes:
   including bounded stream helpers like `json(body)` and `collectText(stream)`
 - direct `yield* next` steps where `next` is a `const` binding from
   `for await (const next of ndjson(...) | sse(...) | lines(...) | chunks(...))`
+- loops over immutable aliases of those stream helpers, including
+  `const payments = ndjson(body, { reviver })`. Record recovery and exact JSON
+  integers use the same stream parser in both execution paths.
 - callable `raise` parameters written as either `raise` or `{ raise }`, including
   aliases such as `{ raise: fail }`, when no scoped signal is requested
 - statically primitive final returns without a redundant structural `Left` check
 - direct `yield* check(someEither())` steps in `validate`
 - direct `yield someEither` attempts in `firstOf` and `collect`
 
-On a local Node 26.2.0 `bun run bench:quick:node` run, the transform shook out
-roughly like this. The exact numbers will drift with hardware, runtime, warmup,
-and the JIT's morning mood, but the shape is the useful part:
+Async lowering awaits promised success payloads at the delegation site and
+settles returned thenables before deciding whether the result is a `Left`.
+A rejected promise can therefore reach the generator's surrounding `catch`.
 
-| Shape                                           | Rough win   |
-| ----------------------------------------------- | ----------- |
-| `either`: single sync `yield*` success          | `~11x`      |
-| `either`: two sync `yield*` successes           | `~19x`      |
-| `either`: sync `Left` short-circuit             | `~19x`      |
-| `either`: two async `yield* await` successes    | `~6.5x`     |
-| `either`: async `Left` short-circuit            | `~9.7x`     |
-| `validate`: two checks                          | `~9-10x`    |
-| `firstOf`: three attempts                       | `~8-17x`    |
-| Fused guards: success                           | `~19x`      |
-| Fused guards: `Left`                            | `~5.8x`     |
-| `raise.capture`: cached `Right`                 | `~34x`      |
-| `raise.capture`: `Left` then fallback           | `~17x`      |
-| Stream: `yield* await json(body)`               | `~2.4x`     |
-| Stream: `yield* next` in `ndjson` / `sse` loops | `~1.3-1.4x` |
-| `collect`: many yielded items                   | `~1.0-1.1x` |
+Callbacks that capture their generator parameters in a nested function, read
+lexical `this`, `arguments`, or `new.target`, or have control flow in a
+`finally` block that could override a short-circuit use the runtime driver.
 
-Tiny flows win hardest because the generator driver is most of the work. Once
-you are parsing JSON, walking many items, or calling real I/O, the plugin still
-removes the do-notation overhead, but the river is wider than the boat.
+### Measured throughput
 
-The fusion rows compare the same guard and cache-fallback source through runtime
-`either` and through the real unplugin on a quick Node 26 run. They include both
-generator erasure and intrinsic fusion; they are end-to-end numbers, not an
-attempt to make one compiler pass look taller in the mirror.
+Each cell divides the generated fixture's throughput by the same fixture's
+generator-runtime throughput. The benchmark checks both alternating inputs
+and verifies that the generated module has no remaining references to the
+imported combinators before starting the timer.
+
+| Fixture                        | Node 26.14.0 | Bun 1.4.5 |
+| ------------------------------ | -----------: | --------: |
+| Single sync success            |       30.11× |     4.97× |
+| Two sync successes             |        8.31× |     3.62× |
+| Sync short-circuit             |       11.22× |    11.26× |
+| Two async successes            |        5.23× |     3.84× |
+| Async short-circuit            |        6.95× |     5.60× |
+| Validation, both pass          |       10.47× |    10.62× |
+| Validation, both fail          |        9.58× |     8.49× |
+| First success on third attempt |       11.76× |     8.62× |
+| Guards, success                |        9.64× |    10.64× |
+| Guards, failure                |       13.10× |    10.44× |
+| Capture, cached success        |        9.66× |     7.72× |
+| Capture, fallback              |        8.86× |     4.29× |
+| JSON document                  |        2.07× |     2.02× |
+| NDJSON item loop               |        1.26× |     1.40× |
+| SSE item loop                  |        1.18× |     1.32× |
+| Collect 10 items               |        6.41× |     4.70× |
+| Collect 100 items              |        3.62× |     4.41× |
+
+The collect fixtures use braced loop bodies. In the previous benchmark the
+unbraced loops took the runtime fallback on both sides of the comparison.
+See the [benchmark guide](./benchmarks.md) for the timing profile and raw data.
+
+### Cost of the correctness fixes
+
+A separate run compared generated code from the previous optimizer
+(`478ee18`) with this revision on the same fixtures, dependencies, and quick
+profile. Each cell shows **previous → current batches per second**. The async
+fixture uses 64 invocations per batch and the three stream fixtures use 16.
+These fixtures exercise ordinary success values. The new code also awaits
+thenable payloads at async delegation and return sites.
+
+| Fixture             |            Node 26.14.0 |                Bun 1.4.5 |
+| ------------------- | ----------------------: | -----------------------: |
+| Two async successes | 123,284 → 72,720 (-41%) |  129,953 → 92,205 (-29%) |
+| JSON document       | 151,201 → 139,382 (-8%) | 228,725 → 202,893 (-11%) |
+| NDJSON item loop    |    3,795 → 3,376 (-11%) |      6,825 → 6,246 (-8%) |
+| SSE item loop       |     2,546 → 2,392 (-6%) |      3,996 → 3,980 (-0%) |
 
 It bails on the abortable overload, escaped `raise` / `check`, `this`,
 `arguments`, mutable or unproven indirect `yield*` values, scoped context

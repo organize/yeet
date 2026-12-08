@@ -410,27 +410,20 @@ Some things in life should be boring in precisely the right way.
 
 ## Benchmarks
 
-Benchmarks are weather reports, not scripture. Still, it helps to know whether
-to pack an umbrella. The table below compares equivalent flows four ways and
-normalizes each runtime's vanilla implementation to `1x`. Results are shown as
-`Node / Bun`; higher is faster.
+Each cell shows Node 26.14.0 / Bun 1.4.5 throughput relative to the vanilla
+implementation on that engine. Both yeet columns execute the same fixture.
+The lowered column uses the unplugin's generated JavaScript.
 
-| Scenario                     | Vanilla | `better-result` | `yeet` runtime | `yeet` lowered |
-| ---------------------------- | ------- | --------------- | -------------- | -------------- |
-| Sync single success          | `1x`    | `.08 / .14x`    | `.08 / .11x`   | `.50 / .61x`   |
-| Sync two successes           | `1x`    | `.09 / .19x`    | `.09 / .21x`   | `.48 / .76x`   |
-| Sync failure / short-circuit | `1x`    | `2.53 / 1.85x`  | `2.61 / 2.34x` | `22.1 / 16.3x` |
-| Async two successes          | `1x`    | `.11 / .14x`    | `.09 / .13x`   | `.65 / .72x`   |
-| Complex checkout success     | `1x`    | `.08 / .15x`    | `.10 / .19x`   | `.39 / .76x`   |
+| Scenario            | Vanilla | better-result |  yeet runtime |    yeet lowered |
+| ------------------- | ------: | ------------: | ------------: | --------------: |
+| Sync single success |   1.00× | 0.08× / 0.21× | 0.09× / 0.25× |   0.77× / 0.78× |
+| Sync two successes  |   1.00× | 0.10× / 0.28× | 0.10× / 0.32× |   0.56× / 0.88× |
+| Sync failure        |   1.00× | 1.73× / 1.90× | 1.74× / 2.31× | 11.75× / 10.97× |
+| Async two successes |   1.00× | 0.11× / 0.16× | 0.09× / 0.15× |   0.40× / 0.59× |
+| Complex checkout    |   1.00× | 0.08× / 0.22× | 0.10× / 0.29× |   0.62× / 0.67× |
 
-Runtime yeet and `better-result` occupy roughly the same country. The optional
-optimizer is the interesting border crossing: supported flows become ordinary
-branches, running about `3.6-8.5x` faster than yeet's generator runtime in these
-tests. On typed failure, lowered yeet is `16-22x` faster than throwing and
-catching the same error.
-
-See [Benchmarks](docs/benchmarks.md) for raw throughput, exact commands, stream
-results, methodology, and enough caveats to keep everyone honest.
+The [benchmark guide](docs/benchmarks.md) includes raw rates, batch sizes,
+sample counts, and reproduction commands.
 
 ## License
 

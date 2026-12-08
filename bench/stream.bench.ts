@@ -2,14 +2,12 @@ import { afterAll, describe, it } from 'vitest'
 
 import { type Either } from '../src/either.ts'
 import { bytes, collectText, consume, ndjson, sse } from '../src/stream.ts'
-import yeet from '../src/unplugin.ts'
-import { cleanupBenchFixtures, importBenchFixture } from './bench-fixture.ts'
-import { readPositiveInt } from './bench-options.ts'
+import { cleanupBenchFixtures, importBenchPair } from './bench-fixture.ts'
+import { benchOptions, readPositiveInt } from './bench-options.ts'
 
 const BENCH_BATCH = readPositiveInt('BENCH_BATCH', 16)
 const YEET_SOURCE = new URL('../src/index.ts', import.meta.url).href
 const STREAM_SOURCE = new URL('../src/stream.ts', import.meta.url).href
-const FIXTURE_ID = 'bench/stream.bench.fixture.js'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const benchSink = { value: undefined as unknown }
@@ -51,25 +49,6 @@ type PluginBenchModule = {
   jsonDocument: (index: number) => Promise<unknown>
   ndjsonLoop: (index: number) => Promise<unknown>
   sseLoop: (index: number) => Promise<unknown>
-}
-
-type RawPlugin = {
-  readonly transform?: {
-    readonly handler?: (
-      code: string,
-      id: string,
-    ) =>
-      | string
-      | { readonly code: string }
-      | null
-      | Promise<
-          | string
-          | {
-              readonly code: string
-            }
-          | null
-        >
-  }
 }
 
 const PLUGIN_BENCH_SOURCE = `
@@ -165,10 +144,8 @@ const PLUGIN_BENCH_SOURCE = `
   }
 `
 
-const pluginRuntime = await importPluginBenchModule(PLUGIN_BENCH_SOURCE)
-const pluginOptimized = await importPluginBenchModule(
-  await transformWithPlugin(PLUGIN_BENCH_SOURCE),
-)
+const { runtime: pluginRuntime, lowered: pluginOptimized } =
+  await importBenchPair<PluginBenchModule>(PLUGIN_BENCH_SOURCE, 'stream')
 
 afterAll(cleanupBenchFixtures)
 
@@ -182,6 +159,7 @@ describe('streams: bytes', () => {
       bench('yeet bytes()', async () => {
         await consumeBatch(yeetBytes)
       }),
+      benchOptions,
     )
   })
 })
@@ -195,6 +173,7 @@ describe('streams: text deltas', () => {
       bench('yeet collectText()', async () => {
         await consumeBatch(yeetCollectText)
       }),
+      benchOptions,
     )
   })
 })
@@ -208,6 +187,7 @@ describe('streams: ndjson', () => {
       bench('yeet ndjson() + consume()', async () => {
         await consumeBatch(yeetNdjson)
       }),
+      benchOptions,
     )
   })
 })
@@ -221,6 +201,7 @@ describe('streams: sse', () => {
       bench('yeet sse() + consume()', async () => {
         await consumeBatch(yeetSse)
       }),
+      benchOptions,
     )
   })
 })
@@ -264,6 +245,7 @@ function benchPluginPair(
         bench(`${name} (unplugin transformed)`, async () => {
           await consumePluginBatch(pluginOptimized, fn, optimizedIndex)
         }),
+        benchOptions,
       )
     })
   })
@@ -272,30 +254,6 @@ function benchPluginPair(
 function indexer(): () => number {
   let index = 0
   return () => index++
-}
-
-async function importPluginBenchModule(
-  code: string,
-): Promise<PluginBenchModule> {
-  return importBenchFixture<PluginBenchModule>(code, 'stream')
-}
-
-async function transformWithPlugin(code: string): Promise<string> {
-  const plugin = yeet.raw({
-    moduleNames: [YEET_SOURCE],
-    streamModuleNames: [STREAM_SOURCE],
-  }) as RawPlugin
-  const handler = plugin.transform?.handler
-  if (handler === undefined) {
-    throw new TypeError('yeet.raw() did not expose a transform handler')
-  }
-
-  const result = await handler(code, FIXTURE_ID)
-  if (result === null) {
-    throw new Error('yeet unplugin did not transform the stream bench fixture')
-  }
-
-  return typeof result === 'string' ? result : result.code
 }
 
 async function vanillaBytes(): Promise<Uint8Array> {

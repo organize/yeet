@@ -17,8 +17,9 @@ import { Result } from 'better-result'
  */
 import { describe, it } from 'vitest'
 
-import { either } from '../src/combinators.js'
-import { left, right, type Either } from '../src/either.js'
+import { either } from '../src/combinators.ts'
+import { left, right, type Either } from '../src/either.ts'
+import { benchOptions } from './bench-options.ts'
 
 type User = { id: string; name: string; active: boolean }
 type Order = { id: string; userId: string }
@@ -434,6 +435,7 @@ describe('either — single yield, success', () => {
           return Result.ok(user)
         })
       }),
+      benchOptions,
     )
   })
 })
@@ -457,37 +459,38 @@ describe('either — two yields, success', () => {
           return Result.ok({ user, first: orders[0] })
         })
       }),
+      benchOptions,
     )
   })
 })
 
 describe('either — single yield, short-circuit', () => {
   it('run', async ({ bench }) => {
-    bench('yeet', () => {
+    await bench('yeet', () => {
       either(function* () {
         const user = yield* getUser('not-found')
         return user
       })
-    })
+    }).run(benchOptions)
 
-    bench('better-result', () => {
+    await bench('better-result', () => {
       Result.gen(function* () {
         const user = yield* brGetUser('not-found')
         return Result.ok(user)
       })
-    })
+    }).run(benchOptions)
   })
 })
 
 describe('either — complex nested checkout, success', () => {
   it('run', async ({ bench }) => {
-    bench('yeet', () => {
+    await bench('yeet', () => {
       runCheckout()
-    })
+    }).run(benchOptions)
 
-    bench('better-result', () => {
+    await bench('better-result', () => {
       brRunCheckout()
-    })
+    }).run(benchOptions)
   })
 })
 
@@ -524,6 +527,7 @@ describe('either async — two yields, success', () => {
           return Result.ok({ user, orders })
         })
       }),
+      benchOptions,
     )
   })
 })
@@ -544,6 +548,7 @@ describe('either async — single yield, short-circuit', () => {
           return Result.ok(user)
         })
       }),
+      benchOptions,
     )
   })
 })

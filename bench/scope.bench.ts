@@ -3,7 +3,7 @@ import { describe, it, type Bench } from 'vitest'
 import { forkEachStopped, rejected, siblingSettled } from '../src/async.ts'
 import { either } from '../src/combinators.ts'
 import { type Either, left, right } from '../src/either.ts'
-import { readPositiveInt } from './bench-options.ts'
+import { benchOptions, readPositiveInt } from './bench-options.ts'
 
 type Candidate = (
   signal: AbortSignal,
@@ -172,6 +172,7 @@ describe('scoped resources: native async disposable', () => {
         consumeResourceBatch(nativeUsingResource)),
       bench('yeet signal.acquire native disposable', async () =>
         consumeResourceBatch(yeetNativeResource)),
+      benchOptions,
     )
   })
 })
@@ -183,6 +184,7 @@ describe('scoped resources: abort during acquisition', () => {
         consumeResourceBatch(manualAbortDuringAcquire)),
       bench('yeet signal.acquire', async () =>
         consumeResourceBatch(yeetAbortDuringAcquire)),
+      benchOptions,
     )
   })
 })
@@ -194,6 +196,7 @@ describe('scoped resources: unused paths', () => {
         consumeResourceBatch(yeetWithoutSignal)),
       bench('async either with signal, no acquire', async () =>
         consumeResourceBatch(yeetSignalOnly)),
+      benchOptions,
     )
   })
 })
@@ -210,6 +213,7 @@ async function benchmarkPair(
     bench('yeet signal.forkFirst', async () => {
       await consumeBatch(yeetFirst, tasks)
     }),
+    benchOptions,
   )
 }
 
@@ -224,6 +228,7 @@ async function benchmarkEachPair(
     bench('yeet signal.forkEach', async () => {
       await consumeEachBatch(yeetEach, scenario)
     }),
+    benchOptions,
   )
 }
 
@@ -232,16 +237,17 @@ async function benchmarkResourcePair(
   scenario: ResourceScenario,
 ): Promise<void> {
   if (scenario.count === 1) {
-    bench('manual try/finally', async () =>
+    await bench('manual try/finally', async () =>
       await consumeResourceBatch(
         async () => await manualSingleResource(scenario),
-      ))
+      )).run(benchOptions)
   }
   await bench.compare(
     bench('manual AsyncDisposableStack', async () =>
       await consumeResourceBatch(async () => await manualResources(scenario))),
     bench('yeet signal.acquire', async () =>
       await consumeResourceBatch(async () => await yeetResources(scenario))),
+    benchOptions,
   )
 }
 

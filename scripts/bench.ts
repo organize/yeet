@@ -39,6 +39,13 @@ const vitestArgs = [
   'node_modules/vitest/vitest.mjs',
   'bench',
   '--run',
+  '--no-file-parallelism',
+  '--experimental.viteModuleRunner=false',
+  '--testTimeout=0',
+  '--reporter=default',
+  '--reporter=json',
+  '--outputFile.json',
+  outputJson,
   ...options.passthrough,
 ]
 

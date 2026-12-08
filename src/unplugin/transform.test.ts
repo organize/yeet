@@ -104,6 +104,146 @@ function simplify(value: unknown): unknown {
 }
 
 describe('yeet unplugin transform', () => {
+  it('evaluates an unbraced return expression exactly once on the selected branch', async () => {
+    for (const signature of [
+      'either(function*',
+      'either(async function*',
+      'validate(function*',
+      'firstOf(function*',
+      'collect(function*',
+    ]) {
+      const body = `
+        export async function run(taken) {
+          let calls = 0
+          function next() { return { call: ++calls } }
+          const result = await ${signature} () {
+            if (taken) return next()
+            return 0
+          })
+          return { calls, result }
+        }`
+      for (const taken of [true, false]) {
+        const { runtime, optimized } = await runBoth(body, [taken])
+        expect(runtime).toMatchObject({ calls: Number(taken) })
+        expect(simplify(optimized)).toEqual(simplify(runtime))
+      }
+    }
+  })
+
+  it('settles async generator return values before classifying Left and Right', async () => {
+    const body = `
+      export function run(mode) {
+        return either(async function* () {
+          try {
+            if (mode === 'reject') return Promise.reject('failed')
+            if (mode === 'left') return Promise.resolve(left('domain'))
+            return { then(resolve) { resolve(42) } }
+          } catch (cause) {
+            return 'caught:' + cause
+          }
+        })
+      }`
+    for (const [mode, expected] of [
+      ['reject', { _tag: 'Right', value: 'caught:failed' }],
+      ['left', { _tag: 'Left', error: 'domain' }],
+      ['success', { _tag: 'Right', value: 42 }],
+    ]) {
+      const { runtime, optimized } = await runBoth(body, [mode])
+      expect(simplifyEither(runtime)).toEqual(expected)
+      expect(simplifyEither(optimized)).toEqual(expected)
+    }
+  })
+
+  it('unwraps promised payloads at async delegation sites, including discarded steps', async () => {
+    const body = `
+      import { ensureNotNull } from ${JSON.stringify(YEET_SOURCE)}
+      function lookup() { return right(Promise.resolve(2)) }
+      export function run(fail) {
+        return either(async function* () {
+          try {
+            if (fail) { yield* right(Promise.reject('failed')) }
+            const a = yield* right(Promise.resolve(1))
+            const b = yield* lookup()
+            const c = yield* ensureNotNull(Promise.resolve(3), () => 'missing')
+            return a + b + c
+          } catch (cause) { return cause }
+        })
+      }`
+    for (const fail of [true, false]) {
+      const { runtime, optimized } = await runBoth(body, [fail])
+      expect(simplifyEither(runtime)).toEqual({
+        _tag: 'Right',
+        value: fail ? 'failed' : 6,
+      })
+      expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
+    }
+  })
+
+  it('keeps generated undefined values independent of user bindings', async () => {
+    const body = `
+      export function run(undefined) {
+        return [
+          either(function* () {}),
+          validate(function* (check) { yield* check(left('bad')) }),
+          firstOf(function* () {}),
+        ]
+      }`
+    const { runtime, optimized } = await runBoth(body, [123])
+    expect(simplify(optimized)).toEqual(simplify(runtime))
+  })
+
+  it('retains generator frames observed by closures and overriding finalizers', () => {
+    for (const expression of [
+      'either(function* (ctx) { return () => ctx.signal })',
+      'validate(function* (check) { return function () { return check } })',
+      'collect(function* () { return () => this })',
+      'either(function* () { return () => new.target })',
+      'firstOf(function* () { return () => arguments.length })',
+      'either(function* (ctx) { ctx = other; return ctx() })',
+      "either(function* () { try { yield* left('primary') } finally { return 7 } })",
+      "firstOf(function* () { try { yield right(1) } finally { yield left('cleanup') } })",
+    ]) {
+      const source = `import { either, collect, validate, firstOf, left, right } from 'yeet'; ${expression}`
+      expect(transformYeet(source, 'fixture.js'), expression).toBeNull()
+    }
+  })
+
+  it('parses TS angle-bracket assertions and JSX according to the filename', () => {
+    const prelude =
+      "import { either } from 'yeet'; export default either(function* () { return "
+    expect(
+      transformYeet(`${prelude}<number>42 })`, 'example.ts')?.optimized,
+    ).toBe(1)
+    expect(
+      transformYeet(`${prelude}<span /> })`, 'example.tsx')?.optimized,
+    ).toBe(1)
+  })
+
+  it('lowers const stream aliases with a reviver and retains per-record recovery', async () => {
+    const body = `
+      import { ndjson as records } from ${JSON.stringify(STREAM_SOURCE)}
+      export function run() {
+        const feed = records(new TextEncoder().encode('0.5\\n9007199254740993'), {
+          reviver(key, value, context) { return BigInt(context.source) }
+        })
+        const alias = feed
+        return either(async function* () {
+          for await (const record of alias) {
+            if (record._tag === 'Left') continue
+            const id = yield* record
+            return id
+          }
+        })
+      }`
+    const { runtime, optimized, code } = await runBoth(body)
+    expect(simplifyEither(runtime)).toEqual({
+      _tag: 'Right',
+      value: 9007199254740993n,
+    })
+    expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
+    expect(code).not.toContain('yield*')
+  })
+
   it('lowers an inline generator imported through the yeet binding', () => {
     const source = `
       import { either as e, right } from '@big-time/yeet'

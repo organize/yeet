@@ -1,47 +1,241 @@
-suite,name,hz,mean_ms,p75_ms,p99_ms,rme_pct,samples
-"src/better-result.bench.ts > either — single yield, success","yeet",2568794,0.0003893,0.0002920,0.0008750,4.57,2574906
-"src/better-result.bench.ts > either — single yield, success","better-result",2639878,0.0003788,0.0002920,0.0007920,3.87,2639879
-"src/better-result.bench.ts > either — two yields, success","yeet",2452560,0.0004077,0.0003330,0.0007500,4.68,2454984
-"src/better-result.bench.ts > either — two yields, success","better-result",1597046,0.0006262,0.0003750,0.0015000,5.82,1601827
-"src/better-result.bench.ts > either — single yield, short-circuit","yeet",1667959,0.0005995,0.0004170,0.0013750,5.51,1667959
-"src/better-result.bench.ts > either — single yield, short-circuit","better-result",1686843,0.0005928,0.0004170,0.0012920,5.28,1689532
-"src/better-result.bench.ts > either — complex nested checkout, success","yeet",979581,0.0010208,0.0007090,0.0026660,4.50,979581
-"src/better-result.bench.ts > either — complex nested checkout, success","better-result",892880,0.0011200,0.0008330,0.0026250,3.63,892881
-"src/better-result.bench.ts > either async — two yields, success","yeet",730666,0.0013686,0.0008330,0.0072500,3.28,730666
-"src/better-result.bench.ts > either async — two yields, success","better-result",763919,0.0013090,0.0010000,0.0042910,2.51,763919
-"src/better-result.bench.ts > either async — single yield, short-circuit","yeet",859966,0.0011628,0.0008330,0.0042910,2.86,859967
-"src/better-result.bench.ts > either async — single yield, short-circuit","better-result",937061,0.0010672,0.0008750,0.0027500,2.05,937472
-"src/index.bench.ts > baseline (plain functions, no Either)","early exit via exception",11201,0.0892808,0.0888340,0.1753340,0.29,11201
-"src/index.bench.ts > either (sync)","single yield, success",40270,0.0248327,0.0165420,0.0620410,7.04,40270
-"src/index.bench.ts > either (sync)","single yield, success (unplugin transformed)",1301189,0.0007685,0.0007090,0.0015830,0.29,1301189
-"src/index.bench.ts > either (sync)","two yields, success",27560,0.0362851,0.0206250,0.1365000,7.93,27560
-"src/index.bench.ts > either (sync)","two yields, success (unplugin transformed)",316857,0.0031560,0.0028750,0.0085420,0.96,316857
-"src/index.bench.ts > either (sync)","single yield, Left",32189,0.0310662,0.0242910,0.0822910,4.83,32190
-"src/index.bench.ts > either (sync)","single yield, Left (unplugin transformed)",338206,0.0029568,0.0024170,0.0080830,2.31,338325
-"src/index.bench.ts > either (sync)","return raise()",36756,0.0272061,0.0173750,0.0899160,8.58,36809
-"src/index.bench.ts > either (async)","two yields, success",14295,0.0699533,0.0434580,0.3835420,12.92,14296
-"src/index.bench.ts > either (async)","two yields, success (unplugin transformed)",104768,0.0095449,0.0082920,0.0332090,1.66,104769
-"src/index.bench.ts > either (async)","single yield, Left",12545,0.0797103,0.0533330,0.6490410,5.92,12546
-"src/index.bench.ts > either (async)","single yield, Left (unplugin transformed)",115602,0.0086503,0.0079580,0.0246660,1.64,115603
-"src/index.bench.ts > validate","two checks, all pass",27323,0.0365996,0.0237080,0.1176660,5.40,27323
-"src/index.bench.ts > validate","two checks, all pass (unplugin transformed)",365336,0.0027372,0.0025840,0.0067910,0.32,365337
-"src/index.bench.ts > validate","two checks, all fail",31721,0.0315245,0.0237080,0.0724170,4.58,31722
-"src/index.bench.ts > validate","two checks, all fail (unplugin transformed)",295857,0.0033800,0.0030410,0.0090830,0.96,295860
-"src/index.bench.ts > firstOf","first attempt succeeds",7934,0.1260469,0.0493340,0.3750420,57.00,8605
-"src/index.bench.ts > firstOf","first attempt succeeds (unplugin transformed)",312628,0.0031987,0.0025840,0.0122500,1.38,312629
-"src/index.bench.ts > firstOf","first two fail, third succeeds",27690,0.0361135,0.0260410,0.1015840,5.05,27701
-"src/index.bench.ts > firstOf","first two fail, third succeeds (unplugin transformed)",356527,0.0028048,0.0026250,0.0075000,0.34,356527
-"src/index.bench.ts > firstOf","all three fail",35489,0.0281778,0.0207920,0.0714590,5.01,35489
-"src/index.bench.ts > firstOf","all three fail (unplugin transformed)",312697,0.0031980,0.0026670,0.0112500,1.63,312698
-"src/index.bench.ts > collect","10 mixed results",23910,0.0418228,0.0323750,0.1177920,3.71,23911
-"src/index.bench.ts > collect","10 mixed results (unplugin transformed)",24392,0.0409975,0.0321250,0.1103330,3.52,24392
-"src/index.bench.ts > collect","100 mixed results",4820,0.2074836,0.1925000,0.8401250,2.87,4820
-"src/index.bench.ts > collect","100 mixed results (unplugin transformed)",5221,0.1915520,0.1468750,0.6638750,8.12,5221
-"src/stream.bench.ts > streams: bytes","vanilla concatenate byte chunks",8844,0.1130754,0.1024580,0.4230830,1.32,8845
-"src/stream.bench.ts > streams: bytes","yeet bytes()",9628,0.1038687,0.0963340,0.3396250,0.94,9628
-"src/stream.bench.ts > streams: text deltas","vanilla collect text",14004,0.0714061,0.0645000,0.2259170,0.91,14005
-"src/stream.bench.ts > streams: text deltas","yeet collectText()",11366,0.0879828,0.0812080,0.2685410,0.88,11366
-"src/stream.bench.ts > streams: ndjson","vanilla parse ndjson",4541,0.2202013,0.2060420,0.6742500,1.21,4542
-"src/stream.bench.ts > streams: ndjson","yeet ndjson() + consume()",1784,0.5606506,0.5977080,2.8914170,5.35,1784
-"src/stream.bench.ts > streams: sse","vanilla parse sse",3231,0.3094726,0.3002500,0.8917500,1.49,3232
-"src/stream.bench.ts > streams: sse","yeet sse() + consume()",2019,0.4953949,0.4803330,1.5367500,2.81,2020
+target,runtime,suite,name,hz,mean_ms,p75_ms,p99_ms,rme_pct,samples
+node,node v26.14.0,"either — single yield, success run",yeet,3214859,0.0003111,0.0002500,0.0004590,3.87,3214859
+node,node v26.14.0,"either — single yield, success run",better-result,2826884,0.0003537,0.0002920,0.0005410,3.58,2826884
+node,node v26.14.0,"either — two yields, success run",yeet,3056680,0.0003272,0.0002920,0.0007080,3.45,3056681
+node,node v26.14.0,"either — two yields, success run",better-result,2686085,0.0003723,0.0002920,0.0005830,3.62,2686743
+node,node v26.14.0,"either — single yield, short-circuit run",yeet,2600541,0.0003845,0.0003750,0.0005840,2.73,2600541
+node,node v26.14.0,"either — single yield, short-circuit run",better-result,2253966,0.0004437,0.0003750,0.0007500,3.12,2253967
+node,node v26.14.0,"either — complex nested checkout, success run",yeet,1342257,0.0007450,0.0005840,0.0010420,3.41,1342257
+node,node v26.14.0,"either — complex nested checkout, success run",better-result,1036211,0.0009651,0.0007920,0.0015830,2.80,1036212
+node,node v26.14.0,"either async — two yields, success run",better-result,960573,0.0010410,0.0009590,0.0015420,1.31,960574
+node,node v26.14.0,"either async — two yields, success run",yeet,826687,0.0012096,0.0011250,0.0015830,1.35,826688
+node,node v26.14.0,"either async — single yield, short-circuit run",yeet,1235702,0.0008093,0.0007500,0.0011670,1.49,1235702
+node,node v26.14.0,"either async — single yield, short-circuit run",better-result,1075966,0.0009294,0.0008750,0.0013750,1.49,1075967
+node,node v26.14.0,"baseline (plain functions, no Either) run",early exit via exception,17288,0.0578430,0.0591670,0.0742920,0.14,17289
+node,node v26.14.0,either (sync) run,"single yield, success",46421,0.0215421,0.0160840,0.0391998,5.13,46421
+node,node v26.14.0,either (sync) run,"single yield, success (unplugin transformed)",1397808,0.0007154,0.0007080,0.0010000,0.59,1397809
+node,node v26.14.0,either (sync) run,"two yields, success",41759,0.0239470,0.0186670,0.0360414,4.43,41759
+node,node v26.14.0,either (sync) run,"two yields, success (unplugin transformed)",346992,0.0028819,0.0029160,0.0038750,0.17,346992
+node,node v26.14.0,either (sync) run,"single yield, Left",35730,0.0279877,0.0231250,0.0491670,3.82,35733
+node,node v26.14.0,either (sync) run,"single yield, Left (unplugin transformed)",400725,0.0024955,0.0025420,0.0036670,0.19,400725
+node,node v26.14.0,either (fused intrinsics) run,"guards, success",41686,0.0239888,0.0185840,0.0396668,4.76,41721
+node,node v26.14.0,either (fused intrinsics) run,"guards, success (unplugin transformed)",401652,0.0024897,0.0024590,0.0032080,0.13,401653
+node,node v26.14.0,either (fused intrinsics) run,"guards, Left",34438,0.0290376,0.0235840,0.0434004,4.06,34439
+node,node v26.14.0,either (fused intrinsics) run,"guards, Left (unplugin transformed)",451264,0.0022160,0.0022080,0.0030410,0.21,451264
+node,node v26.14.0,either (fused intrinsics) run,"raise.capture, Right",44113,0.0226688,0.0177080,0.0445722,4.66,44114
+node,node v26.14.0,either (fused intrinsics) run,"raise.capture, Right (unplugin transformed)",426087,0.0023469,0.0023750,0.0030420,0.15,426087
+node,node v26.14.0,either (fused intrinsics) run,"raise.capture, Left then fallback",43313,0.0230879,0.0180420,0.0327910,4.71,43313
+node,node v26.14.0,either (fused intrinsics) run,"raise.capture, Left then fallback (unplugin transformed)",383602,0.0026069,0.0026250,0.0033330,0.15,383603
+node,node v26.14.0,either (sync) run,return raise(),45641,0.0219102,0.0165420,0.0477582,5.40,45641
+node,node v26.14.0,either (async) run,"two yields, success",13926,0.0718067,0.0663330,0.1203823,1.73,13927
+node,node v26.14.0,either (async) run,"two yields, success (unplugin transformed)",72877,0.0137218,0.0135000,0.0198438,0.21,72877
+node,node v26.14.0,either (async) run,"single yield, Left",19183,0.0521287,0.0467500,0.0902243,2.14,19188
+node,node v26.14.0,either (async) run,"single yield, Left (unplugin transformed)",133292,0.0075023,0.0073750,0.0122500,0.31,133293
+node,node v26.14.0,validate run,"two checks, all pass",35895,0.0278593,0.0223340,0.0432920,3.82,35895
+node,node v26.14.0,validate run,"two checks, all pass (unplugin transformed)",375719,0.0026616,0.0025840,0.0035410,0.19,375719
+node,node v26.14.0,validate run,"two checks, all fail",34906,0.0286487,0.0228330,0.0459979,3.81,34906
+node,node v26.14.0,validate run,"two checks, all fail (unplugin transformed)",334274,0.0029916,0.0030000,0.0040000,0.16,334274
+node,node v26.14.0,firstOf run,first attempt succeeds,34764,0.0287652,0.0235000,0.0511851,4.54,34765
+node,node v26.14.0,firstOf run,first attempt succeeds (unplugin transformed),421947,0.0023700,0.0023750,0.0030420,0.16,421947
+node,node v26.14.0,firstOf run,"first two fail, third succeeds",33827,0.0295625,0.0241660,0.0408223,3.93,33827
+node,node v26.14.0,firstOf run,"first two fail, third succeeds (unplugin transformed)",397887,0.0025133,0.0025410,0.0032500,0.16,397888
+node,node v26.14.0,firstOf run,all three fail,38178,0.0261929,0.0207500,0.0526670,4.38,38179
+node,node v26.14.0,firstOf run,all three fail (unplugin transformed),391223,0.0025561,0.0025830,0.0032920,0.16,391223
+node,node v26.14.0,collect run,10 mixed results,27789,0.0359856,0.0307500,0.0543331,2.70,27789
+node,node v26.14.0,collect run,10 mixed results (unplugin transformed),178232,0.0056107,0.0056660,0.0081670,0.16,178233
+node,node v26.14.0,collect run,100 mixed results,7263,0.1376881,0.1323750,0.3805390,0.92,7263
+node,node v26.14.0,collect run,100 mixed results (unplugin transformed),26296,0.0380288,0.0380840,0.0609601,0.24,26296
+node,node v26.14.0,overhead: sync single success run,vanilla exceptions,479001,0.0020877,0.0020840,0.0027080,0.15,479001
+node,node v26.14.0,overhead: sync single success run,better-result,39672,0.0252065,0.0202500,0.0400703,3.88,39732
+node,node v26.14.0,overhead: sync single success run,yeet,41879,0.0238783,0.0184580,0.0493750,4.50,41879
+node,node v26.14.0,overhead: sync single success run,yeet lowered,367716,0.0027195,0.0027080,0.0042920,0.23,367716
+node,node v26.14.0,overhead: sync two successes run,vanilla exceptions,368262,0.0027155,0.0027090,0.0035840,0.14,368263
+node,node v26.14.0,overhead: sync two successes run,better-result,36403,0.0274699,0.0215830,0.0413865,4.33,36473
+node,node v26.14.0,overhead: sync two successes run,yeet,37543,0.0266359,0.0210840,0.0508750,4.13,37544
+node,node v26.14.0,overhead: sync two successes run,yeet lowered,207638,0.0048161,0.0047920,0.0075000,0.20,207639
+node,node v26.14.0,overhead: sync failure run,vanilla exceptions,18259,0.0547664,0.0545000,0.0684338,0.13,18260
+node,node v26.14.0,overhead: sync failure run,better-result,31590,0.0316561,0.0264160,0.0476295,3.69,31590
+node,node v26.14.0,overhead: sync failure run,yeet,31694,0.0315518,0.0262080,0.0480029,3.80,31694
+node,node v26.14.0,overhead: sync failure run,yeet lowered,214609,0.0046596,0.0045000,0.0112090,0.59,214610
+node,node v26.14.0,overhead: async two successes run,vanilla exceptions,153868,0.0064991,0.0064170,0.0132225,0.24,153868
+node,node v26.14.0,overhead: async two successes run,better-result,16898,0.0591782,0.0537080,0.4230982,1.82,16899
+node,node v26.14.0,overhead: async two successes run,yeet,13519,0.0739713,0.0695000,0.1258571,1.54,13519
+node,node v26.14.0,overhead: async two successes run,yeet lowered,61926,0.0161482,0.0154170,0.0395840,0.50,61927
+node,node v26.14.0,overhead: complex checkout success run,vanilla exceptions,191487,0.0052223,0.0051670,0.0097920,0.22,191488
+node,node v26.14.0,overhead: complex checkout success run,better-result,15954,0.0626787,0.0528330,0.1993446,2.77,15955
+node,node v26.14.0,overhead: complex checkout success run,yeet,18710,0.0534474,0.0432080,0.1083575,3.68,18710
+node,node v26.14.0,overhead: complex checkout success run,yeet lowered,117799,0.0084891,0.0084580,0.0132090,0.18,117799
+node,node v26.14.0,streams: ndjson success run,vanilla parser,1479,0.6762061,0.6811040,0.7846100,0.20,1479
+node,node v26.14.0,streams: ndjson success run,yeet stream,682,1.4666537,1.4955832,1.9682687,0.66,682
+node,node v26.14.0,streams: ndjson success run,yeet stream lowered,871,1.1483736,1.1612920,1.2642749,0.22,871
+node,node v26.14.0,scoped first success: immediate success run,manual cancellation-aware first Right,73987,0.0135159,0.0132500,0.0202920,0.32,73987
+node,node v26.14.0,scoped first success: immediate success run,yeet signal.forkFirst,8318,0.1202146,0.0895000,1.7450834,4.05,8333
+node,node v26.14.0,scoped first success: failures then success run,manual cancellation-aware first Right,110070,0.0090852,0.0089580,0.0141670,0.19,110070
+node,node v26.14.0,scoped first success: failures then success run,yeet signal.forkFirst,8313,0.1202971,0.0855830,1.9159020,4.55,8313
+node,node v26.14.0,scoped first success: all fail run,manual cancellation-aware first Right,110708,0.0090328,0.0088340,0.0145420,0.24,110713
+node,node v26.14.0,scoped first success: all fail run,yeet signal.forkFirst,8458,0.1182362,0.0881250,1.7016028,4.02,8458
+node,node v26.14.0,scoped first success: cancel losers run,manual cancellation-aware first Right,57265,0.0174626,0.0171250,0.0257914,0.25,57266
+node,node v26.14.0,scoped first success: cancel losers run,yeet signal.forkFirst,7821,0.1278647,0.0947920,1.7736252,4.09,7821
+node,node v26.14.0,scoped completion stream: immediate success run,manual bounded completion pool,38353,0.0260738,0.0255420,0.0408117,0.25,38353
+node,node v26.14.0,scoped completion stream: immediate success run,yeet signal.forkEach,7793,0.1283223,0.0948750,1.6804156,3.93,7793
+node,node v26.14.0,scoped completion stream: mixed failures run,manual bounded completion pool,37795,0.0264583,0.0257500,0.0491271,0.33,37796
+node,node v26.14.0,scoped completion stream: mixed failures run,yeet signal.forkEach,7849,0.1273968,0.0950420,1.6042154,3.83,7850
+node,node v26.14.0,scoped completion stream: out-of-order async completion run,manual bounded completion pool,31567,0.0316790,0.0308340,0.0726823,0.33,31567
+node,node v26.14.0,scoped completion stream: out-of-order async completion run,yeet signal.forkEach,7414,0.1348863,0.1005410,1.6510763,3.82,7414
+node,node v26.14.0,scoped completion stream: async source backpressure run,manual bounded completion pool,33806,0.0295805,0.0289170,0.0465815,0.28,33807
+node,node v26.14.0,scoped completion stream: async source backpressure run,yeet signal.forkEach,7288,0.1372139,0.1031670,1.5590372,3.66,7288
+node,node v26.14.0,scoped completion stream: early-break cancellation run,manual bounded completion pool,75846,0.0131847,0.0128340,0.0226665,0.28,75846
+node,node v26.14.0,scoped completion stream: early-break cancellation run,yeet signal.forkEach,9723,0.1028457,0.0778340,1.5152241,3.85,9724
+node,node v26.14.0,scoped resources: 1 sync success run,manual try/finally,639955,0.0015626,0.0015410,0.0020000,0.19,639956
+node,node v26.14.0,scoped resources: 1 sync success run,manual AsyncDisposableStack,159008,0.0062890,0.0052500,0.0111670,2.51,159008
+node,node v26.14.0,scoped resources: 1 sync success run,yeet signal.acquire,21753,0.0459707,0.0359170,0.0772580,3.65,21753
+node,node v26.14.0,scoped resources: 1 immediate success run,manual try/finally,619074,0.0016153,0.0015830,0.0022910,0.22,619075
+node,node v26.14.0,scoped resources: 1 immediate success run,manual AsyncDisposableStack,160372,0.0062355,0.0052090,0.0110420,2.49,160373
+node,node v26.14.0,scoped resources: 1 immediate success run,yeet signal.acquire,21125,0.0473380,0.0367920,0.0868862,3.73,21125
+node,node v26.14.0,scoped resources: 1 pending success run,manual try/finally,565718,0.0017677,0.0017090,0.0022500,0.20,565719
+node,node v26.14.0,scoped resources: 1 pending success run,manual AsyncDisposableStack,147120,0.0067972,0.0055420,0.0128750,2.65,147120
+node,node v26.14.0,scoped resources: 1 pending success run,yeet signal.acquire,21315,0.0469158,0.0366670,0.0787021,3.62,21315
+node,node v26.14.0,scoped resources: 8 sync success run,manual AsyncDisposableStack,36492,0.0274036,0.0241250,0.0409161,2.82,36492
+node,node v26.14.0,scoped resources: 8 sync success run,yeet signal.acquire,11781,0.0848840,0.0689580,1.0633775,3.17,11787
+node,node v26.14.0,scoped resources: 8 sync Left run,manual AsyncDisposableStack,36367,0.0274976,0.0240840,0.0425410,2.80,36399
+node,node v26.14.0,scoped resources: 8 sync Left run,yeet signal.acquire,11667,0.0857119,0.0712910,1.0576982,2.85,11667
+node,node v26.14.0,scoped resources: native async disposable run,native await using,247763,0.0040361,0.0040000,0.0057500,0.21,247763
+node,node v26.14.0,scoped resources: native async disposable run,yeet signal.acquire native disposable,21595,0.0463064,0.0363330,0.0677194,3.62,21596
+node,node v26.14.0,scoped resources: abort during acquisition run,manual AsyncDisposableStack + abort check,157283,0.0063580,0.0052920,0.0114170,2.57,157313
+node,node v26.14.0,scoped resources: abort during acquisition run,yeet signal.acquire,17580,0.0568818,0.0448330,0.1440172,3.64,17581
+node,node v26.14.0,scoped resources: unused paths run,async either without signal,135341,0.0073887,0.0062500,0.0134170,2.61,135341
+node,node v26.14.0,scoped resources: unused paths run,"async either with signal, no acquire",26402,0.0378760,0.0281250,0.0781246,4.14,26402
+node,node v26.14.0,streams: bytes run,vanilla concatenate byte chunks,11683,0.0855980,0.0847500,0.1364731,0.20,11683
+node,node v26.14.0,streams: bytes run,yeet bytes(),10866,0.0920331,0.0920830,0.1505410,0.27,10866
+node,node v26.14.0,streams: text deltas run,vanilla collect text,16621,0.0601630,0.0595420,0.1030570,0.20,16622
+node,node v26.14.0,streams: text deltas run,yeet collectText(),14172,0.0705629,0.0673330,0.1797080,0.73,14172
+node,node v26.14.0,streams: ndjson run,vanilla parse ndjson,5009,0.1996531,0.2040420,0.2804380,0.22,5009
+node,node v26.14.0,streams: ndjson run,yeet ndjson() + consume(),3255,0.3072572,0.3091250,0.3948495,0.21,3255
+node,node v26.14.0,streams: sse run,vanilla parse sse,3766,0.2655031,0.2707920,0.3640984,0.27,3767
+node,node v26.14.0,streams: sse run,yeet sse() + consume(),2586,0.3867123,0.3892087,0.4739233,0.20,2586
+node,node v26.14.0,streams: unplugin run,json() in either (unplugin transformed),133596,0.0074853,0.0073750,0.0109590,0.21,133597
+node,node v26.14.0,streams: unplugin run,json() in either,64428,0.0155212,0.0139170,0.0267389,2.22,64428
+node,node v26.14.0,streams: unplugin run,ndjson() item loop (unplugin transformed),3462,0.2888593,0.2903330,0.3972481,0.24,3462
+node,node v26.14.0,streams: unplugin run,ndjson() item loop,2746,0.3641088,0.3635205,0.5856120,0.52,2747
+node,node v26.14.0,streams: unplugin run,sse() item loop (unplugin transformed),2465,0.4056981,0.4081660,0.4857032,0.19,2465
+node,node v26.14.0,streams: unplugin run,sse() item loop,2096,0.4771514,0.4783855,0.6016163,0.26,2096
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: immediate success run,manual cancellation-aware first Right,74778,0.0133729,0.0115000,0.0293844,1.87,74778
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: immediate success run,yeet signal.forkFirst,15586,0.0641621,0.0669477,0.1254653,1.33,15586
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: failures then success run,manual cancellation-aware first Right,86313,0.0115858,0.0098750,0.0256660,1.68,86314
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: failures then success run,yeet signal.forkFirst,17061,0.0586125,0.0612500,0.0901067,1.16,17062
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: all fail run,manual cancellation-aware first Right,75432,0.0132570,0.0109580,0.0469033,2.20,75432
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: all fail run,yeet signal.forkFirst,14989,0.0667159,0.0666558,0.2098331,1.80,14990
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: cancel losers run,manual cancellation-aware first Right,40006,0.0249963,0.0278545,0.0614975,1.68,40007
+bun,bun 1.4.5 (node-compat 26.3.0),scoped first success: cancel losers run,yeet signal.forkFirst,12981,0.0770337,0.0800000,0.2584140,1.39,12982
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: immediate success run,manual bounded completion pool,32656,0.0306224,0.0339580,0.0782652,2.05,32656
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: immediate success run,yeet signal.forkEach,14942,0.0669239,0.0700410,0.1128845,1.16,14943
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: mixed failures run,manual bounded completion pool,35563,0.0281189,0.0236250,0.0609735,1.50,35564
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: mixed failures run,yeet signal.forkEach,14673,0.0681537,0.0656660,0.1182965,1.22,14673
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: out-of-order async completion run,manual bounded completion pool,32099,0.0311534,0.0274693,0.0641250,1.21,32100
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: out-of-order async completion run,yeet signal.forkEach,13785,0.0725408,0.0699167,0.1212812,1.11,13786
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: async source backpressure run,manual bounded completion pool,30958,0.0323023,0.0300420,0.0670245,1.32,30958
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: async source backpressure run,yeet signal.forkEach,12820,0.0780005,0.0782080,0.1650412,1.19,12821
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: early-break cancellation run,manual bounded completion pool,49832,0.0200675,0.0160000,0.0584584,2.18,49858
+bun,bun 1.4.5 (node-compat 26.3.0),scoped completion stream: early-break cancellation run,yeet signal.forkEach,15827,0.0631851,0.0594580,0.1596939,1.23,15827
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 sync success run,manual try/finally,611092,0.0016364,0.0014170,0.0043750,0.92,611093
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 sync success run,manual AsyncDisposableStack,376364,0.0026570,0.0024590,0.0057500,1.19,376365
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 sync success run,yeet signal.acquire,44563,0.0224402,0.0187080,0.0733649,1.61,44563
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 immediate success run,manual try/finally,666454,0.0015005,0.0013750,0.0032500,1.39,666454
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 immediate success run,manual AsyncDisposableStack,385660,0.0025930,0.0024580,0.0053750,1.18,385660
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 immediate success run,yeet signal.acquire,45184,0.0221315,0.0188330,0.0717920,1.69,45185
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 pending success run,manual try/finally,573724,0.0017430,0.0016660,0.0035830,1.10,573724
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 pending success run,manual AsyncDisposableStack,315580,0.0031688,0.0030000,0.0072090,1.01,315581
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 1 pending success run,yeet signal.acquire,49439,0.0202268,0.0186250,0.0537090,0.95,49440
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 8 sync success run,manual AsyncDisposableStack,118323,0.0084514,0.0073330,0.0233236,0.94,118324
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 8 sync success run,yeet signal.acquire,28332,0.0352962,0.0320830,0.1023362,1.19,28332
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 8 sync Left run,manual AsyncDisposableStack,144019,0.0069435,0.0067500,0.0107910,0.65,144020
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: 8 sync Left run,yeet signal.acquire,31312,0.0319363,0.0300000,0.0681670,0.93,31324
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: native async disposable run,native await using,693613,0.0014417,0.0013750,0.0049170,0.75,693613
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: native async disposable run,yeet signal.acquire native disposable,46762,0.0213850,0.0191670,0.0660840,1.18,46762
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: abort during acquisition run,manual AsyncDisposableStack + abort check,194989,0.0051285,0.0037500,0.0278750,1.60,194991
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: abort during acquisition run,yeet signal.acquire,30922,0.0323396,0.0301660,0.0668156,1.19,30922
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: unused paths run,async either without signal,248278,0.0040277,0.0038330,0.0134162,0.75,248279
+bun,bun 1.4.5 (node-compat 26.3.0),scoped resources: unused paths run,"async either with signal, no acquire",57288,0.0174558,0.0145830,0.0640465,1.34,57288
+bun,bun 1.4.5 (node-compat 26.3.0),"baseline (plain functions, no Either) run",early exit via exception,85095,0.0117516,0.0135420,0.0192525,0.37,85095
+bun,bun 1.4.5 (node-compat 26.3.0),either (sync) run,"single yield, success",144652,0.0069132,0.0066660,0.0176250,0.74,144653
+bun,bun 1.4.5 (node-compat 26.3.0),either (sync) run,"single yield, success (unplugin transformed)",719448,0.0013900,0.0013750,0.0026250,0.90,719448
+bun,bun 1.4.5 (node-compat 26.3.0),either (sync) run,"two yields, success",125618,0.0079606,0.0079170,0.0118330,0.67,125619
+bun,bun 1.4.5 (node-compat 26.3.0),either (sync) run,"two yields, success (unplugin transformed)",455360,0.0021961,0.0021670,0.0033340,0.69,455361
+bun,bun 1.4.5 (node-compat 26.3.0),either (sync) run,"single yield, Left",138050,0.0072438,0.0072500,0.0123750,0.74,138050
+bun,bun 1.4.5 (node-compat 26.3.0),either (sync) run,"single yield, Left (unplugin transformed)",1554984,0.0006431,0.0006670,0.0011670,0.87,1554984
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"guards, success",154965,0.0064531,0.0064170,0.0107090,0.82,154966
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"guards, success (unplugin transformed)",1648890,0.0006065,0.0006250,0.0011250,0.92,1648890
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"guards, Left",135357,0.0073879,0.0073330,0.0118330,0.72,135357
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"guards, Left (unplugin transformed)",1412539,0.0007079,0.0007500,0.0012500,0.83,1412540
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"raise.capture, Right",174067,0.0057449,0.0057080,0.0094170,0.75,174067
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"raise.capture, Right (unplugin transformed)",1342935,0.0007446,0.0007500,0.0012920,0.91,1342936
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"raise.capture, Left then fallback",137353,0.0072805,0.0071250,0.0144580,0.75,137354
+bun,bun 1.4.5 (node-compat 26.3.0),either (fused intrinsics) run,"raise.capture, Left then fallback (unplugin transformed)",589703,0.0016958,0.0015840,0.0038750,0.84,589704
+bun,bun 1.4.5 (node-compat 26.3.0),either (sync) run,return raise(),175183,0.0057083,0.0056660,0.0102500,0.75,175183
+bun,bun 1.4.5 (node-compat 26.3.0),either (async) run,"two yields, success",23543,0.0424757,0.0425840,0.0705969,0.57,23543
+bun,bun 1.4.5 (node-compat 26.3.0),either (async) run,"two yields, success (unplugin transformed)",90402,0.0110618,0.0107080,0.0254580,0.59,90402
+bun,bun 1.4.5 (node-compat 26.3.0),either (async) run,"single yield, Left",33790,0.0295941,0.0293330,0.0472583,0.65,33791
+bun,bun 1.4.5 (node-compat 26.3.0),either (async) run,"single yield, Left (unplugin transformed)",189172,0.0052862,0.0051670,0.0085410,0.57,189238
+bun,bun 1.4.5 (node-compat 26.3.0),validate run,"two checks, all pass",110925,0.0090151,0.0086670,0.0176670,0.85,110926
+bun,bun 1.4.5 (node-compat 26.3.0),validate run,"two checks, all pass (unplugin transformed)",1177576,0.0008492,0.0008340,0.0015420,1.00,1177576
+bun,bun 1.4.5 (node-compat 26.3.0),validate run,"two checks, all fail",94893,0.0105381,0.0095410,0.0325420,1.12,94894
+bun,bun 1.4.5 (node-compat 26.3.0),validate run,"two checks, all fail (unplugin transformed)",805697,0.0012412,0.0012500,0.0018330,0.83,805698
+bun,bun 1.4.5 (node-compat 26.3.0),firstOf run,first attempt succeeds,153774,0.0065031,0.0064580,0.0108750,0.75,153775
+bun,bun 1.4.5 (node-compat 26.3.0),firstOf run,first attempt succeeds (unplugin transformed),1275325,0.0007841,0.0007920,0.0015000,1.09,1275325
+bun,bun 1.4.5 (node-compat 26.3.0),firstOf run,"first two fail, third succeeds",125024,0.0079985,0.0078750,0.0119580,0.74,125024
+bun,bun 1.4.5 (node-compat 26.3.0),firstOf run,"first two fail, third succeeds (unplugin transformed)",1077297,0.0009282,0.0009170,0.0017080,1.05,1077297
+bun,bun 1.4.5 (node-compat 26.3.0),firstOf run,all three fail,119109,0.0083956,0.0082500,0.0124580,0.76,119110
+bun,bun 1.4.5 (node-compat 26.3.0),firstOf run,all three fail (unplugin transformed),1015099,0.0009851,0.0009590,0.0020000,1.02,1015099
+bun,bun 1.4.5 (node-compat 26.3.0),collect run,10 mixed results,82538,0.0121156,0.0115420,0.0315256,0.78,82540
+bun,bun 1.4.5 (node-compat 26.3.0),collect run,10 mixed results (unplugin transformed),388145,0.0025764,0.0024580,0.0067500,0.82,388146
+bun,bun 1.4.5 (node-compat 26.3.0),collect run,100 mixed results,15778,0.0633779,0.0616660,0.1138855,0.74,15779
+bun,bun 1.4.5 (node-compat 26.3.0),collect run,100 mixed results (unplugin transformed),69650,0.0143576,0.0137910,0.0283330,0.82,69650
+bun,bun 1.4.5 (node-compat 26.3.0),streams: bytes run,vanilla concatenate byte chunks,19905,0.0502377,0.0505000,0.0626250,0.42,19906
+bun,bun 1.4.5 (node-compat 26.3.0),streams: bytes run,yeet bytes(),15964,0.0626423,0.0617090,0.0804160,0.51,15964
+bun,bun 1.4.5 (node-compat 26.3.0),streams: text deltas run,vanilla collect text,22637,0.0441753,0.0444170,0.0595675,0.40,22638
+bun,bun 1.4.5 (node-compat 26.3.0),streams: text deltas run,yeet collectText(),16103,0.0620993,0.0607080,0.1344590,0.62,16104
+bun,bun 1.4.5 (node-compat 26.3.0),streams: ndjson run,vanilla parse ndjson,8550,0.1169571,0.1152910,0.2610835,0.62,8551
+bun,bun 1.4.5 (node-compat 26.3.0),streams: ndjson run,yeet ndjson() + consume(),5534,0.1806969,0.1805415,0.3095167,0.54,5535
+bun,bun 1.4.5 (node-compat 26.3.0),streams: sse run,yeet sse() + consume(),3902,0.2562644,0.2564375,0.5063265,0.58,3903
+bun,bun 1.4.5 (node-compat 26.3.0),streams: sse run,vanilla parse sse,3691,0.2709011,0.2613750,0.7344113,1.29,3692
+bun,bun 1.4.5 (node-compat 26.3.0),streams: unplugin run,json() in either (unplugin transformed),213896,0.0046752,0.0045840,0.0084590,0.58,213896
+bun,bun 1.4.5 (node-compat 26.3.0),streams: unplugin run,json() in either,105812,0.0094507,0.0093330,0.0151250,0.64,105812
+bun,bun 1.4.5 (node-compat 26.3.0),streams: unplugin run,ndjson() item loop (unplugin transformed),6303,0.1586552,0.1592080,0.1891670,0.36,6303
+bun,bun 1.4.5 (node-compat 26.3.0),streams: unplugin run,ndjson() item loop,4501,0.2221966,0.2225830,0.2619170,0.39,4501
+bun,bun 1.4.5 (node-compat 26.3.0),streams: unplugin run,sse() item loop (unplugin transformed),3905,0.2560523,0.2513228,0.6206902,0.76,3906
+bun,bun 1.4.5 (node-compat 26.3.0),streams: unplugin run,sse() item loop,2956,0.3382768,0.3413330,0.6898285,0.60,2957
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync single success run,vanilla exceptions,528338,0.0018927,0.0017500,0.0042500,2.65,528338
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync single success run,better-result,111879,0.0089382,0.0086250,0.0199582,0.79,111880
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync single success run,yeet,130573,0.0076585,0.0076250,0.0112920,0.61,130574
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync single success run,yeet lowered,412824,0.0024223,0.0023750,0.0043750,0.72,412825
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync two successes run,vanilla exceptions,343029,0.0029152,0.0026670,0.0073750,0.66,343029
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync two successes run,better-result,95685,0.0104510,0.0101670,0.0180420,0.78,95685
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync two successes run,yeet,108233,0.0092394,0.0090830,0.0162920,0.74,108233
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync two successes run,yeet lowered,300976,0.0033225,0.0032500,0.0072500,0.55,301003
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync failure run,vanilla exceptions,54055,0.0184998,0.0192500,0.0548335,1.28,54055
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync failure run,better-result,102506,0.0097556,0.0096670,0.0151670,0.68,102506
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync failure run,yeet,124780,0.0080141,0.0079160,0.0155000,0.66,124781
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: sync failure run,yeet lowered,593220,0.0016857,0.0016670,0.0024580,0.63,593221
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: async two successes run,vanilla exceptions,158524,0.0063082,0.0062500,0.0100830,0.50,158524
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: async two successes run,better-result,25289,0.0395431,0.0379170,0.0847969,1.64,25289
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: async two successes run,yeet,23402,0.0427308,0.0431670,0.0592080,0.52,23403
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: async two successes run,yeet lowered,93869,0.0106532,0.0104170,0.0158333,0.49,93869
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: complex checkout success run,vanilla exceptions,183196,0.0054586,0.0052080,0.0087080,0.84,183196
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: complex checkout success run,better-result,40471,0.0247089,0.0237920,0.0376250,0.84,40472
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: complex checkout success run,yeet,52973,0.0188777,0.0183750,0.0269170,0.72,52973
+bun,bun 1.4.5 (node-compat 26.3.0),overhead: complex checkout success run,yeet lowered,122991,0.0081307,0.0075840,0.0162920,1.55,122991
+bun,bun 1.4.5 (node-compat 26.3.0),streams: ndjson success run,vanilla parser,2694,0.3711952,0.3701875,0.4261495,0.38,2695
+bun,bun 1.4.5 (node-compat 26.3.0),streams: ndjson success run,yeet stream,1124,0.8894903,0.9058330,1.3020762,0.49,1125
+bun,bun 1.4.5 (node-compat 26.3.0),streams: ndjson success run,yeet stream lowered,1522,0.6571161,0.6571145,1.0896581,0.71,1522
+bun,bun 1.4.5 (node-compat 26.3.0),"either — single yield, success run",better-result,3765932,0.0002655,0.0002500,0.0010000,3.18,3766003
+bun,bun 1.4.5 (node-compat 26.3.0),"either — single yield, success run",yeet,3732267,0.0002679,0.0002080,0.0008750,4.42,3732270
+bun,bun 1.4.5 (node-compat 26.3.0),"either — two yields, success run",better-result,7089966,0.0001410,0.0001250,0.0005830,0.78,7089967
+bun,bun 1.4.5 (node-compat 26.3.0),"either — two yields, success run",yeet,6096443,0.0001640,0.0001670,0.0007080,1.03,6096444
+bun,bun 1.4.5 (node-compat 26.3.0),"either — single yield, short-circuit run",yeet,5695442,0.0001756,0.0001250,0.0007080,0.93,5695445
+bun,bun 1.4.5 (node-compat 26.3.0),"either — single yield, short-circuit run",better-result,6070713,0.0001647,0.0001660,0.0006660,0.61,6070713
+bun,bun 1.4.5 (node-compat 26.3.0),"either — complex nested checkout, success run",yeet,3160676,0.0003164,0.0002500,0.0009580,0.86,3160676
+bun,bun 1.4.5 (node-compat 26.3.0),"either — complex nested checkout, success run",better-result,2468437,0.0004051,0.0003750,0.0010830,0.66,2468437
+bun,bun 1.4.5 (node-compat 26.3.0),"either async — two yields, success run",yeet,1309638,0.0007636,0.0007080,0.0017910,0.88,1309639
+bun,bun 1.4.5 (node-compat 26.3.0),"either async — two yields, success run",better-result,1262814,0.0007919,0.0006670,0.0020000,1.46,1262815
+bun,bun 1.4.5 (node-compat 26.3.0),"either async — single yield, short-circuit run",yeet,1922196,0.0005202,0.0005000,0.0011670,0.49,1922197
+bun,bun 1.4.5 (node-compat 26.3.0),"either async — single yield, short-circuit run",better-result,1546297,0.0006467,0.0005840,0.0013330,2.89,1546297

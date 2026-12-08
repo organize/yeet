@@ -1,16 +1,11 @@
 import { Result } from 'better-result'
 import { afterAll, describe, it, type Bench } from 'vitest'
 
-import { either } from '../src/combinators.ts'
-import { left, right, type Either } from '../src/either.ts'
-import { ndjson } from '../src/stream.ts'
-import yeet from '../src/unplugin.ts'
-import { cleanupBenchFixtures, importBenchFixture } from './bench-fixture.ts'
-import { readPositiveInt } from './bench-options.ts'
+import { cleanupBenchFixtures, importBenchPair } from './bench-fixture.ts'
+import { benchOptions, readPositiveInt } from './bench-options.ts'
 
 const YEET_SOURCE = new URL('../src/index.ts', import.meta.url).href
 const STREAM_SOURCE = new URL('../src/stream.ts', import.meta.url).href
-const FIXTURE_ID = 'bench/overhead.bench.fixture.js'
 const BENCH_BATCH = readPositiveInt('BENCH_BATCH', 64)
 
 type User = {
@@ -98,24 +93,6 @@ type BenchModule = {
 type StreamBenchModule = {
   ndjsonStream: (index: number) => Promise<unknown>
 }
-type RawPlugin = {
-  readonly transform?: {
-    readonly handler?: (
-      code: string,
-      id: string,
-    ) =>
-      | string
-      | { readonly code: string }
-      | null
-      | Promise<
-          | string
-          | {
-              readonly code: string
-            }
-          | null
-        >
-  }
-}
 
 const USERS: Record<string, User> = {
   '1': { id: '1', name: 'Axel', active: true },
@@ -185,7 +162,7 @@ const NDJSON_B = chunkText(
   53,
 ).map((chunk) => encoder.encode(chunk))
 
-const LOWERED_SOURCE = `
+const YEET_SOURCE_CODE = `
   import { either, left, right } from ${JSON.stringify(YEET_SOURCE)}
   import { ndjson } from ${JSON.stringify(STREAM_SOURCE)}
 
@@ -485,22 +462,12 @@ const betterResultModule: BenchModule = {
   asyncTwoSuccess: betterAsyncTwoSuccess,
   checkout: betterCheckout,
 }
-const yeetModule: BenchModule = {
-  singleSuccess: yeetSingleSuccess,
-  twoSuccess: yeetTwoSuccess,
-  singleFailure: yeetSingleFailure,
-  asyncTwoSuccess: yeetAsyncTwoSuccess,
-  checkout: yeetCheckout,
-}
 const vanillaStreamModule: StreamBenchModule = {
   ndjsonStream: vanillaNdjsonStream,
 }
-const yeetStreamModule: StreamBenchModule = {
-  ndjsonStream: yeetNdjsonStream,
-}
-const loweredModule = await importBenchModule(
-  await transformWithPlugin(LOWERED_SOURCE),
-)
+const { runtime: yeetModule, lowered: loweredModule } = await importBenchPair<
+  BenchModule & StreamBenchModule
+>(YEET_SOURCE_CODE, 'overhead')
 const benchSink = { value: undefined as unknown }
 
 afterAll(cleanupBenchFixtures)
@@ -530,30 +497,30 @@ async function benchVariant(
   bench: Bench,
 ): Promise<void> {
   const next = indexer()
-  bench(name, async () => {
+  await bench(name, async () => {
     await consumeBatch(module, fn, next)
-  })
+  }).run(benchOptions)
 }
 
 function benchStreamFamily(): void {
   describe('streams: ndjson success', () => {
     it('run', async ({ bench }) => {
-      benchStreamVariant('vanilla parser', vanillaStreamModule, bench)
-      benchStreamVariant('yeet stream', yeetStreamModule, bench)
-      benchStreamVariant('yeet stream lowered', loweredModule, bench)
+      await benchStreamVariant('vanilla parser', vanillaStreamModule, bench)
+      await benchStreamVariant('yeet stream', yeetModule, bench)
+      await benchStreamVariant('yeet stream lowered', loweredModule, bench)
     })
   })
 }
 
-function benchStreamVariant(
+async function benchStreamVariant(
   name: string,
   module: StreamBenchModule,
   bench: Bench,
-): void {
+): Promise<void> {
   const next = indexer()
-  bench(name, async () => {
+  await bench(name, async () => {
     await consumeStreamBatch(module, next)
-  })
+  }).run(benchOptions)
 }
 
 async function consumeBatch(
@@ -737,231 +704,6 @@ function betterCheckout(): unknown {
       ),
     )
   })
-}
-
-function yeetSingleSuccess(index: number): unknown {
-  return either(function* () {
-    const user = yield* getUser(HIT_IDS[bit(index)])
-    return user
-  })
-}
-
-function yeetTwoSuccess(index: number): unknown {
-  return either(function* (raise) {
-    const user = yield* getUser(HIT_IDS[bit(index)])
-    if (!user.active) return raise('Inactive' as const)
-    const orders = yield* getOrders(user.id)
-    return { user, first: orders[0] }
-  })
-}
-
-function yeetSingleFailure(index: number): unknown {
-  return either(function* () {
-    const user = yield* getUser(MISS_IDS[bit(index)])
-    return user
-  })
-}
-
-async function yeetAsyncTwoSuccess(index: number): Promise<unknown> {
-  return either(async function* (raise) {
-    const user = yield* await fetchUser(HIT_IDS[bit(index)])
-    const orders = yield* await fetchOrders(user.id)
-    if (orders.length === 0) return raise('NoOrders' as const)
-    return { user, orders }
-  })
-}
-
-function yeetCheckout(): unknown {
-  return either(function* (raise) {
-    const session = yield* getSession('session-1')
-    if (!session.tenant.flags.checkoutV2)
-      return raise('CheckoutDisabled' as const)
-
-    const user = yield* getUser(session.userId)
-    if (!user.active) return raise('Inactive' as const)
-
-    const account = yield* getAccount(user.id)
-    if (account.status !== 'active') return raise('AccountSuspended' as const)
-
-    const cart = yield* getCart(user.id)
-    const fulfillment = yield* buildFulfillment(cart, account)
-    const payment = yield* getPaymentMethod(user.id)
-    const risk = yield* assessRisk(user, account, cart, payment)
-    if (risk.score > 80) return raise('RiskRejected' as const)
-
-    const receipt = yield* persistOrder(
-      user,
-      fulfillment.reservation,
-      fulfillment.price,
-      fulfillment.tax,
-    )
-
-    return checkoutPayload(
-      session,
-      user,
-      account,
-      cart,
-      fulfillment,
-      payment,
-      risk,
-      receipt,
-    )
-  })
-}
-
-async function yeetNdjsonStream(index: number): Promise<unknown> {
-  const chunks = bit(index) === 0 ? NDJSON_A : NDJSON_B
-
-  return either(async function* () {
-    let count = 0
-    let sum = 0
-    for await (const next of ndjson(asyncValues(chunks))) {
-      const event = (yield* next) as { readonly id: number }
-      count++
-      sum += event.id
-    }
-    return { count, sum }
-  })
-}
-
-function getUser(id: string): Either<'UserNotFound', User> {
-  const user = USERS[id]
-  return user === undefined ? left('UserNotFound') : right(user)
-}
-
-function getOrders(userId: string): Either<'DbError', readonly Order[]> {
-  return right(ORDERS[userId] ?? [])
-}
-
-function getSession(id: string): Either<'SessionExpired', Session> {
-  return id === 'session-1' ? right(SESSION) : left('SessionExpired')
-}
-
-function getAccount(userId: string): Either<'AccountMissing', Account> {
-  return userId === ACCOUNT.userId ? right(ACCOUNT) : left('AccountMissing')
-}
-
-function getCart(userId: string): Either<'CartMissing', Cart> {
-  return userId === CART.userId ? right(CART) : left('CartMissing')
-}
-
-function reserveInventory(
-  cart: Cart,
-): Either<'InventoryUnavailable', Reservation> {
-  return cart.items.length > 0
-    ? right({
-        id: 'reservation-1',
-        lines: cart.items.map((item) => ({
-          sku: item.sku,
-          qty: item.qty,
-          warehouse: {
-            id:
-              item.metadata.category === 'device'
-                ? 'warehouse-b'
-                : 'warehouse-a',
-            zone: item.metadata.grams > 500 ? 'heavy' : 'standard',
-          },
-        })),
-      })
-    : left('InventoryUnavailable')
-}
-
-function priceCart(
-  cart: Cart,
-  account: Account,
-): Either<'PricingUnavailable', PriceBreakdown> {
-  let subtotalCents = 0
-  for (const item of cart.items) subtotalCents += item.qty * item.unitCents
-
-  return right({
-    subtotalCents,
-    shippingCents: cart.shipping.country === 'US' ? 799 : 1_499,
-    discountCents: account.plan.tier === 'pro' ? 500 : 0,
-  })
-}
-
-function quoteTax(
-  price: PriceBreakdown,
-  account: Account,
-): Either<'TaxUnavailable', TaxQuote> {
-  const taxableCents =
-    price.subtotalCents + price.shippingCents - price.discountCents
-  const rateBasisPoints = account.billing.taxRegion === 'CA' ? 825 : 700
-
-  return right({
-    rateBasisPoints,
-    taxCents: Math.trunc((taxableCents * rateBasisPoints) / 10_000),
-  })
-}
-
-function getPaymentMethod(
-  userId: string,
-): Either<'PaymentMissing', PaymentMethod> {
-  return userId === USER_ID ? right(PAYMENT_METHOD) : left('PaymentMissing')
-}
-
-function assessRisk(
-  user: User,
-  account: Account,
-  cart: Cart,
-  payment: PaymentMethod,
-): Either<'RiskUnavailable', RiskDecision> {
-  return right({
-    score:
-      (user.active ? 5 : 90) +
-      (account.plan.tier === 'pro' ? 3 : 15) +
-      (payment.risk.verified ? 0 : 25) +
-      cart.items.length,
-    reasons: payment.risk.verified ? [] : ['unverified-payment'],
-  })
-}
-
-function persistOrder(
-  user: User,
-  reservation: Reservation,
-  price: PriceBreakdown,
-  tax: TaxQuote,
-): Either<'OrderWriteFailed', OrderReceipt> {
-  return right({
-    id: `order-${user.id}-${reservation.lines.length}`,
-    totalCents:
-      price.subtotalCents +
-      price.shippingCents -
-      price.discountCents +
-      tax.taxCents,
-  })
-}
-
-function buildFulfillment(
-  cart: Cart,
-  account: Account,
-): Either<
-  | 'InventoryUnavailable'
-  | 'PricingUnavailable'
-  | 'LimitExceeded'
-  | 'TaxUnavailable',
-  Fulfillment
-> {
-  return either(function* (raise) {
-    const reservation = yield* reserveInventory(cart)
-    const price = yield* priceCart(cart, account)
-    if (price.subtotalCents > account.plan.limits.maxOrderValueCents) {
-      return raise('LimitExceeded' as const)
-    }
-    const tax = yield* quoteTax(price, account)
-
-    return { reservation, price, tax }
-  })
-}
-
-async function fetchUser(id: string): Promise<Either<'UserNotFound', User>> {
-  return getUser(id)
-}
-
-async function fetchOrders(
-  userId: string,
-): Promise<Either<'DbError', readonly Order[]>> {
-  return getOrders(userId)
 }
 
 function brGetUser(id: string): Result<User, 'UserNotFound'> {
@@ -1328,28 +1070,4 @@ function bit(index: number): 0 | 1 {
 function indexer(): () => number {
   let index = 0
   return () => index++
-}
-
-async function importBenchModule(
-  code: string,
-): Promise<BenchModule & StreamBenchModule> {
-  return importBenchFixture<BenchModule & StreamBenchModule>(code, 'overhead')
-}
-
-async function transformWithPlugin(code: string): Promise<string> {
-  const plugin = yeet.raw({
-    moduleNames: [YEET_SOURCE],
-    streamModuleNames: [STREAM_SOURCE],
-  }) as RawPlugin
-  const handler = plugin.transform?.handler
-  if (handler === undefined) {
-    throw new TypeError('yeet.raw() did not expose a transform handler')
-  }
-
-  const result = await handler(code, FIXTURE_ID)
-  if (result === null) {
-    throw new Error('yeet unplugin did not transform the overhead fixture')
-  }
-
-  return typeof result === 'string' ? result : result.code
 }

@@ -1,11 +1,9 @@
 import { afterAll, describe, it } from 'vitest'
 
-import yeet from '../src/unplugin.ts'
-import { cleanupBenchFixtures, importBenchFixture } from './bench-fixture.ts'
-import { readPositiveInt } from './bench-options.ts'
+import { cleanupBenchFixtures, importBenchPair } from './bench-fixture.ts'
+import { benchOptions, readPositiveInt } from './bench-options.ts'
 
 const YEET_SOURCE = new URL('../src/index.ts', import.meta.url).href
-const FIXTURE_ID = 'bench/index.bench.fixture.js'
 const BENCH_BATCH = readPositiveInt('BENCH_BATCH', 64)
 
 type BenchModule = {
@@ -27,25 +25,6 @@ type BenchModule = {
   firstOfAllFail: (index: number) => unknown
   collect10: (index: number) => unknown
   collect100: (index: number) => unknown
-}
-
-type RawPlugin = {
-  readonly transform?: {
-    readonly handler?: (
-      code: string,
-      id: string,
-    ) =>
-      | string
-      | { readonly code: string }
-      | null
-      | Promise<
-          | string
-          | {
-              readonly code: string
-            }
-          | null
-        >
-  }
 }
 
 const BENCH_SOURCE = `
@@ -259,44 +238,29 @@ const BENCH_SOURCE = `
   export function collect10(index) {
     const items = bit(index) === 0 ? MIXED_10_A : MIXED_10_B
     return collect(function* () {
-      for (const item of items) yield item
+      for (const item of items) {
+        yield item
+      }
     })
   }
 
   export function collect100(index) {
     const items = bit(index) === 0 ? MIXED_100_A : MIXED_100_B
     return collect(function* () {
-      for (const item of items) yield item
+      for (const item of items) {
+        yield item
+      }
     })
   }
 `
 
-const runtime = await importBenchModule(BENCH_SOURCE)
-const optimized = await importBenchModule(
-  await transformWithPlugin(BENCH_SOURCE),
+const { runtime, lowered: optimized } = await importBenchPair<BenchModule>(
+  BENCH_SOURCE,
+  'index',
 )
 const benchSink = { value: undefined as unknown }
 
 afterAll(cleanupBenchFixtures)
-
-async function importBenchModule(code: string): Promise<BenchModule> {
-  return importBenchFixture<BenchModule>(code, 'index')
-}
-
-async function transformWithPlugin(code: string): Promise<string> {
-  const plugin = yeet.raw({ moduleNames: [YEET_SOURCE] }) as RawPlugin
-  const handler = plugin.transform?.handler
-  if (handler === undefined) {
-    throw new TypeError('yeet.raw() did not expose a transform handler')
-  }
-
-  const result = await handler(code, FIXTURE_ID)
-  if (result === null) {
-    throw new Error('yeet unplugin did not transform the benchmark fixture')
-  }
-
-  return typeof result === 'string' ? result : result.code
-}
 
 function consume(value: unknown): void {
   benchSink.value = value
@@ -335,14 +299,14 @@ function benchPair(suite: string, name: string, fn: keyof BenchModule): void {
   describe(suite, () => {
     it('run', async ({ bench }) => {
       const runtimeIndex = indexer()
-      bench(name, () => {
+      await bench(name, () => {
         consumeBatch(runtime, fn, runtimeIndex)
-      })
+      }).run(benchOptions)
 
       const optimizedIndex = indexer()
-      bench(`${name} (unplugin transformed)`, () => {
+      await bench(`${name} (unplugin transformed)`, () => {
         consumeBatch(optimized, fn, optimizedIndex)
-      })
+      }).run(benchOptions)
     })
   })
 }
@@ -355,14 +319,14 @@ function benchAsyncPair(
   describe(suite, () => {
     it('run', async ({ bench }) => {
       const runtimeIndex = indexer()
-      bench(name, async () => {
+      await bench(name, async () => {
         await consumeAsyncBatch(runtime, fn, runtimeIndex)
-      })
+      }).run(benchOptions)
 
       const optimizedIndex = indexer()
-      bench(`${name} (unplugin transformed)`, async () => {
+      await bench(`${name} (unplugin transformed)`, async () => {
         await consumeAsyncBatch(optimized, fn, optimizedIndex)
-      })
+      }).run(benchOptions)
     })
   })
 }
@@ -370,13 +334,13 @@ function benchAsyncPair(
 describe('baseline (plain functions, no Either)', () => {
   it('run', async ({ bench }) => {
     const next = indexer()
-    bench('early exit via exception', () => {
+    await bench('early exit via exception', () => {
       let value: unknown
       for (let batch = 0; batch < BENCH_BATCH; batch++) {
         value = runtime.baselineException(next())
       }
       consume(value)
-    })
+    }).run(benchOptions)
   })
 })
 
@@ -404,13 +368,13 @@ benchPair(
 describe('either (sync)', () => {
   it('run', async ({ bench }) => {
     const next = indexer()
-    bench('return raise()', () => {
+    await bench('return raise()', () => {
       let value: unknown
       for (let batch = 0; batch < BENCH_BATCH; batch++) {
         value = runtime.eitherYieldRaise(next())
       }
       consume(value)
-    })
+    }).run(benchOptions)
   })
 })
 
