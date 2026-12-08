@@ -5,3 +5,5 @@ bench-results.json
 bench-results.*.json
 bench-results.*.csv
 .DS_Store
+coverage/
+fuzz-results/

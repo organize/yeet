@@ -1,6 +1,7 @@
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
+import { checkProperty } from '../property.test-helper.ts'
 import { transformYeet } from './transform.ts'
 
 const YEET_SOURCE = new URL('../index.ts', import.meta.url).href
@@ -113,7 +114,8 @@ describe('yeet unplugin transform', () => {
       'try { const n = yield* right(mark(4)); total += n } finally { mark(5) }',
       'if (total % 3 === 0) throw mark(6)',
     )
-    await fc.assert(
+    await checkProperty(
+      'optimizer',
       fc.asyncProperty(
         fc.boolean(),
         fc.array(statement, { maxLength: 10 }),

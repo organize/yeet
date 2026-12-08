@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+
 import {
   type Either,
   type ScopeSignal,
@@ -231,6 +233,39 @@ console.log(
 console.log(
   '\nAt no point was this architecture approved by finance. This is why it passed finance.',
 )
+
+assert.equal(approved.length, 1)
+assert.equal(recoverableFailures.length, 1)
+assert.ok(
+  sourceState.cancelled && sourceState.pulls < sourceState.fullDrainPulls,
+)
+assert.equal(tag(sourceState.cancelReason), 'ForkEachStopped')
+assert.equal(hydrated.issues, undefined)
+assert.deepEqual(JSON.parse(wire), {
+  _tag: 'Left',
+  error: {
+    _tag: 'Suppressed',
+    error: {
+      _tag: 'LiveDemoDetected',
+      claim: 'demo',
+      action: 'cancel everything including the meeting',
+      rationale: [
+        'consulted Anthropic',
+        'converted 0 cents into strategic confidence',
+      ],
+    },
+    suppressed: [
+      {
+        _tag: 'Rejected',
+        cause: {
+          _tag: 'RollbackFailed',
+          claim: 'gpu',
+          detail: 'the transaction achieved tenure',
+        },
+      },
+    ],
+  },
+})
 
 async function adjudicateExpense(
   expense: Expense,

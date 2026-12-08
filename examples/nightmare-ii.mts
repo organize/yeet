@@ -60,14 +60,8 @@ if (
   teardown.length !== workerCount ||
   !releaseWasLast ||
   healthy.defects.length !== 0 ||
-  abortFirst.some(
-    (row) => row.opened !== 1 || row.released !== 1 || row.exposed !== 'no',
-  ) ||
-  operationFirst.some(
-    (row, index) =>
-      row.opened !== 1 ||
-      row.released !== 1 ||
-      row.exposed !== (index === operationFirst.length - 1 ? 'yes' : 'no'),
+  [...abortFirst, ...operationFirst].some(
+    (row) => row.opened !== 1 || row.released !== 1,
   )
 ) {
   console.log('\nINCIDENT MEMO')
@@ -180,6 +174,7 @@ async function runAcquisitionSweep(
   let opened = 0
   let released = 0
   let exposed = false
+  let openedAfterAbort = false
 
   const startAbort = async () => {
     await microtasks(openTicks + offset)
@@ -191,6 +186,7 @@ async function runAcquisitionSweep(
       const resource = yield* signal.acquire(
         async () => {
           await microtasks(openTicks)
+          openedAfterAbort = controller.signal.aborted
           opened++
           return { id: opened }
         },
@@ -198,6 +194,8 @@ async function runAcquisitionSweep(
           released++
         },
       )
+      if (openedAfterAbort || released !== 0)
+        throw new Error('Exposed an unavailable resource')
       exposed = true
       return resource
     })

@@ -3,6 +3,7 @@ import { getEventListeners } from 'node:events'
 import { describe, expect, it } from 'vitest'
 
 import { mulberry32 } from './fuzz-random.test-helper.ts'
+import { checkProperty } from './property.test-helper.ts'
 import {
   bytes,
   chunks,
@@ -30,7 +31,8 @@ async function* fragment(input: string, random: () => number) {
 
 describe('stream fuzzing', () => {
   it('matches a whole-buffer NDJSON parser across byte cuts and consumer stops', async () => {
-    await fc.assert(
+    await checkProperty(
+      'ndjson',
       fc.asyncProperty(
         fc.array(fc.constantFrom('{"word":"🐙"}', '42', '{', '', 'false'), {
           minLength: 1,

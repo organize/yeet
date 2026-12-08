@@ -1,10 +1,12 @@
 import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
 
+import { checkProperty } from './property.test-helper.ts'
 import { chunks } from './stream.ts'
 
 it('unwinds nested iterators exactly once on break, read failure, or exhaustion', async () => {
-  await fc.assert(
+  await checkProperty(
+    'nested-iterators',
     fc.asyncProperty(
       fc.record({
         length: fc.nat(8),

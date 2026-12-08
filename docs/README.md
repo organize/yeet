@@ -15,6 +15,7 @@ connection that would very much like to be closed.
 | [Build-Time Optimizer](./optimizer.md)                      | Unplugin setup, supported lowering, bailouts, and the disappearing-generator trick                |
 | [Nightmares](./nightmares.md)                               | Complex executable scenarios for streams, concurrency, cleanup, ownership, and cancellation       |
 | [API Reference](./reference.md)                             | The exported surface, grouped by purpose                                                          |
+| [Testing](./testing.md)                                     | Scheduled concurrency tests, seed replay, coverage, and CI evidence                               |
 | [Benchmarks](./benchmarks.md)                               | Commands, methodology, runtime comparisons, and the usual warnings about passing clouds           |
 
 ## A Sensible Route

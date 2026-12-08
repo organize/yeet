@@ -57,7 +57,7 @@ same worker checks that report `none` in the healthy run then identify workers
 
 ## Acquisition Abort Window
 
-The same program drives a signal-ignorant factory for `N` microtasks while
+The Node 26.14.0 output below shows how the program drives a signal-ignorant factory for `N` microtasks while
 cancellation is queued at four points around completion. It runs the sweep
 twice, changing only which countdown enters the microtask queue first:
 
@@ -79,13 +79,10 @@ ACQUISITION ABORT WINDOW
   N+2    1       1         yes
 ```
 
-Cancellation is queued first, so a same-microtask tie is adversarial. Each
-factory is already in flight and therefore opens one resource. Yeet registers
-and releases every opened resource, but none reaches the generator body.
-
-Queue the operation first and the boundary visibly moves: `N+2` is exposed
-before cancellation arrives, then released normally. The paired tables separate
-the ownership guarantee from one particular scheduling choice.
+Bun 1.4.5 first exposes the resource at `N+2` with cancellation queued first,
+and at `N+1` with the operation queued first. The exact offset depends on the
+runtime. Both sweeps check that each opened resource is released exactly once
+and that a resource opened after cancellation never reaches the generator body.
 
 The same contracts are locked by
 [src/resource-order.test.ts](../src/resource-order.test.ts), including a
@@ -98,7 +95,7 @@ node examples/nightmare-ii.mts
 bun examples/nightmare-ii.mts
 ```
 
-Node 26.2.0 and Bun 1.3.14 print the same stable output.
+CI runs the ownership checks and the acquisition sweep on both runtimes.
 
 ---
 

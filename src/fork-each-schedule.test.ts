@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { aborted, rejected, type Rejected } from './async.ts'
 import { either } from './combinators.ts'
 import { right } from './either.ts'
+import { checkProperty } from './property.test-helper.ts'
 
 type Gate = (label: string) => Promise<void>
 
@@ -171,23 +172,30 @@ it('joins cleanup and retains the first failure in every one-worker schedule', a
   }
 })
 
+const scheduledTeardown = fc.asyncProperty(
+  fc.scheduler(),
+  fc.array(fc.boolean(), { minLength: 2, maxLength: 5 }),
+  fc.boolean(),
+  fc.boolean(),
+  async (scheduler, releaseFails, closeFails, reenterClose) => {
+    await scheduler.waitFor(
+      exerciseRace(
+        async (label) => await scheduler.schedule(Promise.resolve(), label),
+        releaseFails,
+        closeFails,
+        reenterClose,
+      ),
+    )
+  },
+)
+
+it('replays the minimized reentrant source-close race', async () => {
+  await checkProperty('fork-each-regression', scheduledTeardown, {
+    seed: -1573119101,
+    path: '0:0:0',
+  })
+})
+
 it('preserves primary and suppressed errors across scheduled worker and source teardown', async () => {
-  await fc.assert(
-    fc.asyncProperty(
-      fc.scheduler(),
-      fc.array(fc.boolean(), { minLength: 2, maxLength: 5 }),
-      fc.boolean(),
-      fc.boolean(),
-      async (scheduler, releaseFails, closeFails, reenterClose) => {
-        await scheduler.waitFor(
-          exerciseRace(
-            async (label) => await scheduler.schedule(Promise.resolve(), label),
-            releaseFails,
-            closeFails,
-            reenterClose,
-          ),
-        )
-      },
-    ),
-  )
+  await checkProperty('fork-each', scheduledTeardown)
 })
