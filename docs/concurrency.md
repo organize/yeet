@@ -371,6 +371,12 @@ and child teardown before settling. As ever, cancellation is cooperative: a
 source pull or mapper that ignores its signal and never settles can delay that
 close forever.
 
+If an input pull fails while workers own resources, its `Rejected` error stays
+primary even if the parent cancels during teardown. If cancellation happens
+first, `Aborted` stays primary. Yeet attaches worker cleanup failures in input
+order, followed by any pending pull failure and then any source-close failure.
+Calling `.return()` again during teardown joins the same close operation.
+
 Use `signal.forkRace` when the first typed outcome wins. A winning `Right`
 aborts the losers with `siblingSettled()` (`{ _tag: 'SiblingSettled' }`) without
 poisoning the enclosing `either`; a winning `Left` aborts the losers with that

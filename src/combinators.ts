@@ -843,12 +843,21 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       scope.signal.removeEventListener('abort', onOwnerAbort)
       completions.length = 0
 
-      const pending = [...active.entries()].sort(
-        ([leftIndex], [rightIndex]) => leftIndex - rightIndex,
-      )
-      for (const [, handle] of pending) handle.abort(reason)
+      // Abort listeners can call iterator.return() synchronously.
+      const closingIterator = Promise.withResolvers<void>()
+      closePromise = closingIterator.promise
+      closingIterator.resolve(teardown())
+      return closePromise
 
-      closePromise = (async () => {
+      async function teardown(): Promise<void> {
+        // Claim the source failure before abort handlers or async teardown can race it.
+        if (primary !== undefined) scope.fail(primary, reason)
+
+        const pending = [...active.entries()].sort(
+          ([leftIndex], [rightIndex]) => leftIndex - rightIndex,
+        )
+        for (const [, handle] of pending) handle.abort(reason)
+
         const cleanupFailures: Rejected[] = []
         let sourcePullFailure: Rejected | undefined
 
@@ -881,27 +890,14 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
         finished = true
         resolveDone()
 
-        const existing = scope.currentFailure()
-        if (existing !== undefined) {
+        if (scope.currentFailure() !== undefined) {
           scope.appendCleanupFailures(cleanupFailures)
-          return
+        } else {
+          const cleanupFailure = leftFromCleanupFailures(cleanupFailures)
+          if (cleanupFailure !== undefined)
+            scope.fail(cleanupFailure, reason, cleanupFailures)
         }
-
-        if (primary !== undefined) {
-          scope.fail(
-            withSuppressed(primary, cleanupFailures),
-            reason,
-            cleanupFailures,
-          )
-          return
-        }
-
-        const cleanupFailure = leftFromCleanupFailures(cleanupFailures)
-        if (cleanupFailure !== undefined)
-          scope.fail(cleanupFailure, reason, cleanupFailures)
-      })()
-
-      return closePromise
+      }
     }
 
     const iterator: ForkEachIterator<Input, E, A> = {
