@@ -1,430 +1,96 @@
 # yeet
 
-> Dependency-free. Tree-shakeable. Side-effect free. About 5.9 kB gzipped for
-> the core, with stream helpers on a separate 3.0 kB subpath.
+**Typed failures and structured concurrency for TypeScript.** Write the steps of an operation in order. TypeScript infers what can go wrong. When a step fails, yeet stops the flow, cancels its unfinished children, and waits for their cleanup.
 
-`yeet` is what happens when `Either` stops being a ceremonial robe and starts
-doing field work.
+Say a payment is declined and rolling back the transaction also fails. The caller needs _both_ facts. In a yeet scope, the decline stays primary and the rollback defect comes back with it. You can inspect that result, serialize it, or hand it to the person whose evening just got interesting. [See the executable incident report.](docs/nightmare-i.md)
 
-Write normal JavaScript. `yield*` a value to unwrap success. Hit a `Left`, and
-the computation exits with typed failure data. Rejected promises become
-`Left<Rejected>`. Aborts become `Left<Aborted>`. Forked child work belongs to
-the current generator and gets cancelled with it. Streams, bytes, schemas, and
-wire-friendly outcomes all speak the same small language.
-
-No runtime dependencies. No method-chain cathedral. No pipe-operator
-pilgrimage. Just ordinary control flow, with TypeScript quietly keeping score.
-
-```ts
-import { either } from '@big-time/yeet'
-import { json } from '@big-time/yeet/stream'
-
-const result = await either(async function* ({ raise, signal }) {
-  const [user, settings] = yield* await signal.forkAll([
-    (signal) => fetchUser(id, signal),
-    (signal) => fetchSettings(id, signal),
-  ] as const)
-
-  if (!user.active) {
-    return raise({ _tag: 'InactiveUser' as const, id: user.id })
-  }
-
-  const response = yield* await raise(
-    fetch(`/api/profile/${user.id}`, { signal }),
-  )
-  const profile = yield* await json(response, { signal })
-
-  return { user, settings, profile }
-})
-
-// inferred:
-// Promise<
-//   Either<
-//     | Aborted
-//     | Rejected
-//     | FetchUserError
-//     | FetchSettingsError
-//     | StreamError
-//     | { _tag: "InactiveUser"; id: string },
-//     { user: User; settings: Settings; profile: unknown }
-//   >
-// >
-```
-
-That is the trick: errors are values, cancellation is a value, stream failures
-are values, and scoped concurrency still comes back as an `Either`. Add the
-optional unplugin and supported generator flows lower to plain branches at build
-time, like the narrator quietly removing the scaffolding after the bridge is
-built.
-
-The runtime stays tiny. The source stays boring in the best way. The types do
-the remembering.
-
-## Contents
-
-- [Nightmares](#nightmares)
-- [But I'm Scared](#but-im-scared)
-- [Install](#install)
-- [Quick Start](#quick-start)
-- [Core Model](#core-model)
-- [Synchronous Flows](#synchronous-flows)
-- [Async Flows](#async-flows)
-- [Guides](#guides)
-- [API At A Glance](#api-at-a-glance)
-- [Why This Exists](#why-this-exists)
-- [Benchmarks](#benchmarks)
-- [License](#license)
-
-## Nightmares
-
-A Nightmare is one executable, overcommitted scenario with a point to prove.
-The inputs are absurd. The ownership, cancellation, backpressure, cleanup, and
-error semantics are not.
-
-| Case                                                             | The question                                                                                                                                         |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [I: Quarterly Synergy Reconciliation](docs/nightmare-i.md)       | Can bounded streams, concurrent policy work, recoverable parsing, failed rollback, cancellation, and wire serialization preserve one honest outcome? |
-| [II: The Connection Has Tenure](docs/nightmare-ii.md)            | Can live child scopes finish touching an outer resource before it is released, even when cancellation lands inside acquisition?                      |
-| [III: The Backlog That Never Opened](examples/nightmare-iii.mts) | When a retry ends the shift early, does the fresh-job cursor ever open?                                                                              |
-
-They are numbered for the shelf, not because one explains the other. Enter the
-[Nightmare index](docs/nightmares.md) for source, captured output, and the
-invariant each program is trying to break.
-
-## But I'm Scared
-
-Good. A library named `yeet` should earn your trust before it starts carrying
-your checkout flow across the river.
-
-The core is plain tagged data:
-
-```ts
-left(error) // { _tag: "Left", error }
-right(value) // { _tag: "Right", value }
-```
-
-`either(function* () { ... })` is just a small runner for those values. If a
-`Left` appears, it stops and returns it. If everything is `Right`, it returns
-the final value. There is no hidden global state, no ambient context store, no
-runtime dependency quietly playing the violin in the walls.
-
-The fancier parts are opt-in:
-
-- the build-time optimizer is only an optimization; unsupported code is left
-  alone and still runs through the normal runtime
-- cancellation is cooperative and explicit; pass the `signal` to I/O that needs
-  to stop
-- scoped forks belong to the current async `either`; when the generator exits,
-  live children are aborted and awaited
-- stream helpers live on `@big-time/yeet/stream`, with size limits for the
-  places where "just read it all" becomes a haunted sentence
-- schemas accept Standard Schema-compatible validators like Zod, Valibot,
-  ArkType, or TypeBox, but yeet imports none of them
-
-You can start with only `left`, `right`, and `either`. The rest of the library
-waits politely until you ask for it.
+[Quick start](#quick-start) · [Concurrency](#the-first-healthy-replica-wins) · [Benchmarks](#benchmarks) · [API reference](docs/reference.md)
 
 ## Install
 
 ```sh
 npm install @big-time/yeet
-pnpm add @big-time/yeet
-yarn add @big-time/yeet
-bun add @big-time/yeet
 ```
 
-`yeet` is ESM-only, ships TypeScript declarations, and has zero runtime
-dependencies.
+Node **26+** or Bun **1.4.5+**. ESM with TypeScript declarations. The runtime has zero dependencies. Stream helpers and the build-time optimizer have their own entry points.
 
-## Quick Start
+## Quick start
 
-Use Node.js 26.0.0 or later, or Bun 1.4.5 or later.
-
-```ts
-import { either, left, right, type Either } from '@big-time/yeet'
-
-type User = { id: string; active: boolean }
-type Order = { id: string; userId: string }
-
-const getUser = (id: string): Either<'UserNotFound', User> =>
-  id === '1' ? right({ id, active: true }) : left('UserNotFound')
-
-const getOrders = (userId: string): Either<'DbError', Order[]> =>
-  right([{ id: 'order-1', userId }])
-
-const result = either(function* (raise) {
-  const user = yield* getUser('1')
-  if (!user.active) return raise('Inactive' as const)
-
-  const orders = yield* getOrders(user.id)
-  return { user, orders }
-})
-
-// inferred:
-// Either<
-//   "UserNotFound" | "Inactive" | "DbError",
-//   { user: User; orders: Order[] }
-// >
-```
-
-If every yielded value is a `Right`, the computation returns `Right` with the
-final value. If any yielded value is a `Left`, execution stops there and that
-`Left` becomes the result. A door closes, gently but with conviction.
-
-## Core Model
-
-An `Either<E, A>` is one of two values:
+A booking needs a positive seat count and enough seats left. The caller can tell which rule failed straight from the return type.
 
 ```ts
-left(error) // inferred: Left<E>
-right(value) // inferred: Right<A>
-```
+import { either, ensure } from '@big-time/yeet'
 
-You can inspect it with the `_tag` field or with helpers:
-
-```ts
-import { isLeft, isRight } from '@big-time/yeet'
-
-if (isRight(result)) {
-  result.value
-  // inferred: result is Right<A>
+function reserve(requested: number, available: number) {
+  return either(function* (raise) {
+    yield* ensure(
+      Number.isSafeInteger(requested) && requested > 0,
+      () => 'InvalidSeatCount' as const,
+    )
+    if (requested > available) return raise('SoldOut' as const)
+    return { reserved: requested, remaining: available - requested }
+  })
 }
 
-if (isLeft(result)) {
-  result.error
-  // inferred: result is Left<E>
-}
+const result = reserve(3, 2)
+// Either<'InvalidSeatCount' | 'SoldOut', { reserved: number; remaining: number }>
+
+if (result._tag === 'Left') console.log(result.error) // SoldOut
 ```
 
-Inside `either(...)`, `yield*` unwraps a `Right` and short-circuits on a `Left`:
+`Either<E, A>` is a `Left<E>` or a `Right<A>`. Inside `either`, `yield*` unwraps a `Right` and exits on a `Left`. Any function returning an `Either` can be the next step. A plain `return` supplies the success value.
 
-```ts
-const result = either(function* () {
-  const value = yield* right(42)
-  yield* left('Nope')
-  return value
-})
+## The first healthy replica wins
 
-// inferred: Either<'Nope', 42>
-```
-
-Returning `raise(error)` is the typed early-exit move. It also helps TypeScript
-understand control flow:
-
-```ts
-const result = either(function* (raise) {
-  const user = yield* getUser(id)
-  if (!user.active) return raise('Inactive' as const)
-
-  return user
-})
-
-// inferred: Either<'UserNotFound' | 'Inactive', User>
-```
-
-There are no annotations in that function body. The error union is inferred from
-the things you yield and raise.
-
-## Synchronous Flows
-
-Use `either(function* () { ... })` when every step is synchronous:
-
-```ts
-const checkout = either(function* (raise) {
-  const session = yield* getSession('session-1')
-  if (!session.checkoutEnabled) return raise('CheckoutDisabled' as const)
-
-  const user = yield* getUser(session.userId)
-  const cart = yield* getCart(user.id)
-
-  return { user, cart }
-})
-
-// inferred:
-// Either<
-//   SessionError | "CheckoutDisabled" | UserError | CartError,
-//   { user: User; cart: Cart }
-// >
-```
-
-If `getSession`, `getUser`, or `getCart` returns a `Left`, execution stops at
-that line. Otherwise the unwrapped success value continues downstream, like a
-quiet river in a documentary about responsible software.
-
-### Guards
-
-`ensure` and `ensureNotNull` cover common checks without making you write tiny
-one-off `Either` factories:
-
-```ts
-import { either, ensure, ensureNotNull } from '@big-time/yeet'
-
-const result = either(function* (raise) {
-  const id = yield* ensureNotNull(input.userId, () => 'MissingUserId' as const)
-  yield* ensure(id.length > 0, () => 'EmptyUserId' as const)
-
-  const user = yield* getUser(id)
-  if (!user.active) return raise('Inactive' as const)
-
-  return user
-})
-
-// inferred:
-// Either<
-//   "MissingUserId" | "EmptyUserId" | "UserNotFound" | "Inactive",
-//   User
-// >
-```
-
-## Async Flows
-
-Async generators work the same way. Await the `Either`, then `yield*` it:
-
-```ts
-const result = await either(async function* (raise) {
-  const user = yield* await fetchUser('1')
-  const orders = yield* await fetchOrders(user.id)
-
-  if (orders.length === 0) return raise('NoOrders' as const)
-
-  return { user, orders }
-})
-
-// inferred:
-// Either<
-//   FetchUserError | FetchOrdersError | "NoOrders",
-//   { user: User; orders: Order[] }
-// >
-```
-
-### Capturing Rejections
-
-Promises and thenables can go through `raise(promiseLike)`. Rejections become
-`Left<Rejected>` instead of escaping as thrown exceptions:
+Two mirrors serve the same manifest. One returns HTTP 503 in 5 ms. The other returns the document in 40 ms. You want the document.
 
 ```ts
 import { either } from '@big-time/yeet'
+import { text } from '@big-time/yeet/stream'
 
-const result = await either(async function* (raise) {
-  const response = yield* await raise(fetch('/api/user'))
+function readManifest(url: URL, signal: AbortSignal) {
+  return either(async function* (raise) {
+    const response = yield* await raise(() => fetch(url, { signal }))
+    if (!response.ok) return raise({ status: response.status, url })
+    return yield* await text(response, { signal, maxBytes: 64 * 1024 })
+  })
+}
 
-  if (!response.ok) {
-    return raise({ _tag: 'HttpError' as const, status: response.status })
-  }
-
-  const data = yield* await raise(() => response.json() as Promise<unknown>)
-  return data
-})
-
-// inferred:
-// Either<
-//   Rejected | { _tag: "HttpError"; status: number },
-//   unknown
-// >
+function fromMirrors(primary: URL, replica: URL, request: AbortSignal) {
+  return either(request, async function* ({ signal }) {
+    return yield* await signal.forkFirst([
+      (child) => readManifest(primary, child),
+      (child) => readManifest(replica, child),
+    ])
+  })
+}
 ```
 
-If starting the operation can throw synchronously, pass a function. `raise(fn)`
-uses `Promise.try`, so both synchronous throws and rejected promises become
-`Left<Rejected>`:
+The 503 becomes a typed failure for that mirror. A successful read wins, and yeet aborts and awaits any unfinished sibling. If both mirrors fail, the errors come back in **input order**, so you know which endpoint produced each one. Passing the child signal through to `fetch` and the body reader lets cancellation reach the actual I/O. [Concurrency and resource ownership](docs/concurrency.md)
 
-```ts
-type Config = { port: number }
+## Nightmares
 
-const config =
-  yield * (await raise(() => JSON.parse(readConfigFile()) as Config))
-// inferred: Config
-```
+These are executable examples. CI runs all three on Node and Bun.
 
-Use the direct form when you already have a promise:
+| Incident                                                    | What the program checks                                                                                                                     |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Quarterly Synergy Reconciliation](docs/nightmare-i.md)     | A bad expense stops the batch. A sibling's rollback throws. Both failures survive a JSON round trip, and the rest of the feed stays unread. |
+| [The Connection Has Tenure](docs/nightmare-ii.md)           | Four workers borrow one connection. Poison it on release and the test tells you exactly who touched it too late.                            |
+| [The Backlog That Never Opened](examples/nightmare-iii.mts) | Stop a dispatcher after one retry. The retry cursor closes and the fresh-job cursor never opens.                                            |
 
-```ts
-const response = yield * (await raise(fetch('/api/user')))
-// inferred: Response
-```
-
-Use the function form when creating the promise may throw before a promise
-exists:
-
-```ts
-type Payload = { id: string }
-
-const parsed = yield * (await raise(() => JSON.parse(input) as Payload))
-// inferred: Payload
-```
-
-## Guides
-
-By this point, you know the whole central trick: yield a success, return a
-failure, let the type system carry the receipts. The rest of yeet is that same
-idea applied to situations with more moving parts.
-
-| When the plot thickens                    | Take this path                                                 |
-| ----------------------------------------- | -------------------------------------------------------------- |
-| Work must stop together                   | [Cancellation And Structured Concurrency](docs/concurrency.md) |
-| Bytes arrive in pieces                    | [Streams And Bytes](docs/streams.md)                           |
-| Several outcomes need combining           | [Composition Helpers](docs/composition.md)                     |
-| Results must cross a wire                 | [Serialization And Schemas](docs/serialization.md)             |
-| Generators should disappear at build time | [Build-Time Optimizer](docs/optimizer.md)                      |
-| You need every exported name              | [API Reference](docs/reference.md)                             |
-| You brought a stopwatch                   | [Benchmarks](docs/benchmarks.md)                               |
-
-The [documentation index](docs/README.md) puts those guides in a sensible reading
-order. It is shorter than a pilgrimage and considerably easier on the knees.
-
-## API At A Glance
-
-| Job                                  | Reach for                                                     |
-| ------------------------------------ | ------------------------------------------------------------- |
-| Construct or inspect a result        | `left`, `right`, `isLeft`, `isRight`                          |
-| Write a typed flow                   | `either`, `yield*`, `raise`                                   |
-| Guard a value                        | `ensure`, `ensureNotNull`                                     |
-| Keep a local failure local           | `raise.capture`                                               |
-| Run independent inputs               | `all`, `collectAll`                                           |
-| Own concurrent child work            | `signal.fork`, `forkAll`, `forkFirst`, `forkRace`, `forkEach` |
-| Own a resource for the scope         | `signal.acquire`                                              |
-| Read bytes or structured streams     | `@big-time/yeet/stream`                                       |
-| Validate or serialize outcomes       | `eitherSchema`, `exitSchema`, `toJSON`, `fromJSON`            |
-| Remove supported generator machinery | `@big-time/yeet/unplugin`                                     |
-
-The complete signatures live in the [API reference](docs/reference.md). The
-table above is merely the coat rack.
-
-## Why This Exists
-
-A lot of Result libraries ask you to learn a second little programming language:
-`map`, `flatMap`, `andThen`, `pipe`, `tap`, `mapErr`, `orElse`, and friends.
-Good tools, many of them. But sometimes you already have the best control-flow
-syntax available:
-
-```ts
-if (!user.active) return raise('Inactive' as const)
-for (const item of items) yield processItem(item)
-tryAnotherThing()
-```
-
-`yeet` leans on generators to make that style type-safe. The errors flow through
-the type system, the happy path reads top-to-bottom, and the runtime stays very
-small.
-
-Some things in life should be boring in precisely the right way.
+The test suite also explores races directly. It enumerates all 40 event orders in a one-worker teardown model, samples larger schedules, and replays the minimized case that once closed an iterator twice. [Testing and replay](docs/testing.md)
 
 ## Benchmarks
 
-Each cell shows Node 26.14.0 / Bun 1.4.5 throughput relative to the vanilla
-implementation on that engine. Both yeet columns execute the same fixture.
-The lowered column uses the unplugin's generated JavaScript.
+The optional unplugin turns supported `either` generators into ordinary branches at build time. On the checkout fixture, the generated code handled **6.30×** the throughput of the generator runtime on Node 26.14.0 and **2.32×** on Bun 1.4.5. Both variants run the same source, and the benchmark checks their outputs before timing. [Measurements and reproduction commands](docs/benchmarks.md) · [Optimizer setup and supported syntax](docs/optimizer.md)
 
-| Scenario            | Vanilla | better-result |  yeet runtime |    yeet lowered |
-| ------------------- | ------: | ------------: | ------------: | --------------: |
-| Sync single success |   1.00× | 0.08× / 0.21× | 0.09× / 0.25× |   0.77× / 0.78× |
-| Sync two successes  |   1.00× | 0.10× / 0.28× | 0.10× / 0.32× |   0.56× / 0.88× |
-| Sync failure        |   1.00× | 1.73× / 1.90× | 1.74× / 2.31× | 11.75× / 10.97× |
-| Async two successes |   1.00× | 0.11× / 0.16× | 0.09× / 0.15× |   0.40× / 0.59× |
-| Complex checkout    |   1.00× | 0.08× / 0.22× | 0.10× / 0.29× |   0.62× / 0.67× |
+## Guides
 
-The [benchmark guide](docs/benchmarks.md) includes raw rates, batch sizes,
-sample counts, and reproduction commands.
+| What you're building                                                          | Where to start                                                 |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| A worker pool with bounded concurrency, cancellation, and shared resources    | [Scopes, forks, and resource acquisition](docs/concurrency.md) |
+| An NDJSON feed, an SSE consumer, or a size-limited request body               | [Streams and bytes](docs/streams.md)                           |
+| Validation that reports every error, or a fallback that tries several sources | [Composition helpers](docs/composition.md)                     |
+| A result that crosses a process boundary and needs validation on arrival      | [Serialization and schemas](docs/serialization.md)             |
 
-## License
-
-MIT
+[Documentation index](docs/README.md) · [API reference](docs/reference.md) · [MIT license](LICENSE)
