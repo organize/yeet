@@ -1,5 +1,5 @@
 // oxlint-disable typescript/no-unnecessary-condition
-import { type Either, either, isLeft, isRight } from '../src/index.ts'
+import { type Either, either, isLeft, outcomeTag } from '../src/index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -31,7 +31,7 @@ console.log(`
 NIGHTMARE II: THE CONNECTION HAS TENURE
 
 OWNERSHIP MEMO
-  result                 : ${tag(healthy.result)}
+  result                 : ${outcomeTag(healthy.result)}
   children started       : ${healthy.started}
   children torn down     : ${teardown.length}
   connection released    : ${healthy.events.includes('release connection') ? 'yes' : 'no'}
@@ -40,7 +40,7 @@ OWNERSHIP MEMO
 
 POISONED CONTROL
   poison before shutdown : yes
-  result                 : ${tag(poisoned.result)}
+  result                 : ${outcomeTag(poisoned.result)}
   used after release     : ${poisonedWorkers.length === 0 ? 'NONE. THE ALARM IS DECORATIVE.' : `workers ${poisonedWorkers.join(', ')}`}
 `)
 
@@ -53,9 +53,9 @@ printSweep('operation queued first', operationFirst)
 
 if (
   !isLeft(healthy.result) ||
-  tag(healthy.result) !== 'LiveDemoDetected' ||
+  outcomeTag(healthy.result) !== 'LiveDemoDetected' ||
   !isLeft(poisoned.result) ||
-  tag(poisoned.result) !== 'Suppressed' ||
+  outcomeTag(poisoned.result) !== 'Suppressed' ||
   poisonedWorkers.join(',') !== '1,2,3' ||
   teardown.length !== workerCount ||
   !releaseWasLast ||
@@ -233,13 +233,4 @@ async function aborted(signal: AbortSignal): Promise<void> {
   await new Promise<void>((resolve) => {
     signal.addEventListener('abort', () => resolve(), { once: true })
   })
-}
-
-function tag(outcome: Either<unknown, unknown>): string {
-  if (isRight(outcome)) return 'Right'
-  const error = outcome.error
-  if (typeof error !== 'object' || error === null || !('_tag' in error)) {
-    return String(error)
-  }
-  return String(error._tag)
 }

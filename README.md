@@ -12,14 +12,14 @@ Say a payment is declined and rolling back the transaction also fails. The calle
 npm install @big-time/yeet
 ```
 
-Node **26+** or Bun **1.4.5+**. ESM with TypeScript declarations. The runtime has zero dependencies. Stream helpers and the build-time optimizer have their own entry points.
+Node **26+** or Bun **1.4.5+**. ESM with TypeScript declarations. The runtime has zero dependencies. For result values alone, import from `@big-time/yeet/result`. Schema adapters, stream helpers, and the build-time optimizer also have separate entry points.
 
 ## Quick start
 
 A booking needs a positive seat count and enough seats left. The caller can tell which rule failed straight from the return type.
 
 ```ts
-import { either, ensure } from '@big-time/yeet'
+import { either, ensure } from '@big-time/yeet/flow'
 
 function reserve(requested: number, available: number) {
   return either(function* (raise) {
@@ -39,6 +39,8 @@ if (result._tag === 'Left') console.log(result.error) // SoldOut
 ```
 
 `Either<E, A>` is a `Left<E>` or a `Right<A>`. Inside `either`, `yield*` unwraps a `Right` and exits on a `Left`. Any function returning an `Either` can be the next step. A plain `return` supplies the success value.
+
+Use `@big-time/yeet/flow` for sequential sync or async generators. Import `either` from the package root when a flow needs a cancellation signal, child tasks, or scoped resources.
 
 ## The first healthy replica wins
 

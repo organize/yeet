@@ -51,7 +51,8 @@ type EitherIntrinsicCall = {
   readonly arguments: readonly t.Expression[]
 }
 
-const DEFAULT_MODULE_NAMES = ['@big-time/yeet', 'yeet']
+const FLOW_MODULE = '@big-time/yeet/flow'
+const DEFAULT_MODULE_NAMES = ['@big-time/yeet', 'yeet', FLOW_MODULE]
 const DEFAULT_STREAM_MODULE_NAMES = ['@big-time/yeet/stream', 'yeet/stream']
 const COMBINATOR_NAMES = new Set<CombinatorName>([
   'either',
@@ -198,15 +199,19 @@ function getImportedName(
   if (!bindingPath?.isImportSpecifier()) return undefined
 
   const declaration = bindingPath.parentPath
-  if (
-    !declaration.isImportDeclaration() ||
-    declaration.node.source.value !== source
-  ) {
-    return undefined
-  }
-
+  if (!declaration.isImportDeclaration()) return undefined
   const imported = bindingPath.node.imported
-  return t.isIdentifier(imported) ? imported.name : imported.value
+  const name = t.isIdentifier(imported) ? imported.name : imported.value
+  const from = declaration.node.source.value
+  if (from === source) return name
+  if (
+    (name === 'left' || name === 'right') &&
+    DEFAULT_MODULE_NAMES.includes(source) &&
+    from ===
+      (source === FLOW_MODULE ? '@big-time/yeet/result' : `${source}/result`)
+  )
+    return name
+  return undefined
 }
 
 function lowerCombinatorCall(
@@ -297,6 +302,9 @@ function lowerEitherCall(
   if (fnPath.node.id !== null) return false
   if (fnPath.node.params.length > 1) return false
 
+  // The flow entry passes the callable raise helper directly.
+  if (source === FLOW_MODULE && t.isObjectPattern(fnPath.node.params[0]))
+    return false
   const parameter = parseEitherParameter(fnPath)
   if (parameter === undefined) return false
   const raiseName = parameter.raiseName

@@ -213,7 +213,7 @@ export type Capture = {
 }
 
 // oxlint-disable-next-line typescript/promise-function-async
-const capture: Capture = ((input: unknown) => {
+export const capture: Capture = ((input: unknown) => {
   let value: unknown
   try {
     value = typeof input === 'function' ? (input as () => unknown)() : input
@@ -242,7 +242,7 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
  * `raise.capture(...)`.
  */
 export const raise: typeof raiseImpl & { readonly capture: Capture } =
-  Object.assign(raiseImpl, { capture: capture })
+  /* @__PURE__ */ Object.assign(raiseImpl, { capture: capture })
 
 export type Raise = typeof raise
 

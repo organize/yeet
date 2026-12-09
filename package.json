@@ -39,6 +39,21 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./flow": {
+      "types": "./dist/flow.d.mts",
+      "import": "./dist/flow.mjs",
+      "default": "./dist/flow.mjs"
+    },
+    "./result": {
+      "types": "./dist/result.d.mts",
+      "import": "./dist/result.mjs",
+      "default": "./dist/result.mjs"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.mts",
+      "import": "./dist/schema.mjs",
+      "default": "./dist/schema.mjs"
+    },
     "./stream": {
       "types": "./dist/stream.d.mts",
       "import": "./dist/stream.mjs",

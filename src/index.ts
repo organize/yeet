@@ -15,6 +15,7 @@ export {
   right,
   isLeft,
   isRight,
+  outcomeTag,
   fromJSON,
   isSerializedEither,
 } from './either.ts'

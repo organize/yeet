@@ -10,6 +10,7 @@ import {
   type ScopeSignal,
   type ScopeTask,
   aborted,
+  capture,
   forkEachStopped,
   rejected,
   raise,
@@ -26,39 +27,16 @@ import {
   left,
   right,
 } from './either.ts'
+import { finishEither, runSync, runAsync } from './generator.ts'
 
-const RIGHT_VOID = right(undefined) as Right<void>
 const NO_CLEANUP_FAILURES: readonly Rejected[] = []
-const SYNC_GENERATOR_FUNCTION = Object.getPrototypeOf(function* () {})
-
-type MaybeLeft = { readonly _tag?: unknown }
-
-function finishEither(ret: unknown): Either<any, any> {
-  return ret !== null &&
-    typeof ret === 'object' &&
-    (ret as MaybeLeft)._tag === 'Left'
-    ? (ret as unknown as Left<any>)
-    : right(ret)
-}
-
-function eitherSync<Eff extends Either<any, any>, Ret>(
-  gen: Generator<Eff, Ret, unknown>,
-): Either<any, any> {
-  let next = gen.next()
-  while (!next.done) {
-    const eff = next.value
-    if (eff._tag === 'Left') {
-      gen.return(undefined as Ret)
-      return eff
-    }
-    next = gen.next(eff.value)
-  }
-  return finishEither(next.value)
-}
+const SYNC_GENERATOR_FUNCTION = /* @__PURE__ */ Object.getPrototypeOf(
+  function* () {},
+)
 
 async function eitherAsync<Eff extends Either<any, any>, Ret>(
   gen: AsyncGenerator<Eff, Ret, unknown>,
-  scope?: ScopeSource,
+  scope: ScopeSource,
 ): Promise<Either<any, any>> {
   let result: Either<any, any> | undefined
   let thrown = false
@@ -326,7 +304,7 @@ type RaiseContextHandle = RaiseContext & {
 type ScopeSource = ScopeRuntime | RaiseContextState
 
 const RAISE_CONTEXT_PROPERTIES = {
-  capture: { configurable: true, value: raise.capture },
+  capture: { configurable: true, value: capture },
   raise: {
     configurable: true,
     get(this: RaiseContextHandle) {
@@ -399,9 +377,18 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   Object.defineProperties(signal, {
     acquire: { configurable: true, value: acquireScopedResource },
     fork: { configurable: true, value: forkScopedTask },
-    forkAll: { configurable: true, value: forkAllScopedTasks },
-    forkFirst: { configurable: true, value: forkFirstScopedTasks },
-    forkRace: { configurable: true, value: forkRaceScopedTasks },
+    forkAll: {
+      configurable: true,
+      value: forkGroup.bind(undefined, 'forkAll'),
+    },
+    forkFirst: {
+      configurable: true,
+      value: forkGroup.bind(undefined, 'forkFirst'),
+    },
+    forkRace: {
+      configurable: true,
+      value: forkGroup.bind(undefined, 'forkRace'),
+    },
     forkEach: { configurable: true, value: forkEachScopedTasks },
   })
 
@@ -502,168 +489,64 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   }
 
   // oxlint-disable-next-line typescript/promise-function-async
-  function forkAllScopedTasks(
-    tasks: readonly ScopeTask<any, any>[],
-  ): Promise<Exit<any, any[]>> {
-    ensureForkEnabled('forkAll')
-
-    const existing = failure
-    if (existing !== undefined) return Promise.resolve(existing)
-    if (tasks.length === 0) return Promise.resolve(right([]))
-
-    const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
-    handles.length = tasks.length
-    const values: any[] = []
-    values.length = tasks.length
-
-    let remaining = tasks.length
-    let settled = false
-
-    return new Promise((resolve) => {
-      for (let index = 0; index < tasks.length; index++) {
-        const handle = startScopedTask(tasks[index] as ScopeTask<any, any>)
-        handles[index] = handle
-
-        void handle.promise.then(async (result) => {
-          if (settled) return
-
-          if (result._tag === 'Left') {
-            settled = true
-            handles[index] = undefined
-            const cleanupFailures = await abortAndCollectScopedTasks(
-              handles,
-              result.error,
-              index,
-            )
-            const finalResult = withSuppressed(result, cleanupFailures)
-            scope.fail(finalResult, undefined, cleanupFailures)
-            resolve(finalResult)
-            return
-          }
-
-          handles[index] = undefined
-          values[index] = result.value
-          remaining--
-          if (remaining === 0) {
-            settled = true
-            resolve(right(values))
-          }
-        })
-      }
-    })
-  }
-
-  // oxlint-disable-next-line typescript/promise-function-async
-  function forkFirstScopedTasks(
-    tasks: readonly ScopeTask<any, any>[],
-  ): Promise<Exit<any[], any>> {
-    ensureForkEnabled('forkFirst')
-
-    const existing = failure
-    if (existing !== undefined) return Promise.resolve(existing)
-    if (tasks.length === 0) {
-      const result = left([])
-      scope.fail(result)
-      return Promise.resolve(result)
-    }
-
-    const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
-    handles.length = tasks.length
-    let errors: any[] | undefined
-
-    let remaining = tasks.length
-    let settled = false
-
-    return new Promise((resolve) => {
-      for (let index = 0; index < tasks.length; index++) {
-        const handle = startScopedTask(tasks[index] as ScopeTask<any, any>)
-        handles[index] = handle
-
-        void handle.promise.then((result) => {
-          if (settled) return
-          handles[index] = undefined
-
-          if (result._tag === 'Left') {
-            errors ??= []
-            errors[index] = result.error
-            remaining--
-            if (remaining > 0) return
-
-            settled = true
-            const finalResult = left(errors)
-            scope.fail(finalResult)
-            resolve(finalResult)
-            return
-          }
-
-          settled = true
-          void abortAndCollectScopedTasks(
-            handles,
-            siblingSettled(),
-            index,
-          ).then((cleanupFailures) => {
-            const cleanupFailure = leftFromCleanupFailures(cleanupFailures)
-            if (cleanupFailure !== undefined) {
-              scope.fail(cleanupFailure, undefined, cleanupFailures)
-              resolve(cleanupFailure)
-              return
-            }
-
-            resolve(result)
-          })
-        })
-      }
-    })
-  }
-
-  // oxlint-disable-next-line typescript/promise-function-async
-  function forkRaceScopedTasks(
+  function forkGroup(
+    mode: 'forkAll' | 'forkFirst' | 'forkRace',
     tasks: readonly ScopeTask<any, any>[],
   ): Promise<Exit<any, any>> {
-    ensureForkEnabled('forkRace')
-
-    const existing = failure
-    if (existing !== undefined) return Promise.resolve(existing)
+    ensureForkEnabled(mode)
+    if (failure !== undefined) return Promise.resolve(failure)
     if (tasks.length === 0) {
-      const result = toRejectedLeft(
-        new TypeError('signal.forkRace() requires at least one task'),
-      )
-      scope.fail(result)
-      return Promise.resolve(result)
+      if (mode === 'forkAll') return Promise.resolve(right([]))
+      const empty =
+        mode === 'forkFirst'
+          ? left([])
+          : toRejectedLeft(
+              new TypeError('signal.forkRace() requires at least one task'),
+            )
+      scope.fail(empty)
+      return Promise.resolve(empty)
     }
 
     const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
-    handles.length = tasks.length
-
+    let collected: unknown[] | undefined
+    let remaining = tasks.length
     let settled = false
-
     return new Promise((resolve) => {
       for (let index = 0; index < tasks.length; index++) {
         const handle = startScopedTask(tasks[index] as ScopeTask<any, any>)
         handles[index] = handle
-
         void handle.promise.then(async (result) => {
           if (settled) return
-          settled = true
           handles[index] = undefined
-
-          const cleanupFailures = await abortAndCollectScopedTasks(
-            handles,
-            result._tag === 'Left' ? result.error : siblingSettled(),
-            index,
-          )
-          const finalResult =
-            result._tag === 'Left'
-              ? withSuppressed(result, cleanupFailures)
-              : leftFromCleanupFailures(cleanupFailures)
-
-          if (finalResult?._tag === 'Left') {
-            scope.fail(finalResult, undefined, cleanupFailures)
-            resolve(finalResult)
+          if (
+            (mode === 'forkAll' && result._tag === 'Right') ||
+            (mode === 'forkFirst' && result._tag === 'Left')
+          ) {
+            collected ??= []
+            collected[index] =
+              result._tag === 'Right' ? result.value : result.error
+            if (--remaining > 0) return
+            settled = true
+            if (mode === 'forkAll') resolve(right(collected))
+            else {
+              const exhausted = left(collected)
+              scope.fail(exhausted)
+              resolve(exhausted)
+            }
             return
           }
 
-          resolve(result)
+          settled = true
+          const cleanup = await abortAndCollectScopedTasks(
+            handles,
+            result._tag === 'Left' ? result.error : siblingSettled(),
+          )
+          const final =
+            result._tag === 'Left'
+              ? withSuppressed(result, cleanup)
+              : (leftFromCleanupFailures(cleanup) ?? result)
+          if (final._tag === 'Left') scope.fail(final, undefined, cleanup)
+          resolve(final)
         })
       }
     })
@@ -1093,13 +976,9 @@ function finishScopedTaskResult<E, A>(
 async function abortAndCollectScopedTasks(
   handles: readonly (ScopedTaskHandle<any, any> | undefined)[],
   reason: unknown,
-  except?: number,
 ): Promise<readonly Rejected[]> {
   const promises: Promise<Exit<any, any>>[] = []
-  for (let index = 0; index < handles.length; index++) {
-    if (index === except) continue
-
-    const handle = handles[index]
+  for (const handle of handles) {
     if (handle === undefined) continue
 
     handle.abort(reason)
@@ -1276,8 +1155,7 @@ function isScopeFailure<Eff, Ret>(
   return !('done' in result)
 }
 
-function peekScope(source: ScopeSource | undefined): ScopeRuntime | undefined {
-  if (source === undefined) return undefined
+function peekScope(source: ScopeSource): ScopeRuntime | undefined {
   return 'forkEnabled' in source ? source.scope : source
 }
 
@@ -1360,7 +1238,7 @@ export function either<Eff extends Either<any, any>, Ret>(
   }
 
   if (Object.getPrototypeOf(signalOrFn) === SYNC_GENERATOR_FUNCTION) {
-    return eitherSync(signalOrFn(syncRaiseContext()) as Generator<Eff, Ret>)
+    return runSync(signalOrFn(syncRaiseContext()) as Generator<Eff, Ret>)
   }
 
   const context = signalOrFn.length === 0 ? undefined : createRaiseContext()
@@ -1374,16 +1252,18 @@ export function either<Eff extends Either<any, any>, Ret>(
       : signalOrFn(context)
   if (Symbol.asyncIterator in gen) {
     if (context !== undefined) enableRaiseContextFork(context)
-    return eitherAsync(gen, context?.[RAISE_CONTEXT_STATE])
+    return context === undefined
+      ? runAsync(gen)
+      : eitherAsync(gen, context[RAISE_CONTEXT_STATE])
   }
 
-  if (context === undefined) return eitherSync(gen)
+  if (context === undefined) return runSync(gen)
   const contextState = context[RAISE_CONTEXT_STATE]
   contextState.sync = true
-  if (contextState.scope === undefined) return eitherSync(gen)
+  if (contextState.scope === undefined) return runSync(gen)
 
   try {
-    return eitherSync(gen)
+    return runSync(gen)
   } finally {
     const scope = 'scope' in contextState ? contextState.scope : undefined
     if (scope !== undefined) void scope.close()
@@ -1713,30 +1593,4 @@ function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
   )
 }
 
-/**
- * Returns `Right<void>` when `cond` is `true`, otherwise calls `onFail` and
- * returns its result as `Left<E>`.
- *
- * @param cond - The condition to assert.
- * @param onFail - Produces the error value when the condition is false.
- */
-export function ensure<const E>(
-  cond: boolean,
-  onFail: () => E,
-): Either<E, void> {
-  return cond ? RIGHT_VOID : left(onFail())
-}
-
-/**
- * Returns `Right<A>` when `value` is non-nullish, otherwise calls `onNull`
- * and returns its result as `Left<E>`.
- *
- * @param value - The potentially nullish value.
- * @param onNull - Produces the error value when `value` is `null` or `undefined`.
- */
-export function ensureNotNull<A, const E>(
-  value: A | null | undefined,
-  onNull: () => E,
-): Either<E, A> {
-  return value != null ? right(value) : left(onNull())
-}
+export { ensure, ensureNotNull } from './guards.ts'

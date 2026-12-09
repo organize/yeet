@@ -227,6 +227,20 @@ export function isRight<E, A>(value: Either<E, A>): value is Right<A> {
   return value._tag === 'Right'
 }
 
+/**
+ * A display label for an outcome: "Right", the error's tag, or the error
+ * converted to a string. Inspect the error itself for typed control flow.
+ */
+export function outcomeTag(outcome: Either<unknown, unknown>): string {
+  if (outcome._tag === 'Right') return 'Right'
+  const { error } = outcome
+  return String(
+    typeof error === 'object' && error !== null && '_tag' in error
+      ? error._tag
+      : error,
+  )
+}
+
 function toSerializedPayload<T>(
   value: T,
   seen?: WeakSet<object>,

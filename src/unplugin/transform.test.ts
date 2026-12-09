@@ -401,6 +401,36 @@ describe('yeet unplugin transform', () => {
     }
   })
 
+  it('keeps generated helpers on the sequential entry', () => {
+    const source = `
+      import { either, ensure } from '@big-time/yeet/flow'
+      export const run = n => either(function* (raise) {
+        yield* ensure(n >= 0, () => 'negative')
+        if (!n) return raise('zero')
+        return n
+      })
+    `
+    const transformed = transformYeet(source, 'fixture.ts')
+    expect(transformed?.optimized).toBe(1)
+    expect(transformed?.code).toContain('@big-time/yeet/flow')
+    expect(transformed?.code).not.toMatch(/['"]@big-time\/yeet['"]/)
+  })
+
+  it('fuses result constructors imported from the package subpath', () => {
+    const source = `
+      import { either } from '@big-time/yeet'
+      import { right as ok, left as fail } from '@big-time/yeet/result'
+      export const run = value => either(function* () {
+        if (!value) { yield* fail('missing') }
+        return yield* ok(value)
+      })
+    `
+    const transformed = transformYeet(source, 'fixture.ts')
+    expect(transformed?.optimized).toBe(1)
+    expect(transformed?.code).not.toContain('ok(value)')
+    expect(transformed?.code).toContain("fail('missing')")
+  })
+
   it('fuses yeet primitives consumed directly by yield*', async () => {
     const body = `
       import { ensure, ensureNotNull } from ${JSON.stringify(YEET_SOURCE)}

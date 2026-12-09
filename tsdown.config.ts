@@ -2,7 +2,13 @@ import { defineConfig, type UserConfig } from 'tsdown'
 
 const runtimeConfig = {
   name: 'runtime',
-  entry: ['src/index.ts', 'src/stream.ts'],
+  entry: {
+    index: 'src/index.ts',
+    flow: 'src/flow.ts',
+    result: 'src/either.ts',
+    schema: 'src/schema.ts',
+    stream: 'src/stream.ts',
+  },
   format: ['esm'],
   clean: true,
   sourcemap: true,

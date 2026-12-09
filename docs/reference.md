@@ -7,12 +7,22 @@ want and would prefer that the documentation simply tell you its name.
 
 ## Core
 
-| API              | Description         |
-| ---------------- | ------------------- |
-| `left(error)`    | Create a `Left<E>`  |
-| `right(value)`   | Create a `Right<A>` |
-| `isLeft(value)`  | Narrow to `Left`    |
-| `isRight(value)` | Narrow to `Right`   |
+| API                  | Description                      |
+| -------------------- | -------------------------------- |
+| `left(error)`        | Create a `Left<E>`               |
+| `right(value)`       | Create a `Right<A>`              |
+| `isLeft(value)`      | Narrow to `Left`                 |
+| `isRight(value)`     | Narrow to `Right`                |
+| `outcomeTag(result)` | Get a display label for a result |
+
+`outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
+`String(error._tag)` when the error is a tagged object and `String(error)`
+otherwise. Use `isLeft` or `isRight` to narrow the original value.
+
+The constructors, guards, label helper, and JSON envelope functions are also
+available from `@big-time/yeet/result`. The Standard Schema adapters are
+available from `@big-time/yeet/schema`. Both subpaths share the root entry's
+constructors, including when imported directly in Node or Bun.
 
 ## Generator Runners
 
@@ -23,6 +33,25 @@ want and would prefer that the documentation simply tell you its name.
 | `validate(fn)`            | Accumulate every yielded error                                       |
 | `firstOf(fn)`             | Return the first yielded `Right`                                     |
 | `collect(fn)`             | Partition yielded values into errors and values                      |
+
+For sequential work, `@big-time/yeet/flow` exports a smaller `either(fn)`
+for sync and async generators, along with `left`, `right`, `raise`, `ensure`,
+and `ensureNotNull`. The callback receives the callable `raise` helper,
+including `raise.capture`. Use the root entry for the scoped context or the
+parent-signal overload.
+
+In a minified browser bundle built by Bun 1.4.5, re-exporting only `either`
+from `/flow` took 910 bytes gzipped. The same measurement for the scoped root
+runner was 4,699 bytes. To compare imports in your own project, put one
+re-export in `entry.mjs` and measure the bundled consumer:
+
+```js
+export { either } from '@big-time/yeet/flow'
+```
+
+```sh
+bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
+```
 
 ## Concurrency
 
