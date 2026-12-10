@@ -61,7 +61,7 @@ async function eitherAsync<Eff extends Either<any, any>, Ret>(
       const next =
         currentScope === undefined
           ? await pending
-          : await Promise.race([pending, currentScope.failure])
+          : await currentScope.waitForStep(pending)
       if (isScopeFailure(next)) {
         await pending
         await gen.return(undefined as Ret)
@@ -137,7 +137,7 @@ function throwWithCleanupFailures(
 }
 
 type ScopeRuntime = {
-  readonly failure: Promise<Left<any>>
+  readonly waitForStep: <T>(pending: Promise<T>) => Promise<T | Left<any>>
   readonly signal: ScopeSignal
   readonly enableFork: () => void
   readonly abort: (reason?: unknown) => void
@@ -324,8 +324,8 @@ const RAISE_CONTEXT_PROPERTIES = {
 
 function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   const controller = new AbortController()
-  let failurePromise: Promise<Left<any>> | undefined
-  let resolveFailure: ((failure: Left<any>) => void) | undefined
+  let observingStep = false
+  let stepFailure: Left<any> | undefined
   let children: Set<Promise<Either<any, any>>> | undefined
   let recordedCleanupFailures: Rejected[] | undefined
   let selections: Set<(reason: unknown) => Promise<void>> | undefined
@@ -346,8 +346,19 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     failure = nextFailure
     if (cleanupFailures.length > 0)
       (recordedCleanupFailures ??= []).push(...cleanupFailures)
-    resolveFailure?.(nextFailure)
+    if (observingStep) queueStepFailure(nextFailure)
     if (!controller.signal.aborted) controller.abort(reason)
+  }
+
+  function queueStepFailure(primary: Left<any>): void {
+    queueMicrotask(() => {
+      stepFailure = primary
+    })
+  }
+
+  function finishStep<T>(value: T): T | Left<any> {
+    observingStep = false
+    return stepFailure ?? value
   }
 
   const onParentAbort = (): void => {
@@ -425,14 +436,15 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   })
 
   const scope = {
-    get failure(): Promise<Left<any>> {
-      if (failurePromise === undefined) {
-        const deferred = Promise.withResolvers<Left<any>>()
-        failurePromise = deferred.promise
-        resolveFailure = deferred.resolve
-        if (failure !== undefined) deferred.resolve(failure)
-      }
-      return failurePromise
+    // The driver must join next() even if cancellation wins. Order its
+    // settlement reaction against a single failure microtask, without
+    // retaining a Promise.race reaction for every yield in a long-lived scope.
+    // oxlint-disable-next-line typescript/promise-function-async
+    waitForStep<T>(pending: Promise<T>): Promise<T | Left<any>> {
+      observingStep = true
+      const step = Promise.resolve(pending).then(finishStep<T>)
+      if (failure) queueStepFailure(failure)
+      return step
     },
     signal,
     enableFork() {
@@ -1536,24 +1548,7 @@ export type CollectAllResult<T extends readonly AllInput<any, any>[]> =
 export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): AllResult<T> {
-  const settled: (Either<any, any> | Promise<Either<any, any>>)[] = []
-  settled.length = inputs.length
-  let hasAsync = false
-
-  for (let index = 0; index < inputs.length; index++) {
-    const input = inputs[index] as AllInput<any, any>
-    const value = settleAllInput(input)
-    settled[index] = value
-    if (isPromiseLike(value)) hasAsync = true
-  }
-
-  if (hasAsync) {
-    return Promise.all(settled as readonly Promise<Either<any, any>>[]).then(
-      finishAll,
-    ) as AllResult<T>
-  }
-
-  return finishAll(settled as Either<any, any>[]) as AllResult<T>
+  return settleInputs(inputs, finishAll) as AllResult<T>
 }
 
 /**
@@ -1568,66 +1563,74 @@ export function all<const T extends readonly AllInput<any, any>[]>(
 export function collectAll<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): CollectAllResult<T> {
-  const settled: (Either<any, any> | Promise<Either<any, any>>)[] = []
-  settled.length = inputs.length
-  let hasAsync = false
+  return settleInputs(inputs, finishCollectAll) as CollectAllResult<T>
+}
 
+function settleInputs<T>(
+  inputs: readonly AllInput<any, any>[],
+  finish: (results: Either<any, any>[]) => T,
+): T | Promise<T> {
+  const results: Either<any, any>[] = []
+  let pending: Promise<Either<any, any>>[] | undefined
+  let lastPending = -1
   for (let index = 0; index < inputs.length; index++) {
-    const input = inputs[index] as AllInput<any, any>
-    const value = settleAllInput(input)
-    settled[index] = value
-    if (isPromiseLike(value)) hasAsync = true
-  }
-
-  if (hasAsync) {
-    return Promise.all(settled as readonly Promise<Either<any, any>>[]).then(
-      finishCollectAll,
-    ) as CollectAllResult<T>
-  }
-
-  return finishCollectAll(settled as Either<any, any>[]) as CollectAllResult<T>
-}
-
-function settleAllInput(
-  input: AllInput<any, any>,
-): Either<any, any> | Promise<Either<any, any>> {
-  try {
-    const value = typeof input === 'function' ? input() : input
-    if (isPromiseLike(value)) {
-      return Promise.resolve(value).then(undefined, toRejectedLeft)
+    const input = inputs[index]!
+    try {
+      const value = typeof input === 'function' ? input() : input
+      if (isPromiseLike(value)) {
+        // Leave a hole. Only actual promises need to participate in the join.
+        const job = Promise.resolve(value).then(undefined, toRejectedLeft)
+        ;(pending ??= []).push(job)
+        lastPending = index
+      } else results[index] = value
+    } catch (cause) {
+      results[index] = toRejectedLeft(cause)
     }
-    return value
-  } catch (cause) {
-    return toRejectedLeft(cause)
   }
+
+  if (!pending) return finish(results)
+  if (results.length === 0) return Promise.all(pending).then(finish)
+  if (pending.length === 1) {
+    return pending[0]!.then((value) => {
+      results[lastPending] = value
+      return finish(results)
+    })
+  }
+  return Promise.all(pending).then((values) => {
+    let next = 0
+    for (let i = 0; next < values.length; i++) {
+      if (!Object.hasOwn(results, i)) results[i] = values[next++]!
+    }
+    return finish(results)
+  })
 }
 
-function finishAll(results: readonly Either<any, any>[]): Either<any, any[]> {
-  for (let index = 0; index < results.length; index++) {
-    const result = results[index] as Either<any, any>
+function finishAll(results: Either<any, any>[]): Either<any, any[]> {
+  for (const result of results) {
     if (result._tag === 'Left') return result
   }
 
-  const values: any[] = []
-  values.length = results.length
+  // This buffer belongs to the runner. After every input has succeeded it
+  // can carry the unwrapped tuple back to the caller.
+  const values: any[] = results
   for (let index = 0; index < results.length; index++) {
     values[index] = (results[index] as Right<any>).value
   }
   return right(values)
 }
 
-function finishCollectAll(
-  results: readonly Either<any, any>[],
-): Collected<any, any> {
+function finishCollectAll(results: Either<any, any>[]): Collected<any, any> {
   const errors: any[] = []
-  const values: any[] = []
+  const values: any[] = results
+  let successes = 0
 
   for (let index = 0; index < results.length; index++) {
     const result = results[index] as Either<any, any>
     if (result._tag === 'Left') errors.push(result.error)
-    else values.push(result.value)
+    else values[successes++] = result.value
   }
 
+  values.length = successes
   return { errors, values }
 }
 

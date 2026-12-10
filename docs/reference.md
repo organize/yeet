@@ -43,7 +43,7 @@ parent-signal overload.
 
 In a minified browser bundle built by Bun 1.4.5, re-exporting only `either`
 from `/flow` took 910 bytes gzipped. The same measurement for the scoped root
-runner was 5,472 bytes. To compare imports in your own project, put one
+runner was 5,495 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js

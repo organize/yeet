@@ -8,6 +8,42 @@ generator runtime, and through source transformed by yeet's unplugin. Stream
 rows compare a small manual NDJSON parser with yeet's full stream helper before
 and after lowering.
 
+## Core runners
+
+The batch fixtures feed 32 outcomes to `all` or `collectAll`. Promise inputs
+are already fulfilled so the measurement captures the cost of combining them.
+The scoped fixture drives 256 successive yields through one async `either`.
+Rates are millions of calls per second for batches and millions of yields per
+second for the scoped generator.
+
+| Fixture                               | Node 26.14.0 before → after | Bun 1.4.5 before → after |
+| ------------------------------------- | --------------------------: | -----------------------: |
+| `all`, synchronous                    |                 3.60 → 7.50 |              6.82 → 6.81 |
+| `collectAll`, synchronous             |                 4.27 → 5.89 |              6.72 → 8.07 |
+| `all`, one promise                    |                 0.56 → 4.19 |              1.25 → 4.40 |
+| `all`, four interleaved promises      |                 0.51 → 1.68 |              1.06 → 1.51 |
+| `all`, 32 promises                    |                 0.48 → 0.48 |              0.72 → 0.72 |
+| async `either` with `raise`, no scope |                 0.87 → 0.86 |              2.14 → 2.10 |
+| scoped async `either`, per yield      |                 3.33 → 8.24 |             9.66 → 12.45 |
+
+The baseline is v0.7.0. Each process runs three warmups and seven timed samples
+of 16,384 calls or yields. The table gives the median of five process medians
+per revision, alternating which revision ran first.
+
+A separate Node run counts promise initializations with `async_hooks`. For
+one promise in 32 inputs, the count fell from 67 to 3 per call. Four promises
+took 11, down from 67. Scoped yields went from 7.05 to 5.04 per yield, including
+the scope and generator. The heap probe forces GC inside a still-open scope
+before and after its yields. After 100,000 yields the old runner retained about
+24.4 MiB of additional heap. The new runner measured below 0.1 MiB locally.
+
+```sh
+node bench/core.mts
+bun bench/core.mts
+node bench/core.mts --promises
+node --expose-gc bench/core.mts --heap
+```
+
 ## Named stream selection
 
 Each run drains 16,384 items through `signal.select` inside async `either`.

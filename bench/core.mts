@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import { createHook } from 'node:async_hooks'
+
+import { all, collectAll, either } from '../src/combinators.ts'
+import { type Right, right } from '../src/either.ts'
+
+const inputs = Array.from({ length: 32 }, (_, i) => right(i))
+const mixed = inputs.map((value, i): Right<number> | Promise<Right<number>> =>
+  i === 0 ? Promise.resolve(value) : value,
+)
+const interleaved = inputs.map(
+  (value, i): Right<number> | Promise<Right<number>> =>
+    i % 8 === 4 ? Promise.resolve(value) : value,
+)
+const promised = inputs.map(async (value) => value)
+const counts = process.argv.includes('--promises')
+const iterations = 16_384
+
+async function measure(
+  label: string,
+  run: () => Promise<number>,
+  expected: number,
+) {
+  async function sample() {
+    const start = performance.now()
+    const checksum = await run()
+    assert.equal(checksum, iterations * expected)
+    return (iterations * 1000) / (performance.now() - start)
+  }
+  for (let i = 0; i < 3; i++) await sample()
+  if (counts) {
+    let n = 0
+    const hook = createHook({
+      init(_, type) {
+        if (type === 'PROMISE') n++
+      },
+    })
+    hook.enable()
+    try {
+      await sample()
+    } finally {
+      hook.disable()
+    }
+    console.log(label, (n / iterations).toFixed(2), 'promises/unit')
+    return
+  }
+  const rates = []
+  for (let i = 0; i < 7; i++) rates.push(await sample())
+  console.log(label, Math.round(rates.sort((a, b) => a - b)[3]!), 'units/s')
+}
+
+if (process.argv.includes('--heap')) {
+  const gc = globalThis.gc
+  if (!gc) throw new Error('run with node --expose-gc')
+  function heapUsed() {
+    gc!()
+    return process.memoryUsage().heapUsed
+  }
+  for (const length of [5_000, 100_000, 100_000]) {
+    const result = await either(async function* ({ signal }) {
+      signal.throwIfAborted()
+      const start = heapUsed()
+      for (let i = 0; i < length; i++) yield right(i)
+      return (heapUsed() - start) / (1024 * 1024)
+    })
+    assert.equal(result._tag, 'Right')
+    console.log(length, 'yields,', result.value.toFixed(2), 'MiB retained')
+  }
+} else {
+  await measure(
+    'all-sync',
+    async () => {
+      let total = 0
+      for (let i = 0; i < iterations; i++) {
+        const result = all(inputs)
+        if (result._tag === 'Right') total += result.value[31]!
+      }
+      return total
+    },
+    31,
+  )
+  await measure(
+    'collectAll-sync',
+    async () => {
+      let total = 0
+      for (let i = 0; i < iterations; i++)
+        total += collectAll(inputs).values[31]!
+      return total
+    },
+    31,
+  )
+  for (const [label, batch] of [
+    ['one-promise', mixed],
+    ['four-promises', interleaved],
+    ['all-promises', promised],
+  ] as const) {
+    await measure(
+      label,
+      async () => {
+        let total = 0
+        for (let i = 0; i < iterations; i++) {
+          const result = await all(batch)
+          if (result._tag === 'Right') total += result.value[31]!
+        }
+        return total
+      },
+      31,
+    )
+  }
+
+  await measure(
+    'async-raise',
+    async () => {
+      let total = 0
+      for (let i = 0; i < iterations; i++) {
+        const result = await either(async function* (raise) {
+          const value = yield* right(i)
+          if (value < 0) return raise('negative')
+          return 1
+        })
+        if (result._tag === 'Right') total += result.value
+      }
+      return total
+    },
+    1,
+  )
+
+  await measure(
+    'scoped-256-yields',
+    async () => {
+      let total = 0
+      for (let n = 0; n < iterations / 256; n++) {
+        const result = await either(async function* ({ signal }) {
+          let count = 0
+          while (count < 256 && !signal.aborted) {
+            yield right(count++)
+          }
+          return count
+        })
+        if (result._tag === 'Right') total += result.value
+      }
+      return total
+    },
+    1,
+  )
+}

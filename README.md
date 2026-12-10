@@ -118,7 +118,7 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 
 ## Benchmarks
 
-A minified browser bundle importing just `either` measured **910 bytes gzipped** from `/flow` and **5,472 bytes** from the scoped root with Bun 1.4.5. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
+A minified browser bundle importing just `either` measured **910 bytes gzipped** from `/flow` and **5,495 bytes** from the scoped root with Bun 1.4.5. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
 
 ## Nightmares
 

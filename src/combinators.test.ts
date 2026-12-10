@@ -2841,6 +2841,47 @@ describe('all', () => {
   })
 })
 
+it('fills nonadjacent async positions through the end of a mixed batch', async () => {
+  const first = deferred<Either<never, number>>()
+  const last = deferred<Either<never, number>>()
+  const inputs = [right(0), first.promise, right(2), last.promise] as const
+  const tuple = all(inputs)
+  const partition = collectAll(inputs)
+  last.resolve(right(3))
+  first.resolve(right(1))
+  expectRight(await tuple, [0, 1, 2, 3])
+  expect((await partition).values).toEqual([0, 1, 2, 3])
+})
+
+it.each([true, false])(
+  'keeps settlement order when a pending step and parent abort coincide (step first: %s)',
+  async (stepFirst) => {
+    const parent = new AbortController()
+    const step = deferred<IteratorResult<Left<string>, void>>()
+    const run = either(parent.signal, () => {
+      const gen = (async function* () {
+        yield left('input')
+      })()
+      gen.next = asyncGeneratorNext
+      return gen
+    })
+
+    // Drive the exact promise returned by next(), without extra await turns.
+    // oxlint-disable-next-line typescript/promise-function-async
+    function asyncGeneratorNext() {
+      return step.promise
+    }
+    const input = { done: false, value: left('input') } as const
+    if (stepFirst) step.resolve(input)
+    parent.abort('editor')
+    if (!stepFirst) step.resolve(input)
+    expectLeft(
+      await run,
+      stepFirst ? 'input' : { _tag: 'Aborted', reason: 'editor' },
+    )
+  },
+)
+
 describe('collectAll', () => {
   it('partitions sync Eithers without short-circuiting', () => {
     const result = collectAll([
