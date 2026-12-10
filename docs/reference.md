@@ -2,8 +2,7 @@
 
 # API Reference
 
-The public surface, gathered in one place for the moment when you know what you
-want and would prefer that the documentation simply tell you its name.
+Imports below come from the package root unless a subpath is shown.
 
 ## Core
 
@@ -17,7 +16,9 @@ want and would prefer that the documentation simply tell you its name.
 
 `outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
 `String(error._tag)` when the error is a tagged object and `String(error)`
-otherwise. Use `isLeft` or `isRight` to narrow the original value.
+otherwise. For exhaustive handling, switch on `result._tag`, then on
+`result.error._tag` if the error is a tagged union. TypeScript narrows the
+matching payload in each arm. [Worked example](../README.md#quick-start)
 
 The constructors, guards, label helper, and JSON envelope functions are also
 available from `@big-time/yeet/result`. The Standard Schema adapters are

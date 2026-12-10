@@ -1,8 +1,12 @@
 # yeet
 
-> A tiny (~5.7 kB gzipped core; stream helpers on a separate ~3.1 kB subpath), zero-dependency `Either` / `Result` library for TypeScript. It models success and failure as ordinary values (`Right<A>` and `Left<E>`) and uses generator-based do-notation instead of a method-chaining API. You write normal control flow — `if`, `for`, early `return` — and TypeScript infers the error union from what you yield and raise. An optional build-time transform lowers supported generator calls to plain branches. See docs/benchmarks.md for measured runtime and lowered throughput.
-
-`yeet` deliberately has no `map` / `flatMap` / `andThen` / `pipe` surface. The happy path reads top-to-bottom; errors flow through the type system. Package name on npm is `@big-time/yeet`. It is ESM-only and ships TypeScript declarations.
+TypeScript ESM library for Node 26+ and Bun 1.4.5+. Use
+`@big-time/yeet/flow` for sequential sync or async generators. Its callback
+receives callable `raise`, including `raise.capture`. Use the root
+`@big-time/yeet` for a scoped `{ raise, signal }` context or a parent signal.
+Import result constructors and `outcomeTag` from `/result`, Standard Schema
+adapters from `/schema`, and stream helpers from `/stream` under the same
+package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
 ## Install
 
@@ -178,7 +182,7 @@ const result = await either(async function* ({ signal }) {
     settings: yield* await settings,
   }
 })
-// Promise<Either<Aborted | Rejected | FetchUserError | FetchSettingsError, { user: User; settings: Settings }>>
+// Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
 ```
 
 For clean inferred error unions, `yield* await` the fork promises you care
@@ -201,7 +205,7 @@ const result = await either(async function* ({ signal }) {
   )
   return yield* await loadUser(conn, id)
 })
-// Promise<Either<Aborted | Rejected | ConnectError | UserError, User>>
+// Either<ExitError<ConnectError> | UserError, User>
 ```
 
 Yeet aborts and awaits children before releasing parent resources in LIFO
@@ -282,7 +286,7 @@ const result = await either(signal, async function* ({ signal }) {
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
 })
-// Promise<Either<Aborted | StreamError | ExtractTextError | IndexDocumentError, IndexedDocument>>
+// Either<Aborted | StreamError | ExtractTextError | IndexDocumentError, IndexedDocument>
 ```
 
 Stream helpers compose with the build-time optimizer in non-abortable flows:
@@ -303,7 +307,7 @@ const result = await either(signal, async function* ({ signal }) {
     error: providerError.promise,
   })
 })
-// Promise<Either<Aborted | StreamError, string>>
+// Either<Aborted | StreamError, string>
 ```
 
 Use `consume(source, { each, signal })` when you only need side effects while
@@ -325,7 +329,7 @@ const result = await either(signal, async function* ({ raise, signal }) {
 
   return 'done' as const
 })
-// Promise<Either<Aborted | Rejected | StreamError | ProviderError | HandleProviderEventError, "done">>
+// Either<Aborted | Rejected | StreamError | ProviderError | HandleProviderEventError, "done">
 ```
 
 ```ts
@@ -337,7 +341,7 @@ const result = await either(signal, async function* ({ signal }) {
   }
   return 'ok' as const
 })
-// Promise<Either<Aborted | StreamError | ValidateToolEventError | SaveEventError, "ok">>
+// Either<Aborted | StreamError | ValidateToolEventError | SaveEventError, "ok">
 ```
 
 Cancellation is cooperative. Pass the same signal to `either(signal, ...)`, the
@@ -513,7 +517,7 @@ A call is lowered only when it is a direct `either(function* () { ... })` litera
 ## API index
 
 ```
-left right isLeft isRight
+left right isLeft isRight outcomeTag
 either validate firstOf collect all collectAll
 ensure ensureNotNull raise siblingSettled forkEachStopped suppressed
 fromJSON isSerializedEither serializedEitherSchema eitherSchema

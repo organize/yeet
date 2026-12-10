@@ -2,23 +2,13 @@
 
 # Nightmares
 
-Most examples isolate one idea and arrange the furniture so nothing surprising
-happens. Nightmares do the opposite. Each is a single executable scenario that
-forces several parts of yeet to interact while timing, ownership, malformed
-input, and cleanup all become inconvenient at once.
+Each Nightmare is a program you can run on Node or Bun. The audit trail matters
+as much as the final value: if the result says the shift ended after one retry,
+the fresh-job cursor had better still be closed.
 
-The jokes are scenery. The invariant under pressure is the reason the program
-exists.
-
-One rule predicts the failure memos in the first two programs:
-
-**Losing domain outcomes are noise; cleanup defects are evidence.**
-
-When one child decides the scope, an ordinary `Left` returned later by a stopped
-sibling is a losing value, not another failure of the operation. It is
-discarded. A teardown rejection is different: that defect happened while the
-scope was trying to become safe. Yeet retains it beneath the primary outcome as
-`Suppressed`.
+In the first two cases a child fails while other children are working. Their
+ordinary losing outcomes drop out of the result. A failure during their cleanup
+is retained under `Suppressed`, alongside the error that stopped the batch.
 
 | Case                                                                     | System under stress                                                                                                           | What must remain true                                                                                                                         |
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

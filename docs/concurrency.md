@@ -2,96 +2,27 @@
 
 # Cancellation And Structured Concurrency
 
-Pass an `AbortSignal` as the first argument to make an async `either` flow
-cooperatively cancellable:
+Import `either` from the package root when a job owns resources or child tasks.
+Pass a parent signal to tie its lifetime to a request. In this example the
+ledger client returns `Promise<Either<LedgerError, Receipt>>`.
 
 ```ts
-const result = await either(signal, async function* ({ raise, signal }) {
-  using conn = yield* openConn()
+import { either } from '@big-time/yeet'
 
-  const user = yield* await fetchUser(id, signal)
-  const avatar = yield* await raise(
-    fetch(user.avatarUrl, {
-      signal,
-    }),
-  )
-
-  return { user, avatar, conn }
+const result = await either(request.signal, async function* ({ signal }) {
+  return yield* await ledger.readReceipt(claimId, signal)
 })
-
-// inferred:
-// Either<
-//   Aborted | OpenConnError | FetchUserError | Rejected,
-//   { user: User; avatar: Response; conn: Conn }
-// >
+// Either<Aborted | LedgerError, Receipt>
 ```
 
-The first callback parameter is a `RaiseContext`: still callable like `raise`,
-but also destructurable when you want the signal without the awkward little
-shadow puppet of `raise.signal` everywhere.
+The callback receives a callable `RaiseContext`. Destructure `{ raise, signal }`
+to capture a rejecting operation or pass the scope's signal to I/O.
 
-```ts
-type ScopeTaskErrors<T extends readonly ScopeTask<any, any>[]> = {
-  -readonly [K in keyof T]: ExitError<ScopeTaskError<T[K]>>
-}
-
-type ScopeSignal = AbortSignal & {
-  acquire<E, A>(
-    factory: (
-      signal: ScopeSignal,
-    ) => A | Either<E, A> | PromiseLike<A | Either<E, A>>,
-    release: (resource: A) => void | PromiseLike<void>,
-  ): AsyncIterableIterator<Left<ExitError<E>>, A>
-  fork<E, A>(
-    task: (signal: ScopeSignal) => Either<E, A> | PromiseLike<Either<E, A>>,
-  ): Promise<Exit<E, A>>
-  forkAll<const T extends readonly ScopeTask<any, any>[]>(
-    tasks: T,
-  ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
-  forkFirst<const T extends readonly ScopeTask<any, any>[]>(
-    tasks: T,
-  ): Promise<Exit<ScopeTaskErrors<T>, ScopeTaskValue<T[number]>>>
-  forkRace<const T extends readonly ScopeTask<any, any>[]>(
-    tasks: T,
-  ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>>
-  forkEach<Input, E, A>(
-    items: Iterable<Input> | AsyncIterable<Input>,
-    options: { readonly concurrency: number },
-    task: (
-      item: Input,
-      signal: ScopeSignal,
-      index: number,
-    ) => Either<E, A> | PromiseLike<Either<E, A>>,
-  ): AsyncIterableIterator<{
-    readonly item: Input
-    readonly index: number
-    readonly result: Exit<E, A>
-  }> &
-    AsyncDisposable
-}
-
-type Exit<E, A> = Either<E | Rejected | Aborted | Suppressed, A>
-
-type RaiseContext = Raise & {
-  readonly raise: RaiseContext
-  readonly signal: ScopeSignal
-}
-```
-
-Use `async function* ({ raise, signal })` when you need both. If you only need
-the signal, destructure only that:
-
-```ts
-const result = await either(signal, async function* ({ signal }) {
-  return yield* await fetchUser(id, signal)
-})
-```
-
-If you prefer the old single-name style, `async function* (raise) { ... }` still
-works and `raise.signal` is there. For compatibility, yeet also passes the same
-enriched child signal as the callback's second argument:
-`async function* (raise, signal) { ... }`. Prefer destructuring in new examples
-so the source of the signal has one obvious home.
+A child task returns `Promise<Exit<E, A>>`. The success type is still `A`.
+The error is `ExitError<E>`: the task's domain error, cancellation
+(`Aborted`), a rejection (`Rejected`), or a primary failure accompanied by
+cleanup failures (`Suppressed`). A parent signal can carry a reason of any
+type, so `Aborted.reason` starts as `unknown`.
 
 ## Scoped Forks
 
@@ -112,20 +43,14 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Promise<
-//   Either<
-//     Aborted | Rejected | FetchUserError | FetchSettingsError,
-//     { user: User; settings: Settings }
-//   >
-// >
+// Exit<FetchUserError | FetchSettingsError,
+//   { user: User; settings: Settings }>
 ```
 
 If any fork returns a `Left` or rejects, yeet aborts the scope signal, sibling
 tasks see `signal.aborted`, and the outer `either` returns that failure as data.
 On normal return, short-circuit, throw, or parent abort, outstanding forks are
-aborted and awaited before the result settles. The spell is small, but it is a
-real step toward structured concurrency: children do not wander off after the
-generator is done.
+aborted and awaited before the result settles.
 
 If cleanup fails while the scope is unwinding, yeet keeps the original cause and
 attaches teardown failures as `Suppressed` data:
@@ -150,11 +75,9 @@ not yet clairvoyant.
 
 ## Scoped Resources
 
-A scope that knows when its children should come home can also remember who
-borrowed the database connection. `signal.acquire` opens a resource only when
-the generator reaches it, hands the factory the scoped signal, and gives you
-the plain resource back through `yield*`. No ceremonial wrapper follows you
-around afterward.
+`yield* signal.acquire(factory, release)` opens the resource when the
+generator reaches that line. In this example the connection belongs to the job
+and the transaction must finish rolling back before the connection closes.
 
 ```ts
 const result = await either(async function* ({ signal }) {
@@ -172,20 +95,21 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Promise<Either<Aborted | Rejected | ConnectError | TransactionError | CheckoutError, Receipt>>
+// Either<ExitError<ConnectError> | ExitError<TransactionError> | CheckoutError, Receipt>
 ```
 
 The factory may return a raw value, an `Either`, a promise, or a promised
-`Either`. It must be a factory, though. Handing yeet an operation that already
-started is rather like asking the stationmaster to stop a train after it left
-town. With a factory, an already-aborted scope starts nothing, synchronous
-construction errors become data, and the right signal reaches the machinery.
+`Either`. An already-aborted scope skips the factory. Throws during acquisition
+become typed failures.
 
 If the resource already knows how to close itself through `Disposable` or
 `AsyncDisposable`, no release callback is needed:
 
 ```ts
-const writer = yield * signal.acquire((signal) => openWriter(path, signal))
+const result = await either(async function* ({ signal }) {
+  const writer = yield* signal.acquire((child) => openWriter(path, child))
+  return yield* await writeReport(writer)
+})
 ```
 
 This is particularly handy for streamed output. The writer stays open while
@@ -210,21 +134,17 @@ const result = await either(async function* ({ signal }) {
   return 'complete' as const
 })
 
-// inferred: Promise<Either<Aborted | Rejected | WriterError | ToolError, 'complete'>>
+// inferred: Either<ExitError<WriterError> | ExitError<ToolError>, 'complete'>
 ```
 
-The distinction is pleasantly small. Native `using` and `await using` own a
-resource until the current block ends. `signal.acquire` owns it until the whole
-scope ends. Pick the shortest honest lifetime. Yeet does not hand you a Proxy,
-a public stack, or a little brass lever marked "release early."
+Native `using` and `await using` release the resource at the end of the
+current block. Choose `signal.acquire` when children can still be using it
+while the block unwinds.
 
-When the scope closes, the children are cancelled and awaited first. Only then
-are the parent resources released, in reverse order, so no child turns around
-to discover that somebody removed its connection mid-sentence. If cleanup
-fails after success, the result becomes `Left<Rejected>`. If several cleanups
-fail, yeet keeps the whole story in `Suppressed`. A domain `Left` or `Aborted`
-remains the headline; cleanup failures are attached underneath it instead of
-rewriting what happened.
+The scope cancels and joins its children, then releases its own resources in
+reverse order. One cleanup rejection after success gives the caller a
+`Left<Rejected>`. If cleanup fails after a domain failure, `Suppressed.error`
+holds the domain error and `Suppressed.suppressed` contains the cleanup defects.
 
 That ordering is exercised end-to-end by
 [Nightmare II](./nightmare-ii.md): four bounded children share one outer
@@ -232,9 +152,7 @@ connection, touch it during abort teardown, and turn any early release into a
 tagged defect in the final memo.
 
 Cancellation remains cooperative. A factory that ignores its signal and never
-settles can keep the scope waiting forever. And because this ownership work is
-real runtime work, the optional unplugin leaves generators using `{ signal }`
-alone. The optimizer knows when to leave the room.
+settles can keep the scope waiting forever. Generators that use the scope run through the runtime driver.
 
 The five concurrent methods answer five different questions:
 
@@ -261,7 +179,7 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Promise<Either<Aborted | Rejected | FetchUserError | FetchSettingsError, { user: User; settings: Settings }>>
+// Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
 ```
 
 Use `signal.forkFirst` when every candidate starts now but only the first
@@ -282,15 +200,13 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Promise<
-//   Exit<
+// Exit<
 //     [
 //       ExitError<OpenAIError>,
 //       ExitError<AnthropicError>,
 //       ExitError<LocalModelError>
 //     ],
 //     Completion
-//   >
 // >
 ```
 
@@ -334,7 +250,7 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Either<Aborted | Rejected | EmbedError | SaveError, 'indexed'>
+// Either<ExitError<EmbedError> | SaveError, 'indexed'>
 ```
 
 Each completion is `{ item, index, result }`, so out-of-order work never loses
@@ -361,7 +277,7 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Either<Aborted | Rejected, { replica: Replica; error: ExitError<ReplicaError> }[]>
+// Success value: { replica: Replica; error: ExitError<ReplicaError> }[]
 ```
 
 Breaking the loop, calling `.return()`, or disposing the iterator with
@@ -393,7 +309,7 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Promise<Either<Aborted | Rejected | EdgeError | OriginError, Profile>>
+// Exit<EdgeError | OriginError, Profile>
 ```
 
 When the signal aborts, yeet returns `Left<Aborted>` and calls `gen.return()`,
@@ -419,16 +335,13 @@ synchronous CPU-bound work, and it cannot cancel an in-flight promise unless
 that operation honors the same signal. Pass the signal to both layers: yeet for
 the flow boundary, your I/O for the actual work.
 
-If the current awaited operation ignores the signal, yeet requests
-`gen.return()` immediately, but the returned promise cannot settle until the
-generator reaches a point where JavaScript can unwind it. Responsiveness is
-bounded by the longest in-flight step. If that step ignores the signal and never
-settles, `either(signal, ...)` waits forever, patiently holding the lantern.
+A pending await must settle before the generator can unwind. Pass the child
+signal through to the underlying operation. An uncooperative operation can
+keep the scope open indefinitely.
 
-If cleanup itself throws during abort unwind, that thrown error wins. Multiple
-throwing `using` / `await using` disposers follow JavaScript's `SuppressedError`
-rules, so the earlier cleanup failure is still chained instead of vanishing
-under the floorboards.
+If a lexical `using` or `await using` disposer throws while the generator is
+unwinding, the exception propagates. Multiple throwing lexical disposers follow
+JavaScript's native `SuppressedError` rules.
 
 ---
 

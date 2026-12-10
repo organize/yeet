@@ -2,8 +2,6 @@
 
 # Benchmarks
 
-The README carries the map. This page carries the weather station.
-
 The overhead suite runs equivalent fixtures as plain JavaScript with
 `try`/`throw`/`catch`, with the installed `better-result`, through yeet's normal
 generator runtime, and through source transformed by yeet's unplugin. Stream

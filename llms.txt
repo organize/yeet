@@ -1,8 +1,12 @@
 # yeet
 
-`@big-time/yeet` is a tiny, dependency-free, ESM-only `Either` library for
-TypeScript. It uses `Left<E>` / `Right<A>` values and generator-based
-do-notation instead of `.map`, `.flatMap`, `.andThen`, `.pipe`, or `orElse`.
+TypeScript ESM library for Node 26+ and Bun 1.4.5+. Use
+`@big-time/yeet/flow` for sequential sync or async generators. Its callback
+receives callable `raise`, including `raise.capture`. Use the root
+`@big-time/yeet` for a scoped `{ raise, signal }` context or a parent signal.
+Import result constructors and `outcomeTag` from `/result`, Standard Schema
+adapters from `/schema`, and stream helpers from `/stream` under the same
+package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
 ## Core idiom
 
@@ -35,7 +39,7 @@ const result = await either(signal, async function* ({ signal }) {
   const user = yield* await fetchUser(id, signal)
   return user
 })
-// Promise<Either<Aborted | FetchUserError, User>>
+// Either<Aborted | FetchUserError, User>
 ```
 
 Cancellation is cooperative. Pass the same signal to `either`, stream helpers,
@@ -72,7 +76,7 @@ const result = await either(async function* ({ signal }) {
     settings: yield* await settings,
   }
 })
-// Promise<Either<Aborted | Rejected | FetchUserError | FetchSettingsError, { user: User; settings: Settings }>>
+// Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
 ```
 
 For batches, prefer `yield* await signal.forkAll([...])` over detached forks. It
@@ -109,7 +113,7 @@ const result = await either(async function* ({ signal }) {
   )
   return yield* await loadUser(conn, id)
 })
-// Promise<Either<Aborted | Rejected | ConnectError | UserError, User>>
+// Either<ExitError<ConnectError> | UserError, User>
 ```
 
 ```ts

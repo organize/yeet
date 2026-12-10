@@ -2,8 +2,7 @@
 
 # Serialization And Schemas
 
-`Left` and `Right` serialize to small tagged JSON objects. Nothing clever is
-hiding under the floorboards.
+`Left` and `Right` serialize to small tagged JSON objects. The same envelope can carry a posted amount or the reason a claim was refused.
 
 ```ts
 JSON.stringify(left('Nope'))
@@ -44,7 +43,7 @@ import {
   fromJSON,
   isSerializedEither,
   type SerializedEither,
-} from '@big-time/yeet'
+} from '@big-time/yeet/result'
 
 type User = { id: string }
 
@@ -65,13 +64,12 @@ validate nested payloads; that is what schemas are for.
 When the JSON came from outside the room, use a schema. `yeet` accepts Standard
 Schema-compatible validators for the `error` and `value` payloads, so you can
 bring Zod, Valibot, ArkType, TypeBox adapters, or whatever your project already
-uses. `yeet` does not import any of them. It merely checks for `~standard` and
-lets the grown-ups speak for themselves.
+uses. `yeet` does not import any of them. It calls the supplied validators through their `~standard` interface.
 
 With Zod, pass schemas directly when you want validation or hydration:
 
 ```ts
-import { eitherSchema, serializedEitherSchema } from '@big-time/yeet'
+import { eitherSchema, serializedEitherSchema } from '@big-time/yeet/schema'
 import * as z from 'zod'
 
 const ApiError = z.object({
@@ -134,7 +132,7 @@ Scoped async work has a small extra vocabulary: domain errors, `Aborted`,
 `exitSchema` when you want that whole outcome to be a portable value.
 
 ```ts
-import { exitSchema, serializedExitSchema } from '@big-time/yeet'
+import { exitSchema, serializedExitSchema } from '@big-time/yeet/schema'
 
 const SerializedUserExit = serializedExitSchema({
   error: ApiError,
@@ -167,7 +165,7 @@ directly, but a tiny adapter keeps the README honest and lets you use Zod's
 conversion options.
 
 ```ts
-import { serializedEitherSchema } from '@big-time/yeet'
+import { serializedEitherSchema } from '@big-time/yeet/schema'
 import * as z from 'zod'
 
 type JsonSchema = Record<string, unknown>
@@ -213,7 +211,7 @@ TypeBox and TypeMap fit the same hole. Compile or adapt TypeBox schemas into
 validators that expose `~standard`, then pass them in:
 
 ```ts
-import { serializedEitherSchema } from '@big-time/yeet'
+import { serializedEitherSchema } from '@big-time/yeet/schema'
 import { Type } from '@sinclair/typebox'
 import { Compile } from '@sinclair/typemap'
 

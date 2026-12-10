@@ -1,98 +1,131 @@
 # yeet
 
-**Typed failures and structured concurrency for TypeScript.** Write the steps of an operation in order. TypeScript infers what can go wrong. When a step fails, yeet stops the flow, cancels its unfinished children, and waits for their cleanup.
+**Typed failures and structured concurrency for TypeScript.** Write a function that can fail at three different steps. Its caller gets a union of the three errors. Run that function across four workers and yeet also takes care of who cancels the workers, who waits for them, and when it's safe to close their connection.
 
-Say a payment is declined and rolling back the transaction also fails. The caller needs _both_ facts. In a yeet scope, the decline stays primary and the rollback defect comes back with it. You can inspect that result, serialize it, or hand it to the person whose evening just got interesting. [See the executable incident report.](docs/nightmare-i.md)
-
-[Quick start](#quick-start) · [Concurrency](#the-first-healthy-replica-wins) · [Benchmarks](#benchmarks) · [API reference](docs/reference.md)
-
-## Install
+The example that earned its place in this repo starts with an expense report. Finance sends a malformed row, eight GPUs billed as ergonomic stationery, and a live demo. The demo stops the batch. The GPU transaction throws during rollback. The caller gets the original incident **and** the rollback defect in one serializable result. Forty backlog rows stay unread. [Read the incident report.](docs/nightmare-i.md)
 
 ```sh
 npm install @big-time/yeet
 ```
 
-Node **26+** or Bun **1.4.5+**. ESM with TypeScript declarations. The runtime has zero dependencies. For result values alone, import from `@big-time/yeet/result`. Schema adapters, stream helpers, and the build-time optimizer also have separate entry points.
+ESM, TypeScript declarations, zero runtime dependencies. Requires Node **26+** or Bun **1.4.5+**.
 
 ## Quick start
 
-A booking needs a positive seat count and enough seats left. The caller can tell which rule failed straight from the return type.
+First, the expense policy. A claim needs a positive amount in whole cents. A live demo needs someone else's signature.
 
 ```ts
-import { either, ensure } from '@big-time/yeet/flow'
+import { either as flow, ensure } from '@big-time/yeet/flow'
 
-function reserve(requested: number, available: number) {
-  return either(function* (raise) {
-    yield* ensure(
-      Number.isSafeInteger(requested) && requested > 0,
-      () => 'InvalidSeatCount' as const,
-    )
-    if (requested > available) return raise('SoldOut' as const)
-    return { reserved: requested, remaining: available - requested }
+type Claim = { id: string; cents: number; liveDemo: boolean }
+
+function approve(claim: Claim) {
+  return flow(function* (raise) {
+    yield* ensure(Number.isSafeInteger(claim.cents) && claim.cents > 0, () => ({
+      _tag: 'InvalidAmount' as const,
+      cents: claim.cents,
+    }))
+    if (claim.liveDemo) return raise({ _tag: 'LiveDemo', id: claim.id })
+    return claim.cents
   })
 }
 
-const result = reserve(3, 2)
-// Either<'InvalidSeatCount' | 'SoldOut', { reserved: number; remaining: number }>
-
-if (result._tag === 'Left') console.log(result.error) // SoldOut
+// Inferred error: { _tag: 'InvalidAmount'; cents: number }
+//               | { readonly _tag: 'LiveDemo'; readonly id: string }
+// Inferred success: number
 ```
 
-`Either<E, A>` is a `Left<E>` or a `Right<A>`. Inside `either`, `yield*` unwraps a `Right` and exits on a `Left`. Any function returning an `Either` can be the next step. A plain `return` supplies the success value.
+`Either<E, A>` has two branches. Inside the generator, `yield*` gives you the value of a `Right<A>`. A yielded `Left<E>` ends the flow at that line. The final `return claim.cents` becomes a `Right<number>`.
 
-Use `@big-time/yeet/flow` for sequential sync or async generators. Import `either` from the package root when a flow needs a cancellation signal, child tasks, or scoped resources.
+At the call site, ordinary TypeScript narrowing does the work. Add a policy error and the `satisfies never` check points to the receipt printer that needs a new message.
 
-## The first healthy replica wins
+```ts
+function receipt(claim: Claim): string {
+  const result = approve(claim)
+  switch (result._tag) {
+    case 'Right':
+      return `Approved: ${result.value} cents`
+    case 'Left': {
+      const error = result.error
+      switch (error._tag) {
+        case 'InvalidAmount':
+          return `Check the amount: ${error.cents} cents`
+        case 'LiveDemo':
+          return `Send claim ${error.id} to a human`
+        default:
+          return error satisfies never
+      }
+    }
+  }
+}
+```
 
-Two mirrors serve the same manifest. One returns HTTP 503 in 5 ms. The other returns the document in 40 ms. You want the document.
+For a log label, `outcomeTag(result)` gives you `'Right'`, `'InvalidAmount'`, or `'LiveDemo'` here. Switching on the original discriminant also gives you the corresponding payload. [Result values and narrowing](docs/reference.md#core)
+
+## Four workers, one ledger
+
+The nightly job uses the same policy. The application supplies a ledger connection and a feed of decoded claims. The scope owns the connection, and each worker passes its child signal to the database write.
 
 ```ts
 import { either } from '@big-time/yeet'
-import { text } from '@big-time/yeet/stream'
 
-function readManifest(url: URL, signal: AbortSignal) {
-  return either(async function* (raise) {
-    const response = yield* await raise(() => fetch(url, { signal }))
-    if (!response.ok) return raise({ status: response.status, url })
-    return yield* await text(response, { signal, maxBytes: 64 * 1024 })
-  })
+type Ledger = {
+  post(id: string, cents: number, signal: AbortSignal): Promise<void>
+  close(): Promise<void>
 }
 
-function fromMirrors(primary: URL, replica: URL, request: AbortSignal) {
-  return either(request, async function* ({ signal }) {
-    return yield* await signal.forkFirst([
-      (child) => readManifest(primary, child),
-      (child) => readManifest(replica, child),
-    ])
+function postBatch(
+  parent: AbortSignal,
+  claims: AsyncIterable<Claim>,
+  connect: (signal: AbortSignal) => Promise<Ledger>,
+) {
+  return either(parent, async function* ({ signal }) {
+    const ledger = yield* signal.acquire(connect, (db) => db.close())
+    let posted = 0
+
+    const workers = signal.forkEach(
+      claims,
+      { concurrency: 4 },
+      (claim, child) =>
+        flow(async function* (raise) {
+          const cents = yield* approve(claim)
+          return yield* await raise(() => ledger.post(claim.id, cents, child))
+        }),
+    )
+    for await (const { result } of workers) {
+      yield* result
+      posted++
+    }
+    return posted
   })
 }
 ```
 
-The 503 becomes a typed failure for that mirror. A successful read wins, and yeet aborts and awaits any unfinished sibling. If both mirrors fail, the errors come back in **input order**, so you know which endpoint produced each one. Passing the child signal through to `fetch` and the body reader lets cancellation reach the actual I/O. [Concurrency and resource ownership](docs/concurrency.md)
+The inferred return type can be written as `Promise<Exit<ClaimError, number>>`, where `ClaimError = InferE<ReturnType<typeof approve>>`. A rejected write becomes `Rejected`. Cancelling the parent produces `Aborted`. If a claim stops the batch and closing the ledger also fails, `Suppressed` carries the claim error and the cleanup rejection. Writes that already completed stay posted.
 
-## Nightmares
+The placement of `yield* result` is a policy decision. Here it stops the batch on the first failed completion. A reconciliation job that should finish the feed can inspect each `result._tag`, record failed claim IDs, and continue. [Concurrency and resource ownership](docs/concurrency.md) · [Reading NDJSON one record at a time](docs/streams.md)
 
-These are executable examples. CI runs all three on Node and Bun.
+## What ships
 
-| Incident                                                    | What the program checks                                                                                                                     |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Quarterly Synergy Reconciliation](docs/nightmare-i.md)     | A bad expense stops the batch. A sibling's rollback throws. Both failures survive a JSON round trip, and the rest of the feed stays unread. |
-| [The Connection Has Tenure](docs/nightmare-ii.md)           | Four workers borrow one connection. Poison it on release and the test tells you exactly who touched it too late.                            |
-| [The Backlog That Never Opened](examples/nightmare-iii.mts) | Stop a dispatcher after one retry. The retry cursor closes and the fresh-job cursor never opens.                                            |
-
-The test suite also explores races directly. It enumerates all 40 event orders in a one-worker teardown model, samples larger schedules, and replays the minimized case that once closed an iterator twice. [Testing and replay](docs/testing.md)
+| Import                         | Use it for                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `@big-time/yeet/result`        | `left`, `right`, narrowing, and JSON envelopes                                             |
+| `@big-time/yeet/flow`          | Sequential sync or async generators, guards, and rejection capture                         |
+| `@big-time/yeet`               | Scoped concurrency, cancellation, resources, and composition helpers                       |
+| `@big-time/yeet/stream`        | Bounded bodies, NDJSON, SSE, and incremental text                                          |
+| `@big-time/yeet/schema`        | Validating outcomes received over the wire                                                 |
+| `@big-time/yeet/unplugin/vite` | Compiling supported generators into ordinary branches. [Other adapters](docs/optimizer.md) |
 
 ## Benchmarks
 
-The optional unplugin turns supported `either` generators into ordinary branches at build time. On the checkout fixture, the generated code handled **6.30×** the throughput of the generator runtime on Node 26.14.0 and **2.32×** on Bun 1.4.5. Both variants run the same source, and the benchmark checks their outputs before timing. [Measurements and reproduction commands](docs/benchmarks.md) · [Optimizer setup and supported syntax](docs/optimizer.md)
+A minified browser bundle importing just `either` measured **910 bytes gzipped** from `/flow` and **4,699 bytes** from the scoped root with Bun 1.4.5. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
 
-## Guides
+## Nightmares
 
-| What you're building                                                          | Where to start                                                 |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| A worker pool with bounded concurrency, cancellation, and shared resources    | [Scopes, forks, and resource acquisition](docs/concurrency.md) |
-| An NDJSON feed, an SSE consumer, or a size-limited request body               | [Streams and bytes](docs/streams.md)                           |
-| Validation that reports every error, or a fallback that tries several sources | [Composition helpers](docs/composition.md)                     |
-| A result that crosses a process boundary and needs validation on arrival      | [Serialization and schemas](docs/serialization.md)             |
+Three incident reports double as executable tests. CI runs all three on Node and Bun.
 
-[Documentation index](docs/README.md) · [API reference](docs/reference.md) · [MIT license](LICENSE)
+- **[Quarterly Synergy Reconciliation](docs/nightmare-i.md)** follows the expense feed through parsing, concurrent policy checks, failed rollback, and a JSON round trip.
+- **[The Connection Has Tenure](docs/nightmare-ii.md)** poisons a shared connection on release. Any worker still using it during cleanup identifies itself in the incident memo.
+- **[The Backlog That Never Opened](examples/nightmare-iii.mts)** ends a dispatch shift after one retry and checks whether the fresh-job cursor ever opened.
+
+[Documentation index](docs/README.md) · [API reference](docs/reference.md) · [Property tests and schedule replay](docs/testing.md) · [MIT license](LICENSE)

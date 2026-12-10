@@ -2,32 +2,20 @@
 
 [← README](../README.md)
 
-The README gets yeet onto the road. These guides are what you reach for after
-the road develops weather, traffic, several upstream providers, and a database
-connection that would very much like to be closed.
+Start with the [expense policy](../README.md#quick-start). Its return type tells
+the receipt printer which messages it needs. The [nightly posting job](../README.md#four-workers-one-ledger)
+applies the same policy to a feed and keeps the ledger open until its last worker finishes.
 
-| Guide                                                       | Here be                                                                                           |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [Cancellation And Structured Concurrency](./concurrency.md) | Cooperative aborts, scoped tasks, first-success hedges, bounded completion streams, and resources |
-| [Streams And Bytes](./streams.md)                           | Bounded bodies, text collection, NDJSON, SSE, backpressure, and cancellation                      |
-| [Composition Helpers](./composition.md)                     | Capture, concurrent inputs, validation, first success, and result collection                      |
-| [Serialization And Schemas](./serialization.md)             | JSON round trips, Standard Schema validation, Exit outcomes, and JSON Schema                      |
-| [Build-Time Optimizer](./optimizer.md)                      | Unplugin setup, supported lowering, bailouts, and the disappearing-generator trick                |
-| [Nightmares](./nightmares.md)                               | Complex executable scenarios for streams, concurrency, cleanup, ownership, and cancellation       |
-| [API Reference](./reference.md)                             | The exported surface, grouped by purpose                                                          |
-| [Testing](./testing.md)                                     | Scheduled concurrency tests, seed replay, coverage, and CI evidence                               |
-| [Benchmarks](./benchmarks.md)                               | Commands, methodology, runtime comparisons, and the usual warnings about passing clouds           |
+| When you need to…                                                       | Read                                                           |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Decide which checks should stop the job and which should accumulate     | [Composition helpers](composition.md)                          |
+| Keep a shared connection alive through cancellation and cleanup         | [Concurrency and resources](concurrency.md)                    |
+| Recover from a malformed row or bound a response body                   | [Streams and bytes](streams.md)                                |
+| Send the complete outcome to another process and validate it on arrival | [Serialization and schemas](serialization.md)                  |
+| Compile a hot generator into branches                                   | [Build-time optimizer](optimizer.md)                           |
+| Check an import, signature, or bundle size                              | [API reference](reference.md)                                  |
+| Reproduce throughput measurements or a failing schedule                 | [Benchmarks](benchmarks.md) · [Testing and replay](testing.md) |
 
-## A Sensible Route
-
-1. Start with the [README quick start](../README.md#quick-start).
-2. Read [Cancellation And Structured Concurrency](./concurrency.md) before
-   opening resources or spawning sibling work.
-3. Add [Streams And Bytes](./streams.md) when bytes begin arriving over the
-   horizon.
-4. Turn on the [Build-Time Optimizer](./optimizer.md) when the source is settled
-   and you would like the generators to quietly leave the runtime.
-5. Keep the [API Reference](./reference.md) nearby for names, not philosophy.
-
-Everything here describes the same dependency-free runtime. The docs are larger
-than the library. This is considered healthy.
+For a complete program, start with [Quarterly Synergy Reconciliation](nightmare-i.md).
+Its post-mortem shows the input bytes actually consumed, the rollback failure, and the JSON
+envelope that reached Finance. The [Nightmare index](nightmares.md) collects all three cases.

@@ -11,8 +11,9 @@ as the generator. `raise.capture(...)` is understood as a local outcome
 boundary in lowered generators. If the plugin cannot prove the shape, it leaves
 the original runtime call exactly where it found it.
 
-No spooky action at a distance. Just a little stagehand moving furniture before
-the curtain rises.
+Both the root `either` and the sequential `@big-time/yeet/flow` entry are
+recognized. A transformed sequential flow imports its helpers from `/flow`.
+Code that needs a live scope, such as the README's ledger job, uses the runtime.
 
 ```ts
 // vite.config.ts
@@ -36,7 +37,7 @@ Bun:
 | Bun     | `@big-time/yeet/unplugin/bun`     |
 
 The optimizer is binding-scoped, so aliased imports work while shadowed locals
-are politely ignored:
+keep their original behavior:
 
 ```ts
 import { either as e, right } from '@big-time/yeet'

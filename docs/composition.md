@@ -1,229 +1,124 @@
-[← README](../README.md) · [Documentation](./README.md)
+[← README](../README.md) · [Documentation](README.md)
 
-# Composition Helpers
+# Composition helpers
 
-The helpers in this section are still just functions. No DSL hatch opens in the
-ceiling. They cover the cases where plain short-circuiting is not quite the
-story you want to tell.
+In the [posting job](../README.md#four-workers-one-ledger), one failed claim
+stops the batch. At the expense form, that would mean asking an employee to
+fix the amount, resubmit, then discover the missing receipt. Pick the helper
+according to what the caller can do with the outcome.
 
-| Helper                | What It Does                                                                  |
-| --------------------- | ----------------------------------------------------------------------------- |
-| `raise.capture(work)` | Capture an outcome as data without short-circuiting                           |
-| `all(inputs)`         | Start independent sync/async inputs together and short-circuit by input order |
-| `collectAll(inputs)`  | Start independent inputs together and partition successes/failures            |
-| `validate(fn)`        | Run every check and accumulate all errors                                     |
-| `firstOf(fn)`         | Return the first successful yielded `Either`                                  |
-| `collect(fn)`         | Partition every yielded `Either` into `{ values, errors }`                    |
-
-## Capture Instead Of Short-Circuit
-
-Most of the time, `yield* left(...)` should stop the computation. Sometimes you
-want to catch that `Left` as data: retry, log, ignore, or decide whether to
-re-raise it yourself.
+## Accumulate errors with `validate`
 
 ```ts
-import { either } from '@big-time/yeet'
+import { ensure, validate } from '@big-time/yeet'
 
-const result = either(function* ({ raise }) {
-  const cached = raise.capture(getUserFromCache(id))
-  // inferred: Either<CacheError, User>
+function checkForm(cents: number, receipt: string) {
+  return validate(function* (check) {
+    yield* check(
+      ensure(
+        Number.isSafeInteger(cents) && cents > 0,
+        () => 'InvalidAmount' as const,
+      ),
+    )
+    yield* check(
+      ensure(receipt.trim().length > 0, () => 'MissingReceipt' as const),
+    )
+    return { cents, receipt }
+  })
+}
 
-  if (cached._tag === 'Right') {
-    return cached.value
-  }
-
-  if (cached.error !== 'CacheMiss') {
-    return raise(cached.error)
-  }
-
-  return yield* getUserFromDatabase(id)
-})
-
-// inferred: Either<CacheError | DatabaseError, User>
+const form = checkForm(0, '')
+// Either<('InvalidAmount' | 'MissingReceipt')[], { cents: number; receipt: string }>
+// Left(['InvalidAmount', 'MissingReceipt'])
 ```
 
-An existing `Either` passes through by identity, with no wrapper allocation.
-For work that can throw or reject, give `raise.capture` a thunk or promise:
+A failed `check` contributes an error and gives the generator `undefined` for
+that step. Later checks still run. If any failed, the caller gets their errors
+in encounter order.
+
+## Capture instead of short-circuit
+
+A lookup might fail locally while the claim can still be approved. Suppose
+`readCache(id)` returns `Either<'Miss' | 'Corrupt', Policy>` and
+`readLedger(id)` returns `Either<'Offline', Policy>`.
 
 ```ts
-const result = await either(async function* ({ raise, signal }) {
-  const attempt = await raise.capture(() => askPrimary(prompt, signal))
-  // inferred: Either<ProviderError | Rejected, Completion>
+import { either } from '@big-time/yeet/flow'
 
-  if (attempt._tag === 'Right') return attempt.value
-
-  logProviderFailure(attempt.error)
-  return yield* await askFallback(prompt, signal)
-})
-// inferred: Promise<Either<FallbackError, Completion>>
+function findPolicy(id: string) {
+  return either(function* (raise) {
+    const cached = raise.capture(readCache(id))
+    if (cached._tag === 'Right') return cached.value
+    if (cached.error === 'Corrupt') return raise(cached.error)
+    return yield* readLedger(id)
+  })
+}
+// Either<'Corrupt' | 'Offline', Policy>
 ```
 
-Raw successes become `Right`, returned `Either`s are flattened, and synchronous
-throws or promise rejections become `Left<Rejected>`. Nothing short-circuits
-until you explicitly `yield*` or return the captured outcome. Thus an observed
-provider failure does not haunt the outer error union merely because you looked
-at it.
+Only a cache miss reaches the ledger. An existing `Either` passes through
+`raise.capture` by identity. If the lookup itself can throw or reject, use
+`await raise.capture(() => readCache(id))` in an async flow. The captured
+error union then also includes `Rejected`.
 
-## Concurrent Inputs With `all`
+## Independent inputs with `all` and `collectAll`
 
-Normal `yield* await` code is sequential. That is usually what you want, but
-independent work can start together:
+Suppose the receipt store and the policy service each return a promised
+`Either`. A reviewer needs both values in their original positions.
 
 ```ts
-import { all, either } from '@big-time/yeet'
+import { all } from '@big-time/yeet'
 
-const result = await either(async function* () {
-  const [user, settings] = yield* await all([fetchUser(id), fetchSettings(id)])
-
-  return { user, settings }
-})
-
-// inferred:
-// Either<
-//   Rejected | FetchUserError | FetchSettingsError,
-//   { user: User; settings: Settings }
-// >
+const packet = await all([() => fetchReceipt(id), () => fetchPolicy(id)])
+// Either<ReceiptError | PolicyError | Rejected, [Receipt, Policy]>
 ```
 
-`all` accepts `Either`, `Promise<Either>`, or thunks that return either of
-those. Async inputs are observed concurrently. Promise rejections and
-synchronous throws from thunks become `Left<Rejected>`.
+Passing thunks lets `all` capture an exception thrown while starting a
+request. Async inputs settle concurrently. If several fail, the first failure
+by input position wins. For signal-aware siblings that should cancel one
+another, use [`signal.forkAll`](concurrency.md#scoped-forks).
 
-The result is tuple-shaped, so each success keeps its own type:
-
-```ts
-const result = await all([
-  right(1),
-  Promise.resolve(right('two')),
-  () => right(true),
-])
-
-// inferred: Either<Rejected, [number, string, boolean]>
-```
-
-For async failures, `all` waits for the inputs to settle, then returns the first
-`Left` by input order. No race-condition fortune telling.
-
-```ts
-const result = await all([
-  fetchSlowThing(), // eventually Left("SlowFailed")
-  fetchFastThing(), // eventually Left("FastFailed")
-])
-
-// inferred: Either<Rejected | "SlowFailed" | "FastFailed", [SlowThing, FastThing]>
-// resolves to Left("SlowFailed")
-```
-
-If the work itself can throw while starting, use thunks:
-
-```ts
-const result = await all([() => parseConfigFile(), () => fetchSettings()])
-// inferred: Either<Rejected | ConfigError | SettingsError, [Config, Settings]>
-```
-
-`all` expects each input to produce an `Either`. For raw promises, wrap them with
-`raise` so rejection still becomes data:
-
-```ts
-const result = await either(async function* (raise) {
-  const [user, settings] = yield* await all([
-    raise(fetch('/api/user')),
-    raise(fetch('/api/settings')),
-  ])
-
-  return { user, settings }
-})
-
-// inferred: Either<Rejected, { user: Response; settings: Response }>
-```
-
-## Partition Concurrent Inputs With `collectAll`
-
-`collectAll` is the sibling that does not short-circuit. It runs the same input
-shapes as `all`, then partitions everything:
+The auditor doing a month-end inventory wants both lists instead:
 
 ```ts
 import { collectAll } from '@big-time/yeet'
 
 const { values, errors } = await collectAll(
-  ids.map((id) => () => fetchUser(id)),
+  ids.map((id) => () => fetchReceipt(id)),
 )
-
-// inferred:
-// values: User[]
-// errors: (Rejected | FetchUserError)[]
+// values: Receipt[]
+// errors: (ReceiptError | Rejected)[]
 ```
 
-## Accumulate Errors With `validate`
+## Ordered fallback with `firstOf`
 
-Sometimes the first error is not enough. `validate` runs every check and returns
-all failures as `Left<E[]>`.
-
-```ts
-import { left, right, validate, type Either } from '@big-time/yeet'
-
-const validateAge = (n: number): Either<'TooYoung' | 'TooOld', number> =>
-  n < 0 ? left('TooYoung') : n > 150 ? left('TooOld') : right(n)
-
-const validateName = (s: string): Either<'Empty' | 'TooLong', string> =>
-  s.length === 0 ? left('Empty') : s.length > 100 ? left('TooLong') : right(s)
-
-const result = validate(function* (check) {
-  const age = yield* check(validateAge(input.age))
-  const name = yield* check(validateName(input.name))
-
-  return { age, name }
-})
-
-// inferred:
-// Either<
-//   ("TooYoung" | "TooOld" | "Empty" | "TooLong")[],
-//   { age: number | undefined; name: string | undefined }
-// >
-```
-
-When a check fails, `check(...)` returns `undefined` inside the generator so the
-rest of the validation can continue. The final result tells you whether the day
-was won.
-
-## Try The First Success With `firstOf`
-
-`firstOf` tries yielded `Either`s in order and returns the first `Right`. If they
-all fail, it returns every error. For concurrent, cancellation-aware attempts
-inside async `either`, use `signal.forkFirst` instead.
+`firstOf` tries yielded results in order and returns on the first success.
+That makes it useful when asking the archive costs money.
 
 ```ts
 import { firstOf } from '@big-time/yeet'
 
-const user = firstOf(function* () {
-  yield getUserFromCache(id)
-  yield getUserFromReplica(id)
-  yield getUserFromPrimary(id)
+const policy = firstOf(function* () {
+  yield readCache(id)
+  yield readLocalArchive(id)
 })
-
-// inferred: Either<Error[], User>
 ```
 
-## Collect Results With `collect`
+A cache hit ends the generator before the archive lookup starts. If both
+return a `Left`, the result carries both errors in lookup order.
+[`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 
-`collect` partitions every yielded value into successes and failures:
+## Partition a batch with `collect`
 
 ```ts
 import { collect } from '@big-time/yeet'
 
 const { values, errors } = collect(function* () {
-  for (const item of items) {
-    yield processItem(item)
-  }
+  for (const claim of claims) yield approve(claim)
 })
-
-// inferred:
-// values: ProcessedItem[]
-// errors: ProcessItemError[]
+// values: number[]
+// errors: the policy errors from approve, in encounter order
 ```
 
-No short-circuiting. No judgment. Just two arrays, standing there in the light.
-
----
-
-[← Documentation](./README.md)
+Here `approve` is the [README policy](../README.md#quick-start). Every claim
+gets a decision, including the ones after the live demo.

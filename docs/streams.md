@@ -17,8 +17,7 @@ can be handled with the same old `yield*`.
 Stream helpers also compose with the build-time optimizer in non-abortable
 flows. Bounded steps like `yield* await json(body)` and structured item steps
 like `for await (const next of ndjson(body)) { const item = yield* next }`
-lower to plain `await`s, loops, and `Left` checks. The stream does its real
-work; the do-notation furniture disappears before the guests arrive.
+lower to plain `await`s, loops, and `Left` checks. The parser still decodes bytes and enforces the configured limits.
 
 ## Bounded Bodies
 
@@ -39,11 +38,9 @@ const result = await either(signal, async function* ({ signal }) {
 })
 
 // inferred:
-// Promise<
-//   Either<
-//     Aborted | StreamError | ExtractTextError | IndexDocumentError,
-//     IndexedDocument
-//   >
+// Either<
+//   Aborted | StreamError | ExtractTextError | IndexDocumentError,
+//   IndexedDocument
 // >
 ```
 
@@ -98,7 +95,7 @@ const result = await either(signal, async function* ({ signal }) {
   return text
 })
 
-// inferred: Promise<Either<Aborted | StreamError, string>>
+// inferred: Either<Aborted | StreamError, string>
 ```
 
 If you do not want a final string, use `consume(source, { each, signal })`.
@@ -114,7 +111,7 @@ const result = await consume(generation.textStream, {
   },
 })
 
-// inferred: Promise<Either<Aborted | StreamError, void>>
+// inferred: Either<Aborted | StreamError, void>
 ```
 
 ## Structured Streams
@@ -130,7 +127,7 @@ import { sse } from '@big-time/yeet/stream'
 const result = await either(signal, async function* ({ raise, signal }) {
   const res = yield* await raise(fetch(url, { signal }))
 
-  for await (const next of sse(res.body, { signal })) {
+  for await (const next of sse(res, { signal })) {
     const event = yield* next
 
     if (event.event === 'error') {
@@ -144,52 +141,43 @@ const result = await either(signal, async function* ({ raise, signal }) {
 })
 
 // inferred:
-// Promise<
-//   Either<
-//     Aborted | Rejected | StreamError | ProviderError | HandleProviderEventError,
-//     "done"
-//   >
+// Either<
+//   Aborted | Rejected | StreamError | ProviderError | HandleProviderEventError,
+//   "done"
 // >
 ```
 
-NDJSON reads the same way:
+An expense feed can recover from a malformed record and still stop on a broken
+connection. Check the error before yielding the row:
 
 ```ts
 import { either } from '@big-time/yeet'
 import { ndjson } from '@big-time/yeet/stream'
 
-const result = await either(signal, async function* ({ signal }) {
-  for await (const next of ndjson(toolResultStream, {
-    maxBytes: 1_000_000,
-    signal,
-  })) {
-    const event = yield* next
-    const valid = yield* validateToolEvent(event)
-    yield* await saveEvent(valid)
-  }
-
-  return 'ok' as const
-})
-
-// inferred:
-// Promise<
-//   Either<
-//     Aborted | StreamError | ValidateToolEventError | SaveEventError,
-//     "ok"
-//   >
-// >
+function readClaims(response: Response, parent: AbortSignal) {
+  return either(parent, async function* ({ signal }) {
+    const records: unknown[] = []
+    let malformed = 0
+    for await (const row of ndjson(response, { signal, maxBytes: 1_000_000 })) {
+      if (row._tag === 'Left') {
+        if (row.error._tag !== 'ParseError') return row
+        malformed++
+        continue
+      }
+      records.push(row.value)
+    }
+    return { records, malformed }
+  })
+}
 ```
 
-Malformed NDJSON is an item-level failure: a bad line yields
-`Left<ParseError>`, and if your loop handles it and continues, yeet keeps
-reading the next line. Byte limits, line limits, invalid chunks, and decode
-failures are stream-fatal because the underlying byte flow is no longer a place
-to improvise.
+A successful row has type `unknown`: valid JSON could just as easily be
+`42` as an expense. Validate its fields before passing it to the posting job.
+A byte limit, decoder failure, or source read error ends the stream.
 
 Cancellation follows the same cooperative rule as `either(signal, ...)`: pass
 the signal to the driver and to the stream helper. If the source ignores the
-signal and never settles, yeet cannot summon a settlement from the deep. It can
-only stop advancing once JavaScript hands control back.
+signal and leaves a pull pending, joining that source during cleanup can still take time.
 
 Consumer-driven exits tear down the source too. If you `break` a
 `for await (const next of ndjson(...) | sse(...) | lines(...) | chunks(...))`

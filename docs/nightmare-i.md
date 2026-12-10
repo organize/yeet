@@ -68,8 +68,8 @@ node examples/nightmare-i.mts
 bun examples/nightmare-i.mts
 ```
 
-The stable tail is identical on Node 26.2.0 and Bun 1.3.14. The audit timestamps
-are permitted to experience time.
+CI runs the incident on Node and Bun and checks the transport envelope.
+Timestamps in the audit trail vary by run.
 
 ---
 
