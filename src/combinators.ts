@@ -28,6 +28,7 @@ import {
   right,
 } from './either.ts'
 import { finishEither, runSync, runAsync } from './generator.ts'
+import { selectSources, type SelectSource } from './select.ts'
 
 const NO_CLEANUP_FAILURES: readonly Rejected[] = []
 const SYNC_GENERATOR_FUNCTION = /* @__PURE__ */ Object.getPrototypeOf(
@@ -327,6 +328,8 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   let resolveFailure: ((failure: Left<any>) => void) | undefined
   let children: Set<Promise<Either<any, any>>> | undefined
   let recordedCleanupFailures: Rejected[] | undefined
+  let selections: Set<(reason: unknown) => Promise<void>> | undefined
+  let selectionFailures: Rejected[] | undefined
   let resources: AsyncDisposableStack | undefined
   let failure: Left<any> | undefined
   let closing = false
@@ -373,6 +376,34 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     return new AcquisitionIterator(scope, factory, release)
   }
 
+  function stopSelections(): void {
+    for (const stop of selections ?? []) void stop(controller.signal.reason)
+  }
+
+  function select<const S extends { [K in keyof S]: SelectSource }>(
+    sources: S,
+  ) {
+    ensureForkEnabled('select')
+    return selectSources(sources, {
+      start(stop) {
+        if (closing || scope.signal.aborted) return false
+        if (!selections?.size)
+          scope.signal.addEventListener('abort', stopSelections, { once: true })
+        ;(selections ??= new Set()).add(stop)
+        return true
+      },
+      finish(stop, errors) {
+        selections?.delete(stop)
+        if (!selections?.size)
+          scope.signal.removeEventListener('abort', stopSelections)
+        if (errors?.length) (selectionFailures ??= []).push(...errors)
+      },
+      fail(cause) {
+        scope.fail(toRejectedLeft(cause))
+      },
+    })
+  }
+
   const signal = controller.signal as ScopeSignal
   Object.defineProperties(signal, {
     acquire: { configurable: true, value: acquireScopedResource },
@@ -389,6 +420,7 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       configurable: true,
       value: forkGroup.bind(undefined, 'forkRace'),
     },
+    select: { configurable: true, value: select },
     forkEach: { configurable: true, value: forkEachScopedTasks },
   })
 
@@ -448,11 +480,23 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       controller.abort(new DOMException('Scope closed', 'AbortError'))
     }
 
+    if (selections?.size) {
+      const reason =
+        controller.signal.reason ??
+        new DOMException('Scope closed', 'AbortError')
+      await Promise.all(
+        Array.from(selections, async (stop) => await stop(reason)),
+      )
+    }
     let cleanupFailures: Rejected[] | undefined
     if (children !== undefined && children.size > 0) {
       const settled = await Promise.allSettled(children)
       const childFailures = cleanupFailuresFromSettledChildren(settled)
       if (childFailures.length > 0) cleanupFailures = childFailures
+    }
+
+    if (selectionFailures?.length) {
+      ;(cleanupFailures ??= []).push(...selectionFailures)
     }
 
     if (resources !== undefined) {
@@ -887,6 +931,7 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
 
   function ensureForkEnabled(
     method:
+      | 'select'
       | 'acquire'
       | 'fork'
       | 'forkAll'
@@ -1124,6 +1169,7 @@ function syncScopeSignal(): ScopeSignal {
   }
   const signal = new AbortController().signal as ScopeSignal
   Object.defineProperties(signal, {
+    select: { value: unavailable('select') },
     acquire: { value: unavailable('acquire') },
     fork: { value: unavailable('fork') },
     forkAll: { value: unavailable('forkAll') },

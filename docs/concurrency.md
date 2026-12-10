@@ -154,7 +154,7 @@ tagged defect in the final memo.
 Cancellation remains cooperative. A factory that ignores its signal and never
 settles can keep the scope waiting forever. Generators that use the scope run through the runtime driver.
 
-The five concurrent methods answer five different questions:
+Choose a scoped method by what the consumer needs next.
 
 | Method                               | Returns when                        | Failure behavior                                          |
 | ------------------------------------ | ----------------------------------- | --------------------------------------------------------- |
@@ -163,6 +163,7 @@ The five concurrent methods answer five different questions:
 | `signal.forkFirst(tasks)`            | Any child returns `Right`           | Failures accumulate; exhaustion returns an ordered tuple  |
 | `signal.forkRace(tasks)`             | Any child returns `Right` or `Left` | The first outcome wins and cancels the remaining siblings |
 | `signal.forkEach(items, opts, task)` | The consumer asks for a completion  | Each outcome is data; stopping cancels unfinished work    |
+| `signal.select(sources)`             | A named input has an item ready     | A thrown read fails the scope and closes the other inputs |
 
 When the work is naturally a batch, use `signal.forkAll`. It starts every task
 with a child signal, returns values in input order, and cancels siblings on the
@@ -342,6 +343,45 @@ keep the scope open indefinitely.
 If a lexical `using` or `await using` disposer throws while the generator is
 unwinding, the exception propagates. Multiple throwing lexical disposers follow
 JavaScript's native `SuppressedError` rules.
+
+## The reviewer gets a turn
+
+The model is streaming a draft. The reviewer can stop it mid-sentence. Give
+each feed a name and a factory that passes its child signal through to I/O.
+
+```ts
+// modelTokens(signal) yields string. reviewerCommands(signal) yields { stop: boolean }.
+const draft = await either(async function* ({ signal }) {
+  let text = ''
+  for await (const [source, item] of signal.select({
+    token: modelTokens,
+    review: reviewerCommands,
+  })) {
+    switch (source) {
+      case 'token':
+        text += item // string
+        break
+      case 'review':
+        if (item.stop) return text // item: { stop: boolean }
+        break
+    }
+  }
+  return text
+})
+```
+
+The first pull opens the inputs. Each can have one pending read or one ready
+item. Ready items take turns in arrival order. Once a review command is queued,
+only the items already ahead of it can reach the consumer first. Each input
+retires independently when exhausted. The loop ends when the last one retires.
+
+Leaving the loop aborts the remaining readers, waits for each pending pull,
+and calls each live iterator's `return()` if present. Pass the child signal
+into any blocking read so that cleanup can finish. The scope also joins a
+partially consumed selector before releasing its resources. A yielded `Left`
+is an ordinary item until the consumer acts on it. A thrown factory or read
+fails the scope with `Rejected`. Cleanup failures join the scope outcome in
+source declaration order within the selection.
 
 ---
 

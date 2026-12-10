@@ -95,6 +95,12 @@ or async-disposing the iterator closes the source, aborts unfinished tasks with
 `forkEachStopped()`, and awaits teardown. Mapper failures are completion data;
 source-iterator failures fail the owning scope as `Left<Rejected>`.
 
+Use `for await (const [source, item] of signal.select({ token, review }))`
+to consume named async iterable factories. Switching on `source` narrows
+`item`. Each factory receives a child AbortSignal on first pull. Ready inputs
+take turns, with one outstanding read or buffered item per input. Leaving
+the loop aborts and joins readers before returning.
+
 Use `yield* signal.acquire(factory, release)` for a resource owned by the
 remaining async `either` scope. The factory is lazy, receives the owning
 `ScopeSignal`, and may return a raw value, `Either`, promise, or promised

@@ -8,6 +8,32 @@ generator runtime, and through source transformed by yeet's unplugin. Stream
 rows compare a small manual NDJSON parser with yeet's full stream helper before
 and after lowering.
 
+## Named stream selection
+
+Each run drains 16,384 items through `signal.select` inside async `either`.
+Hot sources yield immediately. In the staggered case, one in four yields waits
+an extra microtask, offset by source index. The table compares the original
+selector and the optimized reader queue in millions of items per second.
+
+| Inputs      | Node 26.14.0 before → after | Bun 1.4.5 before → after |
+| ----------- | --------------------------: | -----------------------: |
+| 1 hot       |                 2.90 → 4.24 |              4.54 → 6.75 |
+| 8 hot       |                 3.65 → 5.13 |              5.65 → 7.36 |
+| 64 hot      |                 2.60 → 5.08 |              5.39 → 7.52 |
+| 8 staggered |                 3.83 → 5.03 |              4.94 → 6.94 |
+
+Each process warms up with three drains and reports the median of nine timed
+drains. These figures are the median of five processes per version, alternating
+which version ran first. A separate Node run counts `PROMISE` initializations
+with `async_hooks` during one drain, including the sources and consumer.
+Eight hot inputs went from 14.01 to 10.00 promises per item.
+
+```sh
+node bench/select.mts
+bun bench/select.mts
+node bench/select.mts --promises
+```
+
 ## Reproduce It
 
 These measurements use five benchmark files, the quick timing profile, and

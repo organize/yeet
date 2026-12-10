@@ -43,7 +43,7 @@ parent-signal overload.
 
 In a minified browser bundle built by Bun 1.4.5, re-exporting only `either`
 from `/flow` took 910 bytes gzipped. The same measurement for the scoped root
-runner was 4,699 bytes. To compare imports in your own project, put one
+runner was 5,472 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js
@@ -56,16 +56,17 @@ bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
 
 ## Concurrency
 
-| API                       | Description                                                          |
-| ------------------------- | -------------------------------------------------------------------- |
-| `all(inputs)`             | Run independent inputs concurrently and short-circuit by input order |
-| `collectAll(inputs)`      | Run independent inputs concurrently and partition all outcomes       |
-| `signal.fork(task)`       | Start child work inside the current async `either` scope             |
-| `signal.forkAll(tasks)`   | Run signal-aware child tasks and cancel siblings on first failure    |
-| `signal.forkFirst(tasks)` | Return the first child `Right`, or every error in input order        |
-| `signal.forkRace(tasks)`  | Return the first child outcome and abort losing tasks                |
-| `signal.forkEach(...)`    | Lazily map bounded child work and yield outcomes in settlement order |
-| `signal.acquire(...)`     | Acquire a raw resource owned by the current async scope              |
+| API                       | Description                                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `all(inputs)`             | Run independent inputs concurrently and short-circuit by input order                                                    |
+| `collectAll(inputs)`      | Run independent inputs concurrently and partition all outcomes                                                          |
+| `signal.fork(task)`       | Start child work inside the current async `either` scope                                                                |
+| `signal.forkAll(tasks)`   | Run signal-aware child tasks and cancel siblings on first failure                                                       |
+| `signal.forkFirst(tasks)` | Return the first child `Right`, or every error in input order                                                           |
+| `signal.forkRace(tasks)`  | Return the first child outcome and abort losing tasks                                                                   |
+| `signal.forkEach(...)`    | Lazily map bounded child work and yield outcomes in settlement order                                                    |
+| `signal.select(sources)`  | Consume a fair async iterable of correlated `[source, item]` tuples. [Example](concurrency.md#the-reviewer-gets-a-turn) |
+| `signal.acquire(...)`     | Acquire a raw resource owned by the current async scope                                                                 |
 
 ## Guards And Async Helpers
 

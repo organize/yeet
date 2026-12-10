@@ -1,3 +1,5 @@
+import type { Selected, SelectSource } from './select.ts'
+
 import {
   type Either,
   type InferA,
@@ -360,6 +362,10 @@ export type ScopeSignal = AbortSignal & {
   forkRace<const T extends readonly ScopeTask<any, any>[]>(
     tasks: T,
   ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>>
+  /** Fairly consume named async inputs and join their cleanup on scope exit. */
+  select<const S extends { [K in keyof S]: SelectSource }>(
+    sources: S,
+  ): AsyncIterableIterator<Selected<S>, void> & AsyncDisposable
   forkEach<Input, E, A>(
     items: Iterable<Input> | AsyncIterable<Input>,
     options: ForkEachOptions,

@@ -1,7 +1,7 @@
 # Testing and replay
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
-Nightmares I, II, and III on each runtime. The job uploads a `test-evidence`
+Nightmares I through IV on each runtime. The job uploads a `test-evidence`
 artifact with the coverage summary and one JSON record per fast-check property
 and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
@@ -15,6 +15,12 @@ The [forkEach scheduling tests](../src/fork-each-schedule.test.ts) enumerate all
 and end of teardown. The property checks primary error selection, ordered
 suppressed errors, exactly-once cleanup, and settlement after cleanup. The
 suite replays the previously minimized reentrant-close failure on every run.
+
+The [select properties](../src/select.test.ts) vary when readers become ready
+and count the turns each ready reader waits. The cleanup property schedules
+pending reads and iterator returns under parent cancellation and consumer exit,
+including failing disposers. Their report names are `select-fairness` and
+`select-cleanup`.
 
 ## Reproduce a fast-check run
 

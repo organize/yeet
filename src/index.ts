@@ -1,3 +1,4 @@
+export type { Selected, SelectSource } from './select.ts'
 export type {
   Either,
   InferE,

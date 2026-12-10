@@ -118,14 +118,15 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 
 ## Benchmarks
 
-A minified browser bundle importing just `either` measured **910 bytes gzipped** from `/flow` and **4,699 bytes** from the scoped root with Bun 1.4.5. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
+A minified browser bundle importing just `either` measured **910 bytes gzipped** from `/flow` and **5,472 bytes** from the scoped root with Bun 1.4.5. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
 
 ## Nightmares
 
-Three incident reports double as executable tests. CI runs all three on Node and Bun.
+Four incident reports double as executable tests. CI runs them on Node and Bun.
 
 - **[Quarterly Synergy Reconciliation](docs/nightmare-i.md)** follows the expense feed through parsing, concurrent policy checks, failed rollback, and a JSON round trip.
 - **[The Connection Has Tenure](docs/nightmare-ii.md)** poisons a shared connection on release. Any worker still using it during cleanup identifies itself in the incident memo.
 - **[The Backlog That Never Opened](examples/nightmare-iii.mts)** ends a dispatch shift after one retry and checks whether the fresh-job cursor ever opened.
+- **[The Reviewer Said Stop](examples/nightmare-iv.mts)** gives a reviewer one word against a ten-thousand-token draft. A switch on the source decides when to put the pen down.
 
 [Documentation index](docs/README.md) · [API reference](docs/reference.md) · [Property tests and schedule replay](docs/testing.md) · [MIT license](LICENSE)

@@ -15,6 +15,7 @@ is retained under `Suppressed`, alongside the error that stopped the batch.
 | [I: Quarterly Synergy Reconciliation](./nightmare-i.md)                  | A malformed NDJSON expense feed fans into bounded AI and policy work while transactions, SSE streams, and cancellation unwind | One primary domain failure survives; cleanup defects remain attached; unread transport data stays unread; the final outcome survives the wire |
 | [II: The Connection Has Tenure](./nightmare-ii.md)                       | Four bounded workers share an outer connection while the scope closes and cancellation races resource acquisition             | Every child finishes teardown before the connection is released; resources opened after cancellation are released and never exposed           |
 | [III: The Backlog That Never Opened](#iii-the-backlog-that-never-opened) | A bounded dispatcher exhausts retries before opening a fresh-job cursor                                                       | Early exit closes the active cursor and the shift budget caps total work                                                                      |
+| [IV: The Reviewer Said Stop](#iv-the-reviewer-said-stop)                 | A model streams a draft while a reviewer reads the first token                                                                | A ready stop gets a turn and both readers close before the decision returns                                                                   |
 
 The Roman numerals are catalog numbers. The programs are not chapters, feature
 timelines, or increasingly elaborate excuses for the previous program.
@@ -31,19 +32,29 @@ retries available and the retry cursor closes while the fresh cursor stays
 unopened. Finish a shift with three retries and 97 fresh jobs get through
 before the fresh cursor closes. [Read the executable](../examples/nightmare-iii.mts).
 
+## IV. The Reviewer Said Stop
+
+The model has budget for ten thousand tokens. The reviewer reads one and says
+“stop.” Returning from the `review` arm seals the draft. The executable counts
+both published and minted tokens. One may already be in flight when the
+reviewer intervenes. Both readers must see cancellation and close exactly once.
+[Read the executable](../examples/nightmare-iv.mts).
+
 ## Run Them
 
 ```sh
 node examples/nightmare-i.mts
 node examples/nightmare-ii.mts
 node examples/nightmare-iii.mts
+node examples/nightmare-iv.mts
 
 bun examples/nightmare-i.mts
 bun examples/nightmare-ii.mts
 bun examples/nightmare-iii.mts
+bun examples/nightmare-iv.mts
 ```
 
-All three examples are type-checked with the repository and are intentionally absent
+All four examples are type-checked with the repository and are intentionally absent
 from the published package. The npm tarball has suffered enough.
 
 ---

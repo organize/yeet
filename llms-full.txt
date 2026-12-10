@@ -145,6 +145,9 @@ type ScopeSignal = AbortSignal & {
   forkRace<const T extends readonly ScopeTask<any, any>[]>(
     tasks: T,
   ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>>
+  select<const S extends { [K in keyof S]: SelectSource }>(
+    sources: S,
+  ): AsyncIterableIterator<Selected<S>, void> & AsyncDisposable
   forkEach<Input, E, A>(
     items: Iterable<Input> | AsyncIterable<Input>,
     options: { readonly concurrency: number },
@@ -189,6 +192,12 @@ For clean inferred error unions, `yield* await` the fork promises you care
 about. Runtime failures from detached forks still cancel the scope, but
 TypeScript cannot infer an error type from a promise that is started and never
 referenced.
+
+Use `for await (const [source, item] of signal.select({ token, review }))`
+to consume named async iterable factories. Switching on `source` narrows
+`item`. Each factory receives a child AbortSignal on first pull. Ready inputs
+take turns, with one outstanding read or buffered item per input. Leaving
+the loop aborts and joins readers before returning.
 
 Use `yield* signal.acquire(factory, release)` for resources owned by the
 remaining async `either` scope. The factory is lazy, receives the owning

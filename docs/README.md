@@ -18,4 +18,4 @@ applies the same policy to a feed and keeps the ledger open until its last worke
 
 For a complete program, start with [Quarterly Synergy Reconciliation](nightmare-i.md).
 Its post-mortem shows the input bytes actually consumed, the rollback failure, and the JSON
-envelope that reached Finance. The [Nightmare index](nightmares.md) collects all three cases.
+envelope that reached Finance. The [Nightmare index](nightmares.md) collects all four cases.
