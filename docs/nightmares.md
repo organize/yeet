@@ -40,6 +40,10 @@ both published and minted tokens. One may already be in flight when the
 reviewer intervenes. Both readers must see cancellation and close exactly once.
 [Read the executable](../examples/nightmare-iv.mts).
 
+## V. The Auditor Only Read the Header
+
+Three consumers share one upload. The header checker retires after one chunk. Stalling storage limits source pulls to two, and releasing it lets storage and the digest receive all 10,000 chunks in order. A second run rejects the header and fails storage rollback. [Read the executable](../examples/nightmare-v.mts).
+
 ## Run Them
 
 ```sh
@@ -47,14 +51,16 @@ node examples/nightmare-i.mts
 node examples/nightmare-ii.mts
 node examples/nightmare-iii.mts
 node examples/nightmare-iv.mts
+node examples/nightmare-v.mts
 
 bun examples/nightmare-i.mts
 bun examples/nightmare-ii.mts
 bun examples/nightmare-iii.mts
 bun examples/nightmare-iv.mts
+bun examples/nightmare-v.mts
 ```
 
-All four examples are type-checked with the repository and are intentionally absent
+All five examples are type-checked with the repository and are intentionally absent
 from the published package. The npm tarball has suffered enough.
 
 ---

@@ -18,6 +18,7 @@ import {
   suppressed,
   toRejectedLeft,
 } from './async.ts'
+import { broadcast } from './broadcast.ts'
 import {
   type Either,
   type InferE,
@@ -431,6 +432,17 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       configurable: true,
       value: forkGroup.bind(undefined, 'forkRace'),
     },
+    broadcast: {
+      configurable: true,
+      value: async (
+        source: Parameters<typeof broadcast>[1],
+        consumers: Parameters<typeof broadcast>[2],
+        options: Parameters<typeof broadcast>[3],
+      ) =>
+        forkScopedTask(
+          async (child) => await broadcast(child, source, consumers, options),
+        ),
+    },
     select: { configurable: true, value: select },
     forkEach: { configurable: true, value: forkEachScopedTasks },
   })
@@ -597,6 +609,13 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
             handles,
             result._tag === 'Left' ? result.error : siblingSettled(),
           )
+          // A parent abort already owns the outcome. The task handles have
+          // reported their late cleanup failures to this scope as they settled.
+          const interrupted = scope.currentFailure()
+          if (interrupted) {
+            resolve(interrupted)
+            return
+          }
           const final =
             result._tag === 'Left'
               ? withSuppressed(result, cleanup)
@@ -999,8 +1018,11 @@ async function runScopedTask<E, A>(
     )
   }
 
+  const ownedFailure = childScope.currentFailure()
   const closeFailure = await childScope.close()
   if (closeFailure === undefined || closeFailure === result) return result
+
+  if (result === ownedFailure) return closeFailure as Exit<E, A>
 
   const cleanupFailures = childScope.currentCleanupFailures()
   return (
@@ -1184,6 +1206,7 @@ function syncScopeSignal(): ScopeSignal {
     select: { value: unavailable('select') },
     acquire: { value: unavailable('acquire') },
     fork: { value: unavailable('fork') },
+    broadcast: { value: unavailable('broadcast') },
     forkAll: { value: unavailable('forkAll') },
     forkFirst: { value: unavailable('forkFirst') },
     forkRace: { value: unavailable('forkRace') },

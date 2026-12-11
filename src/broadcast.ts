@@ -1,0 +1,161 @@
+import { type Exit, type ScopeSignal, type ScopeTask } from './async.ts'
+import {
+  type Either,
+  type InferA,
+  type InferE,
+  Left,
+  Right,
+  right,
+} from './either.ts'
+
+type Consumer<T> = (items: AsyncIterable<T>, child: ScopeSignal) => unknown
+type Value<R> = R extends Either<any, any> ? InferA<R> : R
+
+export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
+  source: (signal: AbortSignal) => AsyncIterable<T>,
+  consumers: C,
+  options: { readonly maxLag: number },
+) => Promise<
+  Exit<
+    InferE<Awaited<ReturnType<C[keyof C]>>>,
+    { -readonly [K in keyof C]: Value<Awaited<ReturnType<C[K]>>> }
+  >
+>
+
+export async function broadcast<T>(
+  scope: ScopeSignal,
+  source: (signal: AbortSignal) => AsyncIterable<T>,
+  consumers: Record<PropertyKey, Consumer<T>>,
+  { maxLag }: { maxLag: number },
+): Promise<Exit<unknown, Record<PropertyKey, unknown>>> {
+  if (!Number.isSafeInteger(maxLag) || maxLag < 1)
+    throw new RangeError('broadcast maxLag must be a positive safe integer')
+
+  const keys = Reflect.ownKeys(consumers).filter((key) =>
+    Object.prototype.propertyIsEnumerable.call(consumers, key),
+  )
+  const branches = keys.map(() => ({
+    active: true,
+    head: 0,
+    queue: [] as (T | undefined)[],
+  }))
+  const stopped = new AbortController()
+  let changed: PromiseWithResolvers<void> | undefined
+  let ended = false
+  function notify() {
+    changed?.resolve()
+    changed = undefined
+  }
+
+  const tasks: ScopeTask<any, unknown>[] = keys.map(
+    (key, index) => async (child) => {
+      const branch = branches[index]!
+      function retire() {
+        if (!branch.active) return
+        branch.active = false
+        branch.queue.length = 0
+        if (branches.every((other) => !other.active))
+          stopped.abort(scope.aborted ? scope.reason : child.reason)
+        notify()
+      }
+      async function* read() {
+        try {
+          while (branch.active) {
+            if (branch.queue.length) {
+              const item = branch.queue[branch.head] as T
+              if (++branch.head === branch.queue.length) {
+                if (branch.head === 1) branch.queue.pop()
+                else branch.queue.length = 0
+                branch.head = 0
+              } else if (
+                branch.head >= 1024 &&
+                branch.head * 2 >= branch.queue.length
+              ) {
+                // Compact in batches so draining a long backlog costs O(n).
+                branch.queue = branch.queue.slice(branch.head)
+                branch.head = 0
+              } else {
+                branch.queue[branch.head - 1] = undefined
+              }
+              notify()
+              yield item
+            } else if (ended) return
+            else await (changed ??= Promise.withResolvers<void>()).promise
+          }
+        } finally {
+          retire()
+        }
+      }
+      child.addEventListener('abort', retire, { once: true })
+      try {
+        const result = await consumers[key]!(read(), child)
+        return result instanceof Left || result instanceof Right
+          ? result
+          : right(result)
+      } finally {
+        child.removeEventListener('abort', retire)
+        retire()
+      }
+    },
+  )
+
+  let iterator: AsyncIterator<T> | undefined
+  // The broadcast scope releases the input after the producer and consumers join.
+  const ownership = scope.acquire(
+    () => stopped,
+    async () => {
+      stopped.abort()
+      if (!ended) await iterator?.return?.()
+    },
+  )
+  const acquired = await ownership.next()
+  if (!acquired.done) return acquired.value
+
+  tasks.push(async (child) => {
+    const signal = AbortSignal.any([child, stopped.signal])
+    signal.addEventListener('abort', notify, { once: true })
+    try {
+      while (!signal.aborted) {
+        if (branches.every((branch) => !branch.active)) break
+        if (
+          branches.some(
+            (branch) =>
+              branch.active && branch.queue.length - branch.head >= maxLag,
+          )
+        ) {
+          await (changed ??= Promise.withResolvers<void>()).promise
+          continue
+        }
+        iterator ??= source(signal)[Symbol.asyncIterator]()
+        const step = await iterator.next()
+        if (step.done) {
+          ended = true
+          notify()
+          break
+        }
+        for (const branch of branches)
+          if (branch.active) branch.queue.push(step.value)
+        notify()
+      }
+      return right(undefined)
+    } catch (cause) {
+      if (
+        signal.aborted &&
+        (cause === signal.reason ||
+          (cause instanceof Error &&
+            cause.name === 'AbortError' &&
+            cause.cause === signal.reason))
+      )
+        return right(undefined)
+      throw cause
+    } finally {
+      signal.removeEventListener('abort', notify)
+    }
+  })
+
+  const outcome = await scope.forkAll(tasks)
+  if (outcome._tag === 'Left') return outcome
+  return right(
+    Object.fromEntries(keys.map((key, index) => [key, outcome.value[index]])),
+  )
+}

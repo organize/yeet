@@ -95,6 +95,8 @@ or async-disposing the iterator closes the source, aborts unfinished tasks with
 `forkEachStopped()`, and awaits teardown. Mapper failures are completion data;
 source-iterator failures fail the owning scope as `Left<Rejected>`.
 
+Use `yield* await signal.broadcast(source, { header, digest }, { maxLag: 2 })` to feed named consumers from one async iterable. Each consumer receives its branch and a child signal and returns a value or Either. A full branch pauses source pulls. An early successful consumer retires independently.
+
 Use `for await (const [source, item] of signal.select({ token, review }))`
 to consume named async iterable factories. Switching on `source` narrows
 `item`. Each factory receives a child AbortSignal on first pull. Ready inputs

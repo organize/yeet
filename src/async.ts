@@ -341,6 +341,7 @@ type AcquisitionRelease<T> = [AcquiredValue<T>] extends [
  * `either` flows.
  */
 export type ScopeSignal = AbortSignal & {
+  readonly broadcast: import('./broadcast.ts').Broadcast
   /** Acquires a resource owned by the remaining lifetime of this scope. */
   acquire<const T>(
     factory: (signal: ScopeSignal) => T,

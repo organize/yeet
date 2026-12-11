@@ -9,6 +9,14 @@ export async function checkProperty<T>(
 ): Promise<void> {
   const seed = process.env['FC_SEED']
   const path = process.env['FC_PATH']
+  const runs = process.env['FC_RUNS']
+  if (
+    runs !== undefined &&
+    (!/^\d+$/.test(runs) ||
+      !Number.isSafeInteger(Number(runs)) ||
+      Number(runs) < 1)
+  )
+    throw new Error('FC_RUNS must be a positive safe integer')
   if (path !== undefined && seed === undefined)
     throw new Error('FC_PATH requires FC_SEED')
   if (
@@ -21,6 +29,7 @@ export async function checkProperty<T>(
     regression
       ? { ...regression, numRuns: 1, endOnFailure: true }
       : {
+          ...(runs === undefined ? {} : { numRuns: Number(runs) }),
           ...(seed === undefined ? {} : { seed: Number(seed) }),
           ...(path === undefined
             ? {}

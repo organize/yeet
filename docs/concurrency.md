@@ -344,6 +344,25 @@ If a lexical `using` or `await using` disposer throws while the generator is
 unwinding, the exception propagates. Multiple throwing lexical disposers follow
 JavaScript's native `SuppressedError` rules.
 
+## Broadcast one source to named consumers
+
+`signal.broadcast(source, consumers, { maxLag })` opens one async iterable and supplies each consumer with an ordered iterable of the same item references and a child scope signal.
+
+```ts
+const upload = await either(request.signal, async function* ({ signal }) {
+  const { format, digest, staged } = yield* await signal.broadcast(
+    (child) => readChunks(request.body, child),
+    { format: inspectHeader, digest: sha256, staged: stageUpload },
+    { maxLag: 2 },
+  )
+  return yield* await publish(staged, { format, digest }, signal)
+})
+```
+
+A consumer can return a value or an `Either`, synchronously or asynchronously. Successful values retain their consumer names. Breaking out of a branch loop or returning from its consumer retires that branch. A consumer failure or source rejection cancels the group. Pass the supplied signal into blocking I/O so pending operations can finish during teardown.
+
+Choose a positive safe integer for `maxLag`. It bounds the number of unread items per active consumer. A full branch pauses source pulls until it reads or retires. Each consumer can also be processing an item, and upstream buffering has its own limits. An empty consumer object succeeds without opening the source. [Executable upload example](../examples/nightmare-v.mts)
+
 ## The reviewer gets a turn
 
 The model is streaming a draft. The reviewer can stop it mid-sentence. Give

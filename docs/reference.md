@@ -56,17 +56,18 @@ bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
 
 ## Concurrency
 
-| API                       | Description                                                                                                             |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `all(inputs)`             | Run independent inputs concurrently and short-circuit by input order                                                    |
-| `collectAll(inputs)`      | Run independent inputs concurrently and partition all outcomes                                                          |
-| `signal.fork(task)`       | Start child work inside the current async `either` scope                                                                |
-| `signal.forkAll(tasks)`   | Run signal-aware child tasks and cancel siblings on first failure                                                       |
-| `signal.forkFirst(tasks)` | Return the first child `Right`, or every error in input order                                                           |
-| `signal.forkRace(tasks)`  | Return the first child outcome and abort losing tasks                                                                   |
-| `signal.forkEach(...)`    | Lazily map bounded child work and yield outcomes in settlement order                                                    |
-| `signal.select(sources)`  | Consume a fair async iterable of correlated `[source, item]` tuples. [Example](concurrency.md#the-reviewer-gets-a-turn) |
-| `signal.acquire(...)`     | Acquire a raw resource owned by the current async scope                                                                 |
+| API                                               | Description                                                                                                             |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `all(inputs)`                                     | Run independent inputs concurrently and short-circuit by input order                                                    |
+| `collectAll(inputs)`                              | Run independent inputs concurrently and partition all outcomes                                                          |
+| `signal.fork(task)`                               | Start child work inside the current async `either` scope                                                                |
+| `signal.forkAll(tasks)`                           | Run signal-aware child tasks and cancel siblings on first failure                                                       |
+| `signal.forkFirst(tasks)`                         | Return the first child `Right`, or every error in input order                                                           |
+| `signal.forkRace(tasks)`                          | Return the first child outcome and abort losing tasks                                                                   |
+| `signal.forkEach(...)`                            | Lazily map bounded child work and yield outcomes in settlement order                                                    |
+| `signal.broadcast(source, consumers, { maxLag })` | Share one bounded input across named consumers. [Example](concurrency.md#broadcast-one-source-to-named-consumers)       |
+| `signal.select(sources)`                          | Consume a fair async iterable of correlated `[source, item]` tuples. [Example](concurrency.md#the-reviewer-gets-a-turn) |
+| `signal.acquire(...)`                             | Acquire a raw resource owned by the current async scope                                                                 |
 
 ## Guards And Async Helpers
 

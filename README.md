@@ -122,11 +122,13 @@ A minified browser bundle importing just `either` measured **910 bytes gzipped**
 
 ## Nightmares
 
-Four incident reports double as executable tests. CI runs them on Node and Bun.
+Five incident reports double as executable tests. CI runs them on Node and Bun.
 
 - **[Quarterly Synergy Reconciliation](docs/nightmare-i.md)** follows the expense feed through parsing, concurrent policy checks, failed rollback, and a JSON round trip.
 - **[The Connection Has Tenure](docs/nightmare-ii.md)** poisons a shared connection on release. Any worker still using it during cleanup identifies itself in the incident memo.
 - **[The Backlog That Never Opened](examples/nightmare-iii.mts)** ends a dispatch shift after one retry and checks whether the fresh-job cursor ever opened.
 - **[The Reviewer Said Stop](examples/nightmare-iv.mts)** gives a reviewer one word against a ten-thousand-token draft. A switch on the source decides when to put the pen down.
+
+- **[The Auditor Only Read the Header](examples/nightmare-v.mts)** sends one upload to three consumers. A slow staging client sets the pace, and a failed rollback travels with the header rejection.
 
 [Documentation index](docs/README.md) · [API reference](docs/reference.md) · [Property tests and schedule replay](docs/testing.md) · [MIT license](LICENSE)

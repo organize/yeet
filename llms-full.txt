@@ -193,6 +193,8 @@ about. Runtime failures from detached forks still cancel the scope, but
 TypeScript cannot infer an error type from a promise that is started and never
 referenced.
 
+Use `yield* await signal.broadcast(source, { header, digest }, { maxLag: 2 })` to feed named consumers from one async iterable. Each consumer receives its branch and a child signal and returns a value or Either. A full branch pauses source pulls. An early successful consumer retires independently.
+
 Use `for await (const [source, item] of signal.select({ token, review }))`
 to consume named async iterable factories. Switching on `source` narrows
 `item`. Each factory receives a child AbortSignal on first pull. Ready inputs

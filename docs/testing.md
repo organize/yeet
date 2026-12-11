@@ -1,7 +1,7 @@
 # Testing and replay
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
-Nightmares I through IV on each runtime. The job uploads a `test-evidence`
+Nightmares I through V on each runtime. The job uploads a `test-evidence`
 artifact with the coverage summary and one JSON record per fast-check property
 and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
@@ -21,6 +21,10 @@ and count the turns each ready reader waits. The cleanup property schedules
 pending reads and iterator returns under parent cancellation and consumer exit,
 including failing disposers. Their report names are `select-fairness` and
 `select-cleanup`.
+
+The [broadcast properties](../src/broadcast-fuzzer.test.ts) schedule source pulls and up to six consumers with independent stopping points. They check ordered delivery, the lag bound, and source retirement. Shutdown cases vary parent cancellation, a domain rejection, and defects in the pending read, rollback, and iterator close. They check the primary failure, defect multiplicity, and exactly-once teardown. The duplicate-rollback counterexample also runs as a pinned regression.
+
+For a longer run, set `FC_RUNS=2500` and `FC_SEED=123` when running the property file on either runtime. A replay path or pinned regression runs one case.
 
 ## Reproduce a fast-check run
 

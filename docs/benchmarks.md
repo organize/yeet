@@ -139,6 +139,18 @@ Each invocation drains 48 NDJSON records. Each measured batch contains 64 invoca
 | Node 26.14.0 |         1,479 |         682 |                 871 |
 | Bun 1.4.5    |         2,694 |       1,124 |               1,522 |
 
+## Broadcast
+
+Run `node bench/broadcast.mts` or `bun bench/broadcast.mts`. Each sample sends 65,536 integers to every consumer and verifies each checksum. The table shows median source items per second across seven samples after two warmups, measured locally on arm64. The stalled consumer starts reading as the source produces item 32,768.
+
+| Consumers and lag                    | Node 26.8.1 before | Node after | Bun 1.4.5 before | Bun after |
+| ------------------------------------ | -----------------: | ---------: | ---------------: | --------: |
+| 1 consumer, lag 1                    |          2,245,374 |  2,533,037 |        3,394,995 | 5,665,773 |
+| 4 consumers, lag 2                   |          2,108,165 |  2,582,907 |        2,896,315 | 4,192,761 |
+| 4 consumers, one stalled, lag 32,768 |            250,722 |  2,404,050 |        2,442,988 | 3,603,362 |
+
+The original branch queue shifted one item off the front for every read. The revised queue advances an index, releases consumed references, and compacts a large backlog in batches. Add `--stress` for one checksum-verified pass of one million source items across 32 consumers.
+
 ## Read With Appropriate Suspicion
 
 These are microbenchmarks. Runtime version, CPU state, warmup, garbage
