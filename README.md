@@ -134,13 +134,13 @@ With Bun 1.4.5, a minified browser bundle importing just `either` measured **915
 
 ## Nightmares
 
-Six incident reports double as executable tests. CI runs them on Node and Bun.
+Six executable incident reports put several features under stress at once. CI replays them on Node and Bun. [What makes a Nightmare](docs/nightmares.md)
 
 - **[Quarterly Synergy Reconciliation](docs/nightmare-i.md)** follows the expense feed through parsing, concurrent policy checks, failed rollback, and a JSON round trip.
 - **[The Connection Has Tenure](docs/nightmare-ii.md)** poisons a shared connection on release. Any worker still using it during cleanup identifies itself in the incident memo.
-- **[The Backlog That Never Opened](examples/nightmare-iii.mts)** ends a dispatch shift after one retry and checks whether the fresh-job cursor ever opened.
-- **[The Reviewer Said Stop](examples/nightmare-iv.mts)** gives a reviewer one word against a ten-thousand-token draft. A switch on the source decides when to put the pen down.
-- **[The Auditor Only Read the Header](examples/nightmare-v.mts)** sends one upload to three consumers. A slow staging client sets the pace, and a failed rollback travels with the header rejection.
-- **[The Printer Lost Its Lease](examples/nightmare-vi.mts)** blocks a report until an unjoined child loses the lease. Rollback jams, and the typed result preserves both failures.
+- **[The Backlog That Never Opened](examples/nightmare-iii.mts)** stops the baggage belt with four tickets outstanding. Returning one of them jams the machine.
+- **[The Reviewer Said Stop](examples/nightmare-iv.mts)** gives City Hall one word of a 10,000-token retraction, a stale editorial command and a ticker that breaks during recall.
+- **[The Auditor Only Read the Header](examples/nightmare-v.mts)** sends 10,000 pages to a museum tape drive. A forged header and a full reel test two ways to lose the archive.
+- **[The Printer Lost Its Lease](examples/nightmare-vi.mts)** interrupts a government print queue in 36 schedules. Three maintenance tickets must come back in order and 9,997 print orders must stay unread.
 
 [Roadmap](docs/roadmap.md) · [Documentation index](docs/README.md) · [API reference](docs/reference.md) · [Property tests and schedule replay](docs/testing.md) · [MIT license](LICENSE)
