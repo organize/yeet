@@ -3,6 +3,7 @@ import type { Either, InferE, Left } from './either.ts'
 import { raise, type Raise } from './async.ts'
 import { runAsync, runSync } from './generator.ts'
 
+export { attempt } from './attempt.ts'
 export { raise } from './async.ts'
 export { ensure, ensureNotNull } from './guards.ts'
 export { left, right, type Either } from './either.ts'

@@ -601,19 +601,28 @@ describe('yeet unplugin transform', () => {
     }
   })
 
-  it('keeps scoped resource acquisition on the runtime path', () => {
-    const source = `
-      import { either } from '@big-time/yeet'
-      either(async function* ({ signal }) {
-        const resource = yield* signal.acquire(
-          () => ({ value: 42 }),
-          () => {},
-        )
-        return resource.value
-      })
-    `
-
-    expect(transformYeet(source, 'fixture.ts')).toBeNull()
+  it('retains delegation to an enclosing scope from a nested sequential flow', () => {
+    for (const step of [
+      'signal.acquire(open, close)',
+      'signal.spawn(load)',
+      'signal["acquire"](open, close)',
+      'spawn(load)',
+      'start(load)',
+      'getResource(open, close)',
+    ]) {
+      const source = `
+        import { either, scoped } from '@big-time/yeet'
+        scoped(async function* ({ signal }) {
+          const { spawn, acquire: getResource } = signal
+          const start = signal.spawn
+          return yield* await either(async function* () {
+            const pending = ${step}
+            return yield* pending
+          })
+        })
+      `
+      expect(transformYeet(source, 'fixture.ts')).toBeNull()
+    }
   })
 
   it('simplifies only statically primitive final returns', () => {
@@ -705,6 +714,129 @@ describe('yeet unplugin transform', () => {
       result: { _tag: 'Left', error: 'Nope' },
       events: ['dispose', 'finally'],
     })
+  })
+
+  it('fuses direct attempts, preserving argument order, catch boundaries and finally', async () => {
+    const body = `
+      import { attempt as tryRead } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(mode) {
+        const events = []
+        function read() {
+          events.push('work')
+          if (mode === 'throw') throw 'sync'
+          if (mode === 'reject') return Promise.reject('async')
+          return 7
+        }
+        function mapper() {
+          events.push('mapper')
+          if (mode === 'create') throw 'creating'
+          return cause => {
+            events.push('map')
+            if (mode === 'broken') throw 'mapping'
+            return { _tag: 'ReadFailed', cause }
+          }
+        }
+        const result = await either(async function* () {
+          try {
+            yield* tryRead(() => events.push('start'))
+            const value = yield* tryRead(
+              (events.push('thunk'), mode === 'broken' ? () => { throw 'source' } : read),
+              mapper()
+            )
+            return value
+          } catch (error) {
+            return { escaped: error }
+          } finally {
+            events.push('close')
+          }
+        })
+        return { result, events }
+      }
+    `
+    for (const mode of ['success', 'throw', 'reject', 'create', 'broken']) {
+      const { runtime, optimized, code } = await runBoth(body, [mode])
+      expect(simplify(optimized)).toEqual(simplify(runtime))
+      expect(code).not.toContain('tryRead(')
+      expect(code).not.toContain('.run()')
+    }
+  })
+
+  it('fuses default rejection and injected raise thunks without rewriting shadowed bindings', async () => {
+    const body = `
+      import { attempt } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(mode) {
+        return either(async function* ({ raise: fail }) {
+          {
+            const fail = async () => right(9)
+            const item = yield* await fail(() => 4)
+            if (item !== 9) throw 'shadowed'
+          }
+          yield* attempt(() => {
+            if (mode === 'attempt') throw 'direct'
+          })
+          const value = yield* await fail(async () => {
+            if (mode === 'raise') throw 'async'
+            return 7
+          })
+          return value
+        })
+      }
+    `
+    for (const mode of ['success', 'attempt', 'raise']) {
+      const { runtime, optimized, code } = await runBoth(body, [mode])
+      expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
+      expect(code).not.toContain('_yeetRaise')
+      expect(code).not.toContain('attempt(')
+    }
+  })
+
+  it('fuses a root attempt in a destructured /flow generator', () => {
+    const result = transformYeet(
+      `
+      import { either } from '@big-time/yeet/flow'
+      import { attempt as read } from '@big-time/yeet'
+      export const job = either(async function* ({raise}) {
+        const value = yield* read(load)
+        if (!value) return raise('missing')
+        return value
+      })
+    `,
+      'job.ts',
+    )
+    expect(result?.optimized).toBe(1)
+    expect(result?.code).not.toContain('read(load)')
+    expect(result?.code).toContain('catch')
+  })
+
+  it('runs direct and wrapped attempt steps once and propagates mapped errors', async () => {
+    const body = `
+      import { attempt as read } from ${JSON.stringify(YEET_SOURCE)}
+      const wrapped = fn => read(fn, cause => ({ _tag: 'Offline', cause }))
+      export async function run(fail) {
+        let calls = 0
+        const result = await either(async function* () {
+          const first = yield* read(() => ++calls)
+          const operation = wrapped(async () => {
+            calls++
+            if (fail) throw 'lost'
+            return 2
+          })
+          const second = yield* operation
+          return first + second
+        })
+        return { calls, result }
+      }
+    `
+    for (const fail of [false, true]) {
+      const { runtime, optimized } = await runBoth(body, [fail])
+      expect(simplify(optimized)).toEqual(simplify(runtime))
+      expect(simplify(optimized)).toEqual({
+        calls: 2,
+        result: fail
+          ? { _tag: 'Left', error: { _tag: 'Offline', cause: 'lost' } }
+          : { _tag: 'Right', value: 3 },
+      })
+    }
   })
 
   it('matches runtime behavior for async yield* await and raise(fn)', async () => {

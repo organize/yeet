@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHook } from 'node:async_hooks'
 
+import type { Raise } from '../src/async.ts'
+
+import { attempt } from '../src/attempt.ts'
 import { all, collectAll, either, scoped } from '../src/combinators.ts'
 import { type Right, right } from '../src/either.ts'
 
@@ -49,7 +52,91 @@ async function measure(
   console.log(label, Math.round(rates.sort((a, b) => a - b)[3]!), 'units/s')
 }
 
-if (process.argv.includes('--heap')) {
+if (process.argv.includes('--attempt-optimizer')) {
+  const { importBenchPair, cleanupBenchFixtures } =
+    await import('./bench-fixture.ts')
+  const source = `
+    import { either, attempt } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}
+    const read = async n => n + 1
+    const write = async n => {
+      if (!n) throw 'offline'
+      return n
+    }
+    export function post(n) {
+      return either(async function* () {
+        const cents = yield* attempt(() => read(n))
+        return yield* attempt(() => write(cents), cause => ({ _tag: 'Failed', cause }))
+      })
+    }
+  `
+  try {
+    const pair = await importBenchPair<{
+      post: (
+        n: number,
+      ) => Promise<import('../src/either.ts').Either<unknown, number>>
+    }>(source, 'attempt')
+    for (const [label, n] of [
+      ['success', 0],
+      ['failure', -1],
+    ] as const) {
+      for (const [name, { post }] of Object.entries(pair)) {
+        await measure(
+          `${name}-${label}`,
+          async () => {
+            let total = 0
+            for (let i = 0; i < iterations; i++) {
+              const result = await post(n)
+              total += result._tag === 'Right' ? result.value : -1
+            }
+            return total
+          },
+          label === 'success' ? 1 : -1,
+        )
+      }
+    }
+  } finally {
+    await cleanupBenchFixtures()
+  }
+} else if (process.argv.includes('--attempt')) {
+  const offline = new Error('offline')
+  const success = async () => 1
+  const failure = async (): Promise<number> => {
+    throw offline
+  }
+  for (const [label, work] of [
+    ['success', success],
+    ['failure', failure],
+  ] as const) {
+    for (const [name, body] of [
+      [
+        'raise',
+        async function* (raise: Raise) {
+          return yield* await raise(work)
+        },
+      ],
+      [
+        'attempt',
+        async function* () {
+          return yield* attempt(work)
+        },
+      ],
+    ] as const) {
+      await measure(
+        `${name}-${label}`,
+        async () => {
+          let total = 0
+          for (let i = 0; i < iterations; i++) {
+            const result = await either(body)
+            if (result._tag === 'Right') total += result.value
+            else if (result.error.cause === offline) total--
+          }
+          return total
+        },
+        label === 'success' ? 1 : -1,
+      )
+    }
+  }
+} else if (process.argv.includes('--heap')) {
   const gc = globalThis.gc
   if (!gc) throw new Error('run with node --expose-gc')
   function heapUsed() {

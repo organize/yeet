@@ -16,7 +16,12 @@ export type YeetTransformResult = {
 }
 
 type CombinatorName = 'either' | 'validate' | 'firstOf' | 'collect'
-type EitherIntrinsicName = 'ensure' | 'ensureNotNull' | 'left' | 'right'
+type EitherIntrinsicName =
+  | 'attempt'
+  | 'ensure'
+  | 'ensureNotNull'
+  | 'left'
+  | 'right'
 type HelperKey = 'raise' | 'left' | 'right'
 type StreamItemHelperName = 'chunks' | 'lines' | 'ndjson' | 'sse'
 
@@ -61,6 +66,7 @@ const COMBINATOR_NAMES = new Set<CombinatorName>([
   'collect',
 ])
 const EITHER_INTRINSIC_NAMES = new Set<EitherIntrinsicName>([
+  'attempt',
   'ensure',
   'ensureNotNull',
   'left',
@@ -159,17 +165,40 @@ function isCombinatorName(name: string): name is CombinatorName {
 function getEitherIntrinsicCall(
   path: NodePath<t.YieldExpression>,
   source: string,
+  raiseName: string | undefined,
 ): EitherIntrinsicCall | undefined {
   if (!path.node.delegate) return undefined
   const argument = path.get('argument')
   if (!argument.isExpression()) return undefined
 
-  const expression = skipTransparentExpressionPath(argument)
+  const input = skipTransparentExpressionPath(argument)
+  const awaited = input.isAwaitExpression()
+  const expression = input.isAwaitExpression()
+    ? skipTransparentExpressionPath(input.get('argument'))
+    : input
   if (!expression.isCallExpression()) return undefined
   const callee = expression.get('callee')
   if (!callee.isIdentifier()) return undefined
 
   const name = getImportedName(callee, source)
+  if (awaited) {
+    // Only inline a proven thunk. A promise or an arbitrary value selects a
+    // different raise overload and must still go through the runtime.
+    const fn = path.getFunctionParent()
+    const injected =
+      raiseName !== undefined &&
+      callee.node.name === raiseName &&
+      callee.scope.getBinding(raiseName) === fn?.scope.getBinding(raiseName)
+    const [work] = expression.node.arguments
+    if (
+      !fn?.node.async ||
+      (!injected && name !== 'raise') ||
+      expression.node.arguments.length !== 1 ||
+      !(t.isArrowFunctionExpression(work) || t.isFunctionExpression(work))
+    )
+      return undefined
+    return { name: 'attempt', call: expression, arguments: [work] }
+  }
   if (
     name === undefined ||
     !EITHER_INTRINSIC_NAMES.has(name as EitherIntrinsicName)
@@ -180,7 +209,14 @@ function getEitherIntrinsicCall(
   const intrinsic = name as EitherIntrinsicName
   const expectedArguments =
     intrinsic === 'ensure' || intrinsic === 'ensureNotNull' ? 2 : 1
-  if (expression.node.arguments.length !== expectedArguments) return undefined
+  if (intrinsic === 'attempt') {
+    if (
+      !path.getFunctionParent()?.node.async ||
+      ![1, 2].includes(expression.node.arguments.length)
+    )
+      return undefined
+  } else if (expression.node.arguments.length !== expectedArguments)
+    return undefined
 
   const args: t.Expression[] = []
   for (const input of expression.node.arguments) {
@@ -204,6 +240,12 @@ function getImportedName(
   const name = t.isIdentifier(imported) ? imported.name : imported.value
   const from = declaration.node.source.value
   if (from === source) return name
+  // The root re-exports the sequential helpers from /flow.
+  if (
+    (source === FLOW_MODULE && from === '@big-time/yeet') ||
+    (source === '@big-time/yeet' && from === FLOW_MODULE)
+  )
+    return name
   if (
     (name === 'left' || name === 'right') &&
     DEFAULT_MODULE_NAMES.includes(source) &&
@@ -302,9 +344,6 @@ function lowerEitherCall(
   if (fnPath.node.id !== null) return false
   if (fnPath.node.params.length > 1) return false
 
-  // The flow entry passes the callable raise helper directly.
-  if (source === FLOW_MODULE && t.isObjectPattern(fnPath.node.params[0]))
-    return false
   const parameter = parseEitherParameter(fnPath)
   if (parameter === undefined) return false
   const raiseName = parameter.raiseName
@@ -315,20 +354,11 @@ function lowerEitherCall(
   const programPath = callPath.scope.getProgramParent().path
   if (!programPath.isProgram()) return false
 
-  const helpers = ensureHelpers(programPath, source, state, ['right'])
-  const rightHelper = getHelper(helpers, 'right')
-  const raiseHelper =
-    raiseName === undefined
-      ? undefined
-      : getHelper(ensureHelpers(programPath, source, state, ['raise']), 'raise')
-
-  if (raiseHelper !== undefined) {
-    rewriteRaiseReferences(fnPath, raiseName, raiseHelper)
-  }
-  const leftHelper = usesEitherFailureIntrinsic(fnPath, source)
-    ? getHelper(ensureHelpers(programPath, source, state, ['left']), 'left')
-    : undefined
-  rewriteYieldExpressions(fnPath, source, leftHelper)
+  const helper = (key: HelperKey) =>
+    getHelper(ensureHelpers(programPath, source, state, [key]), key)
+  const rightHelper = helper('right')
+  rewriteYieldExpressions(fnPath, source, raiseName, () => helper('left'))
+  rewriteRaiseReferences(fnPath, raiseName, () => helper('raise'))
   rewriteEitherReturns(fnPath, rightHelper)
   appendFallthroughReturn(fnPath, rightHelper)
 
@@ -493,28 +523,6 @@ function parseEitherParameter(
   }
 
   return { raiseName: value.node.name }
-}
-
-function usesEitherFailureIntrinsic(
-  fnPath: NodePath<t.FunctionExpression>,
-  source: string,
-): boolean {
-  let usesFailureIntrinsic = false
-
-  fnPath.traverse({
-    Function(path: NodePath<t.Function>) {
-      if (path !== fnPath) path.skip()
-    },
-    YieldExpression(path: NodePath<t.YieldExpression>) {
-      const intrinsic = getEitherIntrinsicCall(path, source)
-      if (intrinsic?.name === 'ensure' || intrinsic?.name === 'ensureNotNull') {
-        usesFailureIntrinsic = true
-        path.stop()
-      }
-    },
-  })
-
-  return usesFailureIntrinsic
 }
 
 function isSafeEitherGenerator(
@@ -719,21 +727,49 @@ function isPlausibleEitherExpression(node: t.Expression): boolean {
   return false
 }
 
+// A nested sequential flow can close over a parent scope. Its lazy
+// operations must be delegated to, never read as an already settled Either.
+function isScopeOperation(callee: NodePath, seen: Set<t.Identifier>): boolean {
+  if (callee.isMemberExpression()) {
+    const { computed, property } = callee.node
+    if (computed && !t.isStringLiteral(property)) return true
+    const name = t.isIdentifier(property)
+      ? property.name
+      : t.isStringLiteral(property)
+        ? property.value
+        : undefined
+    return name === 'acquire' || name === 'spawn'
+  }
+  if (!callee.isIdentifier()) return false
+  const name = callee.node.name
+  if (name === 'acquire' || name === 'spawn') return true
+  const binding = callee.scope.getBinding(name)
+  if (!binding?.path.isVariableDeclarator() || seen.has(binding.identifier))
+    return false
+  const declaration = binding.path
+  // A destructured callee can rename either operation. Avoid guessing
+  // which object supplied it or what its iterator protocol is.
+  if (t.isObjectPattern(declaration.node.id)) return true
+  seen.add(binding.identifier)
+  const init = getConstBindingInitializer(declaration)
+  return (
+    init !== undefined &&
+    isScopeOperation(skipTransparentExpressionPath(init), seen)
+  )
+}
+
 function isPlausibleEitherExpressionPath(
   path: NodePath<t.Expression>,
   seen: Set<t.Identifier> = new Set(),
 ): boolean {
   const expression = skipTransparentExpressionPath(path)
-  if (expression.isCallExpression()) return true
+  if (expression.isCallExpression())
+    return !isScopeOperation(expression.get('callee'), seen)
 
   if (expression.isAwaitExpression()) {
     const argument = expression.get('argument')
     if (!argument.isExpression()) return false
-    const awaited = skipTransparentExpressionPath(argument)
-    return (
-      awaited.isCallExpression() ||
-      isPlausibleEitherExpressionPath(awaited, seen)
-    )
+    return isPlausibleEitherExpressionPath(argument, seen)
   }
 
   if (!expression.isIdentifier()) return false
@@ -1017,7 +1053,7 @@ function capitalize(value: string): string {
 function rewriteRaiseReferences(
   fnPath: NodePath<t.FunctionExpression>,
   raiseName: string | undefined,
-  raiseHelper: t.Identifier,
+  raiseHelper: () => t.Identifier,
 ): void {
   if (raiseName === undefined) return
   const raiseBinding = fnPath.scope.getBinding(raiseName)
@@ -1035,7 +1071,7 @@ function rewriteRaiseReferences(
         path.isReferencedIdentifier({ name: raiseName }) &&
         path.scope.getBinding(raiseName) === raiseBinding
       ) {
-        path.replaceWith(t.cloneNode(raiseHelper))
+        path.replaceWith(t.cloneNode(raiseHelper()))
       }
     },
   })
@@ -1044,7 +1080,8 @@ function rewriteRaiseReferences(
 function rewriteYieldExpressions(
   fnPath: NodePath<t.FunctionExpression>,
   source: string,
-  leftHelper: t.Identifier | undefined,
+  raiseName: string | undefined,
+  leftHelper: () => t.Identifier,
 ): void {
   const rewrites: YieldRewrite[] = []
 
@@ -1062,6 +1099,7 @@ function rewriteYieldExpressions(
           path,
           statement,
           source,
+          raiseName,
           leftHelper,
           fnPath.node.async,
         ),
@@ -1089,14 +1127,77 @@ function rewriteYieldExpressions(
   }
 }
 
+// Capture both arguments before entering the try. Only invoking the thunk
+// and awaiting its result belong to the rejection boundary.
+function buildAttemptRewrite(
+  path: NodePath<t.YieldExpression>,
+  statement: NodePath<t.Statement>,
+  work: t.Expression,
+  mapper: t.Expression | undefined,
+  left: t.Identifier,
+): YieldRewrite {
+  const thunk = path.scope.generateUidIdentifier('work')
+  const cause = path.scope.generateUidIdentifier('cause')
+  const value = path.scope.generateUidIdentifier('value')
+  const prelude: t.Statement[] = [constDeclaration(thunk, work)]
+  let failure: t.Expression = t.objectExpression([
+    t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
+    t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
+  ])
+  if (mapper) {
+    const onReject = path.scope.generateUidIdentifier('onReject')
+    prelude.push(constDeclaration(onReject, mapper))
+    failure = t.conditionalExpression(
+      t.binaryExpression(
+        '===',
+        t.cloneNode(onReject),
+        t.unaryExpression('void', t.numericLiteral(0)),
+      ),
+      failure,
+      t.callExpression(t.cloneNode(onReject), [t.cloneNode(cause)]),
+    )
+  }
+  const discard = isDirectYieldExpressionStatement(path)
+  const call = t.awaitExpression(t.callExpression(t.cloneNode(thunk), []))
+  if (!discard)
+    prelude.push(
+      t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(value))]),
+    )
+  prelude.push(
+    t.tryStatement(
+      t.blockStatement([
+        t.expressionStatement(
+          discard
+            ? call
+            : t.assignmentExpression('=', t.cloneNode(value), call),
+        ),
+      ]),
+      t.catchClause(
+        cause,
+        t.blockStatement([
+          generatedReturn(t.callExpression(t.cloneNode(left), [failure])),
+        ]),
+      ),
+    ),
+  )
+  return {
+    path,
+    statement,
+    replacement: value,
+    removeStatement: discard,
+    prelude,
+  }
+}
+
 function buildEitherYieldRewrite(
   path: NodePath<t.YieldExpression>,
   statement: NodePath<t.Statement>,
   source: string,
-  leftHelper: t.Identifier | undefined,
+  raiseName: string | undefined,
+  leftHelper: () => t.Identifier,
   asyncGenerator: boolean,
 ): YieldRewrite {
-  const intrinsic = getEitherIntrinsicCall(path, source)
+  const intrinsic = getEitherIntrinsicCall(path, source, raiseName)
   if (intrinsic === undefined) {
     const argument = path.node.argument
     if (argument === null || argument === undefined) {
@@ -1104,21 +1205,51 @@ function buildEitherYieldRewrite(
     }
 
     const temp = path.scope.generateUidIdentifier('yeet')
+    // A wrapper or const binding can hide an attempt from import analysis.
+    // Evaluate the expression once and run only lazy async steps.
+    const input = asyncGenerator
+      ? path.scope.generateUidIdentifier('step')
+      : temp
+    const prelude: t.Statement[] = [constDeclaration(input, argument)]
+    if (asyncGenerator) {
+      prelude.push(
+        constDeclaration(
+          temp,
+          t.conditionalExpression(
+            t.binaryExpression(
+              '===',
+              member(input, '_tag'),
+              t.stringLiteral('Attempt'),
+            ),
+            t.awaitExpression(t.callExpression(member(input, 'run'), [])),
+            t.cloneNode(input),
+          ),
+        ),
+      )
+    }
+    prelude.push(generatedLeftReturn(t.cloneNode(temp)))
     return {
       path,
       statement,
       replacement: asyncGenerator
         ? t.awaitExpression(member(temp, 'value'))
         : member(temp, 'value'),
-      prelude: [
-        constDeclaration(temp, argument),
-        generatedLeftReturn(t.cloneNode(temp)),
-      ],
+      prelude,
     }
   }
 
   const first = intrinsic.arguments[0]
   if (first === undefined) throw new Error('Missing yeet intrinsic argument')
+
+  if (intrinsic.name === 'attempt') {
+    return buildAttemptRewrite(
+      path,
+      statement,
+      first,
+      intrinsic.arguments[1],
+      leftHelper(),
+    )
+  }
 
   if (intrinsic.name === 'left') {
     const result = path.scope.generateUidIdentifier('yeetLeft')
@@ -1147,7 +1278,7 @@ function buildEitherYieldRewrite(
   }
 
   const second = intrinsic.arguments[1]
-  if (second === undefined || leftHelper === undefined) {
+  if (second === undefined) {
     throw new Error('Missing yeet guard lowering helper')
   }
 
@@ -1158,7 +1289,7 @@ function buildEitherYieldRewrite(
     intrinsic.name === 'ensure'
       ? t.unaryExpression('!', t.cloneNode(value))
       : t.binaryExpression('==', t.cloneNode(value), t.nullLiteral()),
-    generatedReturn(t.callExpression(t.cloneNode(leftHelper), [failure])),
+    generatedReturn(t.callExpression(t.cloneNode(leftHelper()), [failure])),
   )
 
   return {

@@ -13,7 +13,28 @@ the original runtime call exactly where it found it.
 
 Both the root `either` and the sequential `@big-time/yeet/flow` entry are
 recognized. A transformed sequential flow imports its helpers from `/flow`.
-Code that needs a live scope, such as the README's ledger job, uses the runtime.
+
+### Async steps
+
+In an async `either`, the optimizer recognizes direct imports of `attempt`
+from the root and `/flow`, including aliases. It evaluates both arguments in
+order, then invokes and awaits the thunk inside a `try` block. On failure,
+it returns a `Left` containing the mapped error or a `Rejected` value.
+A throw while constructing or invoking the mapper still reaches the
+surrounding code. A wrapper or local variable can hide an operation from
+static analysis, so the generated code checks for a lazy step at runtime.
+
+The same optimization applies to `yield* await raise(() => work())` when
+the argument is an inline function. Existing promises and ambiguous overloads
+still use `raise`. The `scoped` runner always retains its runtime driver.
+Keep `yield* signal.acquire(...)` and `yield* signal.spawn(...)` in that
+runner. A nested sequential generator delegating to these methods also
+stays on the runtime path. The transform cannot infer arbitrary helpers'
+return types. Keep custom iterator delegation in a named generator outside
+the inline transform.
+[Two-step measurements](benchmarks.md#optimizing-two-attempts)
+
+### Configuration
 
 ```ts
 // vite.config.ts
@@ -169,9 +190,8 @@ thenable payloads at async delegation and return sites.
 | NDJSON item loop    |    3,795 → 3,376 (-11%) |      6,825 → 6,246 (-8%) |
 | SSE item loop       |     2,546 → 2,392 (-6%) |      3,996 → 3,980 (-0%) |
 
-It bails on the abortable overload, escaped `raise` / `check`, `this`,
-`arguments`, mutable or unproven indirect `yield*` values, scoped context
-destructuring, non-`const` stream item bindings, stream helpers from other
+It bails on escaped `raise` / `check`, `this`,
+`arguments`, mutable or unproven indirect `yield*` values, non-`const` stream item bindings, stream helpers from other
 modules, and expression positions where hoisting would change evaluation. The
 runtime library remains the interpreter underneath, as dependable as a man in
 a dark suit explaining how rain becomes a river.

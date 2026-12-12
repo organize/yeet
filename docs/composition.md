@@ -36,6 +36,37 @@ A failed `check` contributes an error and gives the generator `undefined` for
 that step. Later checks still run. If any failed, the caller gets their errors
 in encounter order.
 
+## Map a rejection with `attempt`
+
+Use `yield* attempt(work)` in an async `either` or `scoped` generator.
+Each delegation calls `work` once. The result is awaited, and a synchronous
+throw or rejection stops the flow with `Rejected`. A second argument lets
+the caller name the failure.
+
+```ts
+import { attempt, either } from '@big-time/yeet/flow'
+
+function lookup(id: string, fetchUser: (id: string) => Promise<User>) {
+  return either(async function* () {
+    return yield* attempt(
+      () => fetchUser(id),
+      (cause) => ({ _tag: 'UserUnavailable', id, cause }),
+    )
+  })
+}
+// Promise<Either<{ readonly _tag: 'UserUnavailable'; readonly id: string;
+//                  readonly cause: unknown }, User>>
+```
+
+The mapper receives the original cause as `unknown`. If it throws, the
+exception escapes. In a scope, pass `signal` to the underlying operation
+inside the thunk for cooperative cancellation.
+
+A successful return passes through unchanged, including an `Either` value.
+For work that already returns `Promise<Either<E, A>>`, use `yield* await work()`
+to propagate its domain error. Use `raise.capture` to inspect the outcome
+locally and handle rejections too.
+
 ## Capture instead of short-circuit
 
 A lookup might fail locally while the claim can still be approved. Suppose
