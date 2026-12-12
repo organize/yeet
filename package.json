@@ -103,6 +103,7 @@
     "bench:quick": "bun run scripts/bench.ts --quick",
     "bench:quick:bun": "bun run scripts/bench.ts --target bun --quick",
     "bench:quick:node": "bun run scripts/bench.ts --target node --quick",
+    "bench:types": "bun run build && node scripts/bench-types.ts",
     "build": "tsdown",
     "check": "tsc --noEmit",
     "dev": "bun run src/index.ts",

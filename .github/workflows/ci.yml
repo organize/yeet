@@ -51,7 +51,10 @@ jobs:
             bun "$example"
           done
 
-      - name: Archive property seeds and coverage
+      - name: Measure consumer type checking
+        run: bun run bench:types
+
+      - name: Archive property seeds, coverage and type benchmarks
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -59,3 +62,4 @@ jobs:
           path: |
             coverage/coverage-summary.json
             fuzz-results/
+            bench-results.types.json

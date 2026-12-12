@@ -8,6 +8,112 @@ generator runtime, and through source transformed by yeet's unplugin. Stream
 rows compare a small manual NDJSON parser with yeet's full stream helper before
 and after lowering.
 
+## Consumer type checking
+
+Run `bun run bench:types` to rebuild the package and check generated consumers
+through its public exports. The [benchmark](../scripts/bench-types.ts) prints
+a summary and writes the raw samples, compiler version and machine details to
+`bench-results.types.json`. CI archives the file with the test evidence.
+Type errors fail the run. Timing thresholds can wait for a history of CI runs.
+
+For 256 launches with distinct child errors, median check time fell from
+**197 ms to 35 ms** and instantiations fell from 29,792 to 22,874. Previously
+each launch included the full `ExitError` union. Now the generator combines
+child domain errors and the scope adds the common failure types once.
+The launch can still report cancellation. A joined handle returns the full
+`Exit` and the outer result preserves the primary error inside `Suppressed`.
+
+Doubling the number of distinct tags still costs more than doubling the
+number of launches with one shared error. The sequential and scoped
+fixtures now show similar costs at 256 tags.
+
+### Local baseline
+
+TypeScript 7.1.1-rc on an Apple M5, macOS arm64. Each cell shows median
+check time in milliseconds with the observed minimum and maximum. A zero
+is below the compiler's reporting precision.
+
+| Fixture              |   8 |  32 |        128 |        256 |
+| -------------------- | --: | --: | ---------: | ---------: |
+| Plain union          |   0 |   0 |          1 |    1 (1–2) |
+| `either` + `attempt` |   1 |   2 | 12 (11–12) | 37 (35–39) |
+| `scoped` + `attempt` |   1 |   2 |         11 | 35 (34–38) |
+| `spawn`, distinct    |   1 |   2 | 12 (11–12) | 35 (34–42) |
+| `spawn`, shared      |   1 |   2 |          4 |   8 (8–10) |
+
+Type instantiations were identical across all five samples of each fixture.
+
+| Fixture              |     8 |    32 |    128 |    256 |
+| -------------------- | ----: | ----: | -----: | -----: |
+| Plain union          |     0 |     0 |      0 |      0 |
+| `either` + `attempt` | 1,236 | 1,716 |  3,636 |  6,196 |
+| `scoped` + `attempt` | 1,412 | 2,252 |  5,612 | 10,092 |
+| `spawn`, distinct    | 1,794 | 3,834 | 11,994 | 22,874 |
+| `spawn`, shared      | 1,710 | 3,462 | 10,470 | 19,814 |
+
+Each size counts steps in one async generator or members of a declared
+union for the plain control. Each step contributes a distinct tag and
+numeric literal payload, except the shared control where every launch
+uses the same pair. A caller switches on the inferred tag, checks each
+payload and requires `never` in the default branch. The scoped fixtures
+also account for cancellation, rejection and suppressed failures.
+
+The harness alternates fixture order, discards one warmup pass and takes
+five samples in fresh compiler processes. It reads `Check time` from
+`tsc --extendedDiagnostics` with strict checking, NodeNext resolution,
+`skipLibCheck` and single-threaded compilation. This excludes build time,
+startup and parsing. Editor latency and incremental builds need separate
+measurements.
+
+## Async attempt
+
+The fixture runs a sequential async generator with one step. The work returns
+a fulfilled promise or rejects with a shared error. These local medians measure
+runner overhead, with no I/O or optimizer. Each of five processes per engine
+took three warmups and seven timed samples of 16,384 calls. Rates are the
+median of the process medians, in millions of calls per second.
+
+| Runtime     | Outcome   | `yield* await raise(work)` | `yield* attempt(work)` |
+| ----------- | --------- | -------------------------: | ---------------------: |
+| Node 26.8.1 | Success   |                       3.57 |                   5.50 |
+| Node 26.8.1 | Rejection |                       1.41 |                   1.73 |
+| Bun 1.4.5   | Success   |                       4.45 |                   6.81 |
+| Bun 1.4.5   | Rejection |                       1.69 |                   2.00 |
+
+Node's `async_hooks` counted 14 promise initializations per success with
+`raise` and 10 with `attempt`. Rejections took 19 and 14 respectively.
+
+```sh
+node bench/core.mts --attempt
+bun bench/core.mts --attempt
+node bench/core.mts --attempt --promises
+```
+
+### Optimizing two attempts
+
+The fixture reads a number and posts it. Both calls return promises. The
+second step maps rejection to a domain error. Rates are millions of complete
+flows per second with no I/O. Each cell is the median of three process
+medians with the same warmups and sample sizes as above. The previous
+optimizer called the lazy operation's `run()` method for each step. The new
+optimizer emits a direct `try` block around each awaited invocation.
+
+| Runtime     | Outcome   | Generator | Previous optimizer | Direct lowering |
+| ----------- | --------- | --------: | -----------------: | --------------: |
+| Node 26.8.1 | Success   |      1.76 |               4.20 |           10.69 |
+| Node 26.8.1 | Rejection |      0.92 |               1.68 |            2.26 |
+| Bun 1.4.5   | Success   |      3.23 |               4.24 |           11.66 |
+| Bun 1.4.5   | Rejection |      1.71 |               2.28 |            3.66 |
+
+On Node, the optimized success path dropped from 18 promise initializations
+to 8. Rejection dropped from 16 to 6. Run the current comparison with:
+
+```sh
+node bench/core.mts --attempt-optimizer
+bun bench/core.mts --attempt-optimizer
+node bench/core.mts --attempt-optimizer --promises
+```
+
 ## Core runners
 
 The batch fixtures feed 32 outcomes to `all` or `collectAll`. Promise inputs
