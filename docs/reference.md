@@ -27,27 +27,26 @@ constructors, including when imported directly in Node or Bun.
 
 ## Generator Runners
 
-| API                       | Description                                                          |
-| ------------------------- | -------------------------------------------------------------------- |
-| `either(fn)`              | Short-circuiting sync or async generator runner                      |
-| `either(signal, asyncFn)` | Abort-aware async runner; `asyncFn` receives a scoped `RaiseContext` |
-| `validate(fn)`            | Accumulate every yielded error                                       |
-| `firstOf(fn)`             | Return the first yielded `Right`                                     |
-| `collect(fn)`             | Partition yielded values into errors and values                      |
+| API                         | Description                                                |
+| --------------------------- | ---------------------------------------------------------- |
+| `either(fn)`                | Short-circuiting sync or async generator runner            |
+| `scoped([parent,] asyncFn)` | Run with a `ScopeContext` and return `Promise<Exit<E, A>>` |
+| `validate(fn)`              | Accumulate every yielded error                             |
+| `firstOf(fn)`               | Return the first yielded `Right`                           |
+| `collect(fn)`               | Partition yielded values into errors and values            |
 
-For sequential work, `@big-time/yeet/flow` exports a smaller `either(fn)`
-for sync and async generators, along with `left`, `right`, `raise`, `ensure`,
-and `ensureNotNull`. The callback receives the callable `raise` helper,
-including `raise.capture`. Use the root entry for the scoped context or the
-parent-signal overload.
+The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
+The callback receives the callable `raise` helper, including `raise.capture`.
+Import `scoped` from the root for resources, child work and cancellation.
+Its callback receives a single `{ raise, signal }` object.
 
-In a minified browser bundle built by Bun 1.4.5, re-exporting only `either`
-from `/flow` took 910 bytes gzipped. The same measurement for the scoped root
-runner was 5,495 bytes. To compare imports in your own project, put one
+With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
+the root took 915 bytes gzipped. The same measurement for `scoped` was
+5,609 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js
-export { either } from '@big-time/yeet/flow'
+export { either } from '@big-time/yeet'
 ```
 
 ```sh
@@ -60,7 +59,7 @@ bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `all(inputs)`                                     | Run independent inputs concurrently and short-circuit by input order                                                    |
 | `collectAll(inputs)`                              | Run independent inputs concurrently and partition all outcomes                                                          |
-| `signal.fork(task)`                               | Start child work inside the current async `either` scope                                                                |
+| `signal.fork(task)`                               | Start a child and inspect its outcome locally or propagate it with `yield* await`                                       |
 | `yield* signal.spawn(task)`                       | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                           | Run signal-aware child tasks and cancel siblings on first failure                                                       |
 | `signal.forkFirst(tasks)`                         | Return the first child `Right`, or every error in input order                                                           |
@@ -72,19 +71,20 @@ bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
 
 ## Guards And Async Helpers
 
-| API                            | Description                                                        |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `ensure(condition, onFail)`    | Return `Right<void>` or `Left(onFail())`                           |
-| `ensureNotNull(value, onNull)` | Unwrap a non-nullish value or return `Left(onNull())`              |
-| `raise(error)`                 | Create a typed early return value                                  |
-| `raise(fn)`                    | Capture synchronous throw or promise rejection as `Left<Rejected>` |
-| `raise(promiseLike)`           | Capture promise rejection as `Left<Rejected>`                      |
-| `raise.capture(work)`          | Capture and flatten an outcome without short-circuiting            |
-| `aborted(reason)`              | Create an `Aborted` error payload                                  |
-| `rejected(cause)`              | Create a `Rejected` error payload                                  |
-| `siblingSettled()`             | Get the race-loser cancellation reason singleton                   |
-| `forkEachStopped()`            | Get the stopped-completion-stream reason singleton                 |
-| `suppressed(error, failures)`  | Create a `Suppressed` cleanup-failure payload                      |
+| API                               | Description                                                                        |
+| --------------------------------- | ---------------------------------------------------------------------------------- |
+| `ensure(condition, onFail)`       | Return `Right<void>` or `Left(onFail())`                                           |
+| `ensureNotNull(value, onNull)`    | Unwrap a non-nullish value or return `Left(onNull())`                              |
+| `yield* attempt(work, onReject?)` | Await a thunk in an async flow and short-circuit with `Rejected` or a mapped error |
+| `raise(error)`                    | Create a typed early return value                                                  |
+| `raise(fn)`                       | Capture synchronous throw or promise rejection as `Left<Rejected>`                 |
+| `raise(promiseLike)`              | Capture promise rejection as `Left<Rejected>`                                      |
+| `raise.capture(work)`             | Capture and flatten an outcome without short-circuiting                            |
+| `aborted(reason)`                 | Create an `Aborted` error payload                                                  |
+| `rejected(cause)`                 | Create a `Rejected` error payload                                                  |
+| `siblingSettled()`                | Get the race-loser cancellation reason singleton                                   |
+| `forkEachStopped()`               | Get the stopped-completion-stream reason singleton                                 |
+| `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                      |
 
 ## Serialization And Schemas
 

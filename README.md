@@ -10,6 +10,18 @@ npm install @big-time/yeet
 
 ESM, TypeScript declarations, zero runtime dependencies. Requires Node **26+** or Bun **1.4.5+**.
 
+## Upgrading from 0.7
+
+- Keep `either` for sequential generators. For cancellation, resources or
+  child work, use `scoped(parent, async function* ({ signal, raise }) { … })`.
+  The parent is optional. The result always includes scope failures.
+- Use `yield* signal.spawn(task)` for a child whose failure must cancel
+  its siblings. A plain `signal.fork(task)` now returns an outcome for the
+  caller to inspect. Propagate it with `yield* await`. The same applies
+  to fork groups. [Migration examples](docs/concurrency.md#scoped-forks)
+- `left` preserves literal tags and infers readonly properties for inline
+  object literals. Supply an explicit error type when you need wider types.
+
 ## Quick start
 
 First, the expense policy. A claim needs a positive amount in whole cents. A live demo needs someone else's signature.
@@ -22,7 +34,7 @@ type Claim = { id: string; cents: number; liveDemo: boolean }
 function approve(claim: Claim) {
   return flow(function* (raise) {
     yield* ensure(Number.isSafeInteger(claim.cents) && claim.cents > 0, () => ({
-      _tag: 'InvalidAmount' as const,
+      _tag: 'InvalidAmount',
       cents: claim.cents,
     }))
     if (claim.liveDemo) return raise({ _tag: 'LiveDemo', id: claim.id })
@@ -67,7 +79,7 @@ For a log label, `outcomeTag(result)` gives you `'Right'`, `'InvalidAmount'`, or
 The nightly job uses the same policy. The application supplies a ledger connection and a feed of decoded claims. The scope owns the connection, and each worker passes its child signal to the database write.
 
 ```ts
-import { either } from '@big-time/yeet'
+import { attempt, scoped } from '@big-time/yeet'
 
 type Ledger = {
   post(id: string, cents: number, signal: AbortSignal): Promise<void>
@@ -79,7 +91,7 @@ function postBatch(
   claims: AsyncIterable<Claim>,
   connect: (signal: AbortSignal) => Promise<Ledger>,
 ) {
-  return either(parent, async function* ({ signal }) {
+  return scoped(parent, async function* ({ signal }) {
     const ledger = yield* signal.acquire(connect, (db) => db.close())
     let posted = 0
 
@@ -87,9 +99,9 @@ function postBatch(
       claims,
       { concurrency: 4 },
       (claim, child) =>
-        flow(async function* (raise) {
+        flow(async function* () {
           const cents = yield* approve(claim)
-          return yield* await raise(() => ledger.post(claim.id, cents, child))
+          return yield* attempt(() => ledger.post(claim.id, cents, child))
         }),
     )
     for await (const { result } of workers) {
@@ -101,7 +113,7 @@ function postBatch(
 }
 ```
 
-The inferred return type can be written as `Promise<Exit<ClaimError, number>>`, where `ClaimError = InferE<ReturnType<typeof approve>>`. A rejected write becomes `Rejected`. Cancelling the parent produces `Aborted`. If a claim stops the batch and closing the ledger also fails, `Suppressed` carries the claim error and the cleanup rejection. Writes that already completed stay posted.
+The inferred return type can be written as `Promise<Exit<ClaimError, number>>`, where `ClaimError = InferE<ReturnType<typeof approve>>`. A synchronous throw or rejected write becomes `Rejected`. [Map a rejection to a domain error](docs/composition.md#map-a-rejection-with-attempt) with the second argument to `attempt`. Cancelling the parent produces `Aborted`. If a claim stops the batch and closing the ledger also fails, `Suppressed` carries the claim error and the cleanup rejection. Writes that already completed stay posted.
 
 The placement of `yield* result` is a policy decision. Here it stops the batch on the first failed completion. A reconciliation job that should finish the feed can inspect each `result._tag`, record failed claim IDs, and continue. [Concurrency and resource ownership](docs/concurrency.md) · [Reading NDJSON one record at a time](docs/streams.md)
 
@@ -118,17 +130,17 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 
 ## Benchmarks
 
-A minified browser bundle importing just `either` measured **910 bytes gzipped** from `/flow` and **5,495 bytes** from the scoped root with Bun 1.4.5. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
+With Bun 1.4.5, a minified browser bundle importing just `either` measured **915 bytes gzipped**. Importing just `scoped` measured **5,609 bytes**. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
 
 ## Nightmares
 
-Five incident reports double as executable tests. CI runs them on Node and Bun.
+Six incident reports double as executable tests. CI runs them on Node and Bun.
 
 - **[Quarterly Synergy Reconciliation](docs/nightmare-i.md)** follows the expense feed through parsing, concurrent policy checks, failed rollback, and a JSON round trip.
 - **[The Connection Has Tenure](docs/nightmare-ii.md)** poisons a shared connection on release. Any worker still using it during cleanup identifies itself in the incident memo.
 - **[The Backlog That Never Opened](examples/nightmare-iii.mts)** ends a dispatch shift after one retry and checks whether the fresh-job cursor ever opened.
 - **[The Reviewer Said Stop](examples/nightmare-iv.mts)** gives a reviewer one word against a ten-thousand-token draft. A switch on the source decides when to put the pen down.
-
 - **[The Auditor Only Read the Header](examples/nightmare-v.mts)** sends one upload to three consumers. A slow staging client sets the pace, and a failed rollback travels with the header rejection.
+- **[The Printer Lost Its Lease](examples/nightmare-vi.mts)** blocks a report until an unjoined child loses the lease. Rollback jams, and the typed result preserves both failures.
 
-[Documentation index](docs/README.md) · [API reference](docs/reference.md) · [Property tests and schedule replay](docs/testing.md) · [MIT license](LICENSE)
+[Roadmap](docs/roadmap.md) · [Documentation index](docs/README.md) · [API reference](docs/reference.md) · [Property tests and schedule replay](docs/testing.md) · [MIT license](LICENSE)

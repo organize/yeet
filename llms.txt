@@ -11,7 +11,7 @@ package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 ## Core idiom
 
 ```ts
-import { either, left, right, type Either } from '@big-time/yeet'
+import { attempt, either, scoped, left, right, type Either } from '@big-time/yeet'
 
 const result = either(function* (raise) {
   const user = yield* getUser(id)
@@ -21,6 +21,12 @@ const result = either(function* (raise) {
 })
 // Either<UserError | "Inactive" | OrderError, { user: User; orders: Order[] }>
 ```
+
+In async generators use `yield* attempt(() => fetchUser(id))` to turn a throw
+or rejection into `Rejected`. Supply a mapper such as
+`cause => ({ _tag: 'UserUnavailable', cause })` as the second argument for
+a typed domain error. The thunk starts on delegation. Both the root and
+`/flow` export `attempt`.
 
 Rules for generated code:
 
@@ -35,33 +41,25 @@ Rules for generated code:
 ## Cancellation
 
 ```ts
-const result = await either(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* ({ signal }) {
   const user = yield* await fetchUser(id, signal)
   return user
 })
-// Either<Aborted | FetchUserError, User>
+// Exit<FetchUserError, User>
 ```
 
-Cancellation is cooperative. Pass the same signal to `either`, stream helpers,
+Cancellation is cooperative. Pass the same signal to `scoped`, stream helpers,
 and underlying I/O.
-The injected callback parameter is a callable `RaiseContext`; prefer
-`async function* ({ raise, signal })` when you need both, or
-`async function* ({ signal })` when you only need cancellation. The same enriched
-child signal is passed as the callback's second argument for compatibility.
+The `scoped` callback receives one `ScopeContext` object. Destructure
+`{ raise, signal }` to use both helpers. Sequential `either` only supplies `raise`.
 
 Use `yield* signal.spawn(task)` to start a child and include its failures in
 the parent’s error union. Keep the handle to `yield* await handle.join()` later.
 
-Inside async `either`, that signal also has `fork(task)`, `forkAll(tasks)`,
-`forkFirst(tasks)`, `forkRace(tasks)`, and `forkEach(items, options, task)`. Use
-these for scoped child work;
-every task receives a child `ScopeSignal`. A forked child `Left`, a scoped
-`forkAll` / `forkRace` failure, parent abort, or normal scope close aborts
-sibling work. `forkFirst` is different: candidate `Left` and `Rejected` values
-are collected while viable siblings continue. When `forkFirst` or `forkRace`
-gets a winning `Right`, losers are aborted with `siblingSettled()`
-(`{ _tag: 'SiblingSettled' }`). These helpers are not root exports and are not
-for sync `either`.
+Use `yield* signal.spawn(task)` for a child whose failure must cancel the
+parent. With `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast`,
+inspect the outcome locally or propagate it with `yield* await`. Groups
+still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary
 failure remains primary and cleanup rejections are attached as `Suppressed`
 Exit-error data. If a `forkFirst` / `forkRace` `Right` wins but a loser rejects
@@ -71,7 +69,7 @@ because `signal.aborted`; it widens the task error union and losers are
 discarded. Honor the signal and let yeet surface `Aborted` / `SiblingSettled`.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const user = signal.fork((signal) => fetchUser(id, signal))
   const settings = signal.fork((signal) => fetchSettings(id, signal))
   return {
@@ -88,7 +86,7 @@ failure. Use `yield* await signal.forkFirst([...])` when the first `Right` wins;
 candidate failures do not stop siblings, and all-failed errors are returned in
 input order. Use `yield* await signal.forkRace([...])` when the first child
 outcome wins; a winning `Right` aborts losers without poisoning the enclosing
-`either`.
+scope.
 
 Use `signal.forkEach(items, { concurrency }, task)` for lazy bounded fan-out
 over an `Iterable` or `AsyncIterable`. It yields `{ item, index, result }`
@@ -107,7 +105,7 @@ take turns, with one outstanding read or buffered item per input. Leaving
 the loop aborts and joins readers before returning.
 
 Use `yield* signal.acquire(factory, release)` for a resource owned by the
-remaining async `either` scope. The factory is lazy, receives the owning
+remaining scope. The factory is lazy, receives the owning
 `ScopeSignal`, and may return a raw value, `Either`, promise, or promised
 `Either`. Do not pass an already-started promise: `acquire` is factory-only so
 an aborted scope can start nothing. The release callback is optional only for
@@ -117,7 +115,7 @@ parent resources in LIFO order. Cleanup failures become `Rejected` /
 native `using` / `await using` for lexical rather than scope lifetime.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const conn = yield* signal.acquire(
     (signal) => pool.connect({ signal }),
     (conn) => conn.release(),
@@ -128,7 +126,7 @@ const result = await either(async function* ({ signal }) {
 ```
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   for await (const { item, result } of signal.forkEach(
     documents,
     { concurrency: 8 },
@@ -153,7 +151,7 @@ import { bytes, collectText, consume, ndjson, sse } from '@big-time/yeet/stream'
 Use `bytes` / `text` / `json` for one bounded final value:
 
 ```ts
-const result = await either(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* ({ signal }) {
   const file = yield* await bytes(request, { maxBytes: 25_000_000, signal })
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
@@ -163,13 +161,13 @@ const result = await either(signal, async function* ({ signal }) {
 Stream helpers also compose with the build-time optimizer in non-abortable
 flows: `yield* await json(body)` and `yield* next` where `next` is a `const`
 item from yeet `ndjson` / `sse` / `lines` / `chunks` lower to plain checks.
-Abortable `either(signal, ...)` stays on the runtime path.
+Abortable `scoped(signal, ...)` stays on the runtime path.
 
 Use `collectText` or `consume` for hot AI text-delta drains; these avoid a
 `Right` allocation per successful chunk:
 
 ```ts
-const result = await either(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* ({ signal }) {
   return yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -181,7 +179,7 @@ const result = await either(signal, async function* ({ signal }) {
 Use `ndjson` / `sse` when each parsed item should compose with `yield*`:
 
 ```ts
-const result = await either(signal, async function* ({ raise, signal }) {
+const result = await scoped(signal, async function* ({ raise, signal }) {
   const res = yield* await raise(fetch(url, { signal }))
 
   for await (const next of sse(res.body, { signal })) {
