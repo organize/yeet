@@ -731,3 +731,16 @@ describe('Symbol.toPrimitive', () => {
     expect(String(left('oops'))).toBe('oops')
   })
 })
+
+it('preserves literal tags and accepts explicitly widened errors', () => {
+  const result = left({ _tag: 'InvalidAmount', cents: 0 })
+  const tag: 'InvalidAmount' = result.error._tag
+  expect(tag).toBe('InvalidAmount')
+  const widened = left<{ _tag: string; cents: number }>(result.error)
+  const update = () => {
+    // @ts-expect-error Inferred object literals are readonly.
+    result.error.cents = 0
+    widened.error.cents = 1
+  }
+  expect(typeof update).toBe('function')
+})

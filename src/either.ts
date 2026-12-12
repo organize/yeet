@@ -151,7 +151,7 @@ export class Right<out A> {
  * Constructs a {@link Left} (error) value.
  * @param e - The error.
  */
-export function left<E>(e: E): Left<E> {
+export function left<const E>(e: E): Left<E> {
   return new Left(e)
 }
 

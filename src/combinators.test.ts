@@ -2965,7 +2965,7 @@ it.each([true, false])(
     const step = deferred<IteratorResult<Left<string>, void>>()
     const run = either(parent.signal, () => {
       const gen = (async function* () {
-        yield left('input')
+        yield left<string>('input')
       })()
       gen.next = asyncGeneratorNext
       return gen
