@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 
-import { either, left, right } from '../src/index.ts'
+import { scoped, left, right } from '../src/index.ts'
 
 async function run(rejectHeader: boolean) {
   let pulls = 0
@@ -15,7 +15,7 @@ async function run(rejectHeader: boolean) {
     }
   }
 
-  const job = either(async function* ({ signal }) {
+  const job = scoped(async function* ({ signal }) {
     return yield* await signal.broadcast(
       upload,
       {
@@ -23,7 +23,7 @@ async function run(rejectHeader: boolean) {
           for await (const chunk of chunks) {
             assert.equal(chunk, 1)
             return rejectHeader
-              ? left({ _tag: 'UnsupportedFormat' } as const)
+              ? left({ _tag: 'UnsupportedFormat' })
               : ('PDF' as const)
           }
           throw new Error('Empty upload')

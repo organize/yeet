@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { either, right } from '../src/index.ts'
+import { scoped, right } from '../src/index.ts'
 
 // The model has plenty left to say. The reviewer has exactly one word.
 const reviewed = Promise.withResolvers<void>()
@@ -28,7 +28,7 @@ async function* review(signal: AbortSignal) {
 }
 
 // oxlint-disable-next-line require-yield
-const verdict = await either(async function* ({ signal }) {
+const verdict = await scoped(async function* ({ signal }) {
   const draft: number[] = []
   for await (const [source, item] of signal.select({ token, review })) {
     switch (source) {

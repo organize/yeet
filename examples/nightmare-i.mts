@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   type Either,
   type ScopeSignal,
-  either,
+  scoped,
   exitSchema,
   isLeft,
   isRight,
@@ -110,7 +110,7 @@ const source = kafkaOverFax(expenseFeed, sourceState)
 const recoverableFailures: unknown[] = []
 const approved: unknown[] = []
 
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   log('The quarterly batch begins. Nobody has checked the calendar.')
 
   await using completions = signal.forkEach(
@@ -294,7 +294,7 @@ async function adjudicateExpense(
         async () => {
           await microticks(expense.id === 'demo' ? 2 : 1)
           return left({
-            _tag: 'OpenAIUnavailable' as const,
+            _tag: 'OpenAIUnavailable',
             explanation: 'capacity has become a philosophical concept',
           })
         },
@@ -365,7 +365,7 @@ async function adjudicateExpense(
     )
     await waitUntilAborted(signal)
     return left({
-      _tag: 'ClaimStopped' as const,
+      _tag: 'ClaimStopped',
       claim: expense.id,
       reason: signal.reason,
     })
@@ -379,7 +379,7 @@ async function adjudicateExpense(
       expense.id,
     )
     return left({
-      _tag: 'LiveDemoDetected' as const,
+      _tag: 'LiveDemoDetected',
       claim: expense.id,
       action: 'cancel everything including the meeting',
       rationale,

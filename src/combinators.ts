@@ -1,6 +1,6 @@
 import {
   type Aborted,
-  type RaiseContext,
+  type ScopeContext,
   type Exit,
   type ExitError,
   type ForkEachCompletion,
@@ -12,7 +12,6 @@ import {
   type ScopeTask,
   type SpawnedTask,
   aborted,
-  capture,
   forkEachStopped,
   rejected,
   raise,
@@ -30,29 +29,26 @@ import {
   left,
   right,
 } from './either.ts'
-import { finishEither, runSync, runAsync } from './generator.ts'
+import { finishEither } from './generator.ts'
 import { selectSources, type SelectSource } from './select.ts'
 
 const NO_CLEANUP_FAILURES: readonly Rejected[] = []
-const SYNC_GENERATOR_FUNCTION = /* @__PURE__ */ Object.getPrototypeOf(
-  function* () {},
-)
 
-async function eitherAsync<Eff extends Either<any, any>, Ret>(
-  gen: AsyncGenerator<Eff, Ret, unknown>,
-  scope: ScopeSource,
+async function runScoped<Eff extends Either<any, any>, Ret>(
+  body: ScopeBody<Eff, Ret>,
+  scope: ScopeRuntime,
 ): Promise<Either<any, any>> {
   let result: Either<any, any> | undefined
   let thrown = false
   let thrownCause: unknown
   try {
+    const gen = body({ raise, signal: scope.signal })
     let value: unknown
     let hasValue = false
 
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
-      const before = peekScope(scope)
-      const existing = before?.currentFailure()
+      const existing = scope.currentFailure()
       if (existing !== undefined) {
         await gen.return(undefined as Ret)
         result = existing
@@ -60,11 +56,7 @@ async function eitherAsync<Eff extends Either<any, any>, Ret>(
       }
 
       const pending = hasValue ? gen.next(value) : gen.next()
-      const currentScope = peekScope(scope)
-      const next =
-        currentScope === undefined
-          ? await pending
-          : await currentScope.waitForStep(pending)
+      const next = await scope.waitForStep(pending)
       if (isScopeFailure(next)) {
         await pending
         await gen.return(undefined as Ret)
@@ -90,33 +82,26 @@ async function eitherAsync<Eff extends Either<any, any>, Ret>(
     thrown = true
     thrownCause = cause
   } finally {
-    const currentScope = peekScope(scope)
-    if (currentScope === undefined) {
-      if (thrown) {
-        throwWithCleanupFailures(thrownCause, NO_CLEANUP_FAILURES)
-      }
-    } else {
-      const closeFailure = await currentScope.close()
-      const cleanupFailures = currentScope.currentCleanupFailures()
-      if (thrown) {
-        throwWithCleanupFailures(thrownCause, cleanupFailures)
-      }
-      if (closeFailure !== undefined && closeFailure !== result) {
-        result =
-          result?._tag === 'Left'
-            ? withSuppressed(
-                result,
-                cleanupFailures.length === 0
-                  ? cleanupFailuresFromError(closeFailure.error)
-                  : cleanupFailures,
-              )
-            : closeFailure
-      }
+    const closeFailure = await scope.close()
+    const cleanupFailures = scope.currentCleanupFailures()
+    if (thrown) {
+      throwWithCleanupFailures(thrownCause, cleanupFailures)
+    }
+    if (closeFailure !== undefined && closeFailure !== result) {
+      result =
+        result?._tag === 'Left'
+          ? withSuppressed(
+              result,
+              cleanupFailures.length === 0
+                ? cleanupFailuresFromError(closeFailure.error)
+                : cleanupFailures,
+            )
+          : closeFailure
     }
   }
 
   if (result === undefined) {
-    throw new Error('Unreachable: async either completed without a result')
+    throw new Error('Unreachable: scoped completed without a result')
   }
   return result
 }
@@ -142,9 +127,10 @@ function throwWithCleanupFailures(
 type ScopeRuntime = {
   readonly waitForStep: <T>(pending: Promise<T>) => Promise<T | Left<any>>
   readonly signal: ScopeSignal
-  readonly enableFork: () => void
   readonly abort: (reason?: unknown) => void
   readonly close: () => Promise<Left<any> | undefined>
+  readonly beginAcquisition: () => boolean
+  readonly endAcquisition: () => void
   readonly registerResource: (
     resource: unknown,
     release?: (resource: any) => void | PromiseLike<void>,
@@ -228,46 +214,53 @@ class AcquisitionIterator implements AsyncIterableIterator<
     const before = dominantFailure(this.#owner)
     if (before !== undefined) return this.#fail(before)
 
-    let result: unknown
+    if (!this.#owner.beginAcquisition()) {
+      return this.#fail(left(aborted(this.#owner.signal.reason)))
+    }
     try {
-      result = await Promise.try(this.#factory, this.#owner.signal)
-    } catch (cause) {
-      const failure = toRejectedLeft(cause)
+      let result: unknown
+      try {
+        result = await Promise.try(this.#factory, this.#owner.signal)
+      } catch (cause) {
+        const failure = toRejectedLeft(cause)
+        const dominant = dominantFailure(this.#owner)
+        if (dominant !== undefined) {
+          this.#owner.appendCleanupFailures([failure.error])
+          return this.#fail(dominant)
+        }
+        this.#owner.fail(failure)
+        return this.#fail(failure)
+      }
+
       const dominant = dominantFailure(this.#owner)
-      if (dominant !== undefined) {
-        this.#owner.appendCleanupFailures([failure.error])
-        return this.#fail(dominant)
+      if (result instanceof Left) {
+        if (dominant !== undefined) return this.#fail(dominant)
+        this.#owner.fail(result)
+        return this.#fail(result)
       }
-      this.#owner.fail(failure)
-      return this.#fail(failure)
-    }
 
-    const dominant = dominantFailure(this.#owner)
-    if (result instanceof Left) {
-      if (dominant !== undefined) return this.#fail(dominant)
-      this.#owner.fail(result)
-      return this.#fail(result)
-    }
-
-    const resource = result instanceof Right ? result.value : result
-    try {
-      this.#owner.registerResource(resource, this.#release)
-    } catch (cause) {
-      const registrationFailure = toRejectedLeft(cause)
-      const current = dominantFailure(this.#owner)
-      if (current !== undefined) {
-        this.#owner.appendCleanupFailures([registrationFailure.error])
-        return this.#fail(current)
+      const resource = result instanceof Right ? result.value : result
+      try {
+        this.#owner.registerResource(resource, this.#release)
+      } catch (cause) {
+        const registrationFailure = toRejectedLeft(cause)
+        const current = dominantFailure(this.#owner)
+        if (current !== undefined) {
+          this.#owner.appendCleanupFailures([registrationFailure.error])
+          return this.#fail(current)
+        }
+        this.#owner.fail(registrationFailure)
+        return this.#fail(registrationFailure)
       }
-      this.#owner.fail(registrationFailure)
-      return this.#fail(registrationFailure)
+
+      const after = dominantFailure(this.#owner)
+      if (after !== undefined) return this.#fail(after)
+
+      this.#state = 1
+      return this.#stopRequested ? this.#done : { done: true, value: resource }
+    } finally {
+      this.#owner.endAcquisition()
     }
-
-    const after = dominantFailure(this.#owner)
-    if (after !== undefined) return this.#fail(after)
-
-    this.#state = 1
-    return this.#stopRequested ? this.#done : { done: true, value: resource }
   }
 
   #fail(failure: Left<any>): IteratorYieldResult<Left<any>> {
@@ -292,52 +285,21 @@ type ScopedTaskHandle<E, A> = {
   readonly abort: (reason?: unknown) => void
 }
 
-type RaiseContextState = {
-  readonly parent: AbortSignal | undefined
-  scope?: ScopeRuntime
-  forkEnabled: boolean
-  sync: boolean
-}
-
-const RAISE_CONTEXT_STATE = Symbol()
-
-type RaiseContextHandle = RaiseContext & {
-  readonly [RAISE_CONTEXT_STATE]: RaiseContextState
-}
-
-type ScopeSource = ScopeRuntime | RaiseContextState
-
-const RAISE_CONTEXT_PROPERTIES = {
-  capture: { configurable: true, value: capture },
-  raise: {
-    configurable: true,
-    get(this: RaiseContextHandle) {
-      return this
-    },
-  },
-  signal: {
-    configurable: true,
-    get(this: RaiseContextHandle) {
-      return this[RAISE_CONTEXT_STATE].sync
-        ? syncScopeSignal()
-        : ensureRaiseContextScope(this).signal
-    },
-  },
-} as const satisfies PropertyDescriptorMap
-
 function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   const controller = new AbortController()
   let observingStep = false
   let stepFailure: Left<any> | undefined
   let children: Set<Promise<Either<any, any>>> | undefined
   let recordedCleanupFailures: Rejected[] | undefined
-  let selections: Set<(reason: unknown) => Promise<void>> | undefined
-  let selectionFailures: Rejected[] | undefined
+  type StopReader = (reason: unknown) => Promise<void>
+  let readers: Set<StopReader> | undefined
+  let opening = 0
+  let drained: ReturnType<typeof Promise.withResolvers<void>> | undefined
+  let lateFailures: Rejected[] | undefined
   let resources: AsyncDisposableStack | undefined
   let failure: Left<any> | undefined
   let closing = false
   let closePromise: Promise<Left<any> | undefined> | undefined
-  let forkEnabled = false
   let parentCleanup: (() => void) | undefined
 
   const fail = (
@@ -380,7 +342,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     factory: (signal: ScopeSignal) => unknown,
     release?: ResourceRelease,
   ): AcquisitionIterator {
-    ensureForkEnabled('acquire')
     if (typeof factory !== 'function') {
       return new AcquisitionIterator(scope, () =>
         toRejectedLeft(
@@ -398,28 +359,30 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     return new AcquisitionIterator(scope, factory, release)
   }
 
-  function stopSelections(): void {
-    for (const stop of selections ?? []) void stop(controller.signal.reason)
+  function stopReaders(): void {
+    for (const stop of readers ?? []) void stop(controller.signal.reason)
+  }
+
+  function trackReader(stop: StopReader): boolean {
+    if (closing || scope.signal.aborted) return false
+    if (!readers?.size)
+      scope.signal.addEventListener('abort', stopReaders, { once: true })
+    ;(readers ??= new Set()).add(stop)
+    return true
+  }
+
+  function untrackReader(stop: StopReader, errors?: Rejected[]): void {
+    readers?.delete(stop)
+    if (!readers?.size) scope.signal.removeEventListener('abort', stopReaders)
+    if (errors?.length) (lateFailures ??= []).push(...errors)
   }
 
   function select<const S extends { [K in keyof S]: SelectSource }>(
     sources: S,
   ) {
-    ensureForkEnabled('select')
     return selectSources(sources, {
-      start(stop) {
-        if (closing || scope.signal.aborted) return false
-        if (!selections?.size)
-          scope.signal.addEventListener('abort', stopSelections, { once: true })
-        ;(selections ??= new Set()).add(stop)
-        return true
-      },
-      finish(stop, errors) {
-        selections?.delete(stop)
-        if (!selections?.size)
-          scope.signal.removeEventListener('abort', stopSelections)
-        if (errors?.length) (selectionFailures ??= []).push(...errors)
-      },
+      start: trackReader,
+      finish: untrackReader,
       fail(cause) {
         scope.fail(toRejectedLeft(cause))
       },
@@ -470,9 +433,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       return step
     },
     signal,
-    enableFork() {
-      forkEnabled = true
-    },
     abort(reason?: unknown) {
       if (!controller.signal.aborted) controller.abort(reason)
     },
@@ -480,6 +440,14 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     close: () => {
       closePromise ??= closeScope()
       return closePromise
+    },
+    beginAcquisition() {
+      if (closing) return false
+      opening++
+      return true
+    },
+    endAcquisition() {
+      if (--opening === 0) drained?.resolve()
     },
     registerResource(resource, release) {
       resources ??= new AsyncDisposableStack()
@@ -489,6 +457,10 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     fail,
     appendCleanupFailures(cleanupFailures) {
       if (cleanupFailures.length === 0) return
+      if (closing) {
+        ;(lateFailures ??= []).push(...cleanupFailures)
+        return
+      }
       if (failure === undefined) {
         const cleanupFailure = leftFromCleanupFailures(cleanupFailures)
         if (cleanupFailure !== undefined)
@@ -508,30 +480,35 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     closing = true
     parentCleanup?.()
     if (
-      children !== undefined &&
-      children.size > 0 &&
+      (children?.size || opening || readers?.size) &&
       !controller.signal.aborted
     ) {
       controller.abort(new DOMException('Scope closed', 'AbortError'))
     }
 
-    if (selections?.size) {
-      const reason =
-        controller.signal.reason ??
-        new DOMException('Scope closed', 'AbortError')
+    // Snapshot ordinary children before awaiting other teardown. forkEach
+    // owns and joins its own workers in input order through its reader.
+    const pending = children?.size ? Promise.allSettled(children) : undefined
+    if (opening) {
+      drained = Promise.withResolvers<void>()
+      await drained.promise
+    }
+    if (readers?.size) {
       await Promise.all(
-        Array.from(selections, async (stop) => await stop(reason)),
+        Array.from(
+          readers,
+          async (stop) => await stop(controller.signal.reason),
+        ),
       )
     }
     let cleanupFailures: Rejected[] | undefined
-    if (children !== undefined && children.size > 0) {
-      const settled = await Promise.allSettled(children)
-      const childFailures = cleanupFailuresFromSettledChildren(settled)
+    if (pending) {
+      const childFailures = cleanupFailuresFromSettledChildren(await pending)
       if (childFailures.length > 0) cleanupFailures = childFailures
     }
 
-    if (selectionFailures?.length) {
-      ;(cleanupFailures ??= []).push(...selectionFailures)
+    if (lateFailures?.length) {
+      ;(cleanupFailures ??= []).push(...lateFailures)
     }
 
     if (resources !== undefined) {
@@ -552,29 +529,19 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
 
   async function* spawnScopedTask<E, A>(
     task: ScopeTask<E, A>,
-  ): AsyncGenerator<Left<ExitError<E>>, SpawnedTask<E, A>> {
-    if (failure !== undefined) return yield* failure
+  ): AsyncGenerator<Left<Aborted>, SpawnedTask<E, A>> {
     if (closing || signal.aborted) return yield* left(aborted(signal.reason))
-    const outcome = forkScopedTask(task)
+    const outcome = forkScopedTask(task).then((result) => {
+      if (result._tag === 'Left') scope.fail(result)
+      return result
+    })
     // oxlint-disable-next-line typescript/promise-function-async
     return { join: () => outcome }
   }
 
   // oxlint-disable-next-line typescript/promise-function-async
   function forkScopedTask<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>> {
-    ensureForkEnabled('fork')
-    const existing = failure
-    if (existing !== undefined) {
-      return Promise.resolve(existing as Exit<E, A>)
-    }
-
-    const child = startScopedTask(task)
-    return child.promise.then((result) => {
-      if (result._tag === 'Left') {
-        if (scope.currentFailure() === undefined) scope.fail(result)
-      }
-      return result
-    })
+    return startScopedTask(task).promise
   }
 
   // oxlint-disable-next-line typescript/promise-function-async
@@ -582,8 +549,8 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     mode: 'forkAll' | 'forkFirst' | 'forkRace',
     tasks: readonly ScopeTask<any, any>[],
   ): Promise<Exit<any, any>> {
-    ensureForkEnabled(mode)
-    if (failure !== undefined) return Promise.resolve(failure)
+    if (failure !== undefined)
+      return Promise.resolve(left(aborted(signal.reason)))
     if (tasks.length === 0) {
       if (mode === 'forkAll') return Promise.resolve(right([]))
       const empty =
@@ -592,7 +559,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
           : toRejectedLeft(
               new TypeError('signal.forkRace() requires at least one task'),
             )
-      scope.fail(empty)
       return Promise.resolve(empty)
     }
 
@@ -617,11 +583,7 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
             if (--remaining > 0) return
             settled = true
             if (mode === 'forkAll') resolve(right(collected))
-            else {
-              const exhausted = left(collected)
-              scope.fail(exhausted)
-              resolve(exhausted)
-            }
+            else resolve(left(collected))
             return
           }
 
@@ -634,14 +596,13 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
           // reported their late cleanup failures to this scope as they settled.
           const interrupted = scope.currentFailure()
           if (interrupted) {
-            resolve(interrupted)
+            resolve(left(aborted(signal.reason)))
             return
           }
           const final =
             result._tag === 'Left'
               ? withSuppressed(result, cleanup)
               : (leftFromCleanupFailures(cleanup) ?? result)
-          if (final._tag === 'Left') scope.fail(final, undefined, cleanup)
           resolve(final)
         })
       }
@@ -653,8 +614,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     options: ForkEachOptions,
     task: ForkEachTask<Input, E, A>,
   ): ForkEachIterator<Input, E, A> {
-    ensureForkEnabled('forkEach')
-
     const concurrency = options.concurrency
 
     type Completion = ForkEachCompletion<Input, E, A>
@@ -691,7 +650,7 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     const finish = (): void => {
       if (finished) return
       finished = true
-      scope.signal.removeEventListener('abort', onOwnerAbort)
+      untrackReader(close)
       resolveDone()
     }
 
@@ -726,14 +685,12 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
 
       void handle.promise.then(
         (result) => {
-          untrackScopedTask(handle.promise)
           if (closed) return
           active.delete(index)
           deliver({ item, index, result })
           maybeFinish()
         },
         (cause) => {
-          untrackScopedTask(handle.promise)
           if (closed) return
           active.delete(index)
           deliver({
@@ -791,18 +748,13 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       if (started || finished) return
       started = true
 
-      if (scope.currentFailure() !== undefined || scope.signal.aborted) {
+      if (!trackReader(close)) {
         closed = true
         finish()
         return
       }
 
-      scope.signal.addEventListener('abort', onOwnerAbort, { once: true })
       void pump()
-    }
-
-    function onOwnerAbort(): void {
-      void close(scope.signal.reason)
     }
 
     // oxlint-disable-next-line typescript/promise-function-async
@@ -814,7 +766,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       if (finished) return Promise.resolve()
 
       closed = true
-      scope.signal.removeEventListener('abort', onOwnerAbort)
       completions.length = 0
 
       // Abort listeners can call iterator.return() synchronously.
@@ -861,10 +812,9 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
           cleanupFailures.push(sourceCloseFailure)
 
         active.clear()
-        finished = true
-        resolveDone()
+        finish()
 
-        if (scope.currentFailure() !== undefined) {
+        if (closing || scope.currentFailure() !== undefined) {
           scope.appendCleanupFailures(cleanupFailures)
         } else {
           const cleanupFailure = leftFromCleanupFailures(cleanupFailures)
@@ -919,7 +869,7 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
 
   function startScopedTask<E, A>(
     task: ScopeTask<E, A> | ForkEachTask<any, E, A>,
-    recordLate = true,
+    trackChild = true,
     item?: unknown,
     index = -1,
   ): ScopedTaskHandle<E, A> {
@@ -932,7 +882,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     }
 
     const childScope = createScopeRuntime(scope.signal)
-    childScope.enableFork()
     const existing = childScope.currentFailure()
     if (existing !== undefined) {
       return {
@@ -943,9 +892,9 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
 
     const childPromise = runScopedTask(childScope, task, item, index)
 
-    children ??= new Set()
-    children.add(childPromise)
-    if (recordLate) {
+    if (trackChild) {
+      children ??= new Set()
+      children.add(childPromise)
       void childPromise.then(
         (result) => {
           recordLateCleanupFailures(result)
@@ -984,23 +933,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   function untrackScopedTask(childPromise: Promise<Either<any, any>>): void {
     children?.delete(childPromise)
     if (children?.size === 0) children = undefined
-  }
-
-  function ensureForkEnabled(
-    method:
-      | 'select'
-      | 'acquire'
-      | 'fork'
-      | 'forkAll'
-      | 'forkFirst'
-      | 'forkRace'
-      | 'forkEach',
-  ): void {
-    if (!forkEnabled) {
-      throw new TypeError(
-        `signal.${method}() is only available in async either`,
-      )
-    }
   }
 
   return scope
@@ -1189,89 +1121,15 @@ function isSuppressedError(error: unknown): error is {
   )
 }
 
-function createRaiseContext(parent?: AbortSignal): RaiseContextHandle {
-  // oxlint-disable-next-line typescript/promise-function-async
-  const context = ((x: unknown) => raise(x as never)) as RaiseContextHandle
-  Object.defineProperty(context, RAISE_CONTEXT_STATE, {
-    value: {
-      parent,
-      forkEnabled: false,
-      sync: false,
-    } satisfies RaiseContextState,
-  })
-  Object.defineProperties(context, RAISE_CONTEXT_PROPERTIES)
-  return context
-}
-
-function ensureRaiseContextScope(context: RaiseContextHandle): ScopeRuntime {
-  const state = context[RAISE_CONTEXT_STATE]
-  if (state.scope === undefined) {
-    state.scope = createScopeRuntime(state.parent)
-    if (state.forkEnabled) state.scope.enableFork()
-  }
-  return state.scope
-}
-
-function enableRaiseContextFork(context: RaiseContextHandle): void {
-  const state = context[RAISE_CONTEXT_STATE]
-  state.forkEnabled = true
-  state.scope?.enableFork()
-}
-
-let disabledSyncSignal: ScopeSignal | undefined
-let sharedSyncRaiseContext: RaiseContext | undefined
-
-function syncScopeSignal(): ScopeSignal {
-  if (disabledSyncSignal !== undefined) return disabledSyncSignal
-
-  const unavailable = (method: string) => () => {
-    throw new TypeError(`signal.${method}() is only available in async either`)
-  }
-  const signal = new AbortController().signal as ScopeSignal
-  Object.defineProperties(signal, {
-    select: { value: unavailable('select') },
-    acquire: { value: unavailable('acquire') },
-    spawn: { value: unavailable('spawn') },
-    fork: { value: unavailable('fork') },
-    broadcast: { value: unavailable('broadcast') },
-    forkAll: { value: unavailable('forkAll') },
-    forkFirst: { value: unavailable('forkFirst') },
-    forkRace: { value: unavailable('forkRace') },
-    forkEach: { value: unavailable('forkEach') },
-  })
-  disabledSyncSignal = signal
-  return signal
-}
-
-function syncRaiseContext(): RaiseContext {
-  if (sharedSyncRaiseContext !== undefined) return sharedSyncRaiseContext
-
-  // oxlint-disable-next-line typescript/promise-function-async
-  const context = ((x: unknown) => raise(x as never)) as RaiseContext
-  Object.defineProperties(context, {
-    capture: { value: raise.capture },
-    raise: { value: context },
-    signal: { value: syncScopeSignal() },
-  })
-  sharedSyncRaiseContext = context
-  return context
-}
-
 function isScopeFailure<Eff, Ret>(
   result: IteratorResult<Eff, Ret> | Left<any>,
 ): result is Left<any> {
   return !('done' in result)
 }
 
-function peekScope(source: ScopeSource): ScopeRuntime | undefined {
-  return 'forkEnabled' in source ? source.scope : source
-}
-
-// A scoped step contributes the full ExitError surface. At scope close,
-// cleanup can suppress any primary from the body, including a returned Left.
+// Combine domain errors before adding ExitError. A failed cleanup can suppress
+// any primary from the body, including a spawned failure or returned Left.
 type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Extract<Ret, Left<any>>>
-type ScopedGenerator<Eff, Ret> = AsyncGenerator<Eff, Ret> &
-  (ExitError<never> extends GeneratorErrors<Eff, Ret> ? unknown : never)
 type ScopedOutcome<Eff, Ret> = Promise<
   Exit<
     Exclude<GeneratorErrors<Eff, Ret>, ExitError<never>>,
@@ -1279,117 +1137,33 @@ type ScopedOutcome<Eff, Ret> = Promise<
   >
 >
 
-/**
- * Runs a generator as an `Either` computation, short-circuiting on the first
- * `Left` that is yielded or returned.
- *
- * Accepts both synchronous and asynchronous generators. When an async generator
- * is provided the return type is `Promise<Either<...>>`.
- *
- * The injected {@link RaiseContext} is callable like `raise` and can also be
- * destructured as `{ raise, signal }` in async flows. The callable side serves
- * two roles:
- * - `return raise(error)`: short-circuits with `Left<E>`. TypeScript narrows
- *   control flow correctly — code after the `return` is unreachable, and
- *   guarded values (e.g. `if (!x) return raise(e)`) are narrowed on the happy
- *   path without requiring non-null assertions.
- * - `yield* await raise(fn)` / `yield* await raise(promise)`: converts thrown
- *   exceptions and rejected promises into `Left<Rejected>` so they can be
- *   short-circuited safely.
- *
- * In async `either`, touching `context.signal` lazily creates a scoped
- * `AbortSignal`; `signal.fork(task)` starts child work that is aborted when the
- * enclosing generator finishes, short-circuits, throws, or is cancelled.
- *
- * @param fn - A function that receives a `RaiseContext` and returns a generator.
- *
- * @example
- * ```ts
- * const result = either(function* (raise) {
- *   const user = yield* getUser(id)            // Left short-circuits here
- *   if (!user.active) return raise("Inactive") // narrows: user.active is true below
- *   return user
- * })
- * ```
+export { either } from './flow.ts'
+
+type ScopeBody<Eff extends Either<any, any>, Ret> = (
+  context: ScopeContext,
+) => AsyncGenerator<Eff, Ret, unknown>
+
+/** Run an async generator with child ownership, cancellation and joined cleanup.
+ * Even a body with no yields can fail during selection or scope teardown.
  */
-export function either<Eff extends Either<any, any>, Ret>(
-  fn: (raise: RaiseContext) => Generator<Eff, Ret>,
-): Either<
-  InferE<Eff> | InferE<Extract<Ret, Left<any>>>,
-  Exclude<Ret, Left<any>>
->
-
-export function either<Eff extends Either<any, any>, Ret>(
-  fn: (raise: RaiseContext) => ScopedGenerator<Eff, Ret>,
+export function scoped<Eff extends Either<any, any>, Ret>(
+  body: ScopeBody<Eff, Ret>,
 ): ScopedOutcome<Eff, Ret>
-
-export function either<Eff extends Either<any, any>, Ret>(
-  fn: (raise: RaiseContext) => AsyncGenerator<Eff, Ret>,
-): Promise<Either<GeneratorErrors<Eff, Ret>, Exclude<Ret, Left<any>>>>
-
-export function either<Eff extends Either<any, any>, Ret>(
-  signal: AbortSignal,
-  fn: (raise: RaiseContext, signal: ScopeSignal) => ScopedGenerator<Eff, Ret>,
+export function scoped<Eff extends Either<any, any>, Ret>(
+  parent: AbortSignal,
+  body: ScopeBody<Eff, Ret>,
 ): ScopedOutcome<Eff, Ret>
-
-export function either<Eff extends Either<any, any>, Ret>(
-  signal: AbortSignal,
-  fn: (raise: RaiseContext, signal: ScopeSignal) => AsyncGenerator<Eff, Ret>,
-): Promise<Either<Aborted | GeneratorErrors<Eff, Ret>, Exclude<Ret, Left<any>>>>
-
-export function either<Eff extends Either<any, any>, Ret>(
-  signalOrFn:
-    | AbortSignal
-    | ((
-        raise: RaiseContext,
-      ) => Generator<Eff, Ret, unknown> | AsyncGenerator<Eff, Ret, unknown>),
-  fn?: (
-    raise: RaiseContext,
-    signal: ScopeSignal,
-  ) => AsyncGenerator<Eff, Ret, unknown>,
-): Either<any, any> | Promise<Either<any, any>> {
-  if (typeof signalOrFn !== 'function') {
-    const context = createRaiseContext(signalOrFn)
-    const scope = ensureRaiseContextScope(context)
-    scope.enableFork()
-    const gen = fn?.(context, scope.signal)
-    if (gen === undefined) {
-      throw new TypeError('either(signal, fn) requires an async generator')
-    }
-    return eitherAsync(gen, scope)
-  }
-
-  if (Object.getPrototypeOf(signalOrFn) === SYNC_GENERATOR_FUNCTION) {
-    return runSync(signalOrFn(syncRaiseContext()) as Generator<Eff, Ret>)
-  }
-
-  const context = signalOrFn.length === 0 ? undefined : createRaiseContext()
-  const gen =
-    context === undefined
-      ? (
-          signalOrFn as () =>
-            | Generator<Eff, Ret, unknown>
-            | AsyncGenerator<Eff, Ret, unknown>
-        )()
-      : signalOrFn(context)
-  if (Symbol.asyncIterator in gen) {
-    if (context !== undefined) enableRaiseContextFork(context)
-    return context === undefined
-      ? runAsync(gen)
-      : eitherAsync(gen, context[RAISE_CONTEXT_STATE])
-  }
-
-  if (context === undefined) return runSync(gen)
-  const contextState = context[RAISE_CONTEXT_STATE]
-  contextState.sync = true
-  if (contextState.scope === undefined) return runSync(gen)
-
-  try {
-    return runSync(gen)
-  } finally {
-    const scope = 'scope' in contextState ? contextState.scope : undefined
-    if (scope !== undefined) void scope.close()
-  }
+// oxlint-disable-next-line typescript/promise-function-async
+export function scoped<Eff extends Either<any, any>, Ret>(
+  parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
+  body?: ScopeBody<Eff, Ret>,
+): Promise<Either<any, any>> {
+  const run = typeof parentOrBody === 'function' ? parentOrBody : body
+  if (!run) throw new TypeError('scoped requires an async generator')
+  const scope = createScopeRuntime(
+    typeof parentOrBody === 'function' ? undefined : parentOrBody,
+  )
+  return runScoped(run, scope)
 }
 
 /**

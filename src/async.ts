@@ -85,7 +85,7 @@ export const forkEachStopped = (): ForkEachStopped => FORK_EACH_STOPPED
 
 /**
  * Represents an `AbortSignal` cancellation captured as a typed `Left` value.
- * Produced by `either(signal, async function* () { ... })` when the signal
+ * Produced by `scoped(signal, async function* () { ... })` when the signal
  * aborts while the async generator is running.
  */
 export type Aborted<out Reason = unknown> = {
@@ -201,7 +201,7 @@ type Captured<T> = [T] extends [never]
  * successes in `Right`, and turn synchronous throws or rejections into
  * `Left<Rejected>`.
  */
-export type Capture = {
+type Capture = {
   <E, A>(value: Either<E, A>): Either<E, A>
   <T>(
     work: () => T,
@@ -215,7 +215,7 @@ export type Capture = {
 }
 
 // oxlint-disable-next-line typescript/promise-function-async
-export const capture: Capture = ((input: unknown) => {
+const capture: Capture = ((input: unknown) => {
   let value: unknown
   try {
     value = typeof input === 'function' ? (input as () => unknown)() : input
@@ -243,16 +243,21 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
  * Polymorphic error injection with a local outcome boundary at
  * `raise.capture(...)`.
  */
-export const raise: typeof raiseImpl & { readonly capture: Capture } =
-  /* @__PURE__ */ Object.assign(raiseImpl, { capture: capture })
+export const raise: Raise = /* @__PURE__ */ Object.assign(raiseImpl, {
+  capture,
+  raise: raiseImpl,
+}) as Raise
 
-export type Raise = typeof raise
+export type Raise = typeof raiseImpl & {
+  readonly capture: Capture
+  readonly raise: Raise
+}
 
 /**
  * A child task started by {@link ScopeSignal.fork}.
  *
  * The task receives a child signal that aborts with the enclosing async
- * `either` scope.
+ * scope.
  */
 export type ScopeTask<out E, out A> = (
   signal: ScopeSignal,
@@ -342,24 +347,34 @@ type AcquisitionRelease<T> = [AcquiredValue<T>] extends [
   : [release: ResourceRelease<T>]
 
 /**
- * An `AbortSignal` enriched with scoped resources and child work for async
- * `either` flows.
+ * An `AbortSignal` enriched with scoped resources and child work for `scoped`.
  */
 export type ScopeSignal = AbortSignal & {
   readonly broadcast: import('./broadcast.ts').Broadcast
   /** Acquires a resource owned by the remaining lifetime of this scope. */
+  acquire<
+    const T extends
+      | Disposable
+      | AsyncDisposable
+      | Either<unknown, Disposable | AsyncDisposable>,
+  >(
+    factory: (signal: ScopeSignal) => T | PromiseLike<T>,
+  ): AcquisitionEffect<T>
   acquire<const T>(
     factory: (signal: ScopeSignal) => T,
     ...release: AcquisitionRelease<T>
   ): AcquisitionEffect<T>
-  /** Starts a child on delegation and includes its errors in the enclosing flow. */
+  /** Starts a child on delegation. The launch can be aborted and contributes
+   * the child domain error to the generator. The runner adds ExitError once
+   * for the whole scope. Joining the handle still returns a complete Exit. */
   spawn<T extends ScopeTask<unknown, unknown>>(
     task: T,
   ): AsyncIterableIterator<
-    Left<ExitError<ScopeTaskError<T>>>,
+    Left<ScopeTaskError<T>> | Left<Aborted>,
     SpawnedTask<ScopeTaskError<T>, ScopeTaskValue<T>>,
     unknown
   >
+  /** Start a child whose outcome is local until propagated. Use spawn for fail-fast work. */
   fork<A>(
     task: (signal: ScopeSignal) => Right<A> | PromiseLike<Right<A>>,
   ): Promise<Exit<never, A>>
@@ -387,13 +402,8 @@ export type ScopeSignal = AbortSignal & {
   ): ForkEachIterator<Input, E, A>
 }
 
-/**
- * The first parameter injected into `either` generators.
- *
- * It is callable like {@link raise}, exposes `raise` for destructuring, and
- * lazily exposes a scoped signal in async flows.
- */
-export type RaiseContext = Raise & {
-  readonly raise: RaiseContext
+/** Operations available in a scoped generator. */
+export type ScopeContext = {
+  readonly raise: Raise
   readonly signal: ScopeSignal
 }

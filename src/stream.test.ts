@@ -1,7 +1,7 @@
 import { getEventListeners } from 'node:events'
 import { describe, expect, it } from 'vitest'
 
-import { either } from './combinators.ts'
+import { either, scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
 import {
   bytes,
@@ -815,7 +815,7 @@ describe('yeet-style stream flows', () => {
     const primary = Promise.withResolvers<Either<'LiveDemoDetected', never>>()
     const streamStarted = Promise.withResolvers<void>()
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       for await (const { result } of signal.forkEach<
         number,
         unknown,
@@ -932,23 +932,20 @@ describe('yeet-style stream flows', () => {
     expect(saved).toEqual([{ id: 1 }, { id: 2 }])
   })
 
-  it('passes the abort signal into abortable either generators', async () => {
+  it('passes an owned signal into scoped generators', async () => {
     const controller = new AbortController()
     let injected: AbortSignal | undefined
-    let secondArg: AbortSignal | undefined
 
-    const result = await either(
+    const result = await scoped(
       controller.signal,
       // oxlint-disable-next-line require-yield
-      async function* ({ signal }, second) {
+      async function* ({ signal }) {
         injected = signal
-        secondArg = second
         return 'ok' as const
       },
     )
 
     expectRight(result, 'ok')
-    expect(injected).toBe(secondArg)
     expect(injected).not.toBe(controller.signal)
     expect(typeof (injected as { fork?: unknown } | undefined)?.fork).toBe(
       'function',

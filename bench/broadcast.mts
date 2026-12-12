@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { either } from '../src/combinators.ts'
+import { scoped } from '../src/combinators.ts'
 
 const stress = process.argv.includes('--stress')
 const items = stress ? 1_000_000 : 65_536
@@ -35,7 +35,7 @@ for (const [width, maxLag, stall] of scenarios) {
           ] as const,
       ),
     )
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.broadcast(source, consumers, { maxLag })
     })
     assert.equal(result._tag, 'Right')

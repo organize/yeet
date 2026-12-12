@@ -24,10 +24,10 @@ lower to plain `await`s, loops, and `Left` checks. The parser still decodes byte
 Use `bytes`, `text`, and `json` when you want one bounded result:
 
 ```ts
-import { either } from '@big-time/yeet'
+import { scoped } from '@big-time/yeet'
 import { bytes } from '@big-time/yeet/stream'
 
-const result = await either(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* ({ signal }) {
   const file = yield* await bytes(request, {
     maxBytes: 25_000_000,
     signal,
@@ -81,10 +81,10 @@ successful chunk. It drains the stream, optionally tees each delta, and joins
 once:
 
 ```ts
-import { either } from '@big-time/yeet'
+import { scoped } from '@big-time/yeet'
 import { collectText } from '@big-time/yeet/stream'
 
-const result = await either(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* ({ signal }) {
   const text = yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -121,10 +121,10 @@ helpers. They allocate an `Either` per parsed item because that is what makes
 `yield* next` work. In exchange, the loop stays ordinary JavaScript:
 
 ```ts
-import { either } from '@big-time/yeet'
+import { scoped } from '@big-time/yeet'
 import { sse } from '@big-time/yeet/stream'
 
-const result = await either(signal, async function* ({ raise, signal }) {
+const result = await scoped(signal, async function* ({ raise, signal }) {
   const res = yield* await raise(fetch(url, { signal }))
 
   for await (const next of sse(res, { signal })) {
@@ -151,11 +151,11 @@ An expense feed can recover from a malformed record and still stop on a broken
 connection. Check the error before yielding the row:
 
 ```ts
-import { either } from '@big-time/yeet'
+import { scoped } from '@big-time/yeet'
 import { ndjson } from '@big-time/yeet/stream'
 
 function readClaims(response: Response, parent: AbortSignal) {
-  return either(parent, async function* ({ signal }) {
+  return scoped(parent, async function* ({ signal }) {
     const records: unknown[] = []
     let malformed = 0
     for await (const row of ndjson(response, { signal, maxBytes: 1_000_000 })) {
@@ -175,7 +175,7 @@ A successful row has type `unknown`: valid JSON could just as easily be
 `42` as an expense. Validate its fields before passing it to the posting job.
 A byte limit, decoder failure, or source read error ends the stream.
 
-Cancellation follows the same cooperative rule as `either(signal, ...)`: pass
+Cancellation follows the same cooperative rule as `scoped(signal, ...)`: pass
 the signal to the driver and to the stream helper. If the source ignores the
 signal and leaves a pull pending, joining that source during cleanup can still take time.
 

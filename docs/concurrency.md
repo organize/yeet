@@ -2,23 +2,23 @@
 
 # Cancellation And Structured Concurrency
 
-Import `either` from the package root when a job owns resources or child tasks.
+Import `scoped` from the package root when a job owns resources or child tasks.
 Pass a parent signal to tie its lifetime to a request. In this example the
 ledger client returns `Promise<Either<LedgerError, Receipt>>`.
 
 ```ts
-import { either } from '@big-time/yeet'
+import { scoped } from '@big-time/yeet'
 
-const result = await either(request.signal, async function* ({ signal }) {
+const result = await scoped(request.signal, async function* ({ signal }) {
   return yield* await ledger.readReceipt(claimId, signal)
 })
-// Either<Aborted | LedgerError, Receipt>
+// Exit<LedgerError, Receipt>
 ```
 
-The callback receives a callable `RaiseContext`. Destructure `{ raise, signal }`
+The callback receives a `ScopeContext`. Destructure `{ raise, signal }`
 to capture a rejecting operation or pass the scope's signal to I/O.
 
-A child task returns `Promise<Exit<E, A>>`. The success type is still `A`.
+The runner and each child task return `Promise<Exit<E, A>>`. The success type is still `A`.
 The error is `ExitError<E>`: the task's domain error, cancellation
 (`Aborted`), a rejection (`Rejected`), or a primary failure accompanied by
 cleanup failures (`Suppressed`). A parent signal can carry a reason of any
@@ -26,13 +26,17 @@ type, so `Aborted.reason` starts as `unknown`.
 
 ## Scoped Forks
 
-The injected signal exists even when you do not pass a parent signal. Touching
-`{ signal }` inside an async `either` lazily opens a tiny scope. From there,
+Every `scoped` invocation owns a signal, even without a parent. The sequential
+`either` runner only provides `raise`. To migrate a generator that uses a signal,
+change its runner to `scoped` and destructure `{ signal, raise }` from its
+single argument. A scope can fail even without a single `yield*`, for example
+when a selected reader throws.
+
 `signal.fork(task)` starts child work under that scope and gives the task its own
 child `ScopeSignal`.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const user = signal.fork((signal) => fetchUser(id, signal))
   const settings = signal.fork((signal) => fetchSettings(id, signal))
 
@@ -47,10 +51,15 @@ const result = await either(async function* ({ signal }) {
 //   { user: User; settings: Settings }>
 ```
 
-If any fork returns a `Left` or rejects, yeet aborts the scope signal, sibling
-tasks see `signal.aborted`, and the outer `either` returns that failure as data.
-On normal return, short-circuit, throw, or parent abort, outstanding forks are
-aborted and awaited before the result settles.
+A fork starts immediately. Its promise resolves to an outcome you can inspect,
+recover from, or propagate with `yield* await`. The same rule applies to
+`forkAll`, `forkFirst`, `forkRace` and `broadcast`. Each group still cancels
+its own losing tasks. An ignored result can lose a domain error.
+
+Use **`yield* signal.spawn(task)`** when a child failure must immediately
+cancel the parent and siblings, even while the parent awaits another task.
+On normal return, short-circuit, throw, or parent abort, the scope cancels
+and joins outstanding children before settling.
 
 If cleanup fails while the scope is unwinding, yeet keeps the original cause and
 attaches teardown failures as `Suppressed` data:
@@ -78,7 +87,7 @@ so the caller needs to handle `LeaseLost` even though renewal has no value
 to contribute.
 
 ```ts
-const report = await either(request.signal, async function* ({ signal }) {
+const report = await scoped(request.signal, async function* ({ signal }) {
   yield* signal.spawn((child) => renewLease(job.id, child))
   return yield* await writeReport(job, signal)
 })
@@ -90,10 +99,13 @@ child runs. Calling `spawn` alone creates a lazy operation. To read a
 child's value later, keep its handle:
 
 ```ts
-const rates =
-  yield * signal.spawn((child) => fetchRates(invoice.currency, child))
-const items = yield * (await loadLineItems(invoice.id, signal))
-return price(items, yield * (await rates.join()))
+const quote = await scoped(async function* ({ signal }) {
+  const rates = yield* signal.spawn((child) =>
+    fetchRates(invoice.currency, child),
+  )
+  const items = yield* await loadLineItems(invoice.id, signal)
+  return price(items, yield* await rates.join())
+})
 ```
 
 Each `join()` returns the same promise. The scope owns cancellation and
@@ -106,7 +118,7 @@ generator reaches that line. In this example the connection belongs to the job
 and the transaction must finish rolling back before the connection closes.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const conn = yield* signal.acquire(
     (signal) => pool.connect({ signal }),
     (conn) => conn.release(),
@@ -126,13 +138,16 @@ const result = await either(async function* ({ signal }) {
 
 The factory may return a raw value, an `Either`, a promise, or a promised
 `Either`. An already-aborted scope skips the factory. Throws during acquisition
-become typed failures.
+become typed failures. Saving an acquisition for later does not extend its
+lifetime. Starting it after scope exit returns an `Aborted` failure without
+calling the factory. Scope teardown joins any factory already in flight
+and releases its resource even if it opened after cancellation.
 
 If the resource already knows how to close itself through `Disposable` or
 `AsyncDisposable`, no release callback is needed:
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const writer = yield* signal.acquire((child) => openWriter(path, child))
   return yield* await writeReport(writer)
 })
@@ -143,7 +158,7 @@ bounded child work is still bringing in events, then closes after the last
 child has found its way home.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const writer = yield* signal.acquire(
     (signal) => openEventWriter(response, signal),
     (writer) => writer.close(),
@@ -187,7 +202,7 @@ Choose a scoped method by what the consumer needs next.
 
 | Method                               | Returns when                        | Failure behavior                                          |
 | ------------------------------------ | ----------------------------------- | --------------------------------------------------------- |
-| `signal.fork(task)`                  | That child settles                  | A `Left` or rejection fails the owning scope              |
+| `signal.fork(task)`                  | That child settles                  | The caller decides whether to propagate the outcome       |
 | `yield* signal.spawn(task)`          | The child starts                    | The launch contributes the child's failure types          |
 | `signal.forkAll(tasks)`              | Every child returns `Right`         | First failure cancels the remaining siblings              |
 | `signal.forkFirst(tasks)`            | Any child returns `Right`           | Failures accumulate; exhaustion returns an ordered tuple  |
@@ -200,7 +215,7 @@ with a child signal, returns values in input order, and cancels siblings on the
 first `Left` or rejection.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const [user, settings] = yield* await signal.forkAll([
     (signal) => fetchUser(id, signal),
     (signal) => fetchSettings(id, signal),
@@ -220,7 +235,7 @@ running. Once a `Right` arrives, unfinished candidates are aborted with
 position-preserving error tuple in input order.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const answer = yield* await signal.forkFirst([
     (signal) => askOpenAI(prompt, signal),
     (signal) => askAnthropic(prompt, signal),
@@ -245,7 +260,7 @@ That same shape covers replica reads without making the fastest outage defeat a
 slightly slower healthy node:
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const user = yield* await signal.forkFirst([
     (signal) => readReplica('eu-west', id, signal),
     (signal) => readReplica('eu-north', id, signal),
@@ -270,7 +285,7 @@ Pass a positive safe integer for `concurrency`. An invalid limit fails
 the owning scope with `Left<Rejected>` before it opens the source or starts a worker.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   for await (const { item, result } of signal.forkEach(
     documents,
     { concurrency: 8 },
@@ -292,7 +307,7 @@ its identity. `result` is an `Exit`: `yield* result` for fail-fast behavior, or
 inspect it and keep going when one bad item should not dismiss the whole class.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const failures: { replica: Replica; error: ExitError<ReplicaError> }[] = []
 
   for await (const { item: replica, result } of signal.forkEach(
@@ -326,14 +341,16 @@ primary even if the parent cancels during teardown. If cancellation happens
 first, `Aborted` stays primary. Yeet attaches worker cleanup failures in input
 order, followed by any pending pull failure and then any source-close failure.
 Calling `.return()` again during teardown joins the same close operation.
+The scope also closes partially consumed iterators before releasing its
+resources, including when a manual `.next()` is still pending.
 
 Use `signal.forkRace` when the first typed outcome wins. A winning `Right`
 aborts the losers with `siblingSettled()` (`{ _tag: 'SiblingSettled' }`) without
-poisoning the enclosing `either`; a winning `Left` aborts the losers with that
-failure and short-circuits as usual.
+failing the enclosing scope; a winning `Left` aborts the losers with that
+failure. Delegate the outcome to short-circuit the scope.
 
 ```ts
-const result = await either(async function* ({ signal }) {
+const result = await scoped(async function* ({ signal }) {
   const profile = yield* await signal.forkRace([
     (signal) => fetchFromEdgeCache(id, signal),
     (signal) => fetchFromOrigin(id, signal),
@@ -382,7 +399,7 @@ JavaScript's native `SuppressedError` rules.
 `signal.broadcast(source, consumers, { maxLag })` opens one async iterable and supplies each consumer with an ordered iterable of the same item references and a child scope signal.
 
 ```ts
-const upload = await either(request.signal, async function* ({ signal }) {
+const upload = await scoped(request.signal, async function* ({ signal }) {
   const { format, digest, staged } = yield* await signal.broadcast(
     (child) => readChunks(request.body, child),
     { format: inspectHeader, digest: sha256, staged: stageUpload },
@@ -403,7 +420,7 @@ each feed a name and a factory that passes its child signal through to I/O.
 
 ```ts
 // modelTokens(signal) yields string. reviewerCommands(signal) yields { stop: boolean }.
-const draft = await either(async function* ({ signal }) {
+const draft = await scoped(async function* ({ signal }) {
   let text = ''
   for await (const [source, item] of signal.select({
     token: modelTokens,

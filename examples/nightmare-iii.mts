@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { either, right } from '../src/index.ts'
+import { scoped, right } from '../src/index.ts'
 
 async function dispatch(retries: number, stopAfter: number) {
   const opened: string[] = []
@@ -20,7 +20,7 @@ async function dispatch(retries: number, stopAfter: number) {
     cursor('retry', retries),
     cursor('fresh', 1000),
   ).take(100)
-  const outcome = await either(async function* ({ signal }) {
+  const outcome = await scoped(async function* ({ signal }) {
     for await (const job of signal.forkEach(jobs, { concurrency: 4 }, (id) =>
       right(id),
     )) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHook } from 'node:async_hooks'
 
-import { all, collectAll, either } from '../src/combinators.ts'
+import { all, collectAll, either, scoped } from '../src/combinators.ts'
 import { type Right, right } from '../src/either.ts'
 
 const inputs = Array.from({ length: 32 }, (_, i) => right(i))
@@ -57,7 +57,7 @@ if (process.argv.includes('--heap')) {
     return process.memoryUsage().heapUsed
   }
   for (const length of [5_000, 100_000, 100_000]) {
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       signal.throwIfAborted()
       const start = heapUsed()
       for (let i = 0; i < length; i++) yield right(i)
@@ -130,7 +130,7 @@ if (process.argv.includes('--heap')) {
     async () => {
       let total = 0
       for (let n = 0; n < iterations / 256; n++) {
-        const result = await either(async function* ({ signal }) {
+        const result = await scoped(async function* ({ signal }) {
           let count = 0
           while (count < 256 && !signal.aborted) {
             yield right(count++)

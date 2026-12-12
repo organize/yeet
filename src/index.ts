@@ -48,7 +48,7 @@ export type {
   ForkEachOptions,
   ForkEachStopped,
   ForkEachTask,
-  RaiseContext,
+  ScopeContext,
   Rejected,
   Raise,
   ScopeSignal,
@@ -82,6 +82,7 @@ export type {
 } from './combinators.ts'
 export {
   either,
+  scoped,
   validate,
   firstOf,
   collect,

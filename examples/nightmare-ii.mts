@@ -1,5 +1,5 @@
 // oxlint-disable typescript/no-unnecessary-condition
-import { type Either, either, isLeft, outcomeTag } from '../src/index.ts'
+import { type Either, scoped, isLeft, outcomeTag } from '../src/index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -91,7 +91,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   const defects: UsedAfterRelease[] = []
   let started = 0
 
-  const result = await either(async function* ({ raise, signal }) {
+  const result = await scoped(async function* ({ raise, signal }) {
     const connection = yield* signal.acquire(
       (): Connection => ({ poisoned: false }),
       (resource) => {
@@ -104,7 +104,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
       Array.from({ length: workerCount }, (_, worker) => worker),
       { concurrency: workerCount },
       async (worker, child) =>
-        await either(child, async function* ({ raise, signal: childScope }) {
+        await scoped(child, async function* ({ raise, signal: childScope }) {
           yield* childScope.acquire(
             () => worker,
             () => {
@@ -127,7 +127,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
 
           if (worker === 0) {
             return raise({
-              _tag: 'LiveDemoDetected' as const,
+              _tag: 'LiveDemoDetected',
               action:
                 'close the pool while everybody is still holding the cable',
             })
@@ -139,7 +139,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
     )
 
     const first = await completions.next()
-    if (first.done) return raise({ _tag: 'NoCompletions' as const })
+    if (first.done) return raise({ _tag: 'NoCompletions' })
     if (poisonBeforeClose) connection.poisoned = true
     return yield* first.value.result
   })
@@ -182,7 +182,7 @@ async function runAcquisitionSweep(
   }
 
   const startOperation = async () =>
-    either(controller.signal, async function* ({ signal }) {
+    scoped(controller.signal, async function* ({ signal }) {
       const resource = yield* signal.acquire(
         async () => {
           await microtasks(openTicks)

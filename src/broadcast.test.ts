@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
 
-import { either } from './combinators.ts'
+import { scoped } from './combinators.ts'
 import { left, right } from './either.ts'
 
 it('keeps named results and domain errors inferred', async () => {
-  const result = await either(async function* ({ signal }) {
+  const result = await scoped(async function* ({ signal }) {
     return yield* await signal.broadcast(
       async function* () {
         yield 1
@@ -30,7 +30,7 @@ it('rejects invalid limits and skips acquisition without readers', async () => {
     throw new Error('opened')
   }
   for (const limit of [0, -1, 1.5, Infinity, 1]) {
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.broadcast(source, {}, { maxLag: limit })
     })
     if (limit === 1) expect(result).toEqual(right({}))
@@ -45,7 +45,7 @@ it('rejects invalid limits and skips acquisition without readers', async () => {
 it('retains a source read error alongside a failing iterator return', async () => {
   const broken = new Error('read')
   const cleanup = new Error('close')
-  const result = await either(async function* ({ signal }) {
+  const result = await scoped(async function* ({ signal }) {
     return yield* await signal.broadcast(
       () => ({
         [Symbol.asyncIterator]() {
@@ -93,7 +93,7 @@ it('aborts a pending pull and joins its cleanup before parent settlement', async
       closed = true
     }
   }
-  const job = either(parent.signal, async function* ({ signal }) {
+  const job = scoped(parent.signal, async function* ({ signal }) {
     return yield* await signal.broadcast(
       source,
       {
@@ -127,7 +127,7 @@ it('drains a compacted backlog in order, including undefined items', async () =>
       yield expected(i)
     }
   }
-  const outcome = await either(async function* ({ signal }) {
+  const outcome = await scoped(async function* ({ signal }) {
     return yield* await signal.broadcast(
       source,
       {

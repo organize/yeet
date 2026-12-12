@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHook } from 'node:async_hooks'
 
-import { either } from '../src/combinators.ts'
+import { scoped } from '../src/combinators.ts'
 
 const items = 16_384
 const countPromises = process.argv.includes('--promises')
@@ -30,7 +30,7 @@ for (const [width, staggered] of [
 
   async function drain() {
     // oxlint-disable-next-line require-yield
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       let count = 0
       for await (const _ of signal.select(sources)) count++
       return count

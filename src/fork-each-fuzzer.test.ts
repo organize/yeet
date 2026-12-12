@@ -6,7 +6,7 @@ import {
   forkEachStopped,
   rejected,
 } from './async.ts'
-import { either } from './combinators.ts'
+import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
 
 type TaskError = { readonly _tag: 'TaskFailed'; readonly index: number }
@@ -90,7 +90,7 @@ async function fuzzCompletions(seed: number): Promise<void> {
     },
   }
 
-  const runner = either(
+  const runner = scoped(
     // oxlint-disable-next-line require-yield
     async function* ({ signal }) {
       const iterator = signal.forkEach(
@@ -208,7 +208,7 @@ async function fuzzTeardown(seed: number): Promise<void> {
     },
   }
 
-  const runner = either(
+  const runner = scoped(
     controller.signal,
     // oxlint-disable-next-line require-yield
     async function* ({ signal }) {
@@ -338,7 +338,7 @@ async function fuzzSourceFailure(seed: number): Promise<void> {
     },
   }
 
-  const result = await either(async function* ({ signal }) {
+  const result = await scoped(async function* ({ signal }) {
     for await (const completion of signal.forkEach(
       source,
       { concurrency: concurrency + 1 },

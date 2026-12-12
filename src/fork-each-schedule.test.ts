@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises'
 import { expect, it } from 'vitest'
 
 import { aborted, rejected, type Rejected } from './async.ts'
-import { either } from './combinators.ts'
+import { scoped } from './combinators.ts'
 import { right } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
 
@@ -51,12 +51,12 @@ async function exerciseRace(
     },
   }
 
-  const outcome = either(parent.signal, async function* ({ signal }) {
+  const outcome = scoped(parent.signal, async function* ({ signal }) {
     const iterator = signal.forkEach(
       source,
       { concurrency: held.length + 1 },
       async (id, child) => {
-        return await either(child, async function* ({ signal: worker }) {
+        return await scoped(child, async function* ({ signal: worker }) {
           yield* worker.acquire(
             () => right(id),
             async () => {

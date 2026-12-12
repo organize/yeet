@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { type Rejected, type ScopeSignal, type ScopeTask } from './async.ts'
-import { either } from './combinators.ts'
+import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
 import { mulberry32 } from './fuzz-random.test-helper.ts'
 
-type Mode = 'fork' | 'forkAll' | 'forkFirst' | 'forkRace'
+type Mode = 'spawn' | 'forkAll' | 'forkFirst' | 'forkRace'
 
 type FuzzError =
   | { readonly _tag: 'TaskFailed'; readonly id: number }
@@ -113,7 +113,7 @@ describe('scoped signal fuzzer', () => {
     }
   })
 
-  it('fuzzes fork/forkAll/forkFirst/forkRace settlement and abort interleavings', async () => {
+  it('fuzzes spawn/forkAll/forkFirst/forkRace settlement and abort interleavings', async () => {
     for (let seed = 1; seed <= 240; seed++) {
       const scenario = createScenario(seed)
       try {
@@ -144,10 +144,10 @@ async function runScenario(scenario: Scenario): Promise<void> {
   const controller = scenario.withParent ? new AbortController() : undefined
   const resultPromise =
     controller === undefined
-      ? either(async function* ({ signal }) {
+      ? scoped(async function* ({ signal }) {
           return yield* runScopedMode(scenario.mode, signal, tasks)
         })
-      : either(controller.signal, async function* ({ signal }) {
+      : scoped(controller.signal, async function* ({ signal }) {
           return yield* runScopedMode(scenario.mode, signal, tasks)
         })
 
@@ -186,7 +186,7 @@ async function runNestedScenario(scenario: NestedScenario): Promise<void> {
     signal: undefined as ScopeSignal | undefined,
   }))
   const controller = new AbortController()
-  const resultPromise = either(controller.signal, async function* ({ signal }) {
+  const resultPromise = scoped(controller.signal, async function* ({ signal }) {
     return yield* await signal.fork(
       createNestedTask(records, leaf, 0, scenario.depth),
     )
@@ -281,9 +281,9 @@ async function* runScopedMode(
   const forked: Promise<Either<unknown, FuzzValue>>[] = []
   forked.length = scopedTasks.length
   for (let index = 0; index < scopedTasks.length; index++) {
-    forked[index] = signal.fork(
+    forked[index] = (yield* signal.spawn(
       scopedTasks[index] as ScopeTask<unknown, FuzzValue>,
-    )
+    )).join()
   }
   const values: FuzzValue[] = []
   values.length = forked.length
@@ -606,7 +606,7 @@ function assertNestedExpectedResult(
 function createScenario(seed: number): Scenario {
   const random = mulberry32(seed)
   const mode = pick(random, [
-    'fork',
+    'spawn',
     'forkAll',
     'forkFirst',
     'forkRace',

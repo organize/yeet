@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { rejected, suppressed } from './async.ts'
-import { either } from './combinators.ts'
+import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
 import { mulberry32 } from './fuzz-random.test-helper.ts'
 
@@ -34,7 +34,7 @@ describe('signal.acquire lifecycle fuzzer', () => {
       const entered = Promise.withResolvers<void>()
       const resume = Promise.withResolvers<void>()
       const events: number[] = []
-      const outcome = either(controller.signal, async function* ({ signal }) {
+      const outcome = scoped(controller.signal, async function* ({ signal }) {
         for (let id = 0; id < 3; id++) {
           yield* signal.acquire(
             () => right(id),
@@ -80,7 +80,7 @@ async function runScenario(scenario: Scenario): Promise<void> {
   let thrown: unknown
 
   try {
-    outcome = await either(controller.signal, async function* (_raise, signal) {
+    outcome = await scoped(controller.signal, async function* ({ signal }) {
       const values: number[] = []
       for (let index = 0; index < scenario.count; index++) {
         const resource = yield* signal.acquire(
@@ -111,19 +111,16 @@ async function runScenario(scenario: Scenario): Promise<void> {
       if (scenario.nested) {
         yield* await signal.fork(
           async (childSignal) =>
-            await either(
-              childSignal,
-              async function* (_childRaise, childScope) {
-                const child = yield* childScope.acquire(
-                  () => right({ index: scenario.seed }),
-                  ({ index }) => {
-                    events.push(`dispose child:${index}`)
-                  },
-                )
-                events.push(`use child:${child.index}`)
-                return child.index
-              },
-            ),
+            await scoped(childSignal, async function* ({ signal: childScope }) {
+              const child = yield* childScope.acquire(
+                () => right({ index: scenario.seed }),
+                ({ index }) => {
+                  events.push(`dispose child:${index}`)
+                },
+              )
+              events.push(`use child:${child.index}`)
+              return child.index
+            }),
         )
       }
 

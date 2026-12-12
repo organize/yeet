@@ -1,11 +1,17 @@
-// Scoped either callbacks use generator syntax even when they only consume plain values.
+// Scoped callbacks use generator syntax even when they only consume plain values.
 /* oxlint-disable require-yield */
 import * as fc from 'fast-check'
 import { setImmediate, setTimeout } from 'node:timers/promises'
 import { expect, it } from 'vitest'
 
-import { aborted, rejected, type Aborted, type Rejected } from './async.ts'
-import { either } from './combinators.ts'
+import {
+  aborted,
+  rejected,
+  type Aborted,
+  type Exit,
+  type Rejected,
+} from './async.ts'
+import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
 
@@ -24,7 +30,7 @@ it('narrows destructured tuples and leaves error policy to the consumer', async 
     yield { stop: true }
   }
   const events: string[] = []
-  const result = await either(async function* ({ signal }) {
+  const result = await scoped(async function* ({ signal }) {
     const sources: { token: typeof token; review?: typeof review } = {
       token,
       review,
@@ -69,7 +75,7 @@ it('only opens on demand and retires exhausted inputs without returning twice', 
       },
     }
   }
-  const result = await either(async function* ({ signal }) {
+  const result = await scoped(async function* ({ signal }) {
     const unused = signal.select({ empty })
     await unused[Symbol.asyncDispose]()
     expect(opened).toBe(0)
@@ -106,7 +112,7 @@ it('gives every ready source a bounded turn under generated arrival patterns', a
               ] as const,
           ),
         )
-        const result = await either(async function* ({ signal }) {
+        const result = await scoped(async function* ({ signal }) {
           const selection = signal.select(sources)
           for (let turn = 0; turn < 12 + starts.length * 3; turn++) {
             starts.forEach((start, id) => {
@@ -183,7 +189,7 @@ it('joins interrupted pulls and preserves cleanup failures across schedules', as
               ] as const,
           ),
         )
-        const run = either(parent.signal, async function* ({ signal }) {
+        const run = scoped(parent.signal, async function* ({ signal }) {
           const selection = signal.select(sources)
           const pending = selection.next()
           await Promise.all(entered.map(async (e) => await e.promise))
@@ -225,7 +231,7 @@ it.each(['factory', 'read'] as const)(
   'keeps a %s defect primary while closing peers',
   async (where) => {
     const cleaned: string[] = []
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => right('desk'),
         () => {
@@ -274,7 +280,7 @@ it.each(['factory', 'read'] as const)(
 
 it('closes a pending Node timer when the reviewer breaks the loop', async () => {
   let closed = false
-  const result = await either(async function* ({ signal }) {
+  const result = await scoped(async function* ({ signal }) {
     for await (const [source] of signal.select({
       token: async function* (child) {
         try {
@@ -297,7 +303,7 @@ it('closes a pending Node timer when the reviewer breaks the loop', async () => 
 })
 
 it('keeps returned tuples stable when concurrent pulls reuse a ready reader', async () => {
-  const outcome = await either(async function* ({ signal }) {
+  const outcome = await scoped(async function* ({ signal }) {
     const selection = signal.select({
       token: async function* () {
         yield 1
@@ -319,4 +325,20 @@ it('keeps returned tuples stable when concurrent pulls reuse a ready reader', as
     expect(steps[3]?.done).toBe(true)
   })
   expect(outcome._tag).toBe('Right')
+})
+
+it('includes scope failures when the body only consumes a selector', async () => {
+  const cause = new Error('offline')
+  const result = await scoped(async function* ({ signal }) {
+    for await (const [, item] of signal.select({
+      async *feed(): AsyncGenerator<number> {
+        throw cause
+      },
+    }))
+      return item
+    return 0
+  })
+  const exact: Exact<typeof result, Exit<never, number>> = true
+  expect(exact).toBe(true)
+  expect(result).toMatchObject({ _tag: 'Left', error: rejected(cause) })
 })

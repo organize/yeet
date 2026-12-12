@@ -14,6 +14,7 @@ import {
 } from './async.ts'
 import {
   either,
+  scoped,
   validate,
   firstOf,
   collect,
@@ -242,7 +243,7 @@ describe('signal.spawn', () => {
   it('includes an unjoined child failure in the caller’s exhaustive switch', async () => {
     const lease =
       deferred<Either<{ _tag: 'LeaseLost' } | { _tag: 'LeaseRevoked' }, void>>()
-    const report = either(async function* ({ signal }) {
+    const report = scoped(async function* ({ signal }) {
       yield* signal.spawn(async () => await lease.promise)
       lease.resolve(left({ _tag: 'LeaseRevoked' }))
       await abortAsLeft(signal, 'stopped')
@@ -269,10 +270,53 @@ describe('signal.spawn', () => {
     }
   })
 
+  it('retains the first child failure if another launch follows cancellation', async () => {
+    let started = false
+    const rollback = new Error('rollback')
+    const result = await scoped(async function* ({ signal }) {
+      yield* signal.acquire(
+        () => 1,
+        () => {
+          throw rollback
+        },
+      )
+      yield* signal.spawn(() => left({ _tag: 'Lost', lease: 7 }))
+      await abortAsLeft(signal, 'stopped')
+      yield* signal.spawn(() => {
+        started = true
+        return left({ _tag: 'Revoked', user: 'Ada' })
+      })
+      return 42
+    })
+    expect(started).toBe(false)
+    expectLeft(result, {
+      _tag: 'Suppressed',
+      error: { _tag: 'Lost', lease: 7 },
+      suppressed: [{ _tag: 'Rejected', cause: rollback }],
+    })
+    if (result._tag === 'Left' && result.error._tag === 'Suppressed') {
+      const cause = result.error.error
+      switch (cause._tag) {
+        case 'Lost':
+          expect(cause.lease satisfies 7).toBe(7)
+          break
+        case 'Revoked':
+          expect(cause.user satisfies 'Ada').toBe('Ada')
+          break
+        case 'Rejected':
+        case 'Aborted':
+        case 'Suppressed':
+          break
+        default:
+          cause satisfies never
+      }
+    }
+  })
+
   it('starts on delegation and joins the same running child', async () => {
     const ready = deferred<void>()
     let starts = 0
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       const launch = signal.spawn(async () => {
         starts++
         await ready.promise
@@ -290,7 +334,7 @@ describe('signal.spawn', () => {
 
   it('joins unobserved child cleanup before releasing a parent resource', async () => {
     const events: string[] = []
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       yield* signal.acquire(() => disposable('ledger', events))
       yield* signal.spawn(async (child) => {
         await abortAsLeft(child, 'stopped')
@@ -305,7 +349,7 @@ describe('signal.spawn', () => {
 
   it('preserves a report failure and an unjoined child’s cleanup rejection', async () => {
     const cause = new Error('lease release failed')
-    const result = await either(async function* ({ raise, signal }) {
+    const result = await scoped(async function* ({ raise, signal }) {
       yield* signal.spawn(async (child) => await rejectOnAbort(child, cause))
       return raise({ _tag: 'ReportFailed', reportId: 42 })
     })
@@ -455,7 +499,7 @@ describe('either (async)', () => {
   })
 })
 
-describe('either scoped signal', () => {
+describe('scoped', () => {
   it('keeps raise destructuring callable in sync either', () => {
     const result = either(function* ({ raise }) {
       yield* right(undefined)
@@ -465,8 +509,39 @@ describe('either scoped signal', () => {
     expectLeft(result, 'Nope')
   })
 
-  it('runs forked async tasks inside a non-abortable either scope', async () => {
-    const resultPromise = either(async function* ({ signal }) {
+  it('isolates fork failures until the caller propagates the outcome', async () => {
+    const report = await scoped(async function* ({ signal }) {
+      const lease = await signal.fork(() => left({ _tag: 'LeaseLost' }))
+      expectLeft(lease, { _tag: 'LeaseLost' })
+      expect(signal.aborted).toBe(false)
+      return yield* right(42)
+    })
+    const typed: Exit<never, number> = report
+    expectRight(typed, 42)
+  })
+
+  it('lets the parent recover from failed groups and broadcasts', async () => {
+    const report = await scoped(async function* ({ signal }) {
+      const tasks = [() => left('offline')] as const
+      expectLeft(await signal.forkAll(tasks), 'offline')
+      expectLeft(await signal.forkRace(tasks), 'offline')
+      expectLeft(await signal.forkFirst(tasks), ['offline'])
+      const upload = await signal.broadcast(
+        async function* () {
+          yield 1
+        },
+        { store: () => left('full') },
+        { maxLag: 1 },
+      )
+      expectLeft(upload, 'full')
+      expect(signal.aborted).toBe(false)
+      return yield* right('recovered')
+    })
+    expectRight(report, 'recovered')
+  })
+
+  it('runs forked async tasks without a parent signal', async () => {
+    const resultPromise = scoped(async function* ({ signal }) {
       const user = signal.fork(async () => {
         await Promise.resolve()
         return right({ id: 'user-1' as const })
@@ -495,11 +570,11 @@ describe('either scoped signal', () => {
     })
   })
 
-  it('cancels sibling tasks when a fork returns Left', async () => {
+  it('cancels sibling tasks when a spawned child returns Left', async () => {
     const events: string[] = []
     const reasons: unknown[] = []
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         const slow = signal.fork(async (child) => {
@@ -510,7 +585,7 @@ describe('either scoped signal', () => {
           return result
         })
 
-        void signal.fork(() => {
+        yield* signal.spawn(() => {
           events.push('fail')
           return left('Boom' as const)
         })
@@ -529,7 +604,7 @@ describe('either scoped signal', () => {
     const first = deferred<Either<'FirstFailed', number>>()
     const second = deferred<Either<'SecondFailed', string>>()
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       return yield* await signal.forkAll([
         async () => first.promise,
         async () => second.promise,
@@ -550,7 +625,7 @@ describe('either scoped signal', () => {
     const events: string[] = []
     const reasons: unknown[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.forkAll([
         async (child) => {
           events.push('slow:start')
@@ -578,7 +653,7 @@ describe('either scoped signal', () => {
     const cause = new Error('second exploded')
     const started: number[] = []
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([
         async () => {
           started.push(0)
@@ -620,7 +695,7 @@ describe('either scoped signal', () => {
     const first = deferred<Either<'FirstFailed', number>>()
     const second = deferred<Either<'SecondFailed', string>>()
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([
         async () => first.promise,
         async () => second.promise,
@@ -647,7 +722,7 @@ describe('either scoped signal', () => {
 
     const openAI = deferred<Either<OpenAIFailure, string>>()
     const anthropic = deferred<Either<AnthropicFailure, string>>()
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([
         async () => openAI.promise,
         async () => anthropic.promise,
@@ -702,7 +777,7 @@ describe('either scoped signal', () => {
       () => right(2),
     ]
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst(tasks)
     })
     const typed: Promise<Exit<ExitError<'Unavailable'>[], number>> =
@@ -719,7 +794,7 @@ describe('either scoped signal', () => {
     const reasons: unknown[] = []
     let resultSettled = false
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([
         async (child) => {
           events.push('loser:start')
@@ -764,7 +839,7 @@ describe('either scoped signal', () => {
   it('returns Rejected when one forkFirst loser rejects during cleanup', async () => {
     const cause = new Error('close failed')
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([
         async (child) => await rejectOnAbort(child, cause),
         () => right('winner' as const),
@@ -778,7 +853,7 @@ describe('either scoped signal', () => {
     const first = new Error('first close failed')
     const second = new Error('second close failed')
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([
         async (child) => await rejectOnAbort(child, first),
         async (child) => await rejectOnAbort(child, second),
@@ -796,7 +871,7 @@ describe('either scoped signal', () => {
   it('keeps candidate cleanup failures in their forkFirst error slots', async () => {
     const cause = new Error('nested close failed')
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([
         async (child) => {
           void child.fork(async (grandchild) =>
@@ -819,7 +894,7 @@ describe('either scoped signal', () => {
   })
 
   it('returns Left([]) for an empty forkFirst', async () => {
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       return yield* await signal.forkFirst([] as const)
     })
     const typed: Promise<Exit<[], never>> = resultPromise
@@ -828,24 +903,23 @@ describe('either scoped signal', () => {
     expectLeft(await resultPromise, [])
   })
 
-  it('fails the scope when an empty forkFirst result is detached', async () => {
-    const result = await either(
+  it('keeps an unpropagated forkFirst failure local', async () => {
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
-        void signal.forkFirst([] as const)
-        await Promise.resolve()
-        return 'unreachable' as const
+        expectLeft(await signal.forkFirst([] as const), [])
+        return 'continued' as const
       },
     )
 
-    expectLeft(result, [])
+    expectRight(result, 'continued')
   })
 
   it('lets parent abort dominate forkFirst candidates', async () => {
     const controller = new AbortController()
     const reasons: unknown[] = []
 
-    const resultPromise = either(
+    const resultPromise = scoped(
       controller.signal,
       async function* ({ signal }) {
         return yield* await signal.forkFirst([
@@ -877,7 +951,7 @@ describe('either scoped signal', () => {
     controller.abort('AlreadyDone')
     let starts = 0
 
-    const result = await either(
+    const result = await scoped(
       controller.signal,
       async function* ({ signal }) {
         return yield* await signal.forkFirst([
@@ -897,7 +971,7 @@ describe('either scoped signal', () => {
     const events: string[] = []
     const reasons: unknown[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       const raced = yield* await signal.forkRace([
         async (child) => {
           events.push('slow:start')
@@ -925,7 +999,7 @@ describe('either scoped signal', () => {
   it('returns Rejected when a forkRace loser rejects during abort cleanup', async () => {
     const cause = new Error('close failed')
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.forkRace([
         async (child) => await rejectOnAbort(child, cause),
         () => right('winner' as const),
@@ -941,7 +1015,7 @@ describe('either scoped signal', () => {
     const events: string[] = []
     const reasons: unknown[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.forkRace([
         async (child) => {
           events.push('slow:start')
@@ -966,7 +1040,7 @@ describe('either scoped signal', () => {
   it('suppresses abort cleanup rejection under the primary forkAll failure', async () => {
     const cause = new Error('rollback failed')
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.forkAll([
         async (child) => await rejectOnAbort(child, cause),
         () => left('PrimaryFailed' as const),
@@ -983,7 +1057,7 @@ describe('either scoped signal', () => {
   })
 
   it('returns Rejected for an empty signal.forkRace', async () => {
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       yield* await signal.forkRace([] as const)
       return 'done' as const
     })
@@ -1007,7 +1081,7 @@ describe('either scoped signal', () => {
     const started: number[] = []
     const completions: { index: number; value: string }[] = []
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       const iterator = signal.forkEach(
         ['zero', 'one', 'two'],
         { concurrency: 2 },
@@ -1060,7 +1134,7 @@ describe('either scoped signal', () => {
       }
     }
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       const seen: number[] = []
       for await (const completion of signal.forkEach(
         source(),
@@ -1101,7 +1175,7 @@ describe('either scoped signal', () => {
   it('completes an empty forkEach source without invoking the mapper', async () => {
     let mapped = false
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         const completions: unknown[] = []
@@ -1128,7 +1202,7 @@ describe('either scoped signal', () => {
     const rejectedCause = new Error('mapper rejected')
     const seen: Either<unknown, unknown>[] = []
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         for await (const { index, result } of signal.forkEach(
@@ -1160,7 +1234,7 @@ describe('either scoped signal', () => {
     const cleanupCause = new Error('nested cleanup')
     let completionResult: Either<unknown, unknown> | undefined
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         for await (const { result } of signal.forkEach(
@@ -1213,7 +1287,7 @@ describe('either scoped signal', () => {
       },
     }
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       for await (const completion of signal.forkEach(
         source,
         { concurrency: 2 },
@@ -1259,7 +1333,7 @@ describe('either scoped signal', () => {
   it('lets yield* of a forkEach completion fail fast and stop pending work', async () => {
     const stopped: unknown[] = []
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         for await (const { result } of signal.forkEach(
@@ -1287,7 +1361,7 @@ describe('either scoped signal', () => {
     const firstCleanup = new Error('rollback failed')
     const secondCleanup = new Error('stream close failed')
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       for await (const { result } of signal.forkEach(
         [0, 1, 2],
         { concurrency: 3 },
@@ -1329,7 +1403,7 @@ describe('either scoped signal', () => {
       },
     }
 
-    const result = await either(
+    const result = await scoped(
       controller.signal,
       async function* ({ signal }) {
         for await (const completion of signal.forkEach(
@@ -1370,7 +1444,7 @@ describe('either scoped signal', () => {
       },
     }
 
-    const resultPromise = either(
+    const resultPromise = scoped(
       controller.signal,
       async function* ({ signal }) {
         for await (const completion of signal.forkEach(
@@ -1404,7 +1478,7 @@ describe('either scoped signal', () => {
     const nestedStarted = deferred<void>()
     const nestedReasons: unknown[] = []
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       for await (const completion of signal.forkEach(
         [0, 1],
         { concurrency: 2 },
@@ -1435,7 +1509,7 @@ describe('either scoped signal', () => {
   it('uses one teardown path for return and await using', async () => {
     const reasons: unknown[] = []
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         await using iterator = signal.forkEach(
@@ -1476,7 +1550,7 @@ describe('either scoped signal', () => {
       },
     }
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       for await (const completion of signal.forkEach(
         source,
         { concurrency: 3 },
@@ -1517,7 +1591,7 @@ describe('either scoped signal', () => {
       },
     }
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       for await (const completion of signal.forkEach(
         source,
         { concurrency: 2 },
@@ -1552,7 +1626,7 @@ describe('either scoped signal', () => {
     const winner = deferred<Either<never, number>>()
     const cleanupCause = new Error('cleanup failed')
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       for await (const completion of signal.forkEach(
         [0, 1],
         { concurrency: 1 },
@@ -1590,7 +1664,7 @@ describe('either scoped signal', () => {
     }
 
     for (const concurrency of values) {
-      const result = await either(async function* ({ signal }) {
+      const result = await scoped(async function* ({ signal }) {
         const tasks = signal.forkEach(source, { concurrency }, (item) => {
           mapped = true
           return right(item)
@@ -1614,7 +1688,7 @@ describe('either scoped signal', () => {
   it('recursively aborts forks created inside forked tasks', async () => {
     const events: string[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       const parent = signal.fork(async (child) => {
         events.push('parent:start')
 
@@ -1648,7 +1722,7 @@ describe('either scoped signal', () => {
     controller.abort('AlreadyDone')
     let started = false
 
-    const result = await either(
+    const result = await scoped(
       controller.signal,
       async function* ({ signal }) {
         const child = signal.fork(() => {
@@ -1668,7 +1742,7 @@ describe('either scoped signal', () => {
     const controller = new AbortController()
     let started = false
 
-    const result = await either(
+    const result = await scoped(
       controller.signal,
       async function* ({ signal }) {
         controller.abort('Stopped')
@@ -1689,7 +1763,7 @@ describe('either scoped signal', () => {
     const cause = new Error('fork exploded')
     const events: string[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       const slow = signal.fork(async (child) => {
         events.push('slow:start')
         const result = await abortAsLeft(child, 'SlowAborted' as const)
@@ -1697,7 +1771,7 @@ describe('either scoped signal', () => {
         return result
       })
 
-      void signal.fork(async () => {
+      yield* signal.spawn(async () => {
         await Promise.resolve()
         throw cause
       })
@@ -1717,7 +1791,7 @@ describe('either scoped signal', () => {
   it('waits for outstanding forked tasks to close on normal return', async () => {
     const events: string[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       void signal.fork(async (child) => {
         events.push('child:start')
         const result = await abortAsLeft(child, 'ScopeClosed' as const)
@@ -1733,23 +1807,20 @@ describe('either scoped signal', () => {
     expect(events).toEqual(['child:start', 'child:closed'])
   })
 
-  it('passes an enriched child signal for abortable either scopes', async () => {
+  it('passes an enriched child signal for a scope with a parent', async () => {
     const controller = new AbortController()
     let injected: AbortSignal | undefined
-    let secondArg: AbortSignal | undefined
 
-    const result = await either(
+    const result = await scoped(
       controller.signal,
       // oxlint-disable-next-line require-yield
-      async function* ({ signal }, second) {
+      async function* ({ signal }) {
         injected = signal
-        secondArg = second
         return 'ok' as const
       },
     )
 
     expectRight(result, 'ok')
-    expect(injected).toBe(secondArg)
     expect(injected).not.toBe(controller.signal)
     expect(injected).toBeInstanceOf(AbortSignal)
     expect(typeof (injected as { fork?: unknown } | undefined)?.fork).toBe(
@@ -1760,7 +1831,7 @@ describe('either scoped signal', () => {
   it('lets a parent abort cancel forked child work', async () => {
     const controller = new AbortController()
 
-    const resultPromise = either(
+    const resultPromise = scoped(
       controller.signal,
       async function* ({ signal }) {
         const child = signal.fork(async (childSignal) =>
@@ -1778,52 +1849,109 @@ describe('either scoped signal', () => {
     expectLeft(result, { _tag: 'Aborted', reason: 'Stop' })
   })
 
-  it('does not enable signal.fork inside sync either', () => {
-    expect(() =>
-      either(function* ({ signal }) {
-        void signal.fork(() => right(1))
-        return yield* right(1)
-      }),
-    ).toThrow('signal.fork() is only available in async either')
-  })
-
-  it('does not enable scoped batch methods inside sync either', () => {
-    expect(() =>
-      either(function* ({ signal }) {
-        void signal.forkAll([])
-        return yield* right(1)
-      }),
-    ).toThrow('signal.forkAll() is only available in async either')
-
-    expect(() =>
-      either(function* ({ signal }) {
-        void signal.forkFirst([])
-        return yield* right(1)
-      }),
-    ).toThrow('signal.forkFirst() is only available in async either')
-
-    expect(() =>
-      either(function* ({ signal }) {
-        void signal.forkRace([])
-        return yield* right(1)
-      }),
-    ).toThrow('signal.forkRace() is only available in async either')
-
-    expect(() =>
-      either(function* ({ signal }) {
-        void signal.forkEach([], { concurrency: 1 }, (item) => right(item))
-        return yield* right(1)
-      }),
-    ).toThrow('signal.forkEach() is only available in async either')
+  it('keeps scope operations out of sequential generators', async () => {
+    const sync = either(function* (context) {
+      // @ts-expect-error Only scoped provides a signal.
+      expect(context.signal).toBeUndefined()
+      yield* right(undefined)
+    })
+    const asyncResult = await either(async function* (context) {
+      // @ts-expect-error Only scoped provides a signal.
+      expect(context.signal).toBeUndefined()
+      yield* right(undefined)
+    })
+    expectRight(sync, undefined)
+    expectRight(asyncResult, undefined)
   })
 })
 
 describe('signal.acquire', () => {
+  it('does not open a saved acquisition after its owner exits', async () => {
+    let calls = 0
+    const saved = await scoped(async function* ({ signal }) {
+      yield* right(1)
+      return signal.acquire(
+        () => ++calls,
+        () => {},
+      )
+    })
+    if (saved._tag === 'Left') throw saved.error
+    const step = await saved.value.next()
+    expect(step).toMatchObject({
+      done: false,
+      value: { _tag: 'Left', error: { _tag: 'Aborted' } },
+    })
+    expect(calls).toBe(0)
+  })
+
+  it('joins a pending manual acquisition in a child before disposing the parent', async () => {
+    const events: string[] = []
+    const result = await scoped(async function* ({ signal }) {
+      yield* signal.acquire(() => disposable('parent', events))
+      return yield* await signal.fork((child) => {
+        void child
+          .acquire(async (owner) => {
+            await abortAsLeft(owner, 'stop')
+            return disposable('late', events)
+          })
+          .next()
+        return right(1)
+      })
+    })
+    expectRight(result, 1)
+    expect(events).toEqual(['dispose late', 'dispose parent'])
+  })
+
+  it('preserves a late detached acquisition rejection under a domain failure', async () => {
+    const cause = new Error('open failed')
+    const result = await scoped(async function* ({ signal }) {
+      void signal
+        .acquire(
+          async (owner) => {
+            await abortAsLeft(owner, 'stop')
+            throw cause
+          },
+          () => {},
+        )
+        .next()
+      return yield* left('stop')
+    })
+    expectLeft(result, {
+      _tag: 'Suppressed',
+      error: 'stop',
+      suppressed: [{ _tag: 'Rejected', cause }],
+    })
+  })
+
+  it('closes a pending forkEach source before releasing resources on scope exit', async () => {
+    const events: string[] = []
+    const cause = new Error('source close')
+    const result = await scoped(async function* ({ signal }) {
+      yield* signal.acquire(() => disposable('parent', events))
+      async function* items() {
+        try {
+          await abortAsLeft(signal, 'stop')
+          yield 1
+        } finally {
+          events.push('source closed')
+          // oxlint-disable-next-line no-unsafe-finally
+          throw cause
+        }
+      }
+      void signal
+        .forkEach(items(), { concurrency: 1 }, (item) => right(item))
+        .next()
+      return 1
+    })
+    expectLeft(result, { _tag: 'Rejected', cause })
+    expect(events).toEqual(['source closed', 'dispose parent'])
+  })
+
   it('starts lazily, passes the owning signal, and returns the raw resource', async () => {
     const events: string[] = []
     let started = 0
 
-    const resultPromise = either(async function* ({ signal }) {
+    const resultPromise = scoped(async function* ({ signal }) {
       const acquisition = signal.acquire(
         async (received) => {
           started++
@@ -1849,14 +1977,14 @@ describe('signal.acquire', () => {
   })
 
   it('flattens Either failures and captures factory throws and rejections', async () => {
-    const domain = await either(async function* ({ signal }) {
+    const domain = await scoped(async function* ({ signal }) {
       return yield* signal.acquire(
         () => left('OpenFailed' as const),
         () => {},
       )
     })
     const thrownCause = new Error('factory threw')
-    const thrown = await either(async function* ({ signal }) {
+    const thrown = await scoped(async function* ({ signal }) {
       return yield* signal.acquire(
         () => {
           throw thrownCause
@@ -1865,7 +1993,7 @@ describe('signal.acquire', () => {
       )
     })
     const rejectedCause = new Error('factory rejected')
-    const rejectedResult = await either(async function* ({ signal }) {
+    const rejectedResult = await scoped(async function* ({ signal }) {
       return yield* signal.acquire(
         async () => {
           throw rejectedCause
@@ -1883,7 +2011,7 @@ describe('signal.acquire', () => {
     const events: string[] = []
 
     // oxlint-disable-next-line typescript/unbound-method
-    const result = await either(async function* ({ signal: { acquire } }) {
+    const result = await scoped(async function* ({ signal: { acquire } }) {
       const resource = yield* acquire(
         () => ({ name: 'destructured' as const }),
         ({ name }) => {
@@ -1901,7 +2029,7 @@ describe('signal.acquire', () => {
   it('uses native sync and async disposal protocols without a releaser', async () => {
     const events: string[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       const sync = yield* signal.acquire(() => disposable('sync', events))
       const asyncResource = yield* signal.acquire(() =>
         asyncDisposable('async', events),
@@ -1924,7 +2052,7 @@ describe('signal.acquire', () => {
   it('disposes custom resources exactly once in LIFO order on success and Left', async () => {
     const events: string[] = []
 
-    const success = await either(async function* ({ signal }) {
+    const success = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => 'outer',
         (name) => {
@@ -1940,7 +2068,7 @@ describe('signal.acquire', () => {
       return 'ok' as const
     })
 
-    const failure = await either(async function* ({ signal }) {
+    const failure = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => 'outer',
         (name) => {
@@ -1970,7 +2098,7 @@ describe('signal.acquire', () => {
     const outerError = new Error('outer release failed')
     const innerError = new Error('inner release failed')
 
-    const one = await either(async function* ({ signal }) {
+    const one = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => 'resource',
         () => {
@@ -1980,7 +2108,7 @@ describe('signal.acquire', () => {
       return 'ok' as const
     })
 
-    const several = await either(async function* ({ signal }) {
+    const several = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => 'outer',
         () => {
@@ -2008,7 +2136,7 @@ describe('signal.acquire', () => {
   it('keeps a domain Left primary when resource cleanup fails', async () => {
     const releaseError = new Error('release failed')
 
-    const result = await either(
+    const result = await scoped(
       new AbortController().signal,
       async function* ({ signal }) {
         yield* signal.acquire(
@@ -2034,7 +2162,7 @@ describe('signal.acquire', () => {
 
     let thrown: unknown
     try {
-      await either(async function* ({ signal }) {
+      await scoped(async function* ({ signal }) {
         yield* signal.acquire(
           () => 'resource',
           () => {
@@ -2056,9 +2184,9 @@ describe('signal.acquire', () => {
     const events: string[] = []
     let acquisitionSignal: ScopeSignal | undefined
 
-    const resultPromise = either(
+    const resultPromise = scoped(
       controller.signal,
-      async function* (_raise, signal) {
+      async function* ({ signal }) {
         const resource = yield* signal.acquire(
           async (received) => {
             acquisitionSignal = received
@@ -2091,9 +2219,9 @@ describe('signal.acquire', () => {
     const opened = deferred<string>()
     const cause = new Error('late open failed')
 
-    const resultPromise = either(
+    const resultPromise = scoped(
       controller.signal,
-      async function* (_raise, signal) {
+      async function* ({ signal }) {
         return yield* signal.acquire(
           async () => await opened.promise,
           () => {},
@@ -2117,9 +2245,9 @@ describe('signal.acquire', () => {
     let started = false
     controller.abort('AlreadyDone')
 
-    const result = await either(
+    const result = await scoped(
       controller.signal,
-      async function* (_raise, signal) {
+      async function* ({ signal }) {
         return yield* signal.acquire(() => {
           started = true
           return disposable('never', [])
@@ -2135,7 +2263,7 @@ describe('signal.acquire', () => {
     const started = deferred<void>()
     const reasons: unknown[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       void signal.fork(async (child) => {
         started.resolve()
         const stopped = await abortAsLeft(child, 'ChildStopped' as const)
@@ -2159,7 +2287,7 @@ describe('signal.acquire', () => {
     const started = deferred<void>()
     let parentDisposed = false
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => 'parent',
         () => {
@@ -2184,7 +2312,7 @@ describe('signal.acquire', () => {
   it('keeps nested scope resources independent', async () => {
     const events: string[] = []
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => 'parent',
         (name) => {
@@ -2194,7 +2322,7 @@ describe('signal.acquire', () => {
 
       const child = yield* await signal.fork(
         async (childSignal) =>
-          await either(childSignal, async function* (_raise, nested) {
+          await scoped(childSignal, async function* ({ signal: nested }) {
             const resource = yield* nested.acquire(
               () => 'child',
               (name) => {
@@ -2223,7 +2351,7 @@ describe('signal.acquire', () => {
     const resourceError = new Error('resource cleanup failed')
     const started = deferred<void>()
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       yield* signal.acquire(
         () => 'parent',
         () => {
@@ -2249,7 +2377,7 @@ describe('signal.acquire', () => {
     const taskError = new Error('task failed')
     const resourceError = new Error('child resource cleanup failed')
 
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       return yield* await signal.fork(async (child) => {
         const acquired = child.acquire(
           () => 'child resource',
@@ -2278,7 +2406,7 @@ describe('signal.acquire', () => {
     let thrown: unknown
     try {
       // oxlint-disable-next-line require-yield
-      await either(async function* ({ signal }) {
+      await scoped(async function* ({ signal }) {
         void signal.fork(async (child) => {
           started.resolve()
           return await rejectOnAbort(child, childError)
@@ -2296,7 +2424,7 @@ describe('signal.acquire', () => {
   it('invokes the factory once under concurrent iterator consumption', async () => {
     let calls = 0
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         const acquisition = signal.acquire(async () => {
@@ -2322,7 +2450,7 @@ describe('signal.acquire', () => {
   it('cannot resurrect an acquisition closed before its first step', async () => {
     let calls = 0
 
-    const result = await either(
+    const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* ({ signal }) {
         const acquisition = signal.acquire(() => {
@@ -2347,7 +2475,7 @@ describe('signal.acquire', () => {
   })
 
   it('returns Rejected for a non-disposable value without a releaser in JavaScript', async () => {
-    const result = await either(async function* ({ signal }) {
+    const result = await scoped(async function* ({ signal }) {
       // oxlint-disable-next-line typescript/unbound-method
       const acquire = signal.acquire as unknown as (
         factory: () => object,
@@ -2358,11 +2486,12 @@ describe('signal.acquire', () => {
     expect(result._tag).toBe('Left')
     if (result._tag !== 'Left') return
     expect(result.error._tag).toBe('Rejected')
-    expect(result.error.cause).toBeInstanceOf(TypeError)
+    if (result.error._tag === 'Rejected')
+      expect(result.error.cause).toBeInstanceOf(TypeError)
   })
 
   it('infers factory domain errors and requires cleanup for plain values', () => {
-    const typed = either(async function* ({ signal }) {
+    const typed = scoped(async function* ({ signal }) {
       const resource = yield* signal.acquire(
         async () =>
           Math.random() > 0.5
@@ -2375,20 +2504,12 @@ describe('signal.acquire', () => {
     const expected: Promise<Either<ExitError<'OpenFailed'>, 'typed'>> = typed
 
     const invalid = async () =>
-      await either(async function* ({ signal }) {
+      await scoped(async function* ({ signal }) {
         // @ts-expect-error Plain resources require an explicit releaser.
         return yield* signal.acquire(() => ({ id: 'plain' }))
       })
-    const invalidSync = () =>
-      either(function* ({ signal }) {
-        // @ts-expect-error Acquisition effects are async-only.
-        // oxlint-disable-next-line typescript/no-unsafe-return
-        return yield* signal.acquire(() => disposable('sync', []))
-      })
-
     expect(expected).toBe(typed)
     expect(typeof invalid).toBe('function')
-    expect(typeof invalidSync).toBe('function')
   })
 
   it('returns Rejected for invalid JavaScript acquisition arguments before opening a resource', async () => {
@@ -2398,7 +2519,7 @@ describe('signal.acquire', () => {
       started = true
       return {}
     }
-    const invalidRelease = await either(async function* ({ signal }) {
+    const invalidRelease = await scoped(async function* ({ signal }) {
       // @ts-expect-error JavaScript callers can supply a non-function releaser.
       yield* signal.acquire(open, 42)
     })
@@ -2409,7 +2530,7 @@ describe('signal.acquire', () => {
     })
     expect(started).toBe(false)
 
-    const invalidFactory = await either(async function* ({ signal }) {
+    const invalidFactory = await scoped(async function* ({ signal }) {
       // @ts-expect-error JavaScript callers can supply a non-function factory.
       yield* signal.acquire(42, () => {})
     })
@@ -2636,11 +2757,11 @@ describe('either cleanup and thrown errors', () => {
   })
 })
 
-describe('either cancellation', () => {
+describe('scoped cancellation', () => {
   it('returns Right when the signal never aborts', async () => {
     const controller = new AbortController()
 
-    const result = await either(controller.signal, async function* () {
+    const result = await scoped(controller.signal, async function* () {
       expect(controller.signal.aborted).toBe(false)
       return yield* right(1)
     })
@@ -2653,11 +2774,11 @@ describe('either cancellation', () => {
     const events: string[] = []
     controller.abort('AlreadyDone')
 
-    const result = await either(controller.signal, async function* () {
+    const result = await scoped(controller.signal, async function* () {
       events.push('enter')
       return yield* right(1)
     })
-    const typed: Either<Aborted, number> = result
+    const typed: Exit<never, number> = result
 
     expect(typed).toBe(result)
     expectLeft(result, { _tag: 'Aborted', reason: 'AlreadyDone' })
@@ -2667,7 +2788,7 @@ describe('either cancellation', () => {
   it('uses the default AbortError DOMException when abort has no reason', async () => {
     const controller = new AbortController()
 
-    const resultPromise = either(controller.signal, async function* () {
+    const resultPromise = scoped(controller.signal, async function* () {
       yield* await abortAsLeft(controller.signal, 'InnerAbort' as const)
       return 'done' as const
     })
@@ -2688,7 +2809,7 @@ describe('either cancellation', () => {
     const controller = new AbortController()
     const events: string[] = []
 
-    const resultPromise = either(controller.signal, async function* () {
+    const resultPromise = scoped(controller.signal, async function* () {
       await using resource = asyncDisposable('conn', events)
       events.push(resource.name)
       yield* await abortAsLeft(controller.signal, 'InnerAbort' as const)
@@ -2708,7 +2829,7 @@ describe('either cancellation', () => {
     const controller = new AbortController()
     const events: string[] = []
 
-    const resultPromise = either(controller.signal, async function* () {
+    const resultPromise = scoped(controller.signal, async function* () {
       await using resource = asyncDisposable('pre-yield', events)
       events.push(resource.name)
       controller.abort('Stop')
@@ -2732,7 +2853,7 @@ describe('either cancellation', () => {
     const events: string[] = []
     const disposeError = new Error('dispose failed')
 
-    const resultPromise = either(controller.signal, async function* () {
+    const resultPromise = scoped(controller.signal, async function* () {
       await using resource = throwingAsyncDisposable(
         'conn',
         events,
@@ -2756,7 +2877,7 @@ describe('either cancellation', () => {
     const outerError = new Error('outer dispose failed')
     const innerError = new Error('inner dispose failed')
 
-    const resultPromise = either(controller.signal, async function* () {
+    const resultPromise = scoped(controller.signal, async function* () {
       await using outer = throwingAsyncDisposable('outer', events, outerError)
       await using inner = throwingAsyncDisposable('inner', events, innerError)
 
@@ -2786,7 +2907,7 @@ describe('either cancellation', () => {
     const ignored = deferred<Either<'LateLeft', never>>()
     let settled = false
 
-    const resultPromise = either(controller.signal, async function* () {
+    const resultPromise = scoped(controller.signal, async function* () {
       await using resource = asyncDisposable('ignored', events)
       events.push(resource.name)
       yield* await ignored.promise
@@ -2963,7 +3084,7 @@ it.each([true, false])(
   async (stepFirst) => {
     const parent = new AbortController()
     const step = deferred<IteratorResult<Left<string>, void>>()
-    const run = either(parent.signal, () => {
+    const run = scoped(parent.signal, () => {
       const gen = (async function* () {
         yield left<string>('input')
       })()

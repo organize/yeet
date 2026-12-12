@@ -1,7 +1,7 @@
 import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
 
-import { either } from './combinators.ts'
+import { scoped } from './combinators.ts'
 import { left } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
 
@@ -54,7 +54,7 @@ it('delivers ordered prefixes and bounds lag across consumer schedules', async (
           ),
         )
         const result = await scheduler.waitFor(
-          either(async function* ({ signal }) {
+          scoped(async function* ({ signal }) {
             return yield* await signal.broadcast(source, consumers, { maxLag })
           }),
         )
@@ -82,7 +82,7 @@ const cleanup = fc.asyncProperty(
     let rolledBack = 0
     const gate = async (label: string) =>
       await scheduler.schedule(Promise.resolve(), label)
-    const job = either(parent.signal, async function* ({ signal }) {
+    const job = scoped(parent.signal, async function* ({ signal }) {
       return yield* await signal.broadcast(
         (child) => ({
           [Symbol.asyncIterator]() {
