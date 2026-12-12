@@ -2,6 +2,7 @@ import {
   type Aborted,
   type RaiseContext,
   type Exit,
+  type ExitError,
   type ForkEachCompletion,
   type ForkEachIterator,
   type ForkEachOptions,
@@ -9,6 +10,7 @@ import {
   type Rejected,
   type ScopeSignal,
   type ScopeTask,
+  type SpawnedTask,
   aborted,
   capture,
   forkEachStopped,
@@ -380,10 +382,18 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   ): AcquisitionIterator {
     ensureForkEnabled('acquire')
     if (typeof factory !== 'function') {
-      throw new TypeError('signal.acquire() requires a resource factory')
+      return new AcquisitionIterator(scope, () =>
+        toRejectedLeft(
+          new TypeError('signal.acquire() requires a resource factory'),
+        ),
+      )
     }
     if (release !== undefined && typeof release !== 'function') {
-      throw new TypeError('signal.acquire() release must be a function')
+      return new AcquisitionIterator(scope, () =>
+        toRejectedLeft(
+          new TypeError('signal.acquire() release must be a function'),
+        ),
+      )
     }
     return new AcquisitionIterator(scope, factory, release)
   }
@@ -419,6 +429,7 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   const signal = controller.signal as ScopeSignal
   Object.defineProperties(signal, {
     acquire: { configurable: true, value: acquireScopedResource },
+    spawn: { configurable: true, value: spawnScopedTask },
     fork: { configurable: true, value: forkScopedTask },
     forkAll: {
       configurable: true,
@@ -539,6 +550,16 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     return leftFromCleanupFailures(cleanupFailures, failure)
   }
 
+  async function* spawnScopedTask<E, A>(
+    task: ScopeTask<E, A>,
+  ): AsyncGenerator<Left<ExitError<E>>, SpawnedTask<E, A>> {
+    if (failure !== undefined) return yield* failure
+    if (closing || signal.aborted) return yield* left(aborted(signal.reason))
+    const outcome = forkScopedTask(task)
+    // oxlint-disable-next-line typescript/promise-function-async
+    return { join: () => outcome }
+  }
+
   // oxlint-disable-next-line typescript/promise-function-async
   function forkScopedTask<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>> {
     ensureForkEnabled('fork')
@@ -635,11 +656,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     ensureForkEnabled('forkEach')
 
     const concurrency = options.concurrency
-    if (!Number.isSafeInteger(concurrency) || concurrency <= 0) {
-      throw new TypeError(
-        'signal.forkEach() concurrency must be a positive safe integer',
-      )
-    }
 
     type Completion = ForkEachCompletion<Input, E, A>
     type SourceIterator =
@@ -772,7 +788,7 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     }
 
     const start = (): void => {
-      if (started) return
+      if (started || finished) return
       started = true
 
       if (scope.currentFailure() !== undefined || scope.signal.aborted) {
@@ -888,6 +904,16 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
       },
     }
 
+    if (!Number.isSafeInteger(concurrency) || concurrency <= 0) {
+      finished = true
+      scope.fail(
+        toRejectedLeft(
+          new TypeError(
+            'signal.forkEach() concurrency must be a positive safe integer',
+          ),
+        ),
+      )
+    }
     return iterator
   }
 
@@ -1205,6 +1231,7 @@ function syncScopeSignal(): ScopeSignal {
   Object.defineProperties(signal, {
     select: { value: unavailable('select') },
     acquire: { value: unavailable('acquire') },
+    spawn: { value: unavailable('spawn') },
     fork: { value: unavailable('fork') },
     broadcast: { value: unavailable('broadcast') },
     forkAll: { value: unavailable('forkAll') },
@@ -1239,6 +1266,18 @@ function isScopeFailure<Eff, Ret>(
 function peekScope(source: ScopeSource): ScopeRuntime | undefined {
   return 'forkEnabled' in source ? source.scope : source
 }
+
+// A scoped step contributes the full ExitError surface. At scope close,
+// cleanup can suppress any primary from the body, including a returned Left.
+type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Extract<Ret, Left<any>>>
+type ScopedGenerator<Eff, Ret> = AsyncGenerator<Eff, Ret> &
+  (ExitError<never> extends GeneratorErrors<Eff, Ret> ? unknown : never)
+type ScopedOutcome<Eff, Ret> = Promise<
+  Exit<
+    Exclude<GeneratorErrors<Eff, Ret>, ExitError<never>>,
+    Exclude<Ret, Left<any>>
+  >
+>
 
 /**
  * Runs a generator as an `Either` computation, short-circuiting on the first
@@ -1281,20 +1320,22 @@ export function either<Eff extends Either<any, any>, Ret>(
 >
 
 export function either<Eff extends Either<any, any>, Ret>(
+  fn: (raise: RaiseContext) => ScopedGenerator<Eff, Ret>,
+): ScopedOutcome<Eff, Ret>
+
+export function either<Eff extends Either<any, any>, Ret>(
   fn: (raise: RaiseContext) => AsyncGenerator<Eff, Ret>,
-): Promise<
-  Either<InferE<Eff> | InferE<Extract<Ret, Left<any>>>, Exclude<Ret, Left<any>>>
->
+): Promise<Either<GeneratorErrors<Eff, Ret>, Exclude<Ret, Left<any>>>>
+
+export function either<Eff extends Either<any, any>, Ret>(
+  signal: AbortSignal,
+  fn: (raise: RaiseContext, signal: ScopeSignal) => ScopedGenerator<Eff, Ret>,
+): ScopedOutcome<Eff, Ret>
 
 export function either<Eff extends Either<any, any>, Ret>(
   signal: AbortSignal,
   fn: (raise: RaiseContext, signal: ScopeSignal) => AsyncGenerator<Eff, Ret>,
-): Promise<
-  Either<
-    Aborted | InferE<Eff> | InferE<Extract<Ret, Left<any>>>,
-    Exclude<Ret, Left<any>>
-  >
->
+): Promise<Either<Aborted | GeneratorErrors<Eff, Ret>, Exclude<Ret, Left<any>>>>
 
 export function either<Eff extends Either<any, any>, Ret>(
   signalOrFn:

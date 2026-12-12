@@ -68,10 +68,36 @@ not tossed into the tall grass. If a `forkFirst` or `forkRace` winner was a
 `Right` and a loser rejects during abort cleanup, the scoped operation returns
 that cleanup failure as `Left<Rejected>`.
 
-For the cleanest inferred error unions, `yield* await` the fork promises you
-care about, as above. TypeScript cannot see the error type of a detached fork
-that is started and never referenced again; JavaScript may be magical, but it is
-not yet clairvoyant.
+`yield* await` a fork promise to include its failures in the enclosing
+generator's type. For work whose value you may never read, use `spawn`.
+
+### Start a child with typed failures
+
+Lease renewal runs alongside a report. Losing the lease can stop the report,
+so the caller needs to handle `LeaseLost` even though renewal has no value
+to contribute.
+
+```ts
+const report = await either(request.signal, async function* ({ signal }) {
+  yield* signal.spawn((child) => renewLease(job.id, child))
+  return yield* await writeReport(job, signal)
+})
+// If renewal can return Left<LeaseLost>, the report's error union includes LeaseLost.
+```
+
+Delegating with `yield*` starts the child and returns a handle while the
+child runs. Calling `spawn` alone creates a lazy operation. To read a
+child's value later, keep its handle:
+
+```ts
+const rates =
+  yield * signal.spawn((child) => fetchRates(invoice.currency, child))
+const items = yield * (await loadLineItems(invoice.id, signal))
+return price(items, yield * (await rates.join()))
+```
+
+Each `join()` returns the same promise. The scope owns cancellation and
+cleanup whether you join explicitly or leave the handle unused.
 
 ## Scoped Resources
 
@@ -95,7 +121,7 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Either<ExitError<ConnectError> | ExitError<TransactionError> | CheckoutError, Receipt>
+// Exit<ConnectError | TransactionError | CheckoutError, Receipt>
 ```
 
 The factory may return a raw value, an `Either`, a promise, or a promised
@@ -134,7 +160,7 @@ const result = await either(async function* ({ signal }) {
   return 'complete' as const
 })
 
-// inferred: Either<ExitError<WriterError> | ExitError<ToolError>, 'complete'>
+// inferred: Exit<WriterError | ToolError, 'complete'>
 ```
 
 Native `using` and `await using` release the resource at the end of the
@@ -145,6 +171,9 @@ The scope cancels and joins its children, then releases its own resources in
 reverse order. One cleanup rejection after success gives the caller a
 `Left<Rejected>`. If cleanup fails after a domain failure, `Suppressed.error`
 holds the domain error and `Suppressed.suppressed` contains the cleanup defects.
+For example, after narrowing to `Suppressed`, a caller can narrow its
+`error` field to the checkout error raised by the body or to either
+acquisition error.
 
 That ordering is exercised end-to-end by
 [Nightmare II](./nightmare-ii.md): four bounded children share one outer
@@ -159,6 +188,7 @@ Choose a scoped method by what the consumer needs next.
 | Method                               | Returns when                        | Failure behavior                                          |
 | ------------------------------------ | ----------------------------------- | --------------------------------------------------------- |
 | `signal.fork(task)`                  | That child settles                  | A `Left` or rejection fails the owning scope              |
+| `yield* signal.spawn(task)`          | The child starts                    | The launch contributes the child's failure types          |
 | `signal.forkAll(tasks)`              | Every child returns `Right`         | First failure cancels the remaining siblings              |
 | `signal.forkFirst(tasks)`            | Any child returns `Right`           | Failures accumulate; exhaustion returns an ordered tuple  |
 | `signal.forkRace(tasks)`             | Any child returns `Right` or `Left` | The first outcome wins and cancels the remaining siblings |
@@ -236,6 +266,9 @@ and results should arrive as work finishes rather than in input order. The
 source is lazy, only one source pull is in flight, and `active tasks + buffered
 completions` never exceeds `concurrency`.
 
+Pass a positive safe integer for `concurrency`. An invalid limit fails
+the owning scope with `Left<Rejected>` before it opens the source or starts a worker.
+
 ```ts
 const result = await either(async function* ({ signal }) {
   for await (const { item, result } of signal.forkEach(
@@ -251,7 +284,7 @@ const result = await either(async function* ({ signal }) {
 })
 
 // inferred:
-// Either<ExitError<EmbedError> | SaveError, 'indexed'>
+// Exit<EmbedError | SaveError, 'indexed'>
 ```
 
 Each completion is `{ item, index, result }`, so out-of-order work never loses

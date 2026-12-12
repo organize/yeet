@@ -1,4 +1,9 @@
-import { type Exit, type ScopeSignal, type ScopeTask } from './async.ts'
+import {
+  type Exit,
+  type ScopeSignal,
+  type ScopeTask,
+  toRejectedLeft,
+} from './async.ts'
 import {
   type Either,
   type InferA,
@@ -29,7 +34,9 @@ export async function broadcast<T>(
   { maxLag }: { maxLag: number },
 ): Promise<Exit<unknown, Record<PropertyKey, unknown>>> {
   if (!Number.isSafeInteger(maxLag) || maxLag < 1)
-    throw new RangeError('broadcast maxLag must be a positive safe integer')
+    return toRejectedLeft(
+      new RangeError('broadcast maxLag must be a positive safe integer'),
+    )
 
   const keys = Reflect.ownKeys(consumers).filter((key) =>
     Object.prototype.propertyIsEnumerable.call(consumers, key),

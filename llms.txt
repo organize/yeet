@@ -49,6 +49,9 @@ The injected callback parameter is a callable `RaiseContext`; prefer
 `async function* ({ signal })` when you only need cancellation. The same enriched
 child signal is passed as the callback's second argument for compatibility.
 
+Use `yield* signal.spawn(task)` to start a child and include its failures in
+the parent’s error union. Keep the handle to `yield* await handle.join()` later.
+
 Inside async `either`, that signal also has `fork(task)`, `forkAll(tasks)`,
 `forkFirst(tasks)`, `forkRace(tasks)`, and `forkEach(items, options, task)`. Use
 these for scoped child work;
@@ -121,7 +124,7 @@ const result = await either(async function* ({ signal }) {
   )
   return yield* await loadUser(conn, id)
 })
-// Either<ExitError<ConnectError> | UserError, User>
+// Exit<ConnectError | UserError, User>
 ```
 
 ```ts

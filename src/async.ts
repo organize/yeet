@@ -258,6 +258,11 @@ export type ScopeTask<out E, out A> = (
   signal: ScopeSignal,
 ) => Either<E, A> | PromiseLike<Either<E, A>>
 
+/** A running child whose outcome can be read more than once. */
+export type SpawnedTask<out E, out A> = {
+  readonly join: () => Promise<Exit<E, A>>
+}
+
 /** Options for {@link ScopeSignal.forkEach}. */
 export type ForkEachOptions = {
   readonly concurrency: number
@@ -347,6 +352,14 @@ export type ScopeSignal = AbortSignal & {
     factory: (signal: ScopeSignal) => T,
     ...release: AcquisitionRelease<T>
   ): AcquisitionEffect<T>
+  /** Starts a child on delegation and includes its errors in the enclosing flow. */
+  spawn<T extends ScopeTask<unknown, unknown>>(
+    task: T,
+  ): AsyncIterableIterator<
+    Left<ExitError<ScopeTaskError<T>>>,
+    SpawnedTask<ScopeTaskError<T>, ScopeTaskValue<T>>,
+    unknown
+  >
   fork<A>(
     task: (signal: ScopeSignal) => Right<A> | PromiseLike<Right<A>>,
   ): Promise<Exit<never, A>>

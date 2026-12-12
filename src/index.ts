@@ -58,6 +58,7 @@ export type {
   ScopeTaskValue,
   ScopeTaskValues,
   SiblingSettled,
+  SpawnedTask,
   Suppressed,
 } from './async.ts'
 export {

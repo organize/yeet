@@ -159,6 +159,10 @@ type ScopeSignal = AbortSignal & {
 type Exit<E, A> = Either<E | Rejected | Aborted | Suppressed, A>
 ```
 
+Use `yield* signal.spawn(task)` to start a child and infer its errors in
+the parent even when its value is unused. The returned `SpawnedTask<E, A>`
+supports `yield* await handle.join()` to read the child's value later.
+
 Use `signal.fork(task)`, `signal.forkAll(tasks)`, `signal.forkFirst(tasks)`,
 `signal.forkRace(tasks)`, and `signal.forkEach(items, options, task)` inside
 async `either` for structured-concurrency
@@ -216,7 +220,7 @@ const result = await either(async function* ({ signal }) {
   )
   return yield* await loadUser(conn, id)
 })
-// Either<ExitError<ConnectError> | UserError, User>
+// Exit<ConnectError | UserError, User>
 ```
 
 Yeet aborts and awaits children before releasing parent resources in LIFO

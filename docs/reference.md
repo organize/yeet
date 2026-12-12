@@ -61,6 +61,7 @@ bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
 | `all(inputs)`                                     | Run independent inputs concurrently and short-circuit by input order                                                    |
 | `collectAll(inputs)`                              | Run independent inputs concurrently and partition all outcomes                                                          |
 | `signal.fork(task)`                               | Start child work inside the current async `either` scope                                                                |
+| `yield* signal.spawn(task)`                       | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                           | Run signal-aware child tasks and cancel siblings on first failure                                                       |
 | `signal.forkFirst(tasks)`                         | Return the first child `Right`, or every error in input order                                                           |
 | `signal.forkRace(tasks)`                          | Return the first child outcome and abort losing tasks                                                                   |

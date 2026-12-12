@@ -91,4 +91,19 @@ describe('variance and infallible inference', () => {
     expect(unwrapInfallible(typedSync)).toBe(42)
     expect(unwrapInfallible(await typedAsync)).toBe('ready')
   })
+
+  it('preserves generic error types for sequential async delegation', async () => {
+    async function read<E>(
+      input: Either<E, number>,
+    ): Promise<Either<E, number>> {
+      return either(async function* () {
+        return yield* input
+      })
+    }
+
+    expect(await read(left('missing'))).toMatchObject({
+      _tag: 'Left',
+      error: 'missing',
+    })
+  })
 })

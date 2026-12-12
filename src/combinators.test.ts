@@ -238,6 +238,90 @@ async function rejectOnAbort(
   throw cause
 }
 
+describe('signal.spawn', () => {
+  it('includes an unjoined child failure in the caller’s exhaustive switch', async () => {
+    const lease =
+      deferred<Either<{ _tag: 'LeaseLost' } | { _tag: 'LeaseRevoked' }, void>>()
+    const report = either(async function* ({ signal }) {
+      yield* signal.spawn(async () => await lease.promise)
+      lease.resolve(left({ _tag: 'LeaseRevoked' }))
+      await abortAsLeft(signal, 'stopped')
+      return 42
+    })
+
+    const result = await report
+    expectLeft(result, { _tag: 'LeaseRevoked' })
+    if (result._tag === 'Left') {
+      const error = result.error
+      switch (error._tag) {
+        case 'LeaseLost':
+        case 'Aborted':
+        case 'Rejected':
+        case 'Suppressed':
+          break
+        default:
+          // @ts-expect-error The caller still owes LeaseRevoked a case.
+          error satisfies never
+          expect(error satisfies { _tag: 'LeaseRevoked' }).toEqual({
+            _tag: 'LeaseRevoked',
+          })
+      }
+    }
+  })
+
+  it('starts on delegation and joins the same running child', async () => {
+    const ready = deferred<void>()
+    let starts = 0
+    const result = await either(async function* ({ signal }) {
+      const launch = signal.spawn(async () => {
+        starts++
+        await ready.promise
+        return right(7 as const)
+      })
+      expect(starts).toBe(0)
+      const task = yield* launch
+      expect(starts).toBe(1)
+      expect(task.join()).toBe(task.join())
+      ready.resolve()
+      return yield* await task.join()
+    })
+    expectRight(result satisfies Exit<never, 7>, 7)
+  })
+
+  it('joins unobserved child cleanup before releasing a parent resource', async () => {
+    const events: string[] = []
+    const result = await either(async function* ({ signal }) {
+      yield* signal.acquire(() => disposable('ledger', events))
+      yield* signal.spawn(async (child) => {
+        await abortAsLeft(child, 'stopped')
+        events.push('child stopped')
+        return right(undefined)
+      })
+      return 'done'
+    })
+    expectRight(result, 'done')
+    expect(events).toEqual(['child stopped', 'dispose ledger'])
+  })
+
+  it('preserves a report failure and an unjoined child’s cleanup rejection', async () => {
+    const cause = new Error('lease release failed')
+    const result = await either(async function* ({ raise, signal }) {
+      yield* signal.spawn(async (child) => await rejectOnAbort(child, cause))
+      return raise({ _tag: 'ReportFailed', reportId: 42 })
+    })
+    expectLeft(result, {
+      _tag: 'Suppressed',
+      error: { _tag: 'ReportFailed', reportId: 42 },
+      suppressed: [{ _tag: 'Rejected', cause }],
+    })
+    if (result._tag === 'Left' && result.error._tag === 'Suppressed') {
+      const primary = result.error.error
+      if (primary._tag === 'ReportFailed')
+        expect(primary.reportId satisfies 42).toBe(42)
+    }
+  })
+})
+
 describe('either (async)', () => {
   it('returns Right with the final value on success', async () => {
     const result = await either(async function* (_raise) {
@@ -1488,8 +1572,16 @@ describe('either scoped signal', () => {
   })
 
   it('validates forkEach concurrency before touching the source', async () => {
-    const values = [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]
+    const values = [
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Infinity,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]
     let touched = false
+    let mapped = false
     const source: Iterable<number> = {
       [Symbol.iterator]() {
         touched = true
@@ -1497,22 +1589,26 @@ describe('either scoped signal', () => {
       },
     }
 
-    const result = await either(
-      // oxlint-disable-next-line require-yield
-      async function* ({ signal }) {
-        for (const concurrency of values) {
-          expect(() =>
-            signal.forkEach(source, { concurrency }, (item) => right(item)),
-          ).toThrow(
-            'signal.forkEach() concurrency must be a positive safe integer',
-          )
-        }
-        return 'done' as const
-      },
-    )
+    for (const concurrency of values) {
+      const result = await either(async function* ({ signal }) {
+        const tasks = signal.forkEach(source, { concurrency }, (item) => {
+          mapped = true
+          return right(item)
+        })
+        expect(signal.aborted).toBe(true)
+        for await (const { result } of tasks) yield* result
+        await tasks[Symbol.asyncDispose]()
+      })
+      expectLeft(result, {
+        _tag: 'Rejected',
+        cause: new TypeError(
+          'signal.forkEach() concurrency must be a positive safe integer',
+        ),
+      })
+    }
 
-    expectRight(result, 'done')
     expect(touched).toBe(false)
+    expect(mapped).toBe(false)
   })
 
   it('recursively aborts forks created inside forked tasks', async () => {
@@ -1912,17 +2008,20 @@ describe('signal.acquire', () => {
   it('keeps a domain Left primary when resource cleanup fails', async () => {
     const releaseError = new Error('release failed')
 
-    const result = await either(async function* ({ signal }) {
-      yield* signal.acquire(
-        () => 'resource',
-        () => {
-          throw releaseError
-        },
-      )
-      return left('Stop' as const)
-    })
+    const result = await either(
+      new AbortController().signal,
+      async function* ({ signal }) {
+        yield* signal.acquire(
+          () => 'resource',
+          () => {
+            throw releaseError
+          },
+        )
+        return yield* left('Stop' as const)
+      },
+    )
 
-    expectLeft(result as Either<unknown, unknown>, {
+    expectLeft(result, {
       _tag: 'Suppressed',
       error: 'Stop',
       suppressed: [{ _tag: 'Rejected', cause: releaseError }],
@@ -2292,26 +2391,32 @@ describe('signal.acquire', () => {
     expect(typeof invalidSync).toBe('function')
   })
 
-  it('rejects invalid releasers before starting the factory', async () => {
+  it('returns Rejected for invalid JavaScript acquisition arguments before opening a resource', async () => {
     let started = false
 
-    const resultPromise = either(async function* ({ signal }) {
-      // oxlint-disable-next-line typescript/unbound-method
-      const acquire = signal.acquire as unknown as (
-        factory: () => unknown,
-        release: unknown,
-      ) => AsyncIterableIterator<Left<never>, never, unknown>
-      yield* acquire(() => {
-        started = true
-        return {}
-      }, 42)
-      return 'unreachable'
+    const open = () => {
+      started = true
+      return {}
+    }
+    const invalidRelease = await either(async function* ({ signal }) {
+      // @ts-expect-error JavaScript callers can supply a non-function releaser.
+      yield* signal.acquire(open, 42)
     })
 
-    await expect(resultPromise).rejects.toThrow(
-      'signal.acquire() release must be a function',
-    )
+    expectLeft(invalidRelease, {
+      _tag: 'Rejected',
+      cause: new TypeError('signal.acquire() release must be a function'),
+    })
     expect(started).toBe(false)
+
+    const invalidFactory = await either(async function* ({ signal }) {
+      // @ts-expect-error JavaScript callers can supply a non-function factory.
+      yield* signal.acquire(42, () => {})
+    })
+    expectLeft(invalidFactory, {
+      _tag: 'Rejected',
+      cause: new TypeError('signal.acquire() requires a resource factory'),
+    })
   })
 })
 
