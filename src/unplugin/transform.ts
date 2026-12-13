@@ -166,7 +166,7 @@ function getEitherIntrinsicCall(
   path: NodePath<t.YieldExpression>,
   source: string,
   raiseName: string | undefined,
-): EitherIntrinsicCall | undefined {
+): EitherIntrinsicCall | 'settled' | undefined {
   if (!path.node.delegate) return undefined
   const argument = path.get('argument')
   if (!argument.isExpression()) return undefined
@@ -181,6 +181,13 @@ function getEitherIntrinsicCall(
   if (!callee.isIdentifier()) return undefined
 
   const name = getImportedName(callee, source)
+  // Keep the runtime call for dispatch or ownership. These results are
+  // already settled, so they cannot be lazy attempts.
+  if (
+    name === 'recover' ||
+    (awaited && (name === 'deadline' || name === 'retry' || name === 'scoped'))
+  )
+    return 'settled'
   if (awaited) {
     // Only inline a proven thunk. A promise or an arbitrary value selects a
     // different raise overload and must still go through the runtime.
@@ -1279,7 +1286,7 @@ function buildEitherYieldRewrite(
   asyncGenerator: boolean,
 ): YieldRewrite {
   const intrinsic = getEitherIntrinsicCall(path, source, raiseName)
-  if (intrinsic === undefined) {
+  if (intrinsic === undefined || intrinsic === 'settled') {
     const argument = path.node.argument
     if (argument === null || argument === undefined) {
       throw new Error('Missing lowerable yield argument')
@@ -1288,11 +1295,10 @@ function buildEitherYieldRewrite(
     const temp = path.scope.generateUidIdentifier('yeet')
     // A wrapper or const binding can hide an attempt from import analysis.
     // Evaluate the expression once and run only lazy async steps.
-    const input = asyncGenerator
-      ? path.scope.generateUidIdentifier('step')
-      : temp
+    const lazy = asyncGenerator && intrinsic !== 'settled'
+    const input = lazy ? path.scope.generateUidIdentifier('step') : temp
     const prelude: t.Statement[] = [constDeclaration(input, argument)]
-    if (asyncGenerator) {
+    if (lazy) {
       prelude.push(
         constDeclaration(
           temp,

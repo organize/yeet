@@ -106,6 +106,62 @@ function simplify(value: unknown): unknown {
 }
 
 describe('yeet unplugin transform', () => {
+  it('skips lazy dispatch for imported recovery and awaited scope results', async () => {
+    const body = `
+      import {recover as handle, deadline, retry, scoped} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(mode){
+        const trace=[]
+        const outcome=await either(async function*(){
+          const n=yield* handle(left({_tag:'Missing'}),{
+            Missing:()=>{trace.push('recover');return right(Promise.resolve(2))}
+          })
+          const x=yield* await scoped(async function*(){return n+1})
+          const y=yield* await retry({attempts:2,on:['Busy']},async function*(){
+            trace.push('try')
+            return trace.length===2?left({_tag:'Busy'}):x+1
+          })
+          return yield* await deadline({ms:mode==='expired'?0:60000},async function*(){
+            trace.push('deadline')
+            return y+1
+          })
+        })
+        return {outcome,trace}
+      }
+    `
+    for (const mode of ['expired', 'ok']) {
+      const { runtime, optimized, code } = await runBoth(body, [mode])
+      expect(code).not.toContain('Attempt')
+      expect(code).not.toContain('either(')
+      expect(simplify(optimized)).toEqual(simplify(runtime))
+      expect(simplify(optimized)).toEqual(
+        mode === 'expired'
+          ? {
+              outcome: { _tag: 'Left', error: { _tag: 'Timeout', ms: 0 } },
+              trace: ['recover', 'try', 'try'],
+            }
+          : {
+              outcome: { _tag: 'Right', value: 5 },
+              trace: ['recover', 'try', 'try', 'deadline'],
+            },
+      )
+    }
+  })
+
+  it('still delegates a lazy step returned by a shadowing recover function', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import {attempt, recover} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(){
+        const recover=()=>attempt(()=>7)
+        return either(async function*(){
+          return yield* recover()
+        })
+      }
+    `)
+    expect(code).toContain('Attempt')
+    expect(simplify(optimized)).toEqual(simplify(runtime))
+    expect(simplify(optimized)).toEqual({ _tag: 'Right', value: 7 })
+  })
+
   it('keeps uncaught defects and the accumulated prefix in every lowered runner', async () => {
     const expected = { _tag: 'Rejected', cause: 'fault' }
     for (const [runner, step] of [
