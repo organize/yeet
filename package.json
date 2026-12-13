@@ -106,7 +106,6 @@
     "bench:types": "bun run build && node scripts/bench-types.ts",
     "build": "tsdown",
     "check": "tsc --noEmit",
-    "dev": "bun run src/index.ts",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip",
