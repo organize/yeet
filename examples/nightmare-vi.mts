@@ -72,7 +72,7 @@ async function run(ending: Ending, order: Order, firstDefect: 1 | 3) {
     }
   }
 
-  const report = await scoped(request.signal, async function* ({ signal }) {
+  const report = await scoped(request.signal, async function* (signal) {
     yield* signal.acquire(
       () => printer,
       () => {

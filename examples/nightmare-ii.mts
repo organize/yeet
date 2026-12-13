@@ -91,7 +91,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   const defects: UsedAfterRelease[] = []
   let started = 0
 
-  const result = await scoped(async function* ({ signal }) {
+  const result = await scoped(async function* (signal) {
     const connection = yield* signal.acquire(
       (): Connection => ({ poisoned: false }),
       (resource) => {
@@ -180,7 +180,7 @@ async function runAcquisitionSweep(
   }
 
   const startOperation = async () =>
-    scoped(controller.signal, async function* ({ signal }) {
+    scoped(controller.signal, async function* (signal) {
       const resource = yield* signal.acquire(
         async () => {
           await microtasks(openTicks)

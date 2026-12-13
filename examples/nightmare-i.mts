@@ -4,13 +4,13 @@ import {
   type Either,
   type ScopeSignal,
   scoped,
-  exitSchema,
   isLeft,
   isRight,
   left,
   capture,
   right,
 } from '../src/index.ts'
+import { exitSchema } from '../src/schema.ts'
 import { ndjson, sse } from '../src/stream.ts'
 
 // Run with `bun examples/nightmare-i.mts` or `node examples/nightmare-i.mts`.
@@ -110,7 +110,7 @@ const source = kafkaOverFax(expenseFeed, sourceState)
 const recoverableFailures: unknown[] = []
 const approved: unknown[] = []
 
-const result = await scoped(async function* ({ signal }) {
+const result = await scoped(async function* (signal) {
   log('The quarterly batch begins. Nobody has checked the calendar.')
 
   await using completions = signal.forkEach(

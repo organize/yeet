@@ -267,7 +267,7 @@ async function pay(shift: Shift, ticket: Ticket, owner: ScopeSignal) {
 
   return retry(
     { signal: owner, attempts: 3, on: ['ReceiptLost'] },
-    async function* ({ signal }) {
+    async function* (signal) {
       const connection = bankConnection(shift, ticket.id, ++attemptNumber)
       const handle = yield* signal.acquire(connection.open, connection.release)
       shift.connections.used.push(handle)
@@ -400,7 +400,7 @@ async function refundDesk(
   rows: AsyncIterable<Buffer>,
   branch: ScopeSignal,
 ) {
-  return scoped(branch, async function* ({ signal }) {
+  return scoped(branch, async function* (signal) {
     const claims = ndjson(rows, {
       signal,
       fatal: true,
@@ -481,13 +481,10 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
 
     if (message.data === 'silence') {
       // A real timer against a peer that can only wake on cancellation.
-      return yield* await deadline(
-        { signal, ms: 1 },
-        async function* ({ signal: clock }) {
-          await once(clock, 'abort')
-          return yield* right(undefined)
-        },
-      )
+      return yield* await deadline({ signal, ms: 1 }, async function* (clock) {
+        await once(clock, 'abort')
+        return yield* right(undefined)
+      })
     }
 
     return left({ _tag: 'SailingRecalled', sailing })
@@ -502,7 +499,7 @@ async function runShift(shift: Shift) {
 
   return deadline(
     { ms: 5_000, signal: request.signal },
-    async function* ({ signal }) {
+    async function* (signal) {
       signal.addEventListener('abort', () => dispatchReady.resolve(), {
         once: true,
       })

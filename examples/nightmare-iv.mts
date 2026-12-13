@@ -69,7 +69,7 @@ async function edition(mode: 'stop' | 'blackout' | 'recall' | 'stale') {
     }
   }
 
-  const verdict = await scoped(async function* ({ signal }) {
+  const verdict = await scoped(async function* (signal) {
     const press = yield* signal.acquire(
       () => published,
       () => {

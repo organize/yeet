@@ -19,7 +19,7 @@ import {
 
 it('infers worker inputs, yielded and returned errors and child failures', async () => {
   const events: string[] = []
-  const report = await scoped(async function* ({ signal }) {
+  const report = await scoped(async function* (signal) {
     const jobs = signal.forkEach(
       [0, 1, 2, 3],
       { concurrency: 1 },
@@ -63,7 +63,7 @@ it('infers worker inputs, yielded and returned errors and child failures', async
 })
 
 it('preserves tuple positions across ordinary and generator tasks', async () => {
-  const report = await scoped(async function* ({ signal }) {
+  const report = await scoped(async function* (signal) {
     const tasks = [
       () => right(1 as const),
       async function* (child: ScopeSignal) {
@@ -85,7 +85,7 @@ it('preserves tuple positions across ordinary and generator tasks', async () => 
 })
 
 it('keeps fork failures local and propagates an unjoined generator spawn', async () => {
-  const report = await scoped(async function* ({ signal }) {
+  const report = await scoped(async function* (signal) {
     const local = await signal.fork(async function* (child) {
       yield* ensure(child.aborted, () => 'Local' as const)
       return 1
@@ -111,7 +111,7 @@ it('keeps fork failures local and propagates an unjoined generator spawn', async
 it('releases a late acquisition exactly once before an early break finishes', async () => {
   const opening = Promise.withResolvers<void>()
   const events: string[] = []
-  const report = await scoped(async function* ({ signal }) {
+  const report = await scoped(async function* (signal) {
     const jobs = signal.forkEach(
       [0, 1],
       { concurrency: 2 },
@@ -151,7 +151,7 @@ it('releases a late acquisition exactly once before an early break finishes', as
 it('treats a stop during an attempt as cancellation and joins the losing worker', async () => {
   const ready = Promise.withResolvers<void>()
   const reasons: unknown[] = []
-  const report = await scoped(async function* ({ signal }) {
+  const report = await scoped(async function* (signal) {
     return yield* await signal.forkRace([
       async function* (worker) {
         ready.resolve()
@@ -182,9 +182,9 @@ it('reports release failures in the same order as an explicit inner scope', asyn
     }
     return left('primary')
   }
-  const report = await scoped(async function* ({ signal }) {
+  const report = await scoped(async function* (signal) {
     const original = await signal.fork(async (child) =>
-      scoped(child, async function* ({ signal }) {
+      scoped(child, async function* (signal) {
         return yield* job(signal)
       }),
     )

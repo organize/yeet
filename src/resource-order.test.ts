@@ -53,7 +53,7 @@ describe('scoped resource ordering', () => {
       const released: number[] = []
       let received = false
 
-      const outcome = scoped(controller.signal, async function* ({ signal }) {
+      const outcome = scoped(controller.signal, async function* (signal) {
         const value = yield* signal.acquire(
           // Return the controlled promise itself so its resolution sets the boundary.
           // oxlint-disable-next-line typescript/promise-function-async
@@ -95,7 +95,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   const defects: UsedAfterRelease[] = []
   let started = 0
 
-  const result = await scoped(async function* ({ signal }) {
+  const result = await scoped(async function* (signal) {
     const connection = yield* signal.acquire(
       (): Connection => ({ poisoned: false }),
       (resource) => {
@@ -108,7 +108,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
       Array.from({ length: workerCount }, (_, worker) => worker),
       { concurrency: workerCount },
       async (worker, child) =>
-        await scoped(child, async function* ({ signal: childScope }) {
+        await scoped(child, async function* (childScope) {
           yield* childScope.acquire(
             () => worker,
             () => {

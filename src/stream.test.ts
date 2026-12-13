@@ -815,7 +815,7 @@ describe('yeet-style stream flows', () => {
     const primary = Promise.withResolvers<Either<'LiveDemoDetected', never>>()
     const streamStarted = Promise.withResolvers<void>()
 
-    const resultPromise = scoped(async function* ({ signal }) {
+    const resultPromise = scoped(async function* (signal) {
       for await (const { result } of signal.forkEach<
         number,
         unknown,
@@ -939,7 +939,7 @@ describe('yeet-style stream flows', () => {
     const result = await scoped(
       controller.signal,
       // oxlint-disable-next-line require-yield
-      async function* ({ signal }) {
+      async function* (signal) {
         injected = signal
         return 'ok' as const
       },

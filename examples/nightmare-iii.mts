@@ -35,7 +35,7 @@ async function dispatch(mode: 'shift' | 'stop' | 'jam') {
     cursor('fresh', 1000),
   ).take(100)
 
-  const outcome = await scoped(async function* ({ signal }) {
+  const outcome = await scoped(async function* (signal) {
     const belt = yield* signal.acquire(
       () => tickets,
       (active) => {

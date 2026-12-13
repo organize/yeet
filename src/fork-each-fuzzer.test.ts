@@ -92,7 +92,7 @@ async function fuzzCompletions(seed: number): Promise<void> {
 
   const runner = scoped(
     // oxlint-disable-next-line require-yield
-    async function* ({ signal }) {
+    async function* (signal) {
       const iterator = signal.forkEach(
         source,
         { concurrency },
@@ -211,7 +211,7 @@ async function fuzzTeardown(seed: number): Promise<void> {
   const runner = scoped(
     controller.signal,
     // oxlint-disable-next-line require-yield
-    async function* ({ signal }) {
+    async function* (signal) {
       const iterator = signal.forkEach<number, TeardownError, TaskValue>(
         source,
         { concurrency },
@@ -338,7 +338,7 @@ async function fuzzSourceFailure(seed: number): Promise<void> {
     },
   }
 
-  const result = await scoped(async function* ({ signal }) {
+  const result = await scoped(async function* (signal) {
     for await (const completion of signal.forkEach(
       source,
       { concurrency: concurrency + 1 },

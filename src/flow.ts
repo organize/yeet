@@ -1,7 +1,7 @@
 export { recover } from './recover.ts'
-import type { Either, InferE, OutcomeValue } from './either.ts'
+import type { Either, InferE } from './either.ts'
 
-import { toRejectedLeft, type Rejected } from './async.ts'
+import { toRejectedLeft, type OutcomeValue, type Rejected } from './async.ts'
 import { runAsync, runSync } from './generator.ts'
 
 export { attempt } from './attempt.ts'

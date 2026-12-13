@@ -27,7 +27,7 @@ function fixture(mode: Mode, size: number): string {
       ? `declare const error: ${ids.map((i) => `{ readonly _tag: 'E${i}'; readonly id: ${i} }`).join(' | ')}`
       : `import { ${spawn ? 'left' : 'attempt'}, ${scoped ? 'scoped' : 'either'} } from '@big-time/yeet${scoped ? '' : '/flow'}'
 declare function read(): Promise<number>
-const result = await ${scoped ? 'scoped' : 'either'}(async function* (${spawn ? '{ signal }' : ''}) {
+const result = await ${scoped ? 'scoped' : 'either'}(async function* (${spawn ? 'signal' : ''}) {
   ${steps.join('\n  ')}
   return 42
 })

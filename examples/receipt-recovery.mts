@@ -6,10 +6,10 @@ import { deadline, left, recover, retry, right } from '../src/index.ts'
 // replica costs one attempt. A missing receipt sends us to the cache.
 let open = false
 let calls = 0
-const result = await deadline({ ms: 1000 }, async function* ({ signal }) {
+const result = await deadline({ ms: 1000 }, async function* (signal) {
   return yield* await retry(
     { signal, attempts: 3, on: ['Busy'], backoffMs: 5 },
-    async function* ({ signal: attempt }) {
+    async function* (attempt) {
       const connection = yield* attempt.acquire(
         () => {
           assert.equal(open, false)

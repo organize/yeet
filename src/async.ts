@@ -3,7 +3,6 @@ import type { Selected, SelectSource } from './select.ts'
 import {
   type Either,
   type InferA,
-  type OutcomeValue,
   type InferE,
   type Left,
   type Right,
@@ -181,6 +180,10 @@ export type Exit<
   Cause = unknown,
 > = Either<ExitError<E, Reason, Cause>, A>
 
+/** Unwrap one outcome layer, leaving ordinary values alone. */
+export type OutcomeValue<T> =
+  T extends Left<any> ? never : T extends Right<infer A> ? A : T
+
 /**
  * The result of capturing work that can throw. Existing `Either` values
  * keep their branches and raw success values become `Right`.
@@ -328,19 +331,18 @@ export type ForkEachIterator<Input, E, A> = AsyncIterableIterator<
 > &
   AsyncDisposable
 
-// Only generator tasks can yield failures before returning their value.
-// The scope supplies the infrastructure failures once, around the domain union.
 // A joined child can already carry Suppressed<Domain | …>. Recover the
 // primary tag before Exit adds the outer scope's cleanup envelope.
-export type ScopeDomainError<E> =
-  E extends Suppressed<infer Primary, Rejected>
+export type ScopeDomainError<E> = E extends Aborted | Rejected
+  ? never
+  : E extends Suppressed<infer Primary, Rejected>
     ? Exclude<Primary, Aborted | Rejected | Suppressed<unknown, Rejected>>
-    : Exclude<E, Aborted | Rejected>
+    : E
 
 type TaskError<R> =
   R extends AsyncGenerator<infer Eff, infer Ret, unknown>
     ? ScopeDomainError<InferE<Eff> | InferE<Ret>>
-    : InferE<Awaited<R>>
+    : ScopeDomainError<InferE<Awaited<R>>>
 
 type TaskValue<R> =
   R extends AsyncGenerator<unknown, infer Ret, unknown>
@@ -348,17 +350,17 @@ type TaskValue<R> =
     : InferA<Awaited<R>>
 
 /** Extract domain failures from a task's yielded steps and return value. */
-export type ScopeTaskError<T> = T extends (signal: ScopeSignal) => infer R
+type ScopeTaskError<T> = T extends (signal: ScopeSignal) => infer R
   ? TaskError<R>
   : never
 
 /** Extract the success value returned by an ordinary or generator task. */
-export type ScopeTaskValue<T> = T extends (signal: ScopeSignal) => infer R
+type ScopeTaskValue<T> = T extends (signal: ScopeSignal) => infer R
   ? TaskValue<R>
   : never
 
 /** Success values from `forkAll`, aligned with the input task tuple. */
-export type ScopeTaskValues<T extends readonly ScopeTask<any, any>[]> = {
+type ScopeTaskValues<T extends readonly ScopeTask<any, any>[]> = {
   -readonly [K in keyof T]: ScopeTaskValue<T[K]>
 }
 
@@ -366,7 +368,7 @@ export type ScopeTaskValues<T extends readonly ScopeTask<any, any>[]> = {
  * Failures from an unsuccessful `forkFirst`, aligned with the input
  * task tuple. Each position includes the corresponding scope failures.
  */
-export type ScopeTaskErrors<T extends readonly ScopeTask<any, any>[]> = {
+type ScopeTaskErrors<T extends readonly ScopeTask<any, any>[]> = {
   -readonly [K in keyof T]: ExitError<ScopeTaskError<T[K]>>
 }
 
@@ -407,7 +409,7 @@ type AcquisitionRelease<T> = [AcquiredValue<T>] extends [
  * work, joins it and then releases acquired resources in reverse order.
  * A pending operation that ignores cancellation can delay scope exit.
  */
-export type ScopeSignal = AbortSignal & {
+export interface ScopeSignal extends AbortSignal {
   /**
    * Share one async source among named consumers. Each active consumer
    * receives the same items in source order. A consumer can return early
@@ -470,11 +472,11 @@ export type ScopeSignal = AbortSignal & {
    * return receipt
    * ```
    */
-  spawn<T extends ScopeTask<unknown, unknown>>(
-    task: T,
+  spawn<R extends TaskResult<unknown, unknown>>(
+    task: (signal: ScopeSignal) => R,
   ): AsyncIterableIterator<
-    Left<ScopeTaskError<T>> | Left<Aborted>,
-    SpawnedTask<ScopeTaskError<T>, ScopeTaskValue<T>>,
+    Left<TaskError<R>> | Left<Aborted>,
+    SpawnedTask<TaskError<R>, TaskValue<R>>,
     unknown
   >
 
@@ -484,9 +486,9 @@ export type ScopeSignal = AbortSignal & {
    * locally or propagate it with `yield* await`. Use `spawn` when a child
    * failure must interrupt the parent without a join.
    */
-  fork<T extends ScopeTask<unknown, unknown>>(
-    task: T,
-  ): Promise<Exit<ScopeTaskError<T>, ScopeTaskValue<T>>>
+  fork<R extends TaskResult<unknown, unknown>>(
+    task: (signal: ScopeSignal) => R,
+  ): Promise<Exit<TaskError<R>, TaskValue<R>>>
 
   /** Supply explicit error and success types for a child task. */
   fork<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>>
@@ -546,11 +548,11 @@ export type ScopeSignal = AbortSignal & {
    * }
    * ```
    */
-  forkEach<Input, T extends ForkEachTask<Input, unknown, unknown>>(
+  forkEach<Input, R extends TaskResult<unknown, unknown>>(
     items: Iterable<Input> | AsyncIterable<Input>,
     options: ForkEachOptions,
-    task: T,
-  ): ForkEachIterator<Input, TaskError<ReturnType<T>>, TaskValue<ReturnType<T>>>
+    task: (item: Input, signal: ScopeSignal, index: number) => R,
+  ): ForkEachIterator<Input, TaskError<R>, TaskValue<R>>
 
   /** Supply explicit input, error and success types for a worker. */
   forkEach<Input, E, A>(
@@ -558,12 +560,4 @@ export type ScopeSignal = AbortSignal & {
     options: ForkEachOptions,
     task: ForkEachTask<Input, E, A>,
   ): ForkEachIterator<Input, E, A>
-}
-
-/**
- * The argument passed to the generator in `scoped`, `deadline` and `retry`.
- */
-export type ScopeContext = {
-  /** Own resources and children and pass cancellation through to I/O. */
-  readonly signal: ScopeSignal
 }

@@ -30,7 +30,7 @@ for (const [width, staggered] of [
 
   async function drain() {
     // oxlint-disable-next-line require-yield
-    const result = await scoped(async function* ({ signal }) {
+    const result = await scoped(async function* (signal) {
       let count = 0
       for await (const _ of signal.select(sources)) count++
       return count

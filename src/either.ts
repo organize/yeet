@@ -46,10 +46,6 @@ export function isEither(value: unknown): value is Either<unknown, unknown> {
   }
 }
 
-/** Unwrap one outcome layer, leaving ordinary values alone. */
-export type OutcomeValue<T> =
-  T extends Left<any> ? never : T extends Right<infer A> ? A : T
-
 type ToJSONLike = {
   toJSON(): unknown
 }

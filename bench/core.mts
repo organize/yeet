@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHook } from 'node:async_hooks'
 
-import { capture, type ScopeContext } from '../src/async.ts'
+import { capture, type ScopeSignal } from '../src/async.ts'
 import { attempt } from '../src/attempt.ts'
 import {
   all,
@@ -124,25 +124,22 @@ if (process.argv.includes('--bounds')) {
   async function* blocked() {
     return busy
   }
-  async function* leased({ signal }: ScopeContext) {
+  async function* leased(signal: ScopeSignal) {
     return yield* signal.acquire(
       () => 1,
       () => {},
     )
   }
-  async function* lookup({ signal }: ScopeContext) {
+  async function* lookup(signal: ScopeSignal) {
     let calls = 0
-    return yield* await retry(
-      { ...policy, signal },
-      async function* ({ signal: child }) {
-        const id = yield* child.acquire(
-          () => ++calls,
-          () => {},
-        )
-        if (id < 3) return busy
-        return id
-      },
-    )
+    return yield* await retry({ ...policy, signal }, async function* (child) {
+      const id = yield* child.acquire(
+        () => ++calls,
+        () => {},
+      )
+      if (id < 3) return busy
+      return id
+    })
   }
   // Keep the measured promise count free of harness wrappers.
   /* oxlint-disable typescript/promise-function-async */
@@ -261,7 +258,7 @@ if (process.argv.includes('--bounds')) {
     return process.memoryUsage().heapUsed
   }
   for (const length of [5_000, 100_000, 100_000]) {
-    const result = await scoped(async function* ({ signal }) {
+    const result = await scoped(async function* (signal) {
       signal.throwIfAborted()
       const start = heapUsed()
       for (let i = 0; i < length; i++) yield right(i)
@@ -334,7 +331,7 @@ if (process.argv.includes('--bounds')) {
     async () => {
       let total = 0
       for (let n = 0; n < iterations / 256; n++) {
-        const result = await scoped(async function* ({ signal }) {
+        const result = await scoped(async function* (signal) {
           let count = 0
           while (count < 256 && !signal.aborted) {
             yield right(count++)

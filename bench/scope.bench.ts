@@ -318,7 +318,7 @@ async function manualResources(
 async function yeetResources(
   scenario: ResourceScenario,
 ): Promise<Either<unknown, number>> {
-  return await scoped(async function* ({ signal }) {
+  return await scoped(async function* (signal) {
     for (let index = 0; index < scenario.count; index++) {
       yield* signal.acquire(
         // Preserve the synchronous acquisition benchmark case.
@@ -352,7 +352,7 @@ async function nativeUsingResource(): Promise<Either<never, number>> {
 }
 
 async function yeetNativeResource(): Promise<Either<unknown, number>> {
-  return await scoped(async function* ({ signal }) {
+  return await scoped(async function* (signal) {
     const resource = yield* signal.acquire(() => ({
       index: 1,
       async [Symbol.asyncDispose]() {},
@@ -376,7 +376,7 @@ async function manualAbortDuringAcquire(): Promise<Either<unknown, never>> {
 
 async function yeetAbortDuringAcquire(): Promise<Either<unknown, unknown>> {
   const controller = new AbortController()
-  return await scoped(controller.signal, async function* ({ signal }) {
+  return await scoped(controller.signal, async function* (signal) {
     return yield* signal.acquire(async () => {
       const pending = Promise.resolve().then(() => ({ index: 1 }))
       controller.abort('Stop')
@@ -395,7 +395,7 @@ async function yeetWithoutSignal(): Promise<Either<Rejected, number>> {
 async function yeetSignalOnly(): Promise<Exit<never, number>> {
   return await scoped(
     // oxlint-disable-next-line require-yield
-    async function* ({ signal }) {
+    async function* (signal) {
       return signal.aborted ? 0 : 1
     },
   )
@@ -404,7 +404,7 @@ async function yeetSignalOnly(): Promise<Exit<never, number>> {
 async function yeetFirst(
   tasks: readonly Candidate[],
 ): Promise<Either<unknown, unknown>> {
-  return await scoped(async function* ({ signal }) {
+  return await scoped(async function* (signal) {
     return yield* await signal.forkFirst(tasks)
   })
 }
@@ -414,7 +414,7 @@ async function yeetEach(
 ): Promise<Either<unknown, unknown>> {
   return await scoped(
     // oxlint-disable-next-line require-yield
-    async function* ({ signal }) {
+    async function* (signal) {
       const completions: unknown[] = []
       for await (const completion of signal.forkEach(
         scenario.source(),

@@ -1,16 +1,7 @@
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
-export type {
-  Either,
-  InferE,
-  InferA,
-  SerializedError,
-  SerializedPayload,
-  SerializedLeft,
-  SerializedRight,
-  SerializedEither,
-} from './either.ts'
+export type { Either, InferE, InferA } from './either.ts'
 export {
   Left,
   Right,
@@ -25,24 +16,6 @@ export {
 } from './either.ts'
 
 export type {
-  EitherSchemaOptions,
-  ExitErrorSchemaOptions,
-  ExitSchemaOptions,
-  SerializedEitherSchema,
-  EitherSchema,
-  ExitErrorSchema,
-  SerializedExitSchema,
-  ExitSchema,
-} from './schema.ts'
-export {
-  serializedEitherSchema,
-  eitherSchema,
-  exitErrorSchema,
-  serializedExitSchema,
-  exitSchema,
-} from './schema.ts'
-
-export type {
   Aborted,
   Exit,
   ExitError,
@@ -51,14 +24,9 @@ export type {
   ForkEachOptions,
   ForkEachStopped,
   ForkEachTask,
-  ScopeContext,
   Rejected,
   ScopeSignal,
   ScopeTask,
-  ScopeTaskError,
-  ScopeTaskErrors,
-  ScopeTaskValue,
-  ScopeTaskValues,
   SiblingSettled,
   SpawnedTask,
   Suppressed,
@@ -72,16 +40,7 @@ export {
   suppressed,
 } from './async.ts'
 
-export type {
-  Collected,
-  Check,
-  AllInput,
-  AllError,
-  AllValue,
-  AllValues,
-  AllResult,
-  CollectAllResult,
-} from './combinators.ts'
+export type { Collected, Check, AllInput } from './combinators.ts'
 export {
   either,
   scoped,

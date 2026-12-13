@@ -77,12 +77,12 @@ async function exerciseRace(
     return id
   }
 
-  const outcome = scoped(parent.signal, async function* ({ signal }) {
+  const outcome = scoped(parent.signal, async function* (signal) {
     const iterator = signal.forkEach(
       source,
       { concurrency: held.length + 1 },
       nested
-        ? async (id, child) => scoped(child, ({ signal }) => work(id, signal))
+        ? async (id, child) => scoped(child, (signal) => work(id, signal))
         : work,
     )
     reclose = async () => await iterator.return!()

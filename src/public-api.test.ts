@@ -1,0 +1,158 @@
+import { expect, expectTypeOf, it } from 'vitest'
+
+import * as result from './either.ts'
+import * as flow from './flow.ts'
+import * as yeet from './index.ts'
+import {
+  type Either,
+  type Exit,
+  type ExitError,
+  type ScopeSignal,
+  type ScopeTask,
+  deadline,
+  left,
+  rejected,
+  retry,
+  right,
+  scoped,
+  suppressed,
+} from './index.ts'
+import * as schema from './schema.ts'
+import * as stream from './stream.ts'
+
+it('passes the actual child signal to every scoped body', async () => {
+  const parent = new AbortController()
+  const signals = new Set<ScopeSignal>()
+  function observe(signal: ScopeSignal) {
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(signal).not.toBe(parent.signal)
+    signals.add(signal)
+    return right(undefined)
+  }
+
+  const outcome = await scoped(parent.signal, async function* (outer) {
+    yield* observe(outer)
+    return yield* await deadline(
+      { signal: outer, ms: 5000 },
+      async function* (budget) {
+        yield* observe(budget)
+        return yield* await retry(
+          { signal: budget, attempts: 2, on: ['Busy'] },
+          async function* (attempt) {
+            yield* observe(attempt)
+            if (signals.size === 3) return left({ _tag: 'Busy' })
+            return 'ready' as const
+          },
+        )
+      },
+    )
+  })
+
+  expectTypeOf(outcome).toEqualTypeOf<
+    Exit<{ readonly _tag: 'Busy' } | yeet.Timeout, 'ready'>
+  >()
+  expect(outcome).toEqual(right('ready'))
+  expect(signals.size).toBe(4)
+})
+
+type Missing = { readonly _tag: 'Missing'; readonly id: number }
+type Denied = { readonly _tag: 'Denied'; readonly permission: string }
+
+it('keeps one exit envelope for mixed task forms and nested scopes', async () => {
+  const load = async (child: ScopeSignal) =>
+    scoped(child, async function* () {
+      yield* right(1)
+      if (child.aborted) return left<Missing>({ _tag: 'Missing', id: 17 })
+      return 'user' as const
+    })
+  const policy = async function* (child: ScopeSignal) {
+    yield* yeet.ensure(!child.aborted, (): Denied => ({
+      _tag: 'Denied',
+      permission: 'read',
+    }))
+    return right(42 as const)
+  }
+
+  const outcome = await deadline({ ms: 5000 }, async function* (scope) {
+    const single = await scope.fork(load)
+    expectTypeOf(single).toEqualTypeOf<Exit<Missing, 'user'>>()
+    const tasks = [load, policy, () => right(true as const)] as const
+    const group = await scope.forkAll(tasks)
+    expectTypeOf(group).toEqualTypeOf<
+      Exit<Missing | Denied, ['user', 42, true]>
+    >()
+    const first = await scope.forkFirst(tasks)
+    expectTypeOf(first).toEqualTypeOf<
+      Exit<
+        [ExitError<Missing>, ExitError<Denied>, ExitError<never>],
+        'user' | 42 | true
+      >
+    >()
+    return yield* group
+  })
+
+  expectTypeOf(outcome).toEqualTypeOf<
+    Exit<Missing | Denied | yeet.Timeout, ['user', 42, true]>
+  >()
+  expect(outcome).toEqual(right(['user', 42, true]))
+})
+
+it('preserves the typed primary when a nested task fails during cleanup', async () => {
+  const missing: Missing = { _tag: 'Missing', id: 17 }
+  const task = async (child: ScopeSignal) =>
+    scoped(child, async function* (inner) {
+      yield* inner.acquire(
+        () => 1,
+        () => {
+          throw 'close'
+        },
+      )
+      return left(missing)
+    })
+  const outcome = await scoped(async function* (signal) {
+    const child = yield* signal.spawn(task)
+    return yield* await child.join()
+  })
+  expectTypeOf(outcome).toEqualTypeOf<Exit<Missing, never>>()
+  expect(outcome).toEqual(left(suppressed(missing, [rejected('close')])))
+  if (outcome._tag === 'Left' && outcome.error._tag === 'Suppressed') {
+    const primary = outcome.error.error
+    if (primary._tag === 'Missing')
+      expectTypeOf(primary.id).toEqualTypeOf<number>()
+  }
+})
+
+it('preserves explicitly typed tasks and ordinary outcome values', async () => {
+  const read: ScopeTask<Missing, number> = () => right(1)
+  const nested: Either<Denied, string> = left({
+    _tag: 'Denied',
+    permission: 'read',
+  })
+  const result = await scoped(async function* (signal) {
+    const items = await signal.forkAll([read, () => right(nested)])
+    expectTypeOf(items).toEqualTypeOf<Exit<Missing, [number, typeof nested]>>()
+    return yield* items
+  })
+  expect(result).toEqual(right([1, nested]))
+})
+
+it('keeps the runtime entry points focused and shares constructor identities', () => {
+  const names = (entry: object) => Object.keys(entry).sort().join(' ')
+  expect(names(yeet)).toBe(
+    'Left Right aborted all attempt capture collect collectAll deadline either ensure ensureNotNull firstOf forkEachStopped fromJSON isEither isLeft isRight isSerializedEither left outcomeTag recover rejected retry right scoped siblingSettled suppressed validate',
+  )
+  expect(names(flow)).toBe(
+    'attempt capture either ensure ensureNotNull isEither left recover right',
+  )
+  expect(names(result)).toBe(
+    'Left Right fromJSON isEither isLeft isRight isSerializedEither left outcomeTag right',
+  )
+  expect(names(schema)).toBe(
+    'eitherSchema exitErrorSchema exitSchema parse serializedEitherSchema serializedExitSchema',
+  )
+  expect(names(stream)).toBe(
+    'bytes chunks collectText consume json lines ndjson sse text',
+  )
+  expect(yeet.left).toBe(result.left)
+  expect(flow.right).toBe(result.right)
+})

@@ -1,12 +1,12 @@
 import {
   type Aborted,
-  type ScopeContext,
   type ScopeDomainError,
   type Exit,
   type ForkEachCompletion,
   type ForkEachIterator,
   type ForkEachOptions,
   type ForkEachTask,
+  type OutcomeValue,
   type Rejected,
   type ScopeSignal,
   type ScopeTask,
@@ -22,7 +22,6 @@ import { broadcast } from './broadcast.ts'
 import {
   type Either,
   type InferE,
-  type OutcomeValue,
   type InferA,
   Left,
   Right,
@@ -46,8 +45,7 @@ async function runScoped<Eff extends Either<any, any>, Ret>(
   try {
     if (ms !== undefined)
       timer = setTimeout(() => scope.fail(left({ _tag: 'Timeout', ms })), ms)
-    const gen =
-      typeof body === 'function' ? body({ signal: scope.signal }) : body
+    const gen = typeof body === 'function' ? body(scope.signal) : body
     let value: unknown
     let hasValue = false
 
@@ -1145,7 +1143,7 @@ type ScopedOutcome<Eff, Ret> = Promise<
 export { either } from './flow.ts'
 
 type ScopeBody<Eff extends Either<any, any>, Ret> = (
-  context: ScopeContext,
+  signal: ScopeSignal,
 ) => AsyncGenerator<Eff, Ret, unknown>
 
 /** Run an async generator with child ownership, cancellation and joined cleanup.
@@ -1355,13 +1353,13 @@ export type AllInput<E = unknown, A = unknown> =
 type AwaitedAllInput<T> = T extends () => infer R ? Awaited<R> : Awaited<T>
 
 /** Extracts the error type from an {@link AllInput}. */
-export type AllError<T> = InferE<AwaitedAllInput<T>>
+type AllError<T> = InferE<AwaitedAllInput<T>>
 
 /** Extracts the success type from an {@link AllInput}. */
-export type AllValue<T> = InferA<AwaitedAllInput<T>>
+type AllValue<T> = InferA<AwaitedAllInput<T>>
 
 /** Tuple of success values produced by {@link all}. */
-export type AllValues<T extends readonly unknown[]> = {
+type AllValues<T extends readonly unknown[]> = {
   -readonly [K in keyof T]: AllValue<T[K]>
 }
 
@@ -1394,13 +1392,13 @@ type AllResultError<T extends readonly unknown[]> =
   | (HasRejectableAllInput<T> extends true ? Rejected : never)
 
 /** Return type produced by {@link all}. */
-export type AllResult<T extends readonly AllInput<any, any>[]> =
+type AllResult<T extends readonly AllInput<any, any>[]> =
   HasAsyncAllInput<T> extends true
     ? Promise<Either<AllResultError<T>, AllValues<T>>>
     : Either<AllResultError<T>, AllValues<T>>
 
 /** Return type produced by {@link collectAll}. */
-export type CollectAllResult<T extends readonly AllInput<any, any>[]> =
+type CollectAllResult<T extends readonly AllInput<any, any>[]> =
   HasAsyncAllInput<T> extends true
     ? Promise<Collected<AllResultError<T>, AllValue<T[number]>>>
     : Collected<AllResultError<T>, AllValue<T[number]>>

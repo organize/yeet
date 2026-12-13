@@ -30,7 +30,7 @@ afterEach(() => {
 it('expires before same-tick completion and joins asynchronous cleanup', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const events: string[] = []
-  const job = deadline({ ms: 10 }, async function* ({ signal }) {
+  const job = deadline({ ms: 10 }, async function* (signal) {
     yield* signal.acquire(
       () => 1,
       async () => {
@@ -70,7 +70,7 @@ it('distinguishes parent cancellation even with a timeout-shaped reason', async 
   const request = new AbortController()
   const job = deadline(
     { ms: 10, signal: request.signal },
-    async function* ({ signal }) {
+    async function* (signal) {
       await once(signal, 'abort')
     },
   )
@@ -87,21 +87,18 @@ const busy = left({ _tag: 'Busy' })
 it('releases each attempt before opening a fresh scope', async () => {
   const owners = new Set<AbortSignal>()
   const events: string[] = []
-  const job = retry(
-    { attempts: 3, on: ['Busy'] },
-    async function* ({ signal }) {
-      owners.add(signal)
-      yield* signal.acquire(
-        () => events.push('open'),
-        async () => {
-          await Promise.resolve()
-          events.push('close')
-        },
-      )
-      if (owners.size < 3) return busy
-      return 42
-    },
-  )
+  const job = retry({ attempts: 3, on: ['Busy'] }, async function* (signal) {
+    owners.add(signal)
+    yield* signal.acquire(
+      () => events.push('open'),
+      async () => {
+        await Promise.resolve()
+        events.push('close')
+      },
+    )
+    if (owners.size < 3) return busy
+    return 42
+  })
   expectTypeOf(job).toEqualTypeOf<Promise<Exit<typeof busy.error, 42>>>()
   expect(await job).toEqual(right(42))
   expect(events).toEqual(['open', 'close', 'open', 'close', 'open', 'close'])
@@ -116,7 +113,7 @@ it('keeps the last failure and never retries through a failed release', async ()
   ).toMatchObject({ error: { _tag: 'Busy', attempt: 2 } })
   const result = await retry(
     { attempts: 3, on: ['Busy'] },
-    async function* ({ signal }) {
+    async function* (signal) {
       calls++
       yield* signal.acquire(
         () => 1,
@@ -157,7 +154,7 @@ it('ignores unselected errors and rejects unknown tags at compile time', async (
   const job = retry(
     // @ts-expect-error Busy is the only domain tag
     { attempts: 3, on: ['Other'] },
-    async function* ({ signal }) {
+    async function* (signal) {
       signal.throwIfAborted()
       calls++
       return busy
@@ -170,7 +167,7 @@ it('ignores unselected errors and rejects unknown tags at compile time', async (
 it('bounds all attempts with one deadline and joins the active attempt', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const events: string[] = []
-  const job = deadline({ ms: 15 }, async function* ({ signal }) {
+  const job = deadline({ ms: 15 }, async function* (signal) {
     yield* signal.acquire(
       () => 1,
       () => {
@@ -179,7 +176,7 @@ it('bounds all attempts with one deadline and joins the active attempt', async (
     )
     return yield* await retry(
       { signal, attempts: 3, on: ['Busy'], backoffMs: 10 },
-      async function* ({ signal: child }) {
+      async function* (child) {
         yield* child.acquire(
           () => events.push('open'),
           () => {
@@ -240,7 +237,7 @@ it('retires the deadline timer while release is still pending', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const closing = Promise.withResolvers<void>()
   const gate = Promise.withResolvers<void>()
-  const job = deadline({ ms: 1000 }, async function* ({ signal }) {
+  const job = deadline({ ms: 1000 }, async function* (signal) {
     return yield* signal.acquire(
       () => 1,
       async () => {

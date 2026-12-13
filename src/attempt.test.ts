@@ -79,7 +79,7 @@ it('captures rejected promises and thenables with throwing accessors', async () 
 
 it('preserves a mapped failure when scope teardown also fails', async () => {
   const defect = new Error('rollback')
-  const result = await scoped(async function* ({ signal }) {
+  const result = await scoped(async function* (signal) {
     yield* signal.acquire(
       () => 1,
       () => {

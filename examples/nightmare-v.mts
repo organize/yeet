@@ -43,7 +43,7 @@ async function upload(mode: 'archive' | 'forgery' | 'full') {
     }
   }
 
-  const job = scoped(async function* ({ signal }) {
+  const job = scoped(async function* (signal) {
     const tape = yield* signal.acquire(
       () => staged,
       (blocks) => {

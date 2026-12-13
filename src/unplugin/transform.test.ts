@@ -675,7 +675,7 @@ describe('yeet unplugin transform', () => {
     ]) {
       const source = `
         import { either, scoped } from '@big-time/yeet'
-        scoped(async function* ({ signal }) {
+        scoped(async function* (signal) {
           const { spawn, acquire: getResource } = signal
           const start = signal.spawn
           return yield* await either(async function* () {

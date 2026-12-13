@@ -1,7 +1,11 @@
-import { failureFrom, rejected, type Rejected } from './async.ts'
+import {
+  failureFrom,
+  rejected,
+  type OutcomeValue,
+  type Rejected,
+} from './async.ts'
 import {
   isEither,
-  type OutcomeValue,
   type InferE,
   right,
   type Either,

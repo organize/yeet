@@ -144,10 +144,10 @@ async function runScenario(scenario: Scenario): Promise<void> {
   const controller = scenario.withParent ? new AbortController() : undefined
   const resultPromise =
     controller === undefined
-      ? scoped(async function* ({ signal }) {
+      ? scoped(async function* (signal) {
           return yield* runScopedMode(scenario.mode, signal, tasks)
         })
-      : scoped(controller.signal, async function* ({ signal }) {
+      : scoped(controller.signal, async function* (signal) {
           return yield* runScopedMode(scenario.mode, signal, tasks)
         })
 
@@ -186,7 +186,7 @@ async function runNestedScenario(scenario: NestedScenario): Promise<void> {
     signal: undefined as ScopeSignal | undefined,
   }))
   const controller = new AbortController()
-  const resultPromise = scoped(controller.signal, async function* ({ signal }) {
+  const resultPromise = scoped(controller.signal, async function* (signal) {
     return yield* await signal.fork(
       createNestedTask(records, leaf, 0, scenario.depth),
     )

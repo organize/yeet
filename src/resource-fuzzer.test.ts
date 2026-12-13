@@ -34,7 +34,7 @@ describe('signal.acquire lifecycle fuzzer', () => {
       const entered = Promise.withResolvers<void>()
       const resume = Promise.withResolvers<void>()
       const events: number[] = []
-      const outcome = scoped(controller.signal, async function* ({ signal }) {
+      const outcome = scoped(controller.signal, async function* (signal) {
         for (let id = 0; id < 3; id++) {
           yield* signal.acquire(
             () => right(id),
@@ -76,7 +76,7 @@ async function runScenario(scenario: Scenario): Promise<void> {
   const controller = new AbortController()
   const events: string[] = []
   const expectedAcquired = acquiredIndices(scenario)
-  const outcome = await scoped(controller.signal, async function* ({ signal }) {
+  const outcome = await scoped(controller.signal, async function* (signal) {
     const values: number[] = []
     for (let index = 0; index < scenario.count; index++) {
       const resource = yield* signal.acquire(
@@ -105,7 +105,7 @@ async function runScenario(scenario: Scenario): Promise<void> {
     if (scenario.nested) {
       yield* await signal.fork(
         async (childSignal) =>
-          await scoped(childSignal, async function* ({ signal: childScope }) {
+          await scoped(childSignal, async function* (childScope) {
             const child = yield* childScope.acquire(
               () => right({ index: scenario.seed }),
               ({ index }) => {

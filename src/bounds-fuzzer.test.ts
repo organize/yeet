@@ -44,7 +44,7 @@ it('matches a retry state machine including failed releases and cancellation', a
         let started = 0
         const result = await retry(
           { attempts, on: ['Busy'], signal: request.signal },
-          async function* ({ signal }) {
+          async function* (signal) {
             const id = started++
             const step = steps[id % steps.length]!
             yield* signal.acquire(
@@ -163,7 +163,7 @@ it('checks every order of body settlement, parent cancellation and expiry agains
           const trace: string[] = []
           const job = deadline(
             { ms: 5, signal: request.signal },
-            async function* ({ signal }) {
+            async function* (signal) {
               yield* signal.acquire(
                 () => 1,
                 async () => {
