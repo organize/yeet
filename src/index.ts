@@ -85,6 +85,9 @@ export type {
 export {
   either,
   scoped,
+  deadline,
+  retry,
+  type Timeout,
   validate,
   firstOf,
   collect,

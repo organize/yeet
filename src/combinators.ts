@@ -30,6 +30,7 @@ import {
   right,
 } from './either.ts'
 import { finishEither } from './generator.ts'
+import { domainTag, type DomainTag } from './recover.ts'
 import { selectSources, type SelectSource } from './select.ts'
 
 const NO_CLEANUP_FAILURES: readonly Rejected[] = []
@@ -1156,6 +1157,86 @@ export function scoped<Eff extends Either<any, any>, Ret>(
     typeof parentOrBody === 'function' ? undefined : parentOrBody,
   )
   return runScoped(run, scope)
+}
+
+/** The scope's own time budget expired. */
+export type Timeout = { readonly _tag: 'Timeout'; readonly ms: number }
+
+function checkDelay(ms: number): Left<Rejected> | undefined {
+  if (!Number.isInteger(ms) || ms < 0 || ms > 2_147_483_647)
+    return toRejectedLeft(
+      new RangeError('Expected an integer delay between 0 and 2147483647 ms'),
+    )
+  return undefined
+}
+
+/** Abort on expiry and wait for the scope to finish unwinding. */
+export async function deadline<Eff extends Either<any, any>, Ret>(
+  options: { readonly ms: number; readonly signal?: AbortSignal },
+  body: ScopeBody<Eff, Ret>,
+): ScopedOutcome<Eff | Left<Timeout>, Ret> {
+  const { ms, signal } = options
+  const invalid = checkDelay(ms)
+  if (invalid) return invalid
+  const scope = createScopeRuntime(signal)
+  const expire = () => scope.fail(left({ _tag: 'Timeout', ms }))
+  if (ms === 0) expire()
+  const timer = ms > 0 ? setTimeout(expire, ms) : undefined
+  try {
+    return await runScoped(body, scope)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  await new Promise<void>((resolve) => {
+    function finish() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal?.addEventListener('abort', finish, { once: true })
+  })
+}
+
+// Contextual typing checks options before it infers an inline generator's
+// yields. Allow strings during that pass, then check the inferred tags.
+type RetryTag<Eff, Ret> =
+  Either<any, any> extends Eff ? string : DomainTag<GeneratorErrors<Eff, Ret>>
+
+/** Retry selected primary domain failures after each scope closes. */
+export async function retry<Eff extends Either<any, any>, Ret>(
+  options: {
+    readonly attempts: number
+    readonly on: readonly RetryTag<Eff, Ret>[]
+    readonly backoffMs?: number
+    readonly signal?: AbortSignal
+  },
+  body: ScopeBody<Eff, Ret>,
+): ScopedOutcome<Eff, Ret> {
+  const { attempts, on, backoffMs = 0, signal } = options
+  if (!Number.isSafeInteger(attempts) || attempts < 1)
+    return toRejectedLeft(
+      new RangeError('Expected a positive safe integer number of attempts'),
+    )
+  const invalid = checkDelay(backoffMs)
+  if (invalid) return invalid
+  const tags: readonly string[] = on
+  for (let n = 1; ; n++) {
+    if (signal?.aborted) return left(aborted(signal.reason))
+    const result = await runScoped(body, createScopeRuntime(signal))
+    if (result._tag === 'Right' || n === attempts) return result
+    try {
+      const tag = domainTag(result.error)
+      if (tag === undefined || !tags.includes(tag)) return result
+    } catch (cause) {
+      return toRejectedLeft(cause)
+    }
+    if (signal?.aborted) return left(aborted(signal.reason))
+    if (backoffMs) await pause(backoffMs, signal)
+  }
 }
 
 /**
