@@ -138,20 +138,29 @@ through [`parse`](composition.md#parse-with-an-existing-schema).
 - [x] [Compare](composition.md#choose-how-the-work-runs) `all`, `collectAll`, `collect`, `firstOf` and the fork groups by
       input shape, start order, short-circuiting, cancellation and result.
       Keep the distinct start, cancellation and result policies visible.
-- [ ] Keep schema adapters discoverable through `/schema` and
-      review which specialist types need a second export at the root.
+
+### 4. Simplify the public surface
+
+- [x] Give `scoped`, `deadline` and `retry` the same direct `ScopeSignal`
+      argument as child tasks. Remove `ScopeContext`.
+- [x] Move schema exports to `/schema` and serialized types to `/result`.
+      Keep inference helpers for tasks and collections internal. Check the
+      [public entry points](../src/public-api.test.ts) and document the
+      [migration](../README.md#upgrading-from-09).
+- [x] Normalize nested task failures before adding the owning scope's exit
+      envelope. Check mixed tuples, explicit task annotations and the
+      primary domain error after a failed release.
 
 ### Release checks
 
-- [ ] Migrate the quick start, receipt recovery and Nightmares II, VI and VII
-      first. Compare imports, callback nesting, inferred editor types and
-      exhaustiveness checks before committing to each API.
+- [x] Migrate the quick start, receipt recovery and Nightmares II, VI and VII.
+      Compare callback nesting, inferred types and exhaustive switches.
+- [x] Measure bundle size and compiler instantiations with consumer fixtures.
+      Keep `/flow` independent of the scope runtime.
+- [x] Replay all seven Nightmares on Node and Bun. Compare optimized
+      sequential flows with the interpreter and publish migration guidance.
 - [ ] Separate task execution, scope teardown and sequential combinators
-      where shared code emerges. Keep `/flow` independent of the scope
-      runtime. Measure bundle size, compiler instantiations and worker cost.
-- [ ] Replay all seven Nightmares on Node and Bun. Run the same failure
-      cases through the interpreter and optimizer. Publish a migration
-      table for every removed spelling.
+      where shared code emerges. Measure worker costs across both runtimes.
 
 ## Diagnostics and research
 

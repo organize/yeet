@@ -3,7 +3,7 @@
 TypeScript ESM library for Node 26+ and Bun 1.4.5+. Use
 `@big-time/yeet/flow` for sequential sync or async generators. Its callback
 takes no arguments. Use the root
-`@big-time/yeet` for a scoped `{ signal }` context or a parent signal.
+`@big-time/yeet` for scopes with child tasks and cancellation.
 Import result constructors and `outcomeTag` from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
@@ -45,7 +45,7 @@ Rules for generated code:
 ## Cancellation
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const user = yield* await fetchUser(id, signal)
   return user
 })
@@ -54,8 +54,8 @@ const result = await scoped(signal, async function* ({ signal }) {
 
 Cancellation is cooperative. Pass the same signal to `scoped`, stream helpers,
 and underlying I/O.
-The `scoped` callback receives one `ScopeContext` object. Destructure
-`{ signal }` for child work and cancellation. Sequential `either` takes no context.
+The `scoped`, `deadline` and `retry` callbacks receive a ScopeSignal directly.
+Sequential `either` takes no context.
 
 Tasks for fork, spawn, forkAll, forkFirst, forkRace and forkEach can be
 async generators. Use `async function* (child) { … }` or, for forkEach,
@@ -80,7 +80,7 @@ because `signal.aborted`; it widens the task error union and losers are
 discarded. Honor the signal and let yeet surface `Aborted` / `SiblingSettled`.
 
 ```ts
-const result = await scoped(async function* ({ signal }) {
+const result = await scoped(async function* (signal) {
   const user = signal.fork((signal) => fetchUser(id, signal))
   const settings = signal.fork((signal) => fetchSettings(id, signal))
   return {
@@ -126,7 +126,7 @@ parent resources in LIFO order. Cleanup failures become `Rejected` /
 native `using` / `await using` for lexical rather than scope lifetime.
 
 ```ts
-const result = await scoped(async function* ({ signal }) {
+const result = await scoped(async function* (signal) {
   const conn = yield* signal.acquire(
     (signal) => pool.connect({ signal }),
     (conn) => conn.release(),
@@ -137,7 +137,7 @@ const result = await scoped(async function* ({ signal }) {
 ```
 
 ```ts
-const result = await scoped(async function* ({ signal }) {
+const result = await scoped(async function* (signal) {
   for await (const { item, result } of signal.forkEach(
     documents,
     { concurrency: 8 },
@@ -162,7 +162,7 @@ import { bytes, collectText, consume, ndjson, sse } from '@big-time/yeet/stream'
 Use `bytes` / `text` / `json` for one bounded final value:
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const file = yield* await bytes(request, { maxBytes: 25_000_000, signal })
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
@@ -178,7 +178,7 @@ Use `collectText` or `consume` for hot AI text-delta drains; these avoid a
 `Right` allocation per successful chunk:
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   return yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -190,7 +190,7 @@ const result = await scoped(signal, async function* ({ signal }) {
 Use `ndjson` / `sse` when each parsed item should compose with `yield*`:
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const res = yield* attempt(() => fetch(url, { signal }))
 
   for await (const next of sse(res.body, { signal })) {
@@ -234,7 +234,7 @@ errors, `firstOf` for first success, and `collect` to partition yielded values.
 Use `suppressed(error, failures)` only when manually constructing the scoped
 cleanup-failure shape yeet normally creates for you.
 
-Serialization helpers: `fromJSON`, `isSerializedEither`,
+Serialization helpers: `fromJSON`, `isSerializedEither`. Import these from `/schema` only:
 `serializedEitherSchema`, `eitherSchema`, `exitErrorSchema`,
 `serializedExitSchema`, `exitSchema`.
 

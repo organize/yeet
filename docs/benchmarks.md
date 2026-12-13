@@ -109,6 +109,24 @@ five samples in fresh compiler processes. It reads `Check time` from
 startup and parsing. Editor latency and incremental builds need separate
 measurements.
 
+### 0.10 scope callbacks
+
+The following local measurements compare the first 0.10 checkpoint (`52116f0`)
+with direct signal callbacks and updated task inference. Both runs used
+the same 256-step fixtures on TypeScript 7.1.1-rc. Instantiations count
+compiler work. The timings are median check times from five processes.
+
+| Fixture                  | Instantiations before → after | Check time before → after |
+| ------------------------ | ----------------------------: | ------------------------: |
+| Sequential attempts      |                 8,001 → 8,001 |                81 → 83 ms |
+| Scoped attempts          |               13,462 → 12,924 |                83 → 85 ms |
+| Spawn, 256 distinct tags |               31,829 → 25,882 |                38 → 36 ms |
+| Spawn, one shared tag    |               27,239 → 22,057 |                 10 → 9 ms |
+
+Inferring each launch from the task's return type avoids repeatedly
+extracting it from the entire callback. Small timing differences can
+vary across runs. Reproduce with `bun run bench:types`.
+
 ## Async attempt
 
 These measurements predate 0.10. The current fixture compares eager

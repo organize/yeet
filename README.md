@@ -15,14 +15,19 @@ ESM, TypeScript declarations, zero runtime dependencies. Requires Node **26+** o
 The examples here target the upcoming 0.10 release. For the published
 API, see the [0.9 README](https://github.com/organize/yeet/blob/v0.9.0/README.md).
 
-| 0.9                                                 | 0.10                                         |
-| --------------------------------------------------- | -------------------------------------------- |
-| `either(function* (raise) { … })`                   | `either(function* () { … })`                 |
-| `scoped(async function* ({ raise, signal }) { … })` | `scoped(async function* ({ signal }) { … })` |
-| `return raise(error)`                               | `return left(error)`                         |
-| `raise.capture(work)`                               | `capture(work)`                              |
-| `yield* await raise(() => read())`                  | `yield* attempt(() => read())`               |
-| `yield* await raise(pending)`                       | `yield* await capture(pending)`              |
+| 0.9                                                 | 0.10                                     |
+| --------------------------------------------------- | ---------------------------------------- |
+| `either(function* (raise) { … })`                   | `either(function* () { … })`             |
+| `scoped(async function* ({ raise, signal }) { … })` | `scoped(async function* (signal) { … })` |
+| `return raise(error)`                               | `return left(error)`                     |
+| `raise.capture(work)`                               | `capture(work)`                          |
+| `yield* await raise(() => read())`                  | `yield* attempt(() => read())`           |
+| `yield* await raise(pending)`                       | `yield* await capture(pending)`          |
+
+The `scoped`, `deadline` and `retry` callbacks now take a `ScopeSignal`
+directly. Replace `({ signal })` with `(signal)` and `({ signal: child })`
+with `(child)`. Remove `ScopeContext` annotations. Options such as
+`deadline({ signal, ms: 500 }, body)` still accept a parent signal.
 
 Import `left`, `capture` and `attempt` from the root or `/flow`. To start
 work immediately, call `capture`. An `attempt` starts on delegation.
@@ -38,10 +43,25 @@ Replace `(row, child) => scoped(child, async function* ({ signal }) { … })`
 with `async function* (row, signal) { … }` when the entire worker shares
 one lifetime. [Task examples](docs/concurrency.md#scoped-forks)
 
+### Imports and type annotations
+
+| 0.9 root export                                                                                 | 0.10 replacement                                                                                        |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `Raise`, `ScopeContext`                                                                         | Remove the injected helper parameter. Annotate a scoped callback's argument as `ScopeSignal` if needed. |
+| Schema constructors, option types and schema types                                              | Import the same names from `@big-time/yeet/schema`.                                                     |
+| `SerializedEither`, `SerializedLeft`, `SerializedRight`, `SerializedError`, `SerializedPayload` | Import from `@big-time/yeet/result`.                                                                    |
+| `ScopeTaskError`, `ScopeTaskErrors`, `ScopeTaskValue`, `ScopeTaskValues`                        | Infer the outcome from the actual fork or group call.                                                   |
+| `AllError`, `AllValue`, `AllValues`, `AllResult`, `CollectAllResult`                            | Infer from the call to `all` or `collectAll`. Use `AllInput` to annotate inputs.                        |
+
+For a named operation `load`, use `Awaited<ReturnType<typeof load>>`
+for its settled result. For an `Either` or `Exit` result, `InferE<Result>`
+includes every observable failure and `InferA<Result>` extracts the success
+value. For a fork, the observable failures include scope failures.
+
 ## Upgrading from 0.7
 
 - Keep `either` for sequential generators. For cancellation, resources or
-  child work, use `scoped(parent, async function* ({ signal }) { … })`.
+  child work, use `scoped(parent, async function* (signal) { … })`.
   The parent is optional. The result always includes scope failures.
 - Use `yield* signal.spawn(task)` for a child whose failure must cancel
   its siblings. A plain `signal.fork(task)` now returns an outcome for the
@@ -122,7 +142,7 @@ function postBatch(
   claims: AsyncIterable<Claim>,
   connect: (signal: AbortSignal) => Promise<Ledger>,
 ) {
-  return scoped(parent, async function* ({ signal }) {
+  return scoped(parent, async function* (signal) {
     const ledger = yield* signal.acquire(connect, (db) => db.close())
     let posted = 0
 
@@ -160,7 +180,7 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 
 ## Benchmarks
 
-With Bun 1.4.5, a minified browser bundle importing just `either` measured **900 bytes gzipped**. Importing just `scoped` measured **5,601 bytes**. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
+With Bun 1.4.5, a minified browser bundle importing just `either` measured **763 bytes gzipped**. Importing just `scoped` measured **5,503 bytes**. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
 
 ## Nightmares
 

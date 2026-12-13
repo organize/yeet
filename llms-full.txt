@@ -3,7 +3,7 @@
 TypeScript ESM library for Node 26+ and Bun 1.4.5+. Use
 `@big-time/yeet/flow` for sequential sync or async generators. Its callback
 takes no arguments. Use the root
-`@big-time/yeet` for a scoped `{ signal }` context or a parent signal.
+`@big-time/yeet` for scopes with child tasks and cancellation.
 Import result constructors and `outcomeTag` from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
@@ -80,8 +80,8 @@ type Either<E, A> = Left<E> | Right<A>
 ```ts
 either(fn: () => Generator<Either<any, any>, Ret>): Either<E, A>
 either(fn: () => AsyncGenerator<...>): Promise<Either<E, A>>
-scoped(fn: (context: ScopeContext) => AsyncGenerator<...>): Promise<Exit<E, A>>
-scoped(parent: AbortSignal, fn: (context: ScopeContext) => AsyncGenerator<...>): Promise<Exit<E, A>>
+scoped(fn: (signal: ScopeSignal) => AsyncGenerator<...>): Promise<Exit<E, A>>
+scoped(parent: AbortSignal, fn: (signal: ScopeSignal) => AsyncGenerator<...>): Promise<Exit<E, A>>
 ```
 
 Sync:
@@ -122,11 +122,11 @@ const config = yield* attempt(() => JSON.parse(readConfigFile()))
 ```
 
 Cancellation: pass an `AbortSignal` first. If it aborts mid-run, the result is `Left<Aborted>`.
-The `scoped` callback receives one `ScopeContext` object. Destructure
-`{ signal }` for child work and cancellation. Sequential `either` takes no context.
+The `scoped`, `deadline` and `retry` callbacks receive a ScopeSignal directly.
+Sequential `either` takes no context.
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const a = yield* await step1()
   const b = yield* await step2(a, signal)
   return b
@@ -135,37 +135,11 @@ const result = await scoped(signal, async function* ({ signal }) {
 
 `ScopeSignal` is a real `AbortSignal` plus scoped child work:
 
-```ts
-type ScopeSignal = AbortSignal & {
-  acquire<E, A>(
-    factory: (signal: ScopeSignal) =>
-      A | Either<E, A> | PromiseLike<A | Either<E, A>>,
-    release: (resource: A) => void | PromiseLike<void>,
-  ): AsyncIterableIterator<Left<ExitError<E>>, A>
-  fork<E, A>(
-    task: ScopeTask<E, A>,
-  ): Promise<Exit<E, A>>
-  forkAll<const T extends readonly ScopeTask<any, any>[]>(
-    tasks: T,
-  ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
-  forkFirst<const T extends readonly ScopeTask<any, any>[]>(
-    tasks: T,
-  ): Promise<Exit<ScopeTaskErrors<T>, ScopeTaskValue<T[number]>>>
-  forkRace<const T extends readonly ScopeTask<any, any>[]>(
-    tasks: T,
-  ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>>
-  select<const S extends { [K in keyof S]: SelectSource }>(
-    sources: S,
-  ): AsyncIterableIterator<Selected<S>, void> & AsyncDisposable
-  forkEach<Input, E, A>(
-    items: Iterable<Input> | AsyncIterable<Input>,
-    options: { readonly concurrency: number },
-    task: ForkEachTask<Input, E, A>,
-  ): ForkEachIterator<Input, E, A>
-}
-
-type Exit<E, A> = Either<E | Rejected | Aborted | Suppressed, A>
-```
+Pass it directly to I/O. Use `signal.acquire` for resources, `signal.select`
+for named sources, and `signal.forkEach` to bound the number of active jobs
+and unread completions. A `forkAll` success preserves tuple positions.
+An unsuccessful `forkFirst` reports each failure in task order.
+`forkRace` returns the first settled outcome after joining losers.
 
 Tasks for fork, spawn, forkAll, forkFirst, forkRace and forkEach can be
 async generators. Use `async function* (child) { … }` or, for forkEach,
@@ -191,7 +165,7 @@ because `signal.aborted`; it widens task error unions and losing tasks are
 discarded. Honor the signal and let yeet surface `Aborted` / `SiblingSettled`.
 
 ```ts
-const result = await scoped(async function* ({ signal }) {
+const result = await scoped(async function* (signal) {
   const user = signal.fork((signal) => fetchUser(id, signal))
   const settings = signal.fork((signal) => fetchSettings(id, signal))
   return {
@@ -223,7 +197,7 @@ The release callback is optional when the value implements `Disposable` or
 `AsyncDisposable`.
 
 ```ts
-const result = await scoped(async function* ({ signal }) {
+const result = await scoped(async function* (signal) {
   const conn = yield* signal.acquire(
     (signal) => pool.connect({ signal }),
     (conn) => conn.release(),
@@ -254,7 +228,7 @@ or async source, runs at most `concurrency` child tasks, and yields
 Use `yield* result` for fail-fast consumption, or inspect and continue.
 
 ```ts
-const result = await scoped(async function* ({ signal }) {
+const result = await scoped(async function* (signal) {
   for await (const { item, result } of signal.forkEach(
     documents,
     { concurrency: 8 },
@@ -306,7 +280,7 @@ import {
 Use `bytes` / `text` / `json` when you want one final bounded value:
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const file = yield* await bytes(request, { maxBytes: 25_000_000, signal })
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
@@ -324,7 +298,7 @@ Use `collectText` for AI SDK-style text deltas when you need the final string.
 It avoids allocating a `Right` for every successful chunk:
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   return yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -343,7 +317,7 @@ Use `chunks` / `lines` / `ndjson` / `sse` when each streamed item should compose
 inside `either`:
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const res = yield* await capture(fetch(url, { signal }))
 
   for await (const next of sse(res.body, { signal })) {
@@ -358,7 +332,7 @@ const result = await scoped(signal, async function* ({ signal }) {
 ```
 
 ```ts
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   for await (const next of ndjson(toolResultStream, { maxBytes: 1_000_000, signal })) {
     const event = yield* next
     const valid = yield* validateToolEvent(event)
@@ -497,7 +471,7 @@ isSerializedEither(value)  // detect the outer envelope only (does not validate 
 For untrusted JSON, pass Standard Schema-compatible validators (Zod, Valibot, ArkType, TypeBox, …). `yeet` imports none of them; it only looks for `~standard`.
 
 ```ts
-import { eitherSchema, serializedEitherSchema, exitSchema, serializedExitSchema } from '@big-time/yeet'
+import { eitherSchema, serializedEitherSchema, exitSchema, serializedExitSchema } from '@big-time/yeet/schema'
 
 const Serialized = serializedEitherSchema({ error: ApiError, value: User }) // -> transport shape
 const Hydrated   = eitherSchema({ error: ApiError, value: User })           // -> real Left | Right
@@ -541,19 +515,16 @@ A call is lowered only when it is a direct `either(function* () { ... })` litera
 ## API index
 
 ```
-left right isLeft isRight outcomeTag
-attempt either scoped validate firstOf collect all collectAll
-ensure ensureNotNull capture isEither siblingSettled forkEachStopped suppressed
-fromJSON isSerializedEither serializedEitherSchema eitherSchema
-exitErrorSchema serializedExitSchema exitSchema
-stream subpath: bytes text json chunks consume collectText lines ndjson sse
-types: Either, Left, Right, Rejected, Aborted, SiblingSettled, ForkEachStopped,
-       ForkEachOptions, ForkEachTask, ForkEachCompletion, ForkEachIterator,
-       Suppressed, Check, SerializedEither,
-       SerializedLeft, SerializedRight, Collected, InferE, InferA,
-       StreamError, StreamReadError, StreamExternalError, StreamConsumerError,
-       StreamTooLarge, TextTooLarge, LineTooLarge, InvalidChunk, DecodeError,
-       ParseError, ByteSource, StreamSource, SseEvent, ScopeContext, ScopeSignal,
-       ScopeTask, ScopeTaskError, ScopeTaskErrors, ScopeTaskValue, ScopeTaskValues,
-       Exit, ExitError, ExitErrorSchema, SerializedExitSchema, ExitSchema
+root: left right isLeft isRight isEither outcomeTag fromJSON isSerializedEither
+      attempt capture recover either scoped deadline retry validate firstOf
+      collect all collectAll ensure ensureNotNull siblingSettled forkEachStopped
+      aborted rejected suppressed
+root types: Either Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
+            Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask
+            SpawnedTask ForkEachOptions ForkEachTask ForkEachCompletion
+            ForkEachIterator Selected SelectSource Check Collected AllInput
+/result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
+/schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
+/schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema
+/stream: bytes text json chunks consume collectText lines ndjson sse
 ```

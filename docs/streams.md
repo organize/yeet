@@ -27,7 +27,7 @@ Use `bytes`, `text`, and `json` when you want one bounded result:
 import { scoped } from '@big-time/yeet'
 import { bytes } from '@big-time/yeet/stream'
 
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const file = yield* await bytes(request, {
     maxBytes: 25_000_000,
     signal,
@@ -84,7 +84,7 @@ once:
 import { scoped } from '@big-time/yeet'
 import { collectText } from '@big-time/yeet/stream'
 
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const text = yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -124,7 +124,7 @@ helpers. They allocate an `Either` per parsed item because that is what makes
 import { attempt, left, scoped } from '@big-time/yeet'
 import { sse } from '@big-time/yeet/stream'
 
-const result = await scoped(signal, async function* ({ signal }) {
+const result = await scoped(signal, async function* (signal) {
   const res = yield* attempt(() => fetch(url, { signal }))
 
   for await (const next of sse(res, { signal })) {
@@ -155,7 +155,7 @@ import { scoped } from '@big-time/yeet'
 import { ndjson } from '@big-time/yeet/stream'
 
 function readClaims(response: Response, parent: AbortSignal) {
-  return scoped(parent, async function* ({ signal }) {
+  return scoped(parent, async function* (signal) {
     const records: unknown[] = []
     let malformed = 0
     for await (const row of ndjson(response, { signal, maxBytes: 1_000_000 })) {

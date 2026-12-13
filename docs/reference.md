@@ -32,15 +32,15 @@ selected domain tags on a settled `Either`. Available from the root and
 
 ## Generator Runners
 
-| API                                                                                        | Description                                                |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `either(fn)`                                                                               | Short-circuiting sync or async generator runner            |
-| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeContext` and return `Promise<Exit<E, A>>` |
-| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`         |
-| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                   |
-| `validate(fn)`                                                                             | Accumulate every yielded error                             |
-| `firstOf(fn)`                                                                              | Return the first yielded `Right`                           |
-| `collect(fn)`                                                                              | Partition yielded values into errors and values            |
+| API                                                                                        | Description                                               |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `either(fn)`                                                                               | Short-circuiting sync or async generator runner           |
+| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `Promise<Exit<E, A>>` |
+| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`        |
+| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                  |
+| `validate(fn)`                                                                             | Accumulate every yielded error                            |
+| `firstOf(fn)`                                                                              | Return the first yielded `Right`                          |
+| `collect(fn)`                                                                              | Partition yielded values into errors and values           |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
 The callback takes no arguments. Both `either` and the scoped runners
@@ -60,11 +60,11 @@ ends iteration. Code that runs before calling a helper remains the
 caller's responsibility. Pass work as a thunk to capture its invocation.
 
 Import `scoped` from the root for resources, child work and cancellation.
-Its callback receives a single `{ signal }` object.
+Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
 
 With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
-the root took 900 bytes gzipped. The same measurement for `scoped` was
-5,601 bytes. To compare imports in your own project, put one
+the root took 763 bytes gzipped. The same measurement for `scoped` was
+5,503 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js
@@ -114,7 +114,9 @@ generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
 Import [`parse(schema, input)`](composition.md#parse-with-an-existing-schema)
 and `InvalidInput` from `@big-time/yeet/schema`. The result is a
 `Promise<Either<InvalidInput | Rejected, Output>>` with the schema's
-inferred output. The other helpers below also have root exports.
+inferred output. All schema constructors and their types live on `/schema`.
+Import serialized payload types from `/result`. The two JSON helpers
+below are available from the root and `/result`.
 
 | API                                | Description                                           |
 | ---------------------------------- | ----------------------------------------------------- |
