@@ -1,13 +1,18 @@
 # Testing and replay
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
-Nightmares I through VI on each runtime. The job uploads a `test-evidence`
+Nightmares I through VII on each runtime. The job uploads a `test-evidence`
 artifact with the coverage summary and one JSON record per fast-check property
 and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
 Tests and test helpers are excluded. [CI workflow](../.github/workflows/ci.yml)
 
 ## Concurrency
+
+[Nightmare VII](nightmare-vii.md) runs 108 shutdowns and replays the
+manifest after each one. To inspect an individual incident, run
+`node examples/nightmare-vii.mts recall/312/123`. The three fields select
+the stop signal, manifest order and physical release order.
 
 The [deadline model](../src/bounds-fuzzer.test.ts) checks all six orders
 of completion, parent cancellation and expiry. Each order runs with a

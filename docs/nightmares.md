@@ -56,6 +56,14 @@ does the technician insist the maintenance tickets are out of order?
 
 [Incident report](./nightmare-vi.md) · [Executable source](../examples/nightmare-vi.mts)
 
+## VII. The Last Ferry to Yesterday
+
+The ferry sold a second New Year's Eve. The bank says two refunds went
+through. The purser can produce one receipt. Can the next shift start
+again at line one without paying anyone twice?
+
+[Incident report](./nightmare-vii.md) · [Executable source](../examples/nightmare-vii.mts)
+
 ## Run Them
 
 ```sh
@@ -65,6 +73,7 @@ node examples/nightmare-iii.mts
 node examples/nightmare-iv.mts
 node examples/nightmare-v.mts
 node examples/nightmare-vi.mts
+node examples/nightmare-vii.mts
 
 bun examples/nightmare-i.mts
 bun examples/nightmare-ii.mts
@@ -72,9 +81,10 @@ bun examples/nightmare-iii.mts
 bun examples/nightmare-iv.mts
 bun examples/nightmare-v.mts
 bun examples/nightmare-vi.mts
+bun examples/nightmare-vii.mts
 ```
 
-All six examples are type-checked with the repository and are intentionally absent
+All seven examples are type-checked with the repository and are intentionally absent
 from the published package. The npm tarball has suffered enough.
 
 ---
