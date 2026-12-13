@@ -8,7 +8,7 @@ import {
   isLeft,
   isRight,
   left,
-  raise,
+  capture,
   right,
 } from '../src/index.ts'
 import { ndjson, sse } from '../src/stream.ts'
@@ -279,7 +279,7 @@ async function adjudicateExpense(
   await using transaction = transactionFor(expense, signal)
   await using _modelSocket = modelSocketFor(expense, signal)
 
-  const cached = raise.capture(() => readDecisionCache(expense))
+  const cached = capture(() => readDecisionCache(expense))
   log(
     isRight(cached)
       ? 'The cache remembered a decision. Nobody remembers writing it.'

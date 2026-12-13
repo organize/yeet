@@ -1,5 +1,5 @@
 // oxlint-disable typescript/no-unnecessary-condition
-import { type Either, scoped, isLeft, outcomeTag } from '../src/index.ts'
+import { type Either, scoped, left, isLeft, outcomeTag } from '../src/index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -91,7 +91,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   const defects: UsedAfterRelease[] = []
   let started = 0
 
-  const result = await scoped(async function* ({ raise, signal }) {
+  const result = await scoped(async function* ({ signal }) {
     const connection = yield* signal.acquire(
       (): Connection => ({ poisoned: false }),
       (resource) => {
@@ -103,43 +103,41 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
     const completions = signal.forkEach(
       Array.from({ length: workerCount }, (_, worker) => worker),
       { concurrency: workerCount },
-      async (worker, child) =>
-        await scoped(child, async function* ({ raise, signal: childScope }) {
-          yield* childScope.acquire(
-            () => worker,
-            () => {
-              events.push(`teardown worker:${worker}`)
-              if (!connection.poisoned) return
+      async function* (worker, childScope) {
+        yield* childScope.acquire(
+          () => worker,
+          () => {
+            events.push(`teardown worker:${worker}`)
+            if (!connection.poisoned) return
 
-              const defect = {
-                _tag: 'UsedAfterRelease',
-                worker,
-                phase: 'teardown',
-              } satisfies UsedAfterRelease
-              defects.push(defect)
-              throw defect
-            },
-          )
+            const defect = {
+              _tag: 'UsedAfterRelease',
+              worker,
+              phase: 'teardown',
+            } satisfies UsedAfterRelease
+            defects.push(defect)
+            throw defect
+          },
+        )
 
-          started++
-          if (started === workerCount) allStarted.resolve()
-          await allStarted.promise
+        started++
+        if (started === workerCount) allStarted.resolve()
+        await allStarted.promise
 
-          if (worker === 0) {
-            return raise({
-              _tag: 'LiveDemoDetected',
-              action:
-                'close the pool while everybody is still holding the cable',
-            })
-          }
+        if (worker === 0) {
+          return left({
+            _tag: 'LiveDemoDetected',
+            action: 'close the pool while everybody is still holding the cable',
+          })
+        }
 
-          await aborted(childScope)
-          return `stopped:${worker}` as const
-        }),
+        await aborted(childScope)
+        return `stopped:${worker}` as const
+      },
     )
 
     const first = await completions.next()
-    if (first.done) return raise({ _tag: 'NoCompletions' })
+    if (first.done) return left({ _tag: 'NoCompletions' })
     if (poisonBeforeClose) connection.poisoned = true
     return yield* first.value.result
   })

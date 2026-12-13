@@ -50,7 +50,116 @@ and the optimizer optional. Version targets below are planning milestones.
       on Node and Bun. Check optimized recovery against the runtime and
       count promises on the combined deadline and retry path.
 
+## 0.10 — Make the pieces fit
+
+Checked items are implemented. The remaining examples show proposed syntax.
+Start with the call sites in [the ferry](nightmare-vii.md) and
+[the print queue](nightmare-vi.md). Keep a change if it makes both the
+happy path and the failure policy easier to read. Remove superseded
+spellings in the same change.
+
+### 1. Give each failure operation one job
+
+| Intent                        | Spelling                                     |
+| ----------------------------- | -------------------------------------------- |
+| Report a domain failure       | `return left(error)`                         |
+| Inspect fallible work locally | `const result = await capture(() => read())` |
+| Propagate fallible work       | `const row = yield* attempt(() => read())`   |
+| Handle selected failures      | `yield* recover(result, handlers)`           |
+
+- [x] Retire the overloaded `raise` and the injected callable. Promote
+      `raise.capture` to `capture`. Keep synchronous inspection synchronous.
+      Document the migration for eager promises, functions used as error
+      values and callers that depend on nested outcomes.
+- [x] Use the same unwrapping rule for `capture`, `attempt` and
+      generator returns. Preserve a Yeet outcome, wrap an ordinary value
+      once, and use `right(outcome)` for intentional nesting. In 0.9,
+      returning a `Left` propagated it while returning a `Right` wrapped it.
+      Test genuine outcomes, plain tagged data, thenables, mapper defects
+      and object identity before choosing the runtime check.
+
+The ferry's bank can both lose a connection and return a domain failure.
+In 0.9 the clerk delegated twice, once for each failure channel. Now one
+step keeps both in the inferred error union.
+
+```ts
+async function* refund() {
+  return yield* attempt(() => requestRefund(shift, ticket), classifyCableFault)
+}
+```
+
+Only a throw or rejection goes to `classifyCableFault`. A returned
+`DisputedFare` must reach the caller unchanged. A retry policy for
+`ReceiptLost` must never retry that dispute.
+
+### 2. Let a worker use its own scope
+
+- [x] Start with `forkEach`. Let a generator worker delegate directly to
+      the scope the runtime already creates for each item. Remove the
+      `async (row, child) => scoped(child, async function* …)` wrapper.
+      Keep ordinary tasks returning an `Either` cheap.
+
+```ts
+const jobs = signal.forkEach(
+  rows,
+  { concurrency: 3 },
+  async function* (row, worker) {
+    const ticket = yield* row
+    const connection = yield* worker.acquire(open, close)
+    return yield* attempt(() => connection.credit(ticket))
+  },
+)
+```
+
+- [x] Check inference for yielded and returned errors, including a failed
+      `spawn`. Cancel a worker during acquisition and verify release happens
+      once, before completion is observable. Compare the order of suppressed
+      errors with the nested version. Keep explicit `scoped` for callers
+      that need a separate lifetime.
+- [x] Use the same worker contract in `fork`, `spawn` and the fork groups.
+      Reuse one implementation if it preserves tuple inference and keeps
+      ordinary callbacks easy to type. Keep the distinction between local
+      failure in `fork` and parent interruption in `spawn`.
+
+### 3. Compose outcomes and accept existing schemas
+
+Keep field rules, coercion and paths in the caller's Standard Schema.
+Yeet produces schemas for serialized outcomes and accepts consumer schemas
+through [`parse`](composition.md#parse-with-an-existing-schema).
+
+- [x] Accept unknown input and infer transformed output from Standard Schema
+      v1 in `/schema`. Preserve the original issues and distinguish
+      `InvalidInput` from a validator defect.
+- [x] Verify that the ferry can successfully decode a failed shift and
+      identify a forged repair description by its full path.
+- [x] Retire the experimental record overload. Keep `validate(generator)`
+      for accumulating domain failures. Leave field rules and coercions to
+      the caller's schema library.
+- [x] [Compare](composition.md#choose-how-the-work-runs) `all`, `collectAll`, `collect`, `firstOf` and the fork groups by
+      input shape, start order, short-circuiting, cancellation and result.
+      Keep the distinct start, cancellation and result policies visible.
+- [ ] Keep schema adapters discoverable through `/schema` and
+      review which specialist types need a second export at the root.
+
+### Release checks
+
+- [ ] Migrate the quick start, receipt recovery and Nightmares II, VI and VII
+      first. Compare imports, callback nesting, inferred editor types and
+      exhaustiveness checks before committing to each API.
+- [ ] Separate task execution, scope teardown and sequential combinators
+      where shared code emerges. Keep `/flow` independent of the scope
+      runtime. Measure bundle size, compiler instantiations and worker cost.
+- [ ] Replay all seven Nightmares on Node and Bun. Run the same failure
+      cases through the interpreter and optimizer. Publish a migration
+      table for every removed spelling.
+
 ## Diagnostics and research
+
+- [ ] Use the ferry's `recover(issueCredit(books, ticket), …)` as the first
+      producer-consumer fusion fixture. Start with static handler dispatch.
+      Preserve getter reads, identity, evaluation order and the boundary
+      around the handler. Compare side-effect traces as well as outcomes
+      before attempting local function inlining.
 
 - [ ] Trace scope lifetimes, child outcomes, cancellation and resource release.
       Measure disabled overhead. Render a timeline that identifies pending work.

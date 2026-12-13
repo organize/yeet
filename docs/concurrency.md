@@ -15,8 +15,8 @@ const result = await scoped(request.signal, async function* ({ signal }) {
 // Exit<LedgerError, Receipt>
 ```
 
-The callback receives a `ScopeContext`. Destructure `{ raise, signal }`
-to capture a rejecting operation or pass the scope's signal to I/O.
+The callback receives a `ScopeContext`. Destructure `{ signal }`
+to pass cancellation to I/O or start child tasks.
 
 The runner and each child task return `Promise<Exit<E, A>>`. The success type is still `A`.
 The error is `ExitError<E>`: the task's domain error, cancellation
@@ -73,8 +73,8 @@ busy connection released before the second lookup and a missing receipt
 ## Scoped Forks
 
 Every `scoped` invocation owns a signal, even without a parent. The sequential
-`either` runner only provides `raise`. To migrate a generator that uses a signal,
-change its runner to `scoped` and destructure `{ signal, raise }` from its
+`either` runner passes no arguments. To migrate a generator that uses a signal,
+change its runner to `scoped` and destructure `{ signal }` from its
 single argument. A scope can fail even without a single `yield*`, for example
 when a selected reader throws.
 
@@ -96,6 +96,28 @@ const result = await scoped(async function* ({ signal }) {
 // Exit<FetchUserError | FetchSettingsError,
 //   { user: User; settings: Settings }>
 ```
+
+A task can return an `Either`, a promise of one, or an async generator.
+Use a generator when the child needs several steps or owns a resource.
+
+```ts
+const result = await scoped(async function* ({ signal }) {
+  const request = signal.fork(async function* (child) {
+    const db = yield* child.acquire(connect, (db) => db.close())
+    const user = yield* await db.findUser(id, child)
+    return user.name
+  })
+
+  return yield* await request
+})
+```
+
+The child owns the connection. The parent can inspect the result only
+after the child has closed it. The generator can return a plain value
+or a live outcome. Its yielded and returned errors both contribute to
+the task's error type. The same rules apply to `spawn`, `forkAll`,
+`forkFirst`, `forkRace` and `forkEach`. A separate `scoped(child, …)`
+is useful when a resource must close partway through a longer task.
 
 A fork starts immediately. Its promise resolves to an outcome you can inspect,
 recover from, or propagate with `yield* await`. The same rule applies to
@@ -335,7 +357,10 @@ const result = await scoped(async function* ({ signal }) {
   for await (const { item, result } of signal.forkEach(
     documents,
     { concurrency: 8 },
-    (document, signal, index) => embed(document, signal, index),
+    async function* (document, worker, index) {
+      const session = yield* worker.acquire(openSession, (s) => s.close())
+      return yield* await session.embed(document, worker, index)
+    },
   )) {
     const embedding = yield* result
     yield* await saveEmbedding(item.id, embedding)
@@ -347,6 +372,10 @@ const result = await scoped(async function* ({ signal }) {
 // inferred:
 // Exit<EmbedError | SaveError, 'indexed'>
 ```
+
+Each worker closes its session before its completion reaches the loop.
+The [print queue](nightmare-vi.md) also tests the case where a resource
+arrives after its worker has been cancelled.
 
 Each completion is `{ item, index, result }`, so out-of-order work never loses
 its identity. `result` is an `Exit`: `yield* result` for fail-fast behavior, or

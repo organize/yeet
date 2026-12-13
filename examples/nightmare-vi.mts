@@ -105,54 +105,52 @@ async function run(ending: Ending, order: Order, firstDefect: 1 | 3) {
     const queue = signal.forkEach(
       ndjson(manifest(), { signal, fatal: true, maxLineBytes: 128 }),
       { concurrency: 3 },
-      async (row, child) => {
-        return await scoped(child, async function* ({ signal: worker }) {
-          const job = yield* row
-          assert.ok(
-            job && typeof job === 'object' && 'page' in job && 'seal' in job,
-          )
-          assert.equal(job.seal, '🏛️')
-          const page = job.page
-          assert.ok(typeof page === 'number')
-          const tray = yield* worker.acquire(
-            async (owner) => {
-              if (trouble && page === 2) {
-                arrive('tray opening')
-                await once(owner, 'abort')
-                events.push('late tray opened')
-              }
-              touch()
-              assert.ok(!opened.has(page))
-              opened.add(page)
-              return page
-            },
-            async (id) => {
-              touch()
-              assert.ok(!released.has(id))
-              released.add(id)
-              if (trouble && id === 1) await breakPart(1)
-            },
-          )
-          used.add(tray)
-          if (trouble && page === 1) {
-            arrive('waiting for ink')
-            await once(worker, 'abort')
-          }
-          if (trouble && page === 3) {
-            yield* await worker.fork(async (encoder) => {
-              arrive('encoder running')
-              await once(encoder, 'abort')
-              touch()
-              events.push('encoder parked badly')
-              return await breakPart(3)
-            })
-          }
-          return yield* attempt(() => {
+      async function* (row, worker) {
+        const job = yield* row
+        assert.ok(
+          job && typeof job === 'object' && 'page' in job && 'seal' in job,
+        )
+        assert.equal(job.seal, '🏛️')
+        const page = job.page
+        assert.ok(typeof page === 'number')
+        const tray = yield* worker.acquire(
+          async (owner) => {
+            if (trouble && page === 2) {
+              arrive('tray opening')
+              await once(owner, 'abort')
+              events.push('late tray opened')
+            }
             touch()
-            worker.throwIfAborted()
-            inked.add(tray)
-            return tray
+            assert.ok(!opened.has(page))
+            opened.add(page)
+            return page
+          },
+          async (id) => {
+            touch()
+            assert.ok(!released.has(id))
+            released.add(id)
+            if (trouble && id === 1) await breakPart(1)
+          },
+        )
+        used.add(tray)
+        if (trouble && page === 1) {
+          arrive('waiting for ink')
+          await once(worker, 'abort')
+        }
+        if (trouble && page === 3) {
+          yield* await worker.fork(async (encoder) => {
+            arrive('encoder running')
+            await once(encoder, 'abort')
+            touch()
+            events.push('encoder parked badly')
+            return await breakPart(3)
           })
+        }
+        return yield* attempt(() => {
+          touch()
+          worker.throwIfAborted()
+          inked.add(tray)
+          return tray
         })
       },
     )

@@ -46,37 +46,36 @@ async function dispatch(mode: 'shift' | 'stop' | 'jam') {
     for await (const job of signal.forkEach(
       jobs,
       { concurrency: 4 },
-      async (id, child) =>
-        await scoped(child, async function* ({ signal: worker }) {
-          // The airport database only knows about yesterday's flights.
-          const route = yield* await worker.forkFirst([
-            () => left({ _tag: 'FlightNotFound', id }),
-            () => right({ id, gate: 'Lost property' }),
-          ])
-          const ticket = yield* worker.acquire(
-            () => {
-              belt.add(route.id)
-              peak = Math.max(peak, belt.size)
-              if (belt.size === 4) full.resolve()
-              return route.id
-            },
-            (code) => {
-              usedAfterClose ||= released
-              assert.ok(belt.delete(code))
-              if (worker.aborted) returned.push(code)
-              if (mode === 'jam' && code === 'retry/3') throw jam
-            },
-          )
-          if (mode !== 'shift') {
-            // Don't let the lead bag arrive until three siblings own tickets.
-            if (ticket === 'retry/1') await full.promise
-            else if (!worker.aborted) await once(worker, 'abort')
-          }
-          return yield* attempt(() => {
-            worker.throwIfAborted()
-            return ticket
-          })
-        }),
+      async function* (id, worker) {
+        // The airport database only knows about yesterday's flights.
+        const route = yield* await worker.forkFirst([
+          () => left({ _tag: 'FlightNotFound', id }),
+          () => right({ id, gate: 'Lost property' }),
+        ])
+        const ticket = yield* worker.acquire(
+          () => {
+            belt.add(route.id)
+            peak = Math.max(peak, belt.size)
+            if (belt.size === 4) full.resolve()
+            return route.id
+          },
+          (code) => {
+            usedAfterClose ||= released
+            assert.ok(belt.delete(code))
+            if (worker.aborted) returned.push(code)
+            if (mode === 'jam' && code === 'retry/3') throw jam
+          },
+        )
+        if (mode !== 'shift') {
+          // Don't let the lead bag arrive until three siblings own tickets.
+          if (ticket === 'retry/1') await full.promise
+          else if (!worker.aborted) await once(worker, 'abort')
+        }
+        return yield* attempt(() => {
+          worker.throwIfAborted()
+          return ticket
+        })
+      },
     )) {
       completed.push(yield* job.result)
       if (mode !== 'shift') break

@@ -1,8 +1,8 @@
 import {
   type Aborted,
   type ScopeContext,
+  type ScopeDomainError,
   type Exit,
-  type ExitError,
   type ForkEachCompletion,
   type ForkEachIterator,
   type ForkEachOptions,
@@ -14,7 +14,6 @@ import {
   aborted,
   forkEachStopped,
   rejected,
-  raise,
   siblingSettled,
   suppressed,
   toRejectedLeft,
@@ -23,6 +22,7 @@ import { broadcast } from './broadcast.ts'
 import {
   type Either,
   type InferE,
+  type OutcomeValue,
   type InferA,
   Left,
   Right,
@@ -37,7 +37,7 @@ const CLOSED = /* @__PURE__ */ Promise.resolve(undefined)
 const NO_CLEANUP_FAILURES: readonly Rejected[] = []
 
 async function runScoped<Eff extends Either<any, any>, Ret>(
-  body: ScopeBody<Eff, Ret>,
+  body: ScopeBody<Eff, Ret> | AsyncGenerator<Eff, Ret, unknown>,
   scope: ScopeRuntime,
   ms?: number,
 ): Promise<Either<any, any>> {
@@ -46,7 +46,8 @@ async function runScoped<Eff extends Either<any, any>, Ret>(
   try {
     if (ms !== undefined)
       timer = setTimeout(() => scope.fail(left({ _tag: 'Timeout', ms })), ms)
-    const gen = body({ raise, signal: scope.signal })
+    const gen =
+      typeof body === 'function' ? body({ signal: scope.signal }) : body
     let value: unknown
     let hasValue = false
 
@@ -422,7 +423,10 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     },
     signal,
     abort(reason?: unknown) {
-      if (!controller.signal.aborted) controller.abort(reason)
+      // A group loser or stopped worker has no separate parent signal.
+      // Interrupt its generator step as well as notifying pending I/O.
+      if (!closing) fail(left(aborted(reason)), reason)
+      else if (!controller.signal.aborted) controller.abort(reason)
     },
     // oxlint-disable-next-line typescript/promise-function-async
     close: () => {
@@ -968,6 +972,10 @@ async function runScopedTask<E, A>(
             childScope.signal,
             index,
           )
+    // The generator driver owns teardown. Returning here avoids closing
+    // the same worker again through the ordinary callback path below.
+    if (Symbol.asyncIterator in taskResult)
+      return runScoped(taskResult, childScope)
     result = finishScopedTaskResult(childScope, taskResult as Exit<E, A>)
   } catch (cause) {
     result = finishScopedTaskResult(
@@ -1129,12 +1137,9 @@ function isScopeFailure<Eff, Ret>(
 
 // Combine domain errors before adding ExitError. A failed cleanup can suppress
 // any primary from the body, including a spawned failure or returned Left.
-type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Extract<Ret, Left<any>>>
+type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Ret>
 type ScopedOutcome<Eff, Ret> = Promise<
-  Exit<
-    Exclude<GeneratorErrors<Eff, Ret>, ExitError<never>>,
-    Exclude<Ret, Left<any>>
-  >
+  Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
 >
 
 export { either } from './flow.ts'
@@ -1249,65 +1254,7 @@ export async function retry<Eff extends Either<any, any>, Ret>(
   }
 }
 
-/**
- * Yields an `Either` and unwraps the success value, for use inside a
- * {@link validate} generator. Unlike `yield*` inside {@link either}, a `Left`
- * does **not** short-circuit: all checks run and errors are accumulated.
- *
- * Returns `undefined` when the value is a `Left`; the caller should treat the
- * result as potentially undefined within the generator body.
- *
- * @param e - An `Either` value to check.
- */
-function* check<E, A>(
-  e: Either<E, A>,
-): Generator<Either<E, A>, A | undefined, undefined> {
-  yield e
-  return e._tag === 'Right' ? e.value : undefined
-}
-
-/** The type of the {@link check} function, for use in generator signatures. */
-export type Check = typeof check
-
-/**
- * Runs a generator as a validation computation, accumulating **all** errors
- * rather than stopping at the first `Left`.
- *
- * Each `Either` should be yielded via the injected {@link check} helper, which
- * allows the generator to continue past failures. If any errors were collected,
- * returns `Left<E[]>`; otherwise returns `Right<Ret>`.
- *
- * @param fn - A function that receives `check` and returns a generator.
- *
- * @example
- * ```ts
- * const result = validate(function* (check) {
- *   const age  = yield* check(validateAge(input.age))
- *   const name = yield* check(validateName(input.name))
- *   return { age, name }
- * })
- * ```
- */
-export function validate<Eff extends Either<any, any>, Ret>(
-  fn: (check: Check) => Generator<Eff, Ret>,
-): Either<(InferE<Eff> | Rejected)[], Ret> {
-  let errors: (InferE<Eff> | Rejected)[] | undefined
-  try {
-    const gen = fn(check)
-    let next = gen.next()
-
-    while (!next.done) {
-      const eff = next.value
-      if (eff._tag === 'Left') (errors ??= []).push(eff.error)
-      next = gen.next()
-    }
-
-    return errors === undefined ? right(next.value) : left(errors)
-  } catch (cause) {
-    ;(errors ??= []).push(rejected(cause))
-    return left(errors)
-  }
-}
+export { validate, type Check } from './validation.ts'
 
 /**
  * Runs a generator as a "first success" computation. Yields are tried in

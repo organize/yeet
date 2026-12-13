@@ -22,7 +22,7 @@ type EitherIntrinsicName =
   | 'ensureNotNull'
   | 'left'
   | 'right'
-type HelperKey = 'raise' | 'left' | 'right'
+type HelperKey = 'isEither' | 'left' | 'right'
 type StreamItemHelperName = 'chunks' | 'lines' | 'ndjson' | 'sse'
 
 type HelperIds = {
@@ -44,10 +44,6 @@ type YieldRewrite = {
   readonly replacement: t.Expression
   readonly prelude: t.Statement[]
   readonly removeStatement?: boolean
-}
-
-type EitherParameter = {
-  readonly raiseName?: string
 }
 
 type EitherIntrinsicCall = {
@@ -79,7 +75,7 @@ const STREAM_ITEM_HELPERS = new Set<StreamItemHelperName>([
   'sse',
 ])
 const HELPER_IMPORTS = {
-  raise: 'raise',
+  isEither: 'isEither',
   left: 'left',
   right: 'right',
 } satisfies Record<HelperKey, string>
@@ -165,7 +161,6 @@ function isCombinatorName(name: string): name is CombinatorName {
 function getEitherIntrinsicCall(
   path: NodePath<t.YieldExpression>,
   source: string,
-  raiseName: string | undefined,
 ): EitherIntrinsicCall | 'settled' | undefined {
   if (!path.node.delegate) return undefined
   const argument = path.get('argument')
@@ -188,24 +183,7 @@ function getEitherIntrinsicCall(
     (awaited && (name === 'deadline' || name === 'retry' || name === 'scoped'))
   )
     return 'settled'
-  if (awaited) {
-    // Only inline a proven thunk. A promise or an arbitrary value selects a
-    // different raise overload and must still go through the runtime.
-    const fn = path.getFunctionParent()
-    const injected =
-      raiseName !== undefined &&
-      callee.node.name === raiseName &&
-      callee.scope.getBinding(raiseName) === fn?.scope.getBinding(raiseName)
-    const [work] = expression.node.arguments
-    if (
-      !fn?.node.async ||
-      (!injected && name !== 'raise') ||
-      expression.node.arguments.length !== 1 ||
-      !(t.isArrowFunctionExpression(work) || t.isFunctionExpression(work))
-    )
-      return undefined
-    return { name: 'attempt', call: expression, arguments: [work] }
-  }
+  if (awaited) return undefined
   if (
     name === undefined ||
     !EITHER_INTRINSIC_NAMES.has(name as EitherIntrinsicName)
@@ -398,12 +376,8 @@ function lowerEitherCall(
   if (!fnPath?.isFunctionExpression()) return false
   if (!fnPath.node.generator) return false
   if (fnPath.node.id !== null) return false
-  if (fnPath.node.params.length > 1) return false
-
-  const parameter = parseEitherParameter(fnPath)
-  if (parameter === undefined) return false
-  const raiseName = parameter.raiseName
-  if (!isSafeEitherGenerator(fnPath, raiseName, state.streamModuleNames)) {
+  if (fnPath.node.params.length !== 0) return false
+  if (!isSafeEitherGenerator(fnPath, state.streamModuleNames)) {
     return false
   }
 
@@ -413,9 +387,8 @@ function lowerEitherCall(
   const helper = (key: HelperKey) =>
     getHelper(ensureHelpers(programPath, source, state, [key]), key)
   const rightHelper = helper('right')
-  rewriteYieldExpressions(fnPath, source, raiseName, () => helper('left'))
-  rewriteRaiseReferences(fnPath, raiseName, () => helper('raise'))
-  rewriteEitherReturns(fnPath, rightHelper)
+  rewriteYieldExpressions(fnPath, source, helper)
+  rewriteEitherReturns(fnPath, rightHelper, () => helper('isEither'))
   appendFallthroughReturn(fnPath, rightHelper)
   captureDefects(fnPath, helper('left'))
 
@@ -563,67 +536,15 @@ function lowerCollectCall(callPath: NodePath<t.CallExpression>): boolean {
   return true
 }
 
-function parseEitherParameter(
-  fnPath: NodePath<t.FunctionExpression>,
-): EitherParameter | undefined {
-  const parameter = fnPath.get('params')[0]
-  if (parameter === undefined) return {}
-  if (parameter.isIdentifier()) return { raiseName: parameter.node.name }
-  if (!parameter.isObjectPattern()) return undefined
-
-  const properties = parameter.get('properties')
-  if (properties.length !== 1) return undefined
-  const property = properties[0]
-  if (!property?.isObjectProperty() || property.node.computed) return undefined
-
-  const key = property.get('key')
-  const value = property.get('value')
-  if (!key.isIdentifier({ name: 'raise' }) || !value.isIdentifier()) {
-    return undefined
-  }
-
-  return { raiseName: value.node.name }
-}
-
 function isSafeEitherGenerator(
   fnPath: NodePath<t.FunctionExpression>,
-  raiseName: string | undefined,
   streamModuleNames: readonly string[],
 ): boolean {
-  const raiseBinding =
-    raiseName === undefined ? undefined : fnPath.scope.getBinding(raiseName)
   let safe = true
 
   fnPath.traverse({
     Function(path: NodePath<t.Function>) {
       if (path !== fnPath) path.skip()
-    },
-    Identifier(path: NodePath<t.Identifier>) {
-      if (!safe) return
-
-      if (
-        raiseName !== undefined &&
-        path.node.name === raiseName &&
-        path.scope.getBinding(raiseName)?.path === path &&
-        path !== raiseBinding?.path
-      ) {
-        safe = false
-        path.stop()
-        return
-      }
-
-      if (
-        raiseBinding !== undefined &&
-        path.node.name === raiseName &&
-        path !== raiseBinding.path &&
-        !raiseBinding.path.isAncestor(path) &&
-        path.isReferenced() &&
-        path.scope.getBinding(raiseName) === raiseBinding &&
-        !isAllowedRaiseReference(path)
-      ) {
-        safe = false
-        path.stop()
-      }
     },
     YieldExpression(path: NodePath<t.YieldExpression>) {
       if (!isLowerableYield(path, streamModuleNames)) {
@@ -1038,29 +959,6 @@ function skipTransparentParents(path: NodePath<any>): NodePath<any> {
   return current
 }
 
-function isAllowedRaiseReference(path: NodePath<t.Identifier>): boolean {
-  const member = path.parentPath
-  if (
-    member.isMemberExpression() &&
-    member.get('object') === path &&
-    !member.node.computed &&
-    t.isIdentifier(member.node.property, { name: 'capture' })
-  ) {
-    const call = member.parentPath
-    return call.isCallExpression({ callee: member.node })
-  }
-
-  const call = path.parentPath
-  if (!call.isCallExpression({ callee: path.node })) return false
-
-  const parent = call.parentPath
-  if (parent.isReturnStatement()) return true
-
-  if (!parent.isAwaitExpression()) return false
-  const maybeYield = parent.parentPath
-  return maybeYield.isYieldExpression() && maybeYield.node.delegate
-}
-
 function ensureHelpers(
   programPath: NodePath<t.Program>,
   source: string,
@@ -1110,38 +1008,10 @@ function capitalize(value: string): string {
   return value[0]!.toUpperCase() + value.slice(1)
 }
 
-function rewriteRaiseReferences(
-  fnPath: NodePath<t.FunctionExpression>,
-  raiseName: string | undefined,
-  raiseHelper: () => t.Identifier,
-): void {
-  if (raiseName === undefined) return
-  const raiseBinding = fnPath.scope.getBinding(raiseName)
-  if (raiseBinding === undefined) return
-
-  fnPath.traverse({
-    Function(path: NodePath<t.Function>) {
-      if (path !== fnPath) path.skip()
-    },
-    Identifier(path: NodePath<t.Identifier>) {
-      if (path === raiseBinding.path || raiseBinding.path.isAncestor(path)) {
-        return
-      }
-      if (
-        path.isReferencedIdentifier({ name: raiseName }) &&
-        path.scope.getBinding(raiseName) === raiseBinding
-      ) {
-        path.replaceWith(t.cloneNode(raiseHelper()))
-      }
-    },
-  })
-}
-
 function rewriteYieldExpressions(
   fnPath: NodePath<t.FunctionExpression>,
   source: string,
-  raiseName: string | undefined,
-  leftHelper: () => t.Identifier,
+  helper: (key: HelperKey) => t.Identifier,
 ): void {
   const rewrites: YieldRewrite[] = []
 
@@ -1159,8 +1029,7 @@ function rewriteYieldExpressions(
           path,
           statement,
           source,
-          raiseName,
-          leftHelper,
+          helper,
           fnPath.node.async,
         ),
       )
@@ -1221,6 +1090,7 @@ function buildAttemptRewrite(
   work: t.Expression,
   mapper: t.Expression | undefined,
   left: t.Identifier,
+  isEither: t.Identifier,
 ): YieldRewrite {
   const thunk = path.scope.generateUidIdentifier('work')
   const cause = path.scope.generateUidIdentifier('cause')
@@ -1245,17 +1115,25 @@ function buildAttemptRewrite(
   }
   const discard = isDirectYieldExpressionStatement(path)
   const call = t.awaitExpression(t.callExpression(t.cloneNode(thunk), []))
-  if (!discard)
-    prelude.push(
-      t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(value))]),
-    )
   prelude.push(
+    t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(value))]),
     t.tryStatement(
       t.blockStatement([
         t.expressionStatement(
-          discard
-            ? call
-            : t.assignmentExpression('=', t.cloneNode(value), call),
+          t.assignmentExpression('=', t.cloneNode(value), call),
+        ),
+        t.ifStatement(
+          t.callExpression(t.cloneNode(isEither), [t.cloneNode(value)]),
+          t.blockStatement([
+            generatedLeftReturn(t.cloneNode(value)),
+            t.expressionStatement(
+              t.assignmentExpression(
+                '=',
+                t.cloneNode(value),
+                member(value, 'value'),
+              ),
+            ),
+          ]),
         ),
       ]),
       t.catchClause(
@@ -1281,11 +1159,10 @@ function buildEitherYieldRewrite(
   path: NodePath<t.YieldExpression>,
   statement: NodePath<t.Statement>,
   source: string,
-  raiseName: string | undefined,
-  leftHelper: () => t.Identifier,
+  helper: (key: HelperKey) => t.Identifier,
   asyncGenerator: boolean,
 ): YieldRewrite {
-  const intrinsic = getEitherIntrinsicCall(path, source, raiseName)
+  const intrinsic = getEitherIntrinsicCall(path, source)
   if (intrinsic === undefined || intrinsic === 'settled') {
     const argument = path.node.argument
     if (argument === null || argument === undefined) {
@@ -1315,12 +1192,26 @@ function buildEitherYieldRewrite(
       )
     }
     prelude.push(generatedLeftReturn(t.cloneNode(temp)))
+
+    // Async delegation awaits the value of a synchronous Right iterator.
+    // An Attempt already has an async iterator. Its payload is data, even
+    // when the work deliberately returned right(promise).
+    const payload = member(temp, 'value')
+    let replacement: t.Expression = payload
+    if (asyncGenerator) {
+      const awaited = t.awaitExpression(payload)
+      replacement = lazy
+        ? t.conditionalExpression(
+            t.binaryExpression('===', t.cloneNode(input), t.cloneNode(temp)),
+            awaited,
+            t.cloneNode(payload),
+          )
+        : awaited
+    }
     return {
       path,
       statement,
-      replacement: asyncGenerator
-        ? t.awaitExpression(member(temp, 'value'))
-        : member(temp, 'value'),
+      replacement,
       prelude,
     }
   }
@@ -1334,7 +1225,8 @@ function buildEitherYieldRewrite(
       statement,
       first,
       intrinsic.arguments[1],
-      leftHelper(),
+      helper('left'),
+      helper('isEither'),
     )
   }
 
@@ -1376,7 +1268,7 @@ function buildEitherYieldRewrite(
     intrinsic.name === 'ensure'
       ? t.unaryExpression('!', t.cloneNode(value))
       : t.binaryExpression('==', t.cloneNode(value), t.nullLiteral()),
-    t.blockStatement([mappedFailure(path, leftHelper(), failure)]),
+    t.blockStatement([mappedFailure(path, helper('left'), failure)]),
   )
 
   return {
@@ -1644,6 +1536,7 @@ function finishWithErrors(
 function rewriteEitherReturns(
   fnPath: NodePath<t.FunctionExpression>,
   rightHelper: t.Identifier,
+  isEither: () => t.Identifier,
 ): void {
   fnPath.traverse({
     Function(path: NodePath<t.Function>) {
@@ -1665,7 +1558,7 @@ function rewriteEitherReturns(
         return
       }
 
-      if (isDefinitelyNotLeft(argument)) {
+      if (isDefinitelyPlainValue(argument)) {
         path.node.argument = t.callExpression(t.cloneNode(rightHelper), [
           argument,
         ])
@@ -1679,13 +1572,19 @@ function rewriteEitherReturns(
           : argument
       path.replaceWithMultiple([
         constDeclaration(ret, value),
-        generatedReturn(finishEitherReturn(t.cloneNode(ret), rightHelper)),
+        generatedReturn(
+          t.conditionalExpression(
+            t.callExpression(t.cloneNode(isEither()), [t.cloneNode(ret)]),
+            t.cloneNode(ret),
+            t.callExpression(t.cloneNode(rightHelper), [t.cloneNode(ret)]),
+          ),
+        ),
       ])
     },
   })
 }
 
-function isDefinitelyNotLeft(node: t.Expression): boolean {
+function isDefinitelyPlainValue(node: t.Expression): boolean {
   const expression = skipTransparentExpressionNode(node)
   if (
     t.isNullLiteral(expression) ||
@@ -1706,14 +1605,14 @@ function isDefinitelyNotLeft(node: t.Expression): boolean {
 
   if (t.isConditionalExpression(expression)) {
     return (
-      isDefinitelyNotLeft(expression.consequent) &&
-      isDefinitelyNotLeft(expression.alternate)
+      isDefinitelyPlainValue(expression.consequent) &&
+      isDefinitelyPlainValue(expression.alternate)
     )
   }
 
   if (t.isSequenceExpression(expression)) {
     const last = expression.expressions.at(-1)
-    return last !== undefined && isDefinitelyNotLeft(last)
+    return last !== undefined && isDefinitelyPlainValue(last)
   }
 
   return false
@@ -1799,28 +1698,5 @@ function appendFallthroughReturn(
         t.unaryExpression('void', t.numericLiteral(0)),
       ]),
     ),
-  )
-}
-
-function finishEitherReturn(
-  ret: t.Identifier,
-  rightHelper: t.Identifier,
-): t.ConditionalExpression {
-  return t.conditionalExpression(
-    t.logicalExpression(
-      '&&',
-      t.logicalExpression(
-        '&&',
-        t.binaryExpression('!==', t.cloneNode(ret), t.nullLiteral()),
-        t.binaryExpression(
-          '===',
-          t.unaryExpression('typeof', t.cloneNode(ret)),
-          t.stringLiteral('object'),
-        ),
-      ),
-      isTag(ret, 'Left'),
-    ),
-    t.cloneNode(ret),
-    t.callExpression(t.cloneNode(rightHelper), [t.cloneNode(ret)]),
   )
 }

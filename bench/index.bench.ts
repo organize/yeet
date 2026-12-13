@@ -11,7 +11,7 @@ type BenchModule = {
   eitherSingleYieldSuccess: (index: number) => unknown
   eitherTwoYieldsSuccess: (index: number) => unknown
   eitherSingleYieldLeft: (index: number) => unknown
-  eitherYieldRaise: (index: number) => unknown
+  eitherReturnLeft: (index: number) => unknown
   eitherFusedGuardsSuccess: (index: number) => unknown
   eitherFusedGuardsLeft: (index: number) => unknown
   eitherFusedCaptureRight: (index: number) => unknown
@@ -30,6 +30,7 @@ type BenchModule = {
 const BENCH_SOURCE = `
   import {
     either,
+    capture,
     validate,
     firstOf,
     collect,
@@ -124,9 +125,9 @@ const BENCH_SOURCE = `
   }
 
   export function eitherTwoYieldsSuccess(index) {
-    return either(function* (raise) {
+    return either(function* () {
       const user = yield* getUser(HIT_IDS[bit(index)])
-      if (!user.active) return raise("Inactive")
+      if (!user.active) return left("Inactive")
       const orders = yield* getOrders(user.id)
       return { user, first: orders[0] }
     })
@@ -139,9 +140,9 @@ const BENCH_SOURCE = `
     })
   }
 
-  export function eitherYieldRaise(index) {
-    return either(function* (raise) {
-      return raise(bit(index) === 0 ? "BoomA" : "BoomB")
+  export function eitherReturnLeft(index) {
+    return either(function* () {
+      return left(bit(index) === 0 ? "BoomA" : "BoomB")
     })
   }
 
@@ -165,16 +166,16 @@ const BENCH_SOURCE = `
   }
 
   export function eitherFusedCaptureRight(index) {
-    return either(function* ({ raise }) {
-      const cached = raise.capture(CACHE_HITS[bit(index)])
+    return either(function* () {
+      const cached = capture(CACHE_HITS[bit(index)])
       if (cached._tag === "Right") return cached.value
       return yield* getUser(HIT_IDS[bit(index)])
     })
   }
 
   export function eitherFusedCaptureLeft(index) {
-    return either(function* ({ raise }) {
-      const cached = raise.capture(CACHE_MISSES[bit(index)])
+    return either(function* () {
+      const cached = capture(CACHE_MISSES[bit(index)])
       if (cached._tag === "Right") return cached.value
       const user = yield* getUser(HIT_IDS[bit(index)])
       return user.name
@@ -182,10 +183,10 @@ const BENCH_SOURCE = `
   }
 
   export async function eitherAsyncTwoYieldsSuccess(index) {
-    return either(async function* (raise) {
+    return either(async function* () {
       const user = yield* await fetchUser(HIT_IDS[bit(index)])
       const orders = yield* await fetchOrders(user.id)
-      if (orders.length === 0) return raise("NoOrders")
+      if (orders.length === 0) return left("NoOrders")
       return { user, orders }
     })
   }
@@ -356,22 +357,22 @@ benchPair(
 benchPair('either (fused intrinsics)', 'guards, Left', 'eitherFusedGuardsLeft')
 benchPair(
   'either (fused intrinsics)',
-  'raise.capture, Right',
+  'capture, Right',
   'eitherFusedCaptureRight',
 )
 benchPair(
   'either (fused intrinsics)',
-  'raise.capture, Left then fallback',
+  'capture, Left then fallback',
   'eitherFusedCaptureLeft',
 )
 
 describe('either (sync)', () => {
   it('run', async ({ bench }) => {
     const next = indexer()
-    await bench('return raise()', () => {
+    await bench('return left()', () => {
       let value: unknown
       for (let batch = 0; batch < BENCH_BATCH; batch++) {
-        value = runtime.eitherYieldRaise(next())
+        value = runtime.eitherReturnLeft(next())
       }
       consume(value)
     }).run(benchOptions)

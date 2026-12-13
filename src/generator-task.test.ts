@@ -1,0 +1,198 @@
+import { once } from 'node:events'
+import { expect, expectTypeOf, it } from 'vitest'
+
+import {
+  attempt,
+  ensure,
+  forkEachStopped,
+  left,
+  rejected,
+  right,
+  scoped,
+  siblingSettled,
+  suppressed,
+  type Exit,
+  type ExitError,
+  type ForkEachIterator,
+  type ScopeSignal,
+} from './index.ts'
+
+it('infers worker inputs, yielded and returned errors and child failures', async () => {
+  const events: string[] = []
+  const report = await scoped(async function* ({ signal }) {
+    const jobs = signal.forkEach(
+      [0, 1, 2, 3],
+      { concurrency: 1 },
+      async function* (item, worker, index) {
+        expectTypeOf(item).toEqualTypeOf<number>()
+        expectTypeOf(worker).toEqualTypeOf<ScopeSignal>()
+        expectTypeOf(index).toEqualTypeOf<number>()
+
+        const key = yield* worker.acquire(
+          () => index,
+          (key) => {
+            events.push(`close ${key}`)
+          },
+        )
+        yield* ensure(item !== 0, () => 'Invalid' as const)
+        if (item === 1) return left('Missing')
+
+        const handle = yield* worker.spawn(async function* () {
+          yield* ensure(item !== 2, () => 'LostLease' as const)
+          return key
+        })
+        return yield* await handle.join()
+      },
+    )
+    expectTypeOf(jobs).toEqualTypeOf<
+      ForkEachIterator<number, 'Invalid' | 'Missing' | 'LostLease', number>
+    >()
+
+    const outcomes = []
+    for await (const { result, index } of jobs) {
+      expect(events.at(-1)).toBe(`close ${index}`)
+      outcomes.push(result)
+    }
+    yield* right(undefined)
+    return outcomes
+  })
+  expect(report).toEqual(
+    right([left('Invalid'), left('Missing'), left('LostLease'), right(3)]),
+  )
+  expect(events).toHaveLength(4)
+})
+
+it('preserves tuple positions across ordinary and generator tasks', async () => {
+  const report = await scoped(async function* ({ signal }) {
+    const tasks = [
+      () => right(1 as const),
+      async function* (child: ScopeSignal) {
+        yield* ensure(!child.aborted, () => 'Stopped' as const)
+        return right('ready' as const)
+      },
+    ] as const
+    const all = await signal.forkAll(tasks)
+    expectTypeOf(all).toEqualTypeOf<Exit<'Stopped', [1, 'ready']>>()
+    const first = await signal.forkFirst(tasks)
+    expectTypeOf(first).toEqualTypeOf<
+      Exit<[ExitError<never>, ExitError<'Stopped'>], 1 | 'ready'>
+    >()
+    const race = await signal.forkRace(tasks)
+    expectTypeOf(race).toEqualTypeOf<Exit<'Stopped', 1 | 'ready'>>()
+    return yield* all
+  })
+  expect(report).toEqual(right([1, 'ready']))
+})
+
+it('keeps fork failures local and propagates an unjoined generator spawn', async () => {
+  const report = await scoped(async function* ({ signal }) {
+    const local = await signal.fork(async function* (child) {
+      yield* ensure(child.aborted, () => 'Local' as const)
+      return 1
+    })
+    expectTypeOf(local).toEqualTypeOf<Exit<'Local', number>>()
+    expect(local).toEqual(left('Local'))
+    expect(signal.aborted).toBe(false)
+
+    yield* signal.spawn(async function* (child) {
+      yield* child.acquire(
+        () => 1,
+        () => {},
+      )
+      return left('Fatal')
+    })
+    if (!signal.aborted) await once(signal, 'abort')
+    return 'unreachable'
+  })
+  expectTypeOf(report).toEqualTypeOf<Exit<'Fatal', string>>()
+  expect(report).toEqual(left('Fatal'))
+})
+
+it('releases a late acquisition exactly once before an early break finishes', async () => {
+  const opening = Promise.withResolvers<void>()
+  const events: string[] = []
+  const report = await scoped(async function* ({ signal }) {
+    const jobs = signal.forkEach(
+      [0, 1],
+      { concurrency: 2 },
+      async function* (id, worker) {
+        if (id === 0) {
+          await opening.promise
+          return 'first'
+        }
+
+        yield* worker.acquire(
+          async (owner) => {
+            opening.resolve()
+            await once(owner, 'abort')
+            expect(owner.reason).toBe(forkEachStopped())
+            return 'late'
+          },
+          async (handle) => {
+            await Promise.resolve()
+            events.push(handle)
+          },
+        )
+        events.push('used')
+        return 'second'
+      },
+    )
+
+    for await (const { result } of jobs) {
+      expect(yield* result).toBe('first')
+      break
+    }
+    events.push('left loop')
+  })
+  expect(report).toEqual(right(undefined))
+  expect(events).toEqual(['late', 'left loop'])
+})
+
+it('treats a stop during an attempt as cancellation and joins the losing worker', async () => {
+  const ready = Promise.withResolvers<void>()
+  const reasons: unknown[] = []
+  const report = await scoped(async function* ({ signal }) {
+    return yield* await signal.forkRace([
+      async function* (worker) {
+        ready.resolve()
+        await once(worker, 'abort')
+        reasons.push(worker.reason)
+        yield* attempt(() => worker.throwIfAborted())
+        return 'unreachable'
+      },
+      async () => {
+        await ready.promise
+        return right('winner')
+      },
+    ])
+  })
+  expect(report).toEqual(right('winner'))
+  expect(reasons).toEqual([siblingSettled()])
+})
+
+it('reports release failures in the same order as an explicit inner scope', async () => {
+  async function* job(worker: ScopeSignal) {
+    for (const id of [1, 2]) {
+      yield* worker.acquire(
+        () => id,
+        (key) => {
+          throw key
+        },
+      )
+    }
+    return left('primary')
+  }
+  const report = await scoped(async function* ({ signal }) {
+    const original = await signal.fork(async (child) =>
+      scoped(child, async function* ({ signal }) {
+        return yield* job(signal)
+      }),
+    )
+    const direct = await signal.fork(job)
+    expect(direct).toEqual(original)
+    return yield* direct
+  })
+  expect(report).toEqual(
+    left(suppressed('primary', [rejected(1), rejected(2)])),
+  )
+})

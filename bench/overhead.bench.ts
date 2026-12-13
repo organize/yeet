@@ -325,11 +325,11 @@ const YEET_SOURCE_CODE = `
   }
 
   function buildFulfillment(cart, account) {
-    return either(function* (raise) {
+    return either(function* () {
       const reservation = yield* reserveInventory(cart)
       const price = yield* priceCart(cart, account)
       if (price.subtotalCents > account.plan.limits.maxOrderValueCents) {
-        return raise("LimitExceeded")
+        return left("LimitExceeded")
       }
       const tax = yield* quoteTax(price, account)
       return { reservation, price, tax }
@@ -352,9 +352,9 @@ const YEET_SOURCE_CODE = `
   }
 
   export function twoSuccess(index) {
-    return either(function* (raise) {
+    return either(function* () {
       const user = yield* getUser(HIT_IDS[bit(index)])
-      if (!user.active) return raise("Inactive")
+      if (!user.active) return left("Inactive")
       const orders = yield* getOrders(user.id)
       return { user, first: orders[0] }
     })
@@ -368,30 +368,30 @@ const YEET_SOURCE_CODE = `
   }
 
   export async function asyncTwoSuccess(index) {
-    return either(async function* (raise) {
+    return either(async function* () {
       const user = yield* await fetchUser(HIT_IDS[bit(index)])
       const orders = yield* await fetchOrders(user.id)
-      if (orders.length === 0) return raise("NoOrders")
+      if (orders.length === 0) return left("NoOrders")
       return { user, orders }
     })
   }
 
   export function checkout() {
-    return either(function* (raise) {
+    return either(function* () {
       const session = yield* getSession("session-1")
-      if (!session.tenant.flags.checkoutV2) return raise("CheckoutDisabled")
+      if (!session.tenant.flags.checkoutV2) return left("CheckoutDisabled")
 
       const user = yield* getUser(session.userId)
-      if (!user.active) return raise("Inactive")
+      if (!user.active) return left("Inactive")
 
       const account = yield* getAccount(user.id)
-      if (account.status !== "active") return raise("AccountSuspended")
+      if (account.status !== "active") return left("AccountSuspended")
 
       const cart = yield* getCart(user.id)
       const fulfillment = yield* buildFulfillment(cart, account)
       const payment = yield* getPaymentMethod(user.id)
       const risk = yield* assessRisk(user, account, cart, payment)
-      if (risk.score > 80) return raise("RiskRejected")
+      if (risk.score > 80) return left("RiskRejected")
 
       const receipt = yield* persistOrder(
         user,

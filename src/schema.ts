@@ -1,13 +1,27 @@
-import type { Aborted, Exit, ExitError, Rejected, Suppressed } from './async.ts'
-
-import { type Either, type SerializedEither, fromJSON } from './either.ts'
+import {
+  type Aborted,
+  type Exit,
+  type ExitError,
+  type Rejected,
+  type Suppressed,
+  toRejectedLeft,
+} from './async.ts'
+import {
+  type Either,
+  type SerializedEither,
+  fromJSON,
+  left,
+  right,
+} from './either.ts'
 
 const VENDOR = 'yeet'
 
 /** A Standard Schema issue. */
 type StandardSchemaIssue = {
   readonly message: string
-  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>
+  readonly path?:
+    | ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>
+    | undefined
 }
 
 /** A Standard Schema validation result. */
@@ -21,9 +35,47 @@ export type StandardSchemaV1<Input = unknown, Output = Input> = {
     readonly vendor: string
     readonly validate: (
       value: unknown,
-      options?: { readonly libraryOptions?: Record<string, unknown> },
+      options?: {
+        readonly libraryOptions?: Record<string, unknown> | undefined
+      },
     ) => StandardSchemaResult<Output> | Promise<StandardSchemaResult<Output>>
-    readonly types?: { readonly input: Input; readonly output: Output }
+    readonly types?:
+      | { readonly input: Input; readonly output: Output }
+      | undefined
+  }
+}
+
+/** The schema rejected the input. Issues retain the vendor's order and paths. */
+export type InvalidInput = {
+  readonly _tag: 'InvalidInput'
+  readonly issues: readonly StandardSchemaIssue[]
+}
+
+/**
+ * Run a Standard Schema against unknown input and return its transformed output.
+ * Both synchronous and asynchronous validators produce a promise.
+ *
+ * Invalid data yields `Left<InvalidInput>` with the original issues. A throw
+ * or rejection from the validator yields `Left<Rejected>`. A decoded outcome
+ * is itself data, so a valid error envelope becomes `Right(Left(error))`.
+ *
+ * @example
+ * ```ts
+ * const ticket = yield* await parse(ticketSchema, row)
+ * ```
+ */
+export async function parse<Output>(
+  schema: StandardSchemaV1<unknown, Output>,
+  input: unknown,
+): Promise<Either<InvalidInput | Rejected, Output>> {
+  try {
+    const result = await schema['~standard'].validate(input)
+    const { issues } = result
+    return issues === undefined
+      ? right(result.value)
+      : left({ _tag: 'InvalidInput', issues })
+  } catch (cause) {
+    return toRejectedLeft(cause)
   }
 }
 
@@ -35,13 +87,15 @@ export type StandardJSONSchemaV1<Input = unknown, Output = Input> = {
       readonly input: (options: StandardJSONSchemaOptions) => JsonSchema
       readonly output: (options: StandardJSONSchemaOptions) => JsonSchema
     }
-    readonly types?: { readonly input: Input; readonly output: Output }
+    readonly types?:
+      | { readonly input: Input; readonly output: Output }
+      | undefined
   }
 }
 
 type StandardJSONSchemaOptions = {
   readonly target: 'draft-2020-12' | 'draft-07' | 'openapi-3.0' | ({} & string)
-  readonly libraryOptions?: Record<string, unknown>
+  readonly libraryOptions?: Record<string, unknown> | undefined
 }
 
 type JsonSchema = Record<string, unknown>
@@ -49,10 +103,9 @@ type JsonSchema = Record<string, unknown>
 /** A Standard Schema that may also expose Standard JSON Schema conversion. */
 type StandardSchemaWithOptionalJSONSchemaV1<Input = unknown, Output = Input> = {
   readonly '~standard': StandardSchemaV1<Input, Output>['~standard'] & {
-    readonly jsonSchema?: StandardJSONSchemaV1<
-      Input,
-      Output
-    >['~standard']['jsonSchema']
+    readonly jsonSchema?:
+      | StandardJSONSchemaV1<Input, Output>['~standard']['jsonSchema']
+      | undefined
   }
 }
 
@@ -351,12 +404,13 @@ function validateExitError<E, Reason, Cause>(
       return failure('Unexpected Exit error property', [unexpected])
     }
 
-    if (!Array.isArray(value.suppressed)) {
+    const entries = value.suppressed
+    if (!Array.isArray(entries)) {
       return failure('Expected Suppressed.suppressed array', ['suppressed'])
     }
 
     const primary = validateExitError(value.error, options)
-    const suppressed = validateRejectedList(value.suppressed, options)
+    const suppressed = validateRejectedList(entries, options)
     if (isPromiseLike(primary) || isPromiseLike(suppressed)) {
       return Promise.all([primary, suppressed]).then(([error, suppressed]) =>
         finishSuppressed(error, suppressed),
@@ -396,31 +450,37 @@ function validateRejectedList<Cause>(
 ):
   | InnerResult<readonly Rejected<Cause>[]>
   | Promise<InnerResult<readonly Rejected<Cause>[]>> {
-  const results = values.map(
-    // oxlint-disable-next-line typescript/promise-function-async
-    (value, index) => {
+  type Entry = InnerResult<Rejected<Cause>>
+  const results: (Entry | Promise<Entry>)[] = []
+  try {
+    for (let index = 0; index < values.length; index++) {
+      const value = values[index]
       if (!isSerializedCandidate(value) || value._tag !== 'Rejected') {
-        return failure('Expected Rejected', ['suppressed', index])
+        results.push(failure('Expected Rejected', [index]))
+        continue
       }
 
       const result = validateRejected(value, options)
-      if (isPromiseLike(result)) {
-        return result.then((inner) => prefixIssues(inner, index))
-      }
-      return prefixIssues(result, index)
-    },
-  )
-
-  if (results.some(isPromiseLike)) {
-    return Promise.all(
-      results.map(
-        // oxlint-disable-next-line typescript/promise-function-async
-        (result) => Promise.resolve(result),
-      ),
-    ).then(finishRejectedList)
+      results.push(
+        isPromiseLike(result)
+          ? result.then((inner) => prefixIssues(inner, index))
+          : prefixIssues(result, index),
+      )
+    }
+  } catch (cause) {
+    // A later validator can throw while earlier checks are still pending.
+    // Keep every started promise observed, including the primary error check.
+    results.push(Promise.reject(cause))
   }
 
-  return finishRejectedList(results as readonly InnerResult<Rejected<Cause>>[])
+  return results.some(isPromiseLike)
+    ? Promise.all(
+        results.map(
+          // oxlint-disable-next-line typescript/promise-function-async
+          (result) => Promise.resolve(result),
+        ),
+      ).then(finishRejectedList)
+    : finishRejectedList(results as Entry[])
 }
 
 function validateInner<T>(
@@ -494,7 +554,10 @@ function finishSuppressed<E, Reason, Cause>(
           ...issue,
           path: ['error', ...(issue.path ?? [])],
         })) ?? []),
-        ...(suppressed.issues ?? []),
+        ...(suppressed.issues?.map((issue) => ({
+          ...issue,
+          path: ['suppressed', ...(issue.path ?? [])],
+        })) ?? []),
       ],
     }
   }

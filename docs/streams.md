@@ -121,17 +121,17 @@ helpers. They allocate an `Either` per parsed item because that is what makes
 `yield* next` work. In exchange, the loop stays ordinary JavaScript:
 
 ```ts
-import { scoped } from '@big-time/yeet'
+import { attempt, left, scoped } from '@big-time/yeet'
 import { sse } from '@big-time/yeet/stream'
 
-const result = await scoped(signal, async function* ({ raise, signal }) {
-  const res = yield* await raise(fetch(url, { signal }))
+const result = await scoped(signal, async function* ({ signal }) {
+  const res = yield* attempt(() => fetch(url, { signal }))
 
   for await (const next of sse(res, { signal })) {
     const event = yield* next
 
     if (event.event === 'error') {
-      return raise({ _tag: 'ProviderError' as const, data: event.data })
+      return left({ _tag: 'ProviderError' as const, data: event.data })
     }
 
     yield* await handleProviderEvent(event)

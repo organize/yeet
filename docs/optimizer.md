@@ -7,7 +7,7 @@ plugin looks for inline generator calls to `either`, `validate`, `firstOf`, and
 `collect` that it can prove, then lowers them into plain early-return or
 accumulator JavaScript. It also fuses yeet's own constructors and guards when
 they are consumed immediately, removing intermediate `Either` values as well
-as the generator. `raise.capture(...)` is understood as a local outcome
+as the generator. `capture(...)` is understood as a local outcome
 boundary in lowered generators. If the plugin cannot prove the shape, it leaves
 the original runtime call exactly where it found it.
 
@@ -25,9 +25,9 @@ the mapper reaches any local catch first. The generated runner captures
 uncaught exceptions just like the interpreter. A wrapper or local variable can hide an operation from
 static analysis, so the generated code checks for a lazy step at runtime.
 
-The same optimization applies to `yield* await raise(() => work())` when
-the argument is an inline function. Existing promises and ambiguous overloads
-still use `raise`. The `scoped` runner always retains its runtime driver.
+A returned `Left` bypasses the mapper. A returned `Right` supplies its
+payload. The generated code checks live outcomes with `isEither`, so
+a serialized envelope remains ordinary data. The `scoped` runner always retains its runtime driver.
 
 For `yield* recover(...)` and `yield* await` of `deadline`, `retry` or
 `scoped`, a known import guarantees a settled outcome. The optimizer
@@ -82,12 +82,18 @@ The optimizer understands a few yeet primitives deeply enough to erase the
 whole produce-then-consume boundary:
 
 ```ts
-import { either, ensure, ensureNotNull, type Either } from '@big-time/yeet'
+import {
+  capture,
+  either,
+  ensure,
+  ensureNotNull,
+  type Either,
+} from '@big-time/yeet'
 
-const result = either(function* ({ raise }) {
+const result = either(function* () {
   const id = yield* ensureNotNull(input.id, () => 'MissingId' as const)
   yield* ensure(id.length > 0, () => 'EmptyId' as const)
-  const cached = raise.capture(readCache(id))
+  const cached = capture(readCache(id))
   return { id, cached }
 })
 // inferred:
@@ -100,13 +106,13 @@ const result = either(function* ({ raise }) {
 Conceptually, that becomes:
 
 ```ts
-import { left, raise, right } from '@big-time/yeet'
+import { left, capture, right } from '@big-time/yeet'
 
 const lowered = (() => {
   const id = input.id
   if (id == null) return left('MissingId' as const)
   if (!(id.length > 0)) return left('EmptyId' as const)
-  const cached = raise.capture(readCache(id))
+  const cached = capture(readCache(id))
   return right({ id, cached })
 })()
 // inferred:
@@ -128,8 +134,7 @@ It lowers these proven shapes:
 - direct `yield* right(...)`, `yield* left(...)`, `yield* ensure(...)`, and
   `yield* ensureNotNull(...)` steps, with unnecessary intermediate `Either`
   values fused away
-- local `raise.capture(...)` outcome boundaries through either `raise` or
-  `{ raise }` callback parameters
+- local `capture(...)` outcome boundaries
 - direct `yield* await somePromiseReturningEither()` steps in async `either`,
   including bounded stream helpers like `json(body)` and `collectText(stream)`
 - direct `yield* next` steps where `next` is a `const` binding from
@@ -137,14 +142,12 @@ It lowers these proven shapes:
 - loops over immutable aliases of those stream helpers, including
   `const payments = ndjson(body, { reviver })`. Record recovery and exact JSON
   integers use the same stream parser in both execution paths.
-- callable `raise` parameters written as either `raise` or `{ raise }`, including
-  aliases such as `{ raise: fail }`, when no scoped signal is requested
-- statically primitive final returns without a redundant structural `Left` check
+- statically primitive final returns without a redundant outcome check
 - direct `yield* check(someEither())` steps in `validate`
 - direct `yield someEither` attempts in `firstOf` and `collect`
 
 Async lowering awaits promised success payloads at the delegation site and
-settles returned thenables before deciding whether the result is a `Left`.
+settles returned thenables before deciding whether the result is an `Either`.
 A rejected promise can therefore reach the generator's surrounding `catch`.
 
 Callbacks that capture their generator parameters in a nested function, read
@@ -198,7 +201,7 @@ thenable payloads at async delegation and return sites.
 | NDJSON item loop    |    3,795 → 3,376 (-11%) |      6,825 → 6,246 (-8%) |
 | SSE item loop       |     2,546 → 2,392 (-6%) |      3,996 → 3,980 (-0%) |
 
-It bails on escaped `raise` / `check`, `this`,
+It bails on escaped `check`, `this`,
 `arguments`, mutable or unproven indirect `yield*` values, non-`const` stream item bindings, stream helpers from other
 modules, and expression positions where hoisting would change evaluation. The
 runtime library remains the interpreter underneath, as dependable as a man in

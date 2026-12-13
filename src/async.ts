@@ -3,9 +3,11 @@ import type { Selected, SelectSource } from './select.ts'
 import {
   type Either,
   type InferA,
+  type OutcomeValue,
   type InferE,
-  Left,
-  Right,
+  type Left,
+  type Right,
+  isEither,
   left,
   right,
 } from './either.ts'
@@ -180,62 +182,10 @@ export type Exit<
 > = Either<ExitError<E, Reason, Cause>, A>
 
 /**
- * Start a thunk immediately and await its result. A synchronous throw
- * or promise rejection becomes `Left<Rejected>`.
- *
- * Pass a thunk when starting the operation itself can throw.
- * Use `yield* await raise(() => read())` to propagate a failure.
- */
-function raiseImpl<T>(
-  fn: () => T | PromiseLike<T>,
-): Promise<Either<Rejected, Awaited<T>>>
-
-/**
- * Observe an existing promise. Fulfillment becomes `Right` and rejection
- * becomes `Left<Rejected>`. To capture errors during promise creation,
- * pass a thunk instead.
- */
-function raiseImpl<T>(p: PromiseLike<T>): Promise<Either<Rejected, T>>
-
-/**
- * Wrap a domain error in `Left` for an early return.
- *
- * @example
- * ```ts
- * if (!user) return raise({ _tag: 'MissingUser', id })
- * ```
- */
-function raiseImpl<const E>(e: E): Left<E>
-function raiseImpl(x: unknown): Promise<Either<Rejected, unknown>> | Left<any> {
-  if (typeof x === 'function') {
-    return Promise.try(x as () => unknown).then(right, toRejectedLeft)
-  }
-
-  if (typeof x === 'object' && x !== null) {
-    let then: unknown
-    try {
-      then = (x as { readonly then?: unknown }).then
-    } catch {
-      return Promise.resolve(x).then(right, toRejectedLeft)
-    }
-
-    if (typeof then === 'function') {
-      return Promise.resolve(x).then(right, toRejectedLeft)
-    }
-  }
-
-  return left(x)
-}
-
-/**
  * The result of capturing work that can throw. Existing `Either` values
  * keep their branches and raw success values become `Right`.
  */
-type Captured<T> = [T] extends [never]
-  ? Either<Rejected, never>
-  : T extends Either<any, any>
-    ? Either<InferE<T> | Rejected, InferA<T>>
-    : Either<Rejected, T>
+type Captured<T> = Either<InferE<T> | Rejected, OutcomeValue<T>>
 
 /**
  * Inspect a result locally before deciding whether to propagate it.
@@ -265,12 +215,24 @@ type Capture = {
   <const A>(value: A): Right<A>
 }
 
+/**
+ * Inspect work immediately without short-circuiting the caller.
+ * A thunk runs once. Plain values become Right, existing outcomes pass
+ * through unchanged and throws or rejections become Left<Rejected>.
+ * Await a promise input or an asynchronous thunk.
+ *
+ * @example
+ * ```ts
+ * const cached = await capture(() => cache.read(id))
+ * if (cached._tag === 'Right') return cached.value
+ * ```
+ */
 // oxlint-disable-next-line typescript/promise-function-async
-const capture: Capture = ((input: unknown) => {
+export const capture: Capture = ((input: unknown) => {
   let value: unknown
   try {
     value = typeof input === 'function' ? (input as () => unknown)() : input
-    if (value instanceof Left || value instanceof Right) return value
+    if (isEither(value)) return value
 
     if (
       value !== null &&
@@ -287,58 +249,23 @@ const capture: Capture = ((input: unknown) => {
 }) as Capture
 
 function finishCaptured(value: unknown): Either<unknown, unknown> {
-  return value instanceof Left || value instanceof Right ? value : right(value)
+  return isEither(value) ? value : right(value)
 }
 
-/**
- * Return a domain failure or capture work that may throw or reject.
- *
- * Use `return raise(error)` for a domain error. Functions and promises
- * select the work overloads, so use `left` to return either as an error
- * payload. A successful operation returns its value inside `Right`, even
- * when that value is itself an `Either`.
- *
- * Use `raise.capture` to inspect an existing or eventual `Either` directly.
- *
- * @example
- * ```ts
- * const result = await either(async function* (raise) {
- *   const cached = await raise.capture(() => cache.read(id))
- *   if (cached._tag === 'Right') return cached.value
- *   return yield* await raise(() => fetchUser(id))
- * })
- * ```
- */
-export const raise: Raise = /* @__PURE__ */ Object.assign(raiseImpl, {
-  capture,
-  raise: raiseImpl,
-}) as Raise
+type TaskResult<E, A> =
+  | Either<E, A>
+  | PromiseLike<Either<E, A>>
+  | AsyncGenerator<Either<ExitError<E>, unknown>, A | Exit<E, A>, unknown>
 
 /**
- * The callable helper supplied to `either` and exposed on {@link ScopeContext}.
- */
-export type Raise = typeof raiseImpl & {
-  /**
-   * Inspect work locally. An existing `Either` passes through unchanged.
-   * A thunk can return an outcome, a plain value or a promise of either.
-   * Throws and rejections become `Left<Rejected>`.
-   */
-  readonly capture: Capture
-
-  /** The same callable, available for destructuring as `{ raise }`. */
-  readonly raise: Raise
-}
-
-/**
- * Work run in a child scope. Return an `Either` directly or in a promise.
+ * Work run in a child scope. Return an `Either` directly or in a promise,
+ * or delegate steps in an async generator using the child's own signal.
  * The parent waits for the child's cleanup before releasing its resources.
  *
  * @param signal - The child's own signal. Pass it to pending I/O so that
  * cancellation can interrupt the work.
  */
-export type ScopeTask<out E, out A> = (
-  signal: ScopeSignal,
-) => Either<E, A> | PromiseLike<Either<E, A>>
+export type ScopeTask<out E, out A> = (signal: ScopeSignal) => TaskResult<E, A>
 
 /**
  * A handle returned by `yield* signal.spawn(task)`. Failure propagates
@@ -363,7 +290,9 @@ export type ForkEachOptions = {
 }
 
 /**
- * Process one item in a child scope. Return the outcome to the consumer.
+ * Process one item in a child scope. Return an outcome or use an async
+ * generator to delegate steps. Resources belong to this item and close
+ * before the consumer receives its completion.
  *
  * @param item - The input pulled from the source.
  * @param signal - The worker's signal, cancelled when the loop closes early.
@@ -373,7 +302,7 @@ export type ForkEachTask<in Input, out E, out A> = (
   item: Input,
   signal: ScopeSignal,
   index: number,
-) => Either<E, A> | PromiseLike<Either<E, A>>
+) => TaskResult<E, A>
 
 /** One worker outcome paired with the input that produced it. */
 export type ForkEachCompletion<out Input, out E, out A> = {
@@ -399,17 +328,34 @@ export type ForkEachIterator<Input, E, A> = AsyncIterableIterator<
 > &
   AsyncDisposable
 
-type AwaitedScopeTask<T> = T extends (signal: ScopeSignal) => infer R
-  ? Awaited<R>
+// Only generator tasks can yield failures before returning their value.
+// The scope supplies the infrastructure failures once, around the domain union.
+// A joined child can already carry Suppressed<Domain | …>. Recover the
+// primary tag before Exit adds the outer scope's cleanup envelope.
+export type ScopeDomainError<E> =
+  E extends Suppressed<infer Primary, Rejected>
+    ? Exclude<Primary, Aborted | Rejected | Suppressed<unknown, Rejected>>
+    : Exclude<E, Aborted | Rejected>
+
+type TaskError<R> =
+  R extends AsyncGenerator<infer Eff, infer Ret, unknown>
+    ? ScopeDomainError<InferE<Eff> | InferE<Ret>>
+    : InferE<Awaited<R>>
+
+type TaskValue<R> =
+  R extends AsyncGenerator<unknown, infer Ret, unknown>
+    ? OutcomeValue<Ret>
+    : InferA<Awaited<R>>
+
+/** Extract domain failures from a task's yielded steps and return value. */
+export type ScopeTaskError<T> = T extends (signal: ScopeSignal) => infer R
+  ? TaskError<R>
   : never
 
-/**
- * Extract the error returned by a task, before the runner adds scope failures.
- */
-export type ScopeTaskError<T> = InferE<AwaitedScopeTask<T>>
-
-/** Extract the success value returned by a task, unwrapping its promise. */
-export type ScopeTaskValue<T> = InferA<AwaitedScopeTask<T>>
+/** Extract the success value returned by an ordinary or generator task. */
+export type ScopeTaskValue<T> = T extends (signal: ScopeSignal) => infer R
+  ? TaskValue<R>
+  : never
 
 /** Success values from `forkAll`, aligned with the input task tuple. */
 export type ScopeTaskValues<T extends readonly ScopeTask<any, any>[]> = {
@@ -512,7 +458,8 @@ export type ScopeSignal = AbortSignal & {
   ): AcquisitionEffect<T>
 
   /**
-   * Start a child on `yield*`. Its failure stops the owning scope even
+   * Start an ordinary or async generator task on `yield*`.
+   * Its failure stops the owning scope even
    * if the caller never joins the handle. Use this for work the parent
    * depends on throughout its lifetime, such as a lease renewal.
    *
@@ -532,27 +479,16 @@ export type ScopeSignal = AbortSignal & {
   >
 
   /**
-   * Start a child immediately and return its outcome after cleanup.
-   * Inspect the result locally or use `yield* await` to propagate it.
-   * This overload infers no domain error for a task returning only `Right`.
+   * Start a child immediately and wait for cleanup. A generator can
+   * delegate steps directly to its child signal. Inspect the result
+   * locally or propagate it with `yield* await`. Use `spawn` when a child
+   * failure must interrupt the parent without a join.
    */
-  fork<A>(
-    task: (signal: ScopeSignal) => Right<A> | PromiseLike<Right<A>>,
-  ): Promise<Exit<never, A>>
+  fork<T extends ScopeTask<unknown, unknown>>(
+    task: T,
+  ): Promise<Exit<ScopeTaskError<T>, ScopeTaskValue<T>>>
 
-  /**
-   * Start a child immediately. A task returning only `Left` has no
-   * success value. Its domain failure stays local until propagated.
-   */
-  fork<E>(
-    task: (signal: ScopeSignal) => Left<E> | PromiseLike<Left<E>>,
-  ): Promise<Exit<E, never>>
-
-  /**
-   * Start a child immediately. Await the outcome to inspect it locally,
-   * or delegate with `yield* await` to propagate failure. Use `spawn`
-   * when a child failure must interrupt the parent without a join.
-   */
+  /** Supply explicit error and success types for a child task. */
   fork<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>>
 
   /**
@@ -596,6 +532,8 @@ export type ScopeSignal = AbortSignal & {
   /**
    * Process a lazy input with bounded concurrency. Each completion
    * contains the original item, its input index and the worker's exit.
+   * An async generator worker can delegate directly to its child signal.
+   * The scope closes before the completion is delivered.
    * The caller decides which failures should stop the loop.
    *
    * Breaking early cancels outstanding workers and closes the source.
@@ -608,6 +546,13 @@ export type ScopeSignal = AbortSignal & {
    * }
    * ```
    */
+  forkEach<Input, T extends ForkEachTask<Input, unknown, unknown>>(
+    items: Iterable<Input> | AsyncIterable<Input>,
+    options: ForkEachOptions,
+    task: T,
+  ): ForkEachIterator<Input, TaskError<ReturnType<T>>, TaskValue<ReturnType<T>>>
+
+  /** Supply explicit input, error and success types for a worker. */
   forkEach<Input, E, A>(
     items: Iterable<Input> | AsyncIterable<Input>,
     options: ForkEachOptions,
@@ -619,9 +564,6 @@ export type ScopeSignal = AbortSignal & {
  * The argument passed to the generator in `scoped`, `deadline` and `retry`.
  */
 export type ScopeContext = {
-  /** Return a domain failure or capture a fallible operation. */
-  readonly raise: Raise
-
   /** Own resources and children and pass cancellation through to I/O. */
   readonly signal: ScopeSignal
 }

@@ -213,11 +213,11 @@ const persistOrder = (
   })
 
 const buildFulfillment = (cart: Cart, account: Account) =>
-  either(function* (raise) {
+  either(function* () {
     const reservation = yield* reserveInventory(cart)
     const price = yield* priceCart(cart, account)
     if (price.subtotalCents > account.plan.limits.maxOrderValueCents) {
-      yield* raise('LimitExceeded' as const)
+      yield* left('LimitExceeded' as const)
     }
     const tax = yield* quoteTax(price, account)
 
@@ -225,22 +225,22 @@ const buildFulfillment = (cart: Cart, account: Account) =>
   })
 
 const runCheckout = () =>
-  either(function* (raise) {
+  either(function* () {
     const session = yield* getSession('session-1')
     if (!session.tenant.flags.checkoutV2)
-      yield* raise('CheckoutDisabled' as const)
+      yield* left('CheckoutDisabled' as const)
 
     const user = yield* getUser(session.userId)
-    if (!user.active) yield* raise('Inactive' as const)
+    if (!user.active) yield* left('Inactive' as const)
 
     const account = yield* getAccount(user.id)
-    if (account.status !== 'active') yield* raise('AccountSuspended' as const)
+    if (account.status !== 'active') yield* left('AccountSuspended' as const)
 
     const cart = yield* getCart(user.id)
     const fulfillment = yield* buildFulfillment(cart, account)
     const payment = yield* getPaymentMethod(user.id)
     const risk = yield* assessRisk(user, account, cart, payment)
-    if (risk.score > 80) yield* raise('RiskRejected' as const)
+    if (risk.score > 80) yield* left('RiskRejected' as const)
 
     const receipt = yield* persistOrder(
       user,
@@ -444,9 +444,9 @@ describe('either — two yields, success', () => {
   it('run', async ({ bench }) => {
     await bench.compare(
       bench('yeet', () => {
-        either(function* (raise) {
+        either(function* () {
           const user = yield* getUser('1')
-          if (!user.active) yield* raise('Inactive' as const)
+          if (!user.active) yield* left('Inactive' as const)
           const orders = yield* getOrders(user.id)
           return { user, first: orders[0] }
         })
@@ -511,10 +511,10 @@ describe('either async — two yields, success', () => {
   it('run', async ({ bench }) => {
     await bench.compare(
       bench('yeet', async () => {
-        await either(async function* (raise) {
+        await either(async function* () {
           const user = yield* await fetchUser('1')
           const orders = yield* await fetchOrders()
-          if (orders.length === 0) yield* raise('NoOrders' as const)
+          if (orders.length === 0) yield* left('NoOrders' as const)
           return { user, orders }
         })
       }),

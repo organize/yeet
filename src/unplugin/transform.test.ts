@@ -30,6 +30,7 @@ async function runBoth(
   const source = `
     import {
       either,
+      capture,
       validate,
       collect,
       firstOf,
@@ -428,8 +429,8 @@ describe('yeet unplugin transform', () => {
       `,
       `
         import { either } from '@big-time/yeet'
-        either(function* (raise) {
-          const escaped = raise
+        either(function* (unused) {
+          const escaped = unused
           return escaped
         })
       `,
@@ -447,7 +448,7 @@ describe('yeet unplugin transform', () => {
       `,
       `
         import { either, right } from '@big-time/yeet'
-        either(function* (raise, signal) {
+        either(function* (unused, signal) {
           const value = yield* right(signal)
           return value
         })
@@ -491,10 +492,10 @@ describe('yeet unplugin transform', () => {
 
   it('keeps generated helpers on the sequential entry', () => {
     const source = `
-      import { either, ensure } from '@big-time/yeet/flow'
-      export const run = n => either(function* (raise) {
+      import { either, left, ensure } from '@big-time/yeet/flow'
+      export const run = n => either(function* () {
         yield* ensure(n >= 0, () => 'negative')
-        if (!n) return raise('zero')
+        if (!n) return left('zero')
         return n
       })
     `
@@ -650,34 +651,8 @@ describe('yeet unplugin transform', () => {
     expect(success.code).not.toContain('function*')
   })
 
-  it('lowers destructured raise bindings without opening a scope', async () => {
-    const body = `
-      export function run(mode) {
-        const aliased = either(function* ({ raise: fail }) {
-          if (mode === 'fail') return fail('Failed')
-          const value = yield* right(41)
-          return value + 1
-        })
-
-        const shorthand = either(function* ({ raise }) {
-          if (mode === 'fail') return raise('Failed')
-          return 'ok'
-        })
-
-        return { aliased, shorthand }
-      }
-    `
-
-    const success = await runBoth(body, ['ok'])
-    const failure = await runBoth(body, ['fail'])
-
-    expect(simplify(success.optimized)).toEqual(simplify(success.runtime))
-    expect(simplify(failure.optimized)).toEqual(simplify(failure.runtime))
-    expect(success.code).not.toContain('function*')
-  })
-
   it('keeps scoped context destructuring on the runtime path', () => {
-    for (const parameter of ['{ signal }', '{ raise, signal }']) {
+    for (const parameter of ['{ signal }', '{ signal: owner }']) {
       const source = `
         import { either, right } from '@big-time/yeet'
         either(async function* (${parameter}) {
@@ -731,12 +706,10 @@ describe('yeet unplugin transform', () => {
 
     expect(transformed?.optimized).toBe(2)
     expect(transformed?.code).toContain('_yeetRight(value + 1)')
-    expect(transformed?.code).toMatch(
-      /typeof _yeetReturn\d* === "object" && _yeetReturn\d*\._tag === "Left"/,
-    )
+    expect(transformed?.code).toMatch(/_yeetIsEither\d*\(_yeetReturn\d*\)/)
   })
 
-  it('matches runtime behavior for sync success, Left, and return raise()', async () => {
+  it('matches runtime behavior for sync success, Left, and return left()', async () => {
     const body = `
       function getUser(id) {
         if (id === '1') return right({ id, active: true })
@@ -749,9 +722,9 @@ describe('yeet unplugin transform', () => {
       }
 
       export function run(id) {
-        return either(function* (raise) {
+        return either(function* () {
           const user = yield* getUser(id)
-          if (!user.active) return raise('Inactive')
+          if (!user.active) return left('Inactive')
           const orders = yield* getOrders(user.id)
           return { user, orders }
         })
@@ -849,11 +822,11 @@ describe('yeet unplugin transform', () => {
     }
   })
 
-  it('fuses default rejection and injected raise thunks without rewriting shadowed bindings', async () => {
+  it('fuses default rejection and aliased attempt thunks without rewriting shadowed bindings', async () => {
     const body = `
-      import { attempt } from ${JSON.stringify(YEET_SOURCE)}
+      import { attempt, attempt as fail } from ${JSON.stringify(YEET_SOURCE)}
       export async function run(mode) {
-        return either(async function* ({ raise: fail }) {
+        return either(async function* () {
           {
             const fail = async () => right(9)
             const item = yield* await fail(() => 4)
@@ -862,30 +835,29 @@ describe('yeet unplugin transform', () => {
           yield* attempt(() => {
             if (mode === 'attempt') throw 'direct'
           })
-          const value = yield* await fail(async () => {
-            if (mode === 'raise') throw 'async'
+          const value = yield* fail(async () => {
+            if (mode === 'alias') throw 'async'
             return 7
           })
           return value
         })
       }
     `
-    for (const mode of ['success', 'attempt', 'raise']) {
+    for (const mode of ['success', 'attempt', 'alias']) {
       const { runtime, optimized, code } = await runBoth(body, [mode])
       expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
-      expect(code).not.toContain('_yeetRaise')
       expect(code).not.toContain('attempt(')
     }
   })
 
-  it('fuses a root attempt in a destructured /flow generator', () => {
+  it('fuses a root attempt in a /flow generator', () => {
     const result = transformYeet(
       `
-      import { either } from '@big-time/yeet/flow'
+      import { either, left } from '@big-time/yeet/flow'
       import { attempt as read } from '@big-time/yeet'
-      export const job = either(async function* ({raise}) {
+      export const job = either(async function* () {
         const value = yield* read(load)
-        if (!value) return raise('missing')
+        if (!value) return left('missing')
         return value
       })
     `,
@@ -894,6 +866,54 @@ describe('yeet unplugin transform', () => {
     expect(result?.optimized).toBe(1)
     expect(result?.code).not.toContain('read(load)')
     expect(result?.code).toContain('catch')
+  })
+
+  it('unwraps returned outcomes once in direct, discarded and indirect attempts', async () => {
+    const body = `
+      import { attempt } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(mode) {
+        const events = []
+        const miss = left('missing')
+        const work = () => mode === 'nested' ? right(miss)
+          : mode === 'data' ? { _tag: 'Left', error: 'serialized' }
+          : mode === 'hit' ? right(41) : miss
+        const map = () => events.push('mapped')
+        const result = await either(async function* () {
+          if (mode === 'discard') {
+            yield* attempt(work, map)
+            events.push('continued')
+          }
+          const direct = yield* attempt(work, map)
+          const operation = attempt(work, map)
+          const indirect = yield* operation
+          return right({ direct, indirect })
+        })
+        return { result, events, same: result === miss }
+      }
+    `
+    for (const mode of ['discard', 'miss', 'nested', 'data', 'hit']) {
+      const { runtime, optimized, code } = await runBoth(body, [mode])
+      expect(code).not.toContain('function*')
+      expect(optimized).toEqual(runtime)
+    }
+  })
+
+  it('preserves a promise inside a Right from direct and saved attempts', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import { attempt } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run() {
+        const payload = Promise.resolve(42)
+        return either(async function* () {
+          const direct = yield* attempt(() => right(payload))
+          const operation = attempt(() => right(payload))
+          const indirect = yield* operation
+          return direct === payload && indirect === payload
+        })
+      }
+    `)
+    expect(code).not.toContain('function*')
+    expect(runtime).toMatchObject({ _tag: 'Right', value: true })
+    expect(optimized).toEqual(runtime)
   })
 
   it('runs direct and wrapped attempt steps once and propagates mapped errors', async () => {
@@ -927,7 +947,7 @@ describe('yeet unplugin transform', () => {
     }
   })
 
-  it('matches runtime behavior for async yield* await and raise(fn)', async () => {
+  it('matches runtime behavior for async yield* await and capture(fn)', async () => {
     const body = `
       async function getUser(id) {
         await Promise.resolve()
@@ -935,9 +955,9 @@ describe('yeet unplugin transform', () => {
       }
 
       export async function run(id) {
-        return either(async function* (raise) {
+        return either(async function* () {
           const user = yield* await getUser(id)
-          const risky = yield* await raise(() => {
+          const risky = yield* await capture(() => {
             if (id === 'boom') throw new Error('boom')
             return 'ok'
           })
@@ -1029,8 +1049,8 @@ describe('yeet unplugin transform', () => {
   it('matches runtime behavior for async promise rejection capture', async () => {
     const body = `
       export async function run() {
-        return either(async function* (raise) {
-          const value = yield* await raise(Promise.reject(new Error('rejected')))
+        return either(async function* () {
+          const value = yield* await capture(Promise.reject(new Error('rejected')))
           return value
         })
       }
@@ -1041,11 +1061,11 @@ describe('yeet unplugin transform', () => {
     expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
   })
 
-  it('lowers raise.capture without changing its local outcome boundary', async () => {
+  it('lowers capture without changing its local outcome boundary', async () => {
     const body = `
       export async function run(mode) {
-        return either(async function* ({ raise }) {
-          const attempt = await raise.capture(() => {
+        return either(async function* () {
+          const attempt = await capture(() => {
             if (mode === 'left') return left('Unavailable')
             if (mode === 'reject') return Promise.reject(new Error('offline'))
             return Promise.resolve(right('ready'))
@@ -1061,7 +1081,7 @@ describe('yeet unplugin transform', () => {
       const { runtime, optimized, code } = await runBoth(body, [mode])
       expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
       expect(code).not.toContain('function*')
-      expect(code).toContain('.capture')
+      expect(code).toContain('capture(')
     }
   })
 

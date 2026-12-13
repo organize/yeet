@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
+import { z } from 'zod'
 
 import {
   attempt,
   deadline,
   either,
   ensure,
-  exitSchema,
   left,
   recover,
   rejected,
@@ -16,11 +16,11 @@ import {
   right,
   scoped,
   suppressed,
-  validate,
   type Aborted,
   type Either,
   type ScopeSignal,
 } from '../src/index.ts'
+import { exitSchema, parse } from '../src/schema.ts'
 import { ndjson, sse, type StreamError } from '../src/stream.ts'
 
 // The Last Ferry to Yesterday
@@ -38,7 +38,6 @@ const sailing = 'NYE-2'
 const passengerCount = 64
 const firstTicketId = 9_007_199_254_740_992n
 
-type Ticket = { id: string; cents: number }
 type SeatOrder = readonly [number, number, number]
 type Stop = 'recall' | 'disconnect' | 'silence'
 type Incident = { stop: Stop; releaseOrder: SeatOrder }
@@ -93,26 +92,13 @@ function printManifest(manifestOrder: SeatOrder) {
   return lines.map((line) => Buffer.from(`${line}\n`))
 }
 
-function validateTicket(row: unknown) {
-  const fields = typeof row === 'object' && row !== null ? row : {}
-  const id = 'id' in fields ? fields.id : undefined
-  const cents = 'cents' in fields ? fields.cents : undefined
+// The ferry supplies the rules. Both objections fit on one form.
+const ticketSchema = z.object({
+  id: z.string().refine((id) => expectedRefunds.has(id), 'UnknownTicket'),
+  cents: z.number().positive('BadFare'),
+})
 
-  return validate(function* (check) {
-    yield* check(
-      ensure(
-        typeof id === 'string' && expectedRefunds.has(id),
-        () => 'UnknownTicket' as const,
-      ),
-    )
-
-    yield* check(
-      ensure(typeof cents === 'number' && cents > 0, () => 'BadFare' as const),
-    )
-
-    return { id: String(id), cents: Number(cents) }
-  })
-}
+type Ticket = z.output<typeof ticketSchema>
 
 // Each shift starts with a fresh crew. Only the books survive until morning.
 function startShift(
@@ -293,13 +279,11 @@ async function pay(shift: Shift, ticket: Ticket, owner: ScopeSignal) {
 
       signal.throwIfAborted()
 
-      const receipt = yield* attempt(
+      return yield* attempt(
         () => requestRefund(shift, ticket),
         (cause) =>
           cause === 'Cable cut' ? { _tag: 'ReceiptLost' } : rejected(cause),
       )
-
-      return yield* receipt
     },
   )
 }
@@ -362,55 +346,53 @@ async function waitForStamp(shift: Shift, index: number, signal: ScopeSignal) {
 
 type ManifestRow = Either<Aborted | StreamError, unknown>
 
-async function processClaim(
+async function* processClaim(
   shift: Shift,
   row: ManifestRow,
-  worker: ScopeSignal,
+  signal: ScopeSignal,
   index: number,
 ) {
-  return scoped(worker, async function* ({ signal }) {
-    if (row._tag === 'Left') {
-      if (row.error._tag !== 'ParseError') return row
+  if (row._tag === 'Left') {
+    if (row.error._tag !== 'ParseError') return row
 
-      shift.quarantined.push('Syntax')
-      return undefined
-    }
+    shift.quarantined.push('Syntax')
+    return undefined
+  }
 
-    const checked = validateTicket(row.value)
-    if (checked._tag === 'Left') {
-      if (checked.error.some((reason) => typeof reason !== 'string'))
-        return checked
+  const checked = await parse(ticketSchema, row.value)
+  if (checked._tag === 'Left') {
+    if (checked.error._tag === 'Rejected') return checked
 
-      shift.quarantined.push(checked.error.map(String).join('+'))
-      return undefined
-    }
+    const reasons = checked.error.issues.map((issue) => issue.message)
+    shift.quarantined.push(reasons.join('+'))
+    return undefined
+  }
 
-    const ticket = checked.value
-    if (shift.books.journal.has(ticket.id)) {
-      shift.skippedReceipts++
-      return undefined
-    }
+  const ticket = checked.value
+  if (shift.books.journal.has(ticket.id)) {
+    shift.skippedReceipts++
+    return undefined
+  }
 
-    shift.activeWorkers++
-    shift.peakWorkers = Math.max(shift.peakWorkers, shift.activeWorkers)
+  shift.activeWorkers++
+  shift.peakWorkers = Math.max(shift.peakWorkers, shift.activeWorkers)
 
-    try {
-      const [quote] = yield* await signal.forkAll([
-        async (registers) => quoteFare(registers, ticket.id),
-        async (owner) => waitForStamp(shift, index, owner),
-      ])
+  try {
+    const [quote] = yield* await signal.forkAll([
+      async (registers) => quoteFare(registers, ticket.id),
+      async (owner) => waitForStamp(shift, index, owner),
+    ])
 
-      yield* ensure(quote === ticket.cents, () => ({
-        _tag: 'ForgedFare',
-        id: ticket.id,
-      }))
+    yield* ensure(quote === ticket.cents, () => ({
+      _tag: 'ForgedFare',
+      id: ticket.id,
+    }))
 
-      assert.ok(shift.linesArchived > index)
-      return yield* await pay(shift, ticket, signal)
-    } finally {
-      shift.activeWorkers--
-    }
-  })
+    assert.ok(shift.linesArchived > index)
+    return yield* await pay(shift, ticket, signal)
+  } finally {
+    shift.activeWorkers--
+  }
 }
 
 async function refundDesk(
@@ -432,7 +414,7 @@ async function refundDesk(
     const jobs = signal.forkEach(
       claims,
       { concurrency: 3 },
-      async (row, worker, index) => processClaim(shift, row, worker, index),
+      (row, worker, index) => processClaim(shift, row, worker, index),
     )
 
     for await (const { result } of jobs) {
@@ -451,69 +433,67 @@ async function refundDesk(
 
 // Dispatch has two independent wires. Both must get a turn. A bulletin
 // cancelling last year's sailing is still circulating on both.
-async function watchHarbour(shift: Shift, parent: ScopeSignal, stop: Stop) {
+async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
   const { dispatchReady, request, closed } = shift
   const liveChannel = stop === 'disconnect' ? 'fax' : 'radio'
 
-  return scoped(parent, async function* ({ signal }) {
-    async function* wire(name: string, owner: AbortSignal) {
-      try {
-        yield Buffer.from('event: harbour\r\nid: NYE-')
-        yield Buffer.from('1\r\ndata: recall\r\n\r\n')
+  async function* wire(name: string, owner: AbortSignal) {
+    try {
+      yield Buffer.from('event: harbour\r\nid: NYE-')
+      yield Buffer.from('1\r\ndata: recall\r\n\r\n')
 
-        await dispatchReady.promise
-        if (owner.aborted) return
+      await dispatchReady.promise
+      if (owner.aborted) return
 
-        if (name === liveChannel) {
-          yield Buffer.from(`event: harbour\nid: ${sailing}\ndata: `)
-          yield Buffer.from(`${stop}\n\n`)
-        }
-
-        await once(owner, 'abort')
-      } finally {
-        closed.push(name)
+      if (name === liveChannel) {
+        yield Buffer.from(`event: harbour\nid: ${sailing}\ndata: `)
+        yield Buffer.from(`${stop}\n\n`)
       }
+
+      await once(owner, 'abort')
+    } finally {
+      closed.push(name)
+    }
+  }
+
+  const feed = (name: string) => (owner: AbortSignal) =>
+    sse(wire(name, owner), { signal: owner })
+
+  const staleChannels = new Set<string>()
+
+  for await (const [name, packet] of signal.select({
+    fax: feed('fax'),
+    radio: feed('radio'),
+  })) {
+    const message = yield* packet
+
+    if (message.id !== sailing) {
+      staleChannels.add(name)
+      continue
     }
 
-    const feed = (name: string) => (owner: AbortSignal) =>
-      sse(wire(name, owner), { signal: owner })
+    assert.equal(staleChannels.size, 2)
 
-    const staleChannels = new Set<string>()
-
-    for await (const [name, packet] of signal.select({
-      fax: feed('fax'),
-      radio: feed('radio'),
-    })) {
-      const message = yield* packet
-
-      if (message.id !== sailing) {
-        staleChannels.add(name)
-        continue
-      }
-
-      assert.equal(staleChannels.size, 2)
-
-      if (message.data === 'disconnect') {
-        request.abort('Purser went ashore')
-        return
-      }
-
-      if (message.data === 'silence') {
-        // A real timer against a peer that can only wake on cancellation.
-        return yield* await deadline(
-          { signal, ms: 1 },
-          async function* ({ signal: clock }) {
-            await once(clock, 'abort')
-            return yield* right(undefined)
-          },
-        )
-      }
-
-      return left({ _tag: 'SailingRecalled', sailing })
+    if (message.data === 'disconnect') {
+      request.abort('Purser went ashore')
+      return
     }
 
-    return undefined
-  })
+    if (message.data === 'silence') {
+      // A real timer against a peer that can only wake on cancellation.
+      return yield* await deadline(
+        { signal, ms: 1 },
+        async function* ({ signal: clock }) {
+          await once(clock, 'abort')
+          return yield* right(undefined)
+        },
+      )
+    }
+
+    return left({ _tag: 'SailingRecalled', sailing })
+  }
+
+  return undefined
 }
 
 // The purser closes the office last. Even the safe has an opinion.
@@ -540,7 +520,7 @@ async function runShift(shift: Shift) {
         const firstToClose = ticketId(incident.releaseOrder[0])
         shift.connections.releaseGates.get(firstToClose)!.resolve()
 
-        yield* signal.spawn(async (child) =>
+        yield* signal.spawn((child) =>
           watchHarbour(shift, child, incident.stop),
         )
       }
@@ -560,53 +540,17 @@ async function runShift(shift: Shift) {
 type ShiftResult = Awaited<ReturnType<typeof runShift>>
 
 // A claims clerk gets the serialized envelope, never a live exception.
-type Notice =
-  | { _tag: 'SailingRecalled'; sailing: typeof sailing }
-  | { _tag: 'Timeout'; ms: 1 }
-
-const claimsInspector = exitSchema<Notice, never, string, string>({
-  error: {
-    '~standard': {
-      version: 1,
-      vendor: 'harbour',
-      validate(value: unknown) {
-        if (typeof value === 'object' && value !== null && '_tag' in value) {
-          if (
-            value._tag === 'SailingRecalled' &&
-            'sailing' in value &&
-            value.sailing === sailing
-          )
-            return { value: { _tag: 'SailingRecalled', sailing } }
-          if (value._tag === 'Timeout' && 'ms' in value && value.ms === 1)
-            return { value: { _tag: 'Timeout', ms: 1 } }
-        }
-        return { issues: [{ message: 'Unrecognized incident' }] }
-      },
-    },
-  },
-  reason: {
-    '~standard': {
-      version: 1,
-      vendor: 'harbour',
-      validate(value: unknown) {
-        return value === 'Purser went ashore'
-          ? { value }
-          : { issues: [{ message: 'Unrecognized departure' }] }
-      },
-    },
-  },
-  cause: {
-    '~standard': {
-      version: 1,
-      vendor: 'underwriter',
-      validate(value: unknown) {
-        return typeof value === 'string'
-          ? { value }
-          : { issues: [{ message: 'Missing repair description' }] }
-      },
-    },
-  },
-})['~standard']
+const claimsInspector = exitSchema({
+  error: z.discriminatedUnion('_tag', [
+    z.object({
+      _tag: z.literal('SailingRecalled'),
+      sailing: z.literal(sailing),
+    }),
+    z.object({ _tag: z.literal('Timeout'), ms: z.literal(1) }),
+  ]),
+  reason: z.literal('Purser went ashore'),
+  cause: z.string(),
+})
 
 // At every change of shift, account for the crew and every open handle.
 function checkShutdown(shift: Shift) {
@@ -702,15 +646,22 @@ async function checkIncidentReport(
   }
 
   const envelope = JSON.stringify(result)
-  const report = await claimsInspector.validate(JSON.parse(envelope))
+  const report = await parse(claimsInspector, JSON.parse(envelope))
 
-  assert.equal(report.issues, undefined)
-  assert.deepEqual(report.value, expectedFailure)
+  // The clerk successfully decoded a failed shift.
+  assert.deepEqual(report, right(expectedFailure))
 
   // The underwriter insists that “42” is not a repair description.
   const forgery = envelope.replace('"Safe will not lock"', '42')
-  const verdict = await claimsInspector.validate(JSON.parse(forgery))
-  assert.ok(verdict.issues)
+  const verdict = await parse(claimsInspector, JSON.parse(forgery))
+  assert.equal(verdict._tag, 'Left')
+  assert.equal(verdict.error._tag, 'InvalidInput')
+  assert.deepEqual(verdict.error.issues[0]?.path, [
+    'error',
+    'suppressed',
+    2,
+    'cause',
+  ])
 }
 
 function checkCompletedShift(shift: Shift, result: ShiftResult) {

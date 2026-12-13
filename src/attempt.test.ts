@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
-import { attempt, either, left, type Either } from './flow.ts'
+import { attempt, either, left, right, capture, type Either } from './flow.ts'
 import {
   attempt as rootAttempt,
   scoped,
@@ -104,7 +104,7 @@ it('preserves a mapped failure when scope teardown also fails', async () => {
   })
 })
 
-it('keeps successful Either values intact and captures mapper defects', async () => {
+it('propagates returned failures by identity and captures mapper defects', async () => {
   const miss = left('missing')
   const hit = await either(async function* () {
     const outcome = yield* attempt(
@@ -115,7 +115,7 @@ it('keeps successful Either values intact and captures mapper defects', async ()
     )
     return { outcome }
   })
-  expect(hit._tag === 'Right' && hit.value.outcome).toBe(miss)
+  expect(hit).toBe(miss)
 
   const defect = new Error('mapper')
   expect(
@@ -147,4 +147,65 @@ it('captures mapper defects on direct iteration and finishes without re-running'
     value: { _tag: 'Left', error: { _tag: 'Rejected', cause: 'mapper' } },
   })
   expect(await cursor.next()).toEqual({ done: true, value: undefined })
+})
+
+it('keeps returned domain errors distinct from mapped rejections', async () => {
+  const dispute = left({ _tag: 'DisputedFare', due: 1201 })
+  const issue = async (paid: boolean) => (paid ? right(1201) : dispute)
+
+  for (const paid of [true, false]) {
+    const result = await either(async function* () {
+      const cents = yield* attempt(
+        async () => issue(paid),
+        () => ({ _tag: 'ReceiptLost' }),
+      )
+      expectTypeOf(cents).toEqualTypeOf<number>()
+      return cents + 1
+    })
+    expectTypeOf(result).toEqualTypeOf<
+      Either<
+        | Rejected
+        | { readonly _tag: 'ReceiptLost' }
+        | { readonly _tag: 'DisputedFare'; readonly due: 1201 },
+        number
+      >
+    >()
+    if (paid) expect(result).toEqual(right(1202))
+    else expect(result).toBe(dispute)
+  }
+})
+
+it('preserves one live outcome layer and leaves tagged data alone', async () => {
+  const data = { _tag: 'Left', error: 'serialized' } as const
+  const nested = right(left('deliberate'))
+  for (const value of [right(42), left('missing'), nested]) {
+    expect(capture(() => value)).toBe(value)
+    expect(
+      either(function* () {
+        yield* right(undefined)
+        return value
+      }),
+    ).toBe(value)
+    expect(
+      await scoped(async function* () {
+        yield* right(undefined)
+        return value
+      }),
+    ).toBe(value)
+  }
+  const result = await either(async function* () {
+    const saved = yield* attempt(() => nested)
+    const raw = yield* attempt(() => data)
+    return right({ saved, raw })
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Either<Rejected, { saved: typeof nested.value; raw: typeof data }>
+  >()
+  expect(result).toEqual(right({ saved: nested.value, raw: data }))
+  expect(
+    either(function* () {
+      yield* right(1)
+      return data
+    }),
+  ).toEqual(right(data))
 })

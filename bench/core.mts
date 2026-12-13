@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHook } from 'node:async_hooks'
 
-import type { Raise, ScopeContext } from '../src/async.ts'
-
+import { capture, type ScopeContext } from '../src/async.ts'
 import { attempt } from '../src/attempt.ts'
 import {
   all,
@@ -227,9 +226,9 @@ if (process.argv.includes('--bounds')) {
   ] as const) {
     for (const [name, body] of [
       [
-        'raise',
-        async function* (raise: Raise) {
-          return yield* await raise(work)
+        'capture',
+        async function* () {
+          return yield* await capture(work)
         },
       ],
       [
@@ -314,13 +313,13 @@ if (process.argv.includes('--bounds')) {
   }
 
   await measure(
-    'async-raise',
+    'async-left',
     async () => {
       let total = 0
       for (let i = 0; i < iterations; i++) {
-        const result = await either(async function* (raise) {
+        const result = await either(async function* () {
           const value = yield* right(i)
-          if (value < 0) return raise('negative')
+          if (value < 0) return left('negative')
           return 1
         })
         if (result._tag === 'Right') total += result.value

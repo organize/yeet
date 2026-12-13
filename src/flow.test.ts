@@ -2,6 +2,9 @@ import { expect, it } from 'vitest'
 
 import {
   either,
+  isEither,
+  left,
+  capture,
   ensure,
   ensureNotNull,
   right,
@@ -12,10 +15,10 @@ import {
 it('infers yielded and returned errors and closes a short-circuited flow', () => {
   const events: string[] = []
   const run = (n: number): Either<Rejected | 'Negative' | 'Zero', number> =>
-    either(function* (raise) {
+    either(function* () {
       try {
         yield* ensure(n >= 0, () => 'Negative' as const)
-        if (!n) return raise('Zero' as const)
+        if (!n) return left('Zero' as const)
         return yield* right(n)
       } finally {
         events.push('closed')
@@ -30,9 +33,9 @@ it('infers yielded and returned errors and closes a short-circuited flow', () =>
 it('awaits async teardown and preserves captured and uncaught errors', async () => {
   const events: string[] = []
   const cause = new Error('offline')
-  const result = await either(async function* (raise) {
+  const result = await either(async function* () {
     try {
-      return yield* await raise.capture(Promise.reject(cause))
+      return yield* await capture(Promise.reject(cause))
     } finally {
       await Promise.resolve()
       events.push('closed')
@@ -64,4 +67,25 @@ it('captures guard factory defects and completes exhausted Left iterators', () =
     expect(cursor.next().value).toBe(result)
     expect(cursor.next()).toEqual({ done: true, value: undefined })
   }
+})
+
+it('checks live outcomes without reading a user tag or throwing on revoked proxies', () => {
+  const serialized = {
+    get _tag() {
+      throw new Error('unexpected tag read')
+    },
+  }
+  const proxy = Proxy.revocable({}, {})
+  proxy.revoke()
+
+  expect(isEither(proxy.proxy)).toBe(false)
+  expect(isEither(serialized)).toBe(false)
+  expect(isEither(right(42))).toBe(true)
+  expect(isEither(left('missing'))).toBe(true)
+
+  const result = either(function* () {
+    yield* right(undefined)
+    return serialized
+  })
+  expect(result._tag === 'Right' && result.value).toBe(serialized)
 })

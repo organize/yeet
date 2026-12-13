@@ -87,7 +87,10 @@ One copy of the manifest arrives. `broadcast` sends the bytes to an
 archivist and a refund desk. The archivist feeds every line into SHA-256,
 including the opening specimen of invalid JSON and a claim for a negative
 fare on a ticket that doesn't exist. The desk quarantines the syntax
-error. `validate` gets both objections to the second line onto one form.
+error. The ferry's Zod schema has two objections to the second row.
+[`parse`](./composition.md#parse-with-an-existing-schema) hands both to
+the desk in one `InvalidInput`. A failure of the validator itself would
+stop the shift with `Rejected`.
 
 Three workers take claims through `forkEach`. A worker needs two things
 before it can pay. It needs the fare from the first register that can
@@ -147,7 +150,10 @@ Worker defects follow manifest order. The safe belongs to the outer
 office, which closes after both wires, the manifest, the archive and
 every connection. The program sends the outcome through JSON and
 `exitSchema`, checks the rehydrated result, then replaces the last repair
-description with the number 42. The claims clerk sends it back.
+description with the number 42. The real report parses as `Right(Left(…))`.
+The clerk successfully read an account of a failed shift. The forgery
+comes back as `Left(InvalidInput)`, pointing directly to
+`error.suppressed[2].cause`.
 
 ## Start again from the top
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 
-import { attempt, ensure, right, scoped } from '../src/index.ts'
+import { attempt, ensure, left, right, scoped } from '../src/index.ts'
 import { sse } from '../src/stream.ts'
 
 // City Hall hired a model to write its own retraction. The wire service
@@ -69,7 +69,7 @@ async function edition(mode: 'stop' | 'blackout' | 'recall' | 'stale') {
     }
   }
 
-  const verdict = await scoped(async function* ({ signal, raise }) {
+  const verdict = await scoped(async function* ({ signal }) {
     const press = yield* signal.acquire(
       () => published,
       () => {
@@ -106,7 +106,7 @@ async function edition(mode: 'stop' | 'blackout' | 'recall' | 'stale') {
               () => ({ _tag: 'WrongEdition', id: receipt.id }),
             )
             if (receipt.data === 'recall')
-              return raise({ _tag: 'Recall', edition: 17 })
+              return left({ _tag: 'Recall', edition: 17 })
             assert.equal(receipt.data, 'stop')
             return { command: receipt.data, draft: [...press] }
           }

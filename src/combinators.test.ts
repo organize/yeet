@@ -9,7 +9,7 @@ import {
   type ScopeSignal,
   type ScopeTask,
   forkEachStopped,
-  raise,
+  capture,
   siblingSettled,
 } from './async.ts'
 import {
@@ -41,8 +41,8 @@ type Order = { id: string; userId: string }
 
 const getUser = (id: string) =>
   // oxlint-disable-next-line require-yield
-  either(function* (raise) {
-    if (id !== '1') return raise('UserNotFound' as const)
+  either(function* () {
+    if (id !== '1') return left('UserNotFound' as const)
     return { id, name: 'Axel', active: true } satisfies User
   })
 
@@ -51,7 +51,7 @@ const getOrders = (userId: string): Either<'DbError', Order[]> =>
 
 describe('either (sync)', () => {
   it('returns Right with the final value on success', () => {
-    const result = either(function* (_raise) {
+    const result = either(function* () {
       const user = yield* getUser('1')
       const orders = yield* getOrders(user.id)
       return { user, first: orders[0] }
@@ -64,7 +64,7 @@ describe('either (sync)', () => {
   })
 
   it('short-circuits on the first yielded Left', () => {
-    const result = either(function* (_raise) {
+    const result = either(function* () {
       const user = yield* getUser('999')
       return user
     })
@@ -72,11 +72,11 @@ describe('either (sync)', () => {
     expectLeft(result, 'UserNotFound')
   })
 
-  it('short-circuits when raise() is yielded', () => {
-    const result = either(function* (raise) {
+  it('short-circuits when left() is yielded', () => {
+    const result = either(function* () {
       const user = yield* getUser('1')
       // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (user.active) yield* raise('ForceInactive' as const)
+      if (user.active) yield* left('ForceInactive' as const)
       return user
     })
 
@@ -84,10 +84,10 @@ describe('either (sync)', () => {
   })
 
   it('does not short-circuit when the condition is not met', () => {
-    const result = either(function* (raise) {
+    const result = either(function* () {
       const user = yield* getUser('1')
       // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (!user.active) return raise('UserInactive' as const)
+      if (!user.active) return left('UserInactive' as const)
       return user
     })
 
@@ -95,12 +95,12 @@ describe('either (sync)', () => {
   })
 
   it('full program: success path', () => {
-    const result = either(function* (raise) {
+    const result = either(function* () {
       const user = yield* getUser('1')
       // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (!user.active) return raise('UserInactive' as const)
+      if (!user.active) return left('UserInactive' as const)
       const orders = yield* getOrders(user.id)
-      if (!orders[0]) return raise('NoOrders' as const)
+      if (!orders[0]) return left('NoOrders' as const)
       return { user, first: orders[0] }
     })
 
@@ -111,12 +111,12 @@ describe('either (sync)', () => {
   })
 
   it('full program: unknown user short-circuits', () => {
-    const result = either(function* (raise) {
+    const result = either(function* () {
       const user = yield* getUser('999')
       // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (!user.active) return raise('UserInactive' as const)
+      if (!user.active) return left('UserInactive' as const)
       const orders = yield* getOrders(user.id)
-      if (!orders[0]) return raise('NoOrders' as const)
+      if (!orders[0]) return left('NoOrders' as const)
       return { user, first: orders[0] }
     })
 
@@ -349,9 +349,9 @@ describe('signal.spawn', () => {
 
   it('preserves a report failure and an unjoined child’s cleanup rejection', async () => {
     const cause = new Error('lease release failed')
-    const result = await scoped(async function* ({ raise, signal }) {
+    const result = await scoped(async function* ({ signal }) {
       yield* signal.spawn(async (child) => await rejectOnAbort(child, cause))
-      return raise({ _tag: 'ReportFailed', reportId: 42 })
+      return left({ _tag: 'ReportFailed', reportId: 42 })
     })
     expectLeft(result, {
       _tag: 'Suppressed',
@@ -368,7 +368,7 @@ describe('signal.spawn', () => {
 
 describe('either (async)', () => {
   it('returns Right with the final value on success', async () => {
-    const result = await either(async function* (_raise) {
+    const result = await either(async function* () {
       const user = yield* await fetchUser('1')
       const orders = yield* await fetchOrders(user.id)
       return { user, orders }
@@ -381,7 +381,7 @@ describe('either (async)', () => {
   })
 
   it('short-circuits on the first yielded Left', async () => {
-    const result = await either(async function* (_raise) {
+    const result = await either(async function* () {
       const user = yield* await fetchUser('999')
       return user
     })
@@ -393,19 +393,19 @@ describe('either (async)', () => {
     const fetchEmpty = async (): Promise<Either<'DbError', string[]>> =>
       right([])
 
-    const result = await either(async function* (raise) {
+    const result = await either(async function* () {
       const user = yield* await fetchUser('1')
       const orders = yield* await fetchEmpty()
-      if (orders.length === 0) return raise('NoOrders' as const)
+      if (orders.length === 0) return left('NoOrders' as const)
       return { user, orders }
     })
 
     expectLeft(result, 'NoOrders')
   })
 
-  it('raise(promise) captures a resolved promise as Right', async () => {
-    const result = await either(async function* (raise) {
-      const data = yield* await raise(rawFetch('/good'))
+  it('capture(promise) captures a resolved promise as Right', async () => {
+    const result = await either(async function* () {
+      const data = yield* await capture(rawFetch('/good'))
       return data
     })
 
@@ -414,9 +414,9 @@ describe('either (async)', () => {
     expect(result.value.data).toBe('hello')
   })
 
-  it('raise(promise) captures a rejected promise as Left<Rejected>', async () => {
-    const result = await either(async function* (raise) {
-      const data = yield* await raise(rawFetch('/bad'))
+  it('capture(promise) captures a rejected promise as Left<Rejected>', async () => {
+    const result = await either(async function* () {
+      const data = yield* await capture(rawFetch('/bad'))
       return data
     })
 
@@ -427,19 +427,19 @@ describe('either (async)', () => {
     expect((err.cause as Error).message).toBe('Network error')
   })
 
-  it('raise(fn) captures a synchronous return as Right', async () => {
-    const result = await either(async function* (raise) {
-      const data = yield* await raise(() => 'hello' as const)
+  it('capture(fn) captures a synchronous return as Right', async () => {
+    const result = await either(async function* () {
+      const data = yield* capture(() => 'hello' as const)
       return data
     })
 
     expectRight(result, 'hello')
   })
 
-  it('raise(fn) captures a synchronous throw as Left<Rejected>', async () => {
+  it('capture(fn) captures a synchronous throw as Left<Rejected>', async () => {
     const cause = new Error('Sync explosion')
-    const result = await either(async function* (raise) {
-      const data = yield* await raise(() => {
+    const result = await either(async function* () {
+      const data = yield* capture(() => {
         throw cause
       })
       return data
@@ -451,10 +451,10 @@ describe('either (async)', () => {
     expect(result.error.cause).toBe(cause)
   })
 
-  it('raise(fn) captures a returned rejected promise as Left<Rejected>', async () => {
+  it('capture(fn) captures a returned rejected promise as Left<Rejected>', async () => {
     const cause = new Error('Async explosion')
-    const result = await either(async function* (raise) {
-      const data = yield* await raise(async () => {
+    const result = await either(async function* () {
+      const data = yield* await capture(async () => {
         throw cause
       })
       return data
@@ -466,7 +466,7 @@ describe('either (async)', () => {
     expect(result.error.cause).toBe(cause)
   })
 
-  it('raise(thenable) captures custom thenables', async () => {
+  it('capture(thenable) captures custom thenables', async () => {
     const thenable = {
       // oxlint-disable-next-line unicorn/no-thenable
       then(resolve: (value: string) => void) {
@@ -474,15 +474,15 @@ describe('either (async)', () => {
       },
     } as PromiseLike<string>
 
-    const result = await either(async function* (raise) {
-      const data = yield* await raise(thenable)
+    const result = await either(async function* () {
+      const data = yield* await capture(thenable)
       return data
     })
 
     expectRight(result, 'from-thenable')
   })
 
-  it('raise(thenable) captures a throwing then getter', async () => {
+  it('capture(thenable) captures a throwing then getter', async () => {
     const cause = new Error('Broken then getter')
     // oxlint-disable-next-line unicorn/no-thenable
     const thenable = Object.defineProperty({}, 'then', {
@@ -491,8 +491,8 @@ describe('either (async)', () => {
       },
     }) as PromiseLike<never>
 
-    const result = await either(async function* (raise) {
-      return yield* await raise(thenable)
+    const result = await either(async function* () {
+      return yield* await capture(thenable)
     })
 
     expectLeft(result, { _tag: 'Rejected', cause })
@@ -500,10 +500,10 @@ describe('either (async)', () => {
 })
 
 describe('scoped', () => {
-  it('keeps raise destructuring callable in sync either', () => {
-    const result = either(function* ({ raise }) {
+  it('propagates a returned Left from a sync flow', () => {
+    const result = either(function* () {
       yield* right(undefined)
-      return raise('Nope' as const)
+      return left('Nope' as const)
     })
 
     expectLeft(result, 'Nope')
@@ -1850,14 +1850,12 @@ describe('scoped', () => {
   })
 
   it('keeps scope operations out of sequential generators', async () => {
-    const sync = either(function* (context) {
-      // @ts-expect-error Only scoped provides a signal.
-      expect(context.signal).toBeUndefined()
+    const sync = either(function* (...args) {
+      expect(args).toEqual([])
       yield* right(undefined)
     })
-    const asyncResult = await either(async function* (context) {
-      // @ts-expect-error Only scoped provides a signal.
-      expect(context.signal).toBeUndefined()
+    const asyncResult = await either(async function* (...args) {
+      expect(args).toEqual([])
       yield* right(undefined)
     })
     expectRight(sync, undefined)
@@ -3129,14 +3127,14 @@ describe('collectAll', () => {
   })
 })
 
-describe('raise.capture', () => {
-  it('preserves an existing Either by identity through raise.capture', () => {
+describe('capture', () => {
+  it('preserves an existing Either by identity through capture', () => {
     const cached = left('CacheMiss' as const)
 
     const result = either(
       // oxlint-disable-next-line require-yield
-      function* (raise) {
-        const attempt = raise.capture(cached)
+      function* () {
+        const attempt = capture(cached)
         expect(attempt).toBe(cached)
         return attempt._tag === 'Left' ? 'fallback' : attempt.value
       },
@@ -3150,9 +3148,9 @@ describe('raise.capture', () => {
 
     const result = either(
       // oxlint-disable-next-line require-yield
-      function* ({ raise }) {
-        const hit = raise.capture(() => 42 as const)
-        const miss = raise.capture(() => {
+      function* () {
+        const hit = capture(() => 42 as const)
+        const miss = capture(() => {
           throw cause
         })
         const typedHit: Either<Rejected, 42> = hit
@@ -3169,7 +3167,7 @@ describe('raise.capture', () => {
   })
 
   it('flattens an Either returned by a synchronous thunk', () => {
-    const result = raise.capture(() => left('Unavailable' as const))
+    const result = capture(() => left('Unavailable' as const))
     const typed: Either<'Unavailable' | Rejected, never> = result
 
     expect(typed).toBe(result)
@@ -3177,10 +3175,10 @@ describe('raise.capture', () => {
   })
 
   it('flattens resolved Eithers and wraps raw async successes', async () => {
-    const domain = await raise.capture(
+    const domain = await capture(
       Promise.resolve(right({ id: 'user-1' as const })),
     )
-    const raw = await raise.capture(async () => 'ready' as const)
+    const raw = await capture(async () => 'ready' as const)
     const typedDomain: Either<Rejected, { id: 'user-1' }> = domain
     const typedRaw: Either<Rejected, 'ready'> = raw
 
@@ -3194,8 +3192,8 @@ describe('raise.capture', () => {
 
     const result = await either(
       // oxlint-disable-next-line require-yield
-      async function* ({ raise }) {
-        const attempt = await raise.capture(Promise.reject(cause))
+      async function* () {
+        const attempt = await capture(Promise.reject(cause))
         const typed: Either<Rejected, never> = attempt
 
         expect(attempt._tag).toBe('Left')
@@ -3216,7 +3214,7 @@ describe('raise.capture', () => {
       },
     } as PromiseLike<typeof outcome>
 
-    const result = await raise.capture(thenable)
+    const result = await capture(thenable)
     expect(result).toBe(outcome)
   })
 
@@ -3229,15 +3227,13 @@ describe('raise.capture', () => {
       },
     }) as PromiseLike<never>
 
-    const result = await raise.capture(thenable)
+    const result = await capture(thenable)
     expectLeft(result, { _tag: 'Rejected', cause })
   })
 
   it('allows a captured outcome to be propagated deliberately', async () => {
-    const result = await either(async function* (raise) {
-      const attempt = await raise.capture(async () =>
-        left('ProviderDown' as const),
-      )
+    const result = await either(async function* () {
+      const attempt = await capture(async () => left('ProviderDown' as const))
       return yield* attempt
     })
 

@@ -10,10 +10,38 @@ npm install @big-time/yeet
 
 ESM, TypeScript declarations, zero runtime dependencies. Requires Node **26+** or Bun **1.4.5+**.
 
+## Upgrading from 0.9
+
+The examples here target the upcoming 0.10 release. For the published
+API, see the [0.9 README](https://github.com/organize/yeet/blob/v0.9.0/README.md).
+
+| 0.9                                                 | 0.10                                         |
+| --------------------------------------------------- | -------------------------------------------- |
+| `either(function* (raise) { … })`                   | `either(function* () { … })`                 |
+| `scoped(async function* ({ raise, signal }) { … })` | `scoped(async function* ({ signal }) { … })` |
+| `return raise(error)`                               | `return left(error)`                         |
+| `raise.capture(work)`                               | `capture(work)`                              |
+| `yield* await raise(() => read())`                  | `yield* attempt(() => read())`               |
+| `yield* await raise(pending)`                       | `yield* await capture(pending)`              |
+
+Import `left`, `capture` and `attempt` from the root or `/flow`. To start
+work immediately, call `capture`. An `attempt` starts on delegation.
+Passing a function to `left` stores the function as the error.
+
+Returning a live `Left` or `Right` from `either` or a scope preserves that
+outcome. Use `return right(outcome)` to keep it as data. A delegated
+`attempt` now unwraps one outcome layer too. Remove the second `yield*`
+if the operation already returns an `Either`. [Examples](docs/composition.md#map-a-rejection-with-attempt)
+
+An async generator passed to `forkEach` receives the worker's own scope.
+Replace `(row, child) => scoped(child, async function* ({ signal }) { … })`
+with `async function* (row, signal) { … }` when the entire worker shares
+one lifetime. [Task examples](docs/concurrency.md#scoped-forks)
+
 ## Upgrading from 0.7
 
 - Keep `either` for sequential generators. For cancellation, resources or
-  child work, use `scoped(parent, async function* ({ signal, raise }) { … })`.
+  child work, use `scoped(parent, async function* ({ signal }) { … })`.
   The parent is optional. The result always includes scope failures.
 - Use `yield* signal.spawn(task)` for a child whose failure must cancel
   its siblings. A plain `signal.fork(task)` now returns an outcome for the
@@ -27,17 +55,17 @@ ESM, TypeScript declarations, zero runtime dependencies. Requires Node **26+** o
 First, the expense policy. A claim needs a positive amount in whole cents. A live demo needs someone else's signature.
 
 ```ts
-import { either as flow, ensure } from '@big-time/yeet/flow'
+import { either as flow, ensure, left } from '@big-time/yeet/flow'
 
 type Claim = { id: string; cents: number; liveDemo: boolean }
 
 function approve(claim: Claim) {
-  return flow(function* (raise) {
+  return flow(function* () {
     yield* ensure(Number.isSafeInteger(claim.cents) && claim.cents > 0, () => ({
       _tag: 'InvalidAmount',
       cents: claim.cents,
     }))
-    if (claim.liveDemo) return raise({ _tag: 'LiveDemo', id: claim.id })
+    if (claim.liveDemo) return left({ _tag: 'LiveDemo', id: claim.id })
     return claim.cents
   })
 }
@@ -101,11 +129,10 @@ function postBatch(
     const workers = signal.forkEach(
       claims,
       { concurrency: 4 },
-      (claim, child) =>
-        flow(async function* () {
-          const cents = yield* approve(claim)
-          return yield* attempt(() => ledger.post(claim.id, cents, child))
-        }),
+      async function* (claim, child) {
+        const cents = yield* approve(claim)
+        return yield* attempt(() => ledger.post(claim.id, cents, child))
+      },
     )
     for await (const { result } of workers) {
       yield* result
@@ -122,14 +149,14 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 
 ## What ships
 
-| Import                         | Use it for                                                                                 |
-| ------------------------------ | ------------------------------------------------------------------------------------------ |
-| `@big-time/yeet/result`        | `left`, `right`, narrowing, and JSON envelopes                                             |
-| `@big-time/yeet/flow`          | Sequential sync or async generators, guards, and rejection capture                         |
-| `@big-time/yeet`               | Scoped concurrency, cancellation, resources, and composition helpers                       |
-| `@big-time/yeet/stream`        | Bounded bodies, NDJSON, SSE, and incremental text                                          |
-| `@big-time/yeet/schema`        | Validating outcomes received over the wire                                                 |
-| `@big-time/yeet/unplugin/vite` | Compiling supported generators into ordinary branches. [Other adapters](docs/optimizer.md) |
+| Import                         | Use it for                                                                                                             |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `@big-time/yeet/result`        | `left`, `right`, narrowing, and JSON envelopes                                                                         |
+| `@big-time/yeet/flow`          | Sequential sync or async generators, guards, and rejection capture                                                     |
+| `@big-time/yeet`               | Scoped concurrency, cancellation, resources, and composition helpers                                                   |
+| `@big-time/yeet/stream`        | Bounded bodies, NDJSON, SSE, and incremental text                                                                      |
+| `@big-time/yeet/schema`        | [Parsing with a Standard Schema](docs/composition.md#parse-with-an-existing-schema) and validating serialized outcomes |
+| `@big-time/yeet/unplugin/vite` | Compiling supported generators into ordinary branches. [Other adapters](docs/optimizer.md)                             |
 
 ## Benchmarks
 

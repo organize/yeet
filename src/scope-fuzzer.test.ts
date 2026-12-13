@@ -71,7 +71,7 @@ type FuzzTask = {
   readonly abortError: FuzzError
   readonly rejectCause: RejectCause
   readonly abortRejectCause: AbortRejectCause
-  readonly task: ScopeTask<FuzzError, FuzzValue>
+  readonly task: (signal: ScopeSignal) => Promise<Either<FuzzError, FuzzValue>>
   readonly abortReasons: unknown[]
   startCount: number
   rejectOnAbort: boolean

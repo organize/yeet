@@ -1,40 +1,51 @@
 import { failureFrom, rejected, type Rejected } from './async.ts'
-import { right, type Either, type Left } from './either.ts'
+import {
+  isEither,
+  type OutcomeValue,
+  type InferE,
+  right,
+  type Either,
+  type Left,
+} from './either.ts'
 
 /** A lazy asynchronous step. The optimizer uses the same boundary as yield*. */
-class Attempt<E, A> {
+class Attempt {
   readonly _tag = 'Attempt'
-  readonly #work: () => A | PromiseLike<A>
-  readonly #onReject: (cause: unknown) => E
+  readonly #work: () => unknown
+  readonly #onReject: (cause: unknown) => unknown
 
-  constructor(work: () => A | PromiseLike<A>, onReject: (cause: unknown) => E) {
+  constructor(work: () => unknown, onReject: (cause: unknown) => unknown) {
     this.#work = work
     this.#onReject = onReject
   }
 
-  async #step(): Promise<IteratorResult<Left<E | Rejected>, A>> {
+  async #step(): Promise<IteratorResult<Left<unknown>, unknown>> {
     const work = this.#work
     const onReject = this.#onReject
     try {
-      return { done: true, value: await work() }
+      const result = await work()
+      if (isEither(result)) {
+        if (result._tag === 'Left') return { done: false, value: result }
+        return { done: true, value: result.value }
+      }
+      return { done: true, value: result }
     } catch (cause) {
       return { done: false, value: failureFrom(onReject, cause) }
     }
   }
 
   // Lowered flows expect an Either instead of an iterator result.
-  async run(): Promise<Either<E | Rejected, A>> {
+  async run(): Promise<Either<unknown, unknown>> {
     const step = await this.#step()
     return step.done ? right(step.value) : step.value
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<Left<E | Rejected>, A> {
+  [Symbol.asyncIterator](): AsyncIterator<Left<unknown>, unknown> {
     let started = false
     return {
       // oxlint-disable-next-line typescript/promise-function-async
       next: () => {
-        if (started)
-          return Promise.resolve({ done: true, value: undefined as A })
+        if (started) return Promise.resolve({ done: true, value: undefined })
         started = true
         return this.#step()
       },
@@ -45,15 +56,20 @@ class Attempt<E, A> {
 /**
  * Delegate with yield* in an async generator to unwrap a possibly throwing
  * operation. A throw or rejection becomes Rejected or the mapped domain error.
- * Mapper defects become Rejected. Successful values pass through unchanged.
+ * Mapper defects become Rejected. A returned Left propagates without invoking
+ * the mapper. A returned Right yields its payload. Use right(outcome) to
+ * pass an outcome to the caller as data.
  */
 export function attempt<T>(
   work: () => T,
-): AsyncIterable<Left<Rejected>, Awaited<T>>
+): AsyncIterable<Left<Rejected | InferE<Awaited<T>>>, OutcomeValue<Awaited<T>>>
 export function attempt<T, const E>(
   work: () => T,
   onReject: (cause: unknown) => E,
-): AsyncIterable<Left<E | Rejected>, Awaited<T>>
+): AsyncIterable<
+  Left<E | Rejected | InferE<Awaited<T>>>,
+  OutcomeValue<Awaited<T>>
+>
 export function attempt(
   work: () => unknown,
   onReject: (cause: unknown) => unknown = rejected,

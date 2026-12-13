@@ -35,6 +35,21 @@ export type SerializedRight<out A> = {
 /** The JSON representation of an {@link Either}. */
 export type SerializedEither<E, A> = SerializedLeft<E> | SerializedRight<A>
 
+/** Recognize a live Yeet outcome. Serialized envelopes remain plain data. */
+export function isEither(value: unknown): value is Either<unknown, unknown> {
+  if (typeof value !== 'object' || value === null) return false
+  try {
+    return value instanceof Left || value instanceof Right
+  } catch {
+    // A revoked proxy cannot answer a prototype check.
+    return false
+  }
+}
+
+/** Unwrap one outcome layer, leaving ordinary values alone. */
+export type OutcomeValue<T> =
+  T extends Left<any> ? never : T extends Right<infer A> ? A : T
+
 type ToJSONLike = {
   toJSON(): unknown
 }

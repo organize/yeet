@@ -7,6 +7,24 @@ stops the batch. At the expense form, that would mean asking an employee to
 fix the amount, resubmit, then discover the missing receipt. Pick the helper
 according to what the caller can do with the outcome.
 
+## Choose how the work runs
+
+| Helper                                                   | What starts                                                 | What the caller gets                                                |
+| -------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
+| [`parse(schema, input)`](#parse-with-an-existing-schema) | The schema checks unknown input                             | Its transformed output or the original issues                       |
+| `validate(generator)`                                    | Checks run in sequence                                      | The final return value or all errors                                |
+| `firstOf`                                                | One synchronous alternative at a time                       | First success or all failures                                       |
+| `collect`                                                | A synchronous generator runs to completion unless it throws | Separate lists of values and errors                                 |
+| `all`                                                    | All inputs, including thunks                                | A tuple or the first failure in input order after all inputs settle |
+| `collectAll`                                             | All inputs, including thunks                                | Separate lists after all inputs settle                              |
+| `signal.forkAll`                                         | Concurrent child tasks                                      | A tuple or the first observed failure                               |
+| `signal.forkFirst`                                       | Concurrent child tasks                                      | First success or all failures in input order                        |
+| `signal.forkRace`                                        | Concurrent child tasks                                      | First outcome                                                       |
+
+The fork groups cancel and join unfinished siblings before returning.
+A cleanup failure can change the outcome. Use `signal.forkEach` to
+limit concurrency and consume one completion at a time.
+
 ## Recover selected tags
 
 A missing receipt can come from the cache. A denied request has to go
@@ -42,7 +60,59 @@ A success, an unmatched failure, or a `Rejected`, `Aborted` or `Suppressed`
 passes through unchanged. If a transaction failed to close after reporting
 `Missing`, the caller still needs to see both failures. The cache stays shut.
 
+## Parse with an existing schema
+
+Use the Standard Schema your application already has. The schema owns
+the rules, transformations and issue paths. Import `parse` from
+`@big-time/yeet/schema`. Here the ferry receives a fare as text and
+the refund desk needs a number.
+
+```ts
+import { parse } from '@big-time/yeet/schema'
+import { z } from 'zod'
+
+const ticketSchema = z.object({
+  id: z.string(),
+  cents: z.string().transform(Number).pipe(z.int().positive()),
+})
+
+const ticket = await parse(ticketSchema, { id: '17', cents: '1201' })
+// Either<InvalidInput | Rejected, { id: string; cents: number }>
+// Right({ id: '17', cents: 1201 })
+```
+
+The example uses Zod. Any Standard Schema v1 validator works, and Yeet
+has no runtime dependency on a schema library. `parse` accepts `unknown`
+and always returns a promise, including for synchronous validators.
+
+- A success contains the schema's output, including any transformations.
+- An `InvalidInput` carries the original `issues` array. Use `recover` to
+  handle that tag or inspect the paths to send a row to quarantine.
+- A throw or rejection from the validator becomes `Rejected`. Errors
+  thrown while evaluating the arguments happen before `parse` runs.
+
+Inside an async generator, delegate when a bad row should stop the job.
+
+```ts
+import { either } from '@big-time/yeet'
+
+function fare(input: unknown) {
+  return either(async function* () {
+    const ticket = yield* await parse(ticketSchema, input)
+    return ticket.cents
+  })
+}
+```
+
+A schema can itself produce an outcome. Parsing a valid error envelope
+with `eitherSchema` gives `Right(Left(error))`. The outer result says
+whether the message was readable. The inner one says whether the operation
+succeeded. [The ferry's claims desk](nightmare-vii.md) uses this distinction.
+
 ## Accumulate errors with `validate`
+
+Use a generator when several domain operations can fail independently.
+Each check can use values from earlier steps or run inside a loop.
 
 ```ts
 import { ensure, validate } from '@big-time/yeet'
@@ -97,10 +167,19 @@ The mapper receives the original cause as `unknown`. If the mapper itself throws
 its defect becomes `Rejected`. In a scope, pass `signal` to the underlying operation
 inside the thunk for cooperative cancellation.
 
-A successful return passes through unchanged, including an `Either` value.
-For work that already returns `Promise<Either<E, A>>`, use `yield* await work()`
-to propagate its domain error. Use `raise.capture` to inspect the outcome
-locally and handle rejections too.
+If the work returns an `Either`, a single delegation handles both failure
+channels. The mapper sees only throws and rejections. An existing `Left`
+propagates unchanged and a `Right` supplies its value.
+
+```ts
+async function* refund() {
+  return yield* attempt(() => bank.credit(ticket), classifyCableFault)
+}
+```
+
+In [the ferry](nightmare-vii.md), a broken cable becomes `ReceiptLost`
+and can be retried. A returned `DisputedFare` skips the mapper. To keep
+either outcome as data, use `capture` or wrap it explicitly in `right`.
 
 ## Capture instead of short-circuit
 
@@ -109,13 +188,13 @@ A lookup might fail locally while the claim can still be approved. Suppose
 `readLedger(id)` returns `Either<'Offline', Policy>`.
 
 ```ts
-import { either } from '@big-time/yeet/flow'
+import { capture, either, left } from '@big-time/yeet/flow'
 
 function findPolicy(id: string) {
-  return either(function* (raise) {
-    const cached = raise.capture(readCache(id))
+  return either(function* () {
+    const cached = capture(readCache(id))
     if (cached._tag === 'Right') return cached.value
-    if (cached.error === 'Corrupt') return raise(cached.error)
+    if (cached.error === 'Corrupt') return left(cached.error)
     return yield* readLedger(id)
   })
 }
@@ -123,8 +202,8 @@ function findPolicy(id: string) {
 ```
 
 Only a cache miss reaches the ledger. An existing `Either` passes through
-`raise.capture` by identity. If the lookup itself can throw or reject, use
-`await raise.capture(() => readCache(id))` in an async flow. The captured
+`capture` by identity. If the lookup itself can throw or reject, use
+`await capture(() => readCache(id))` in an async flow. The captured
 error union then also includes `Rejected`.
 
 ## Independent inputs with `all` and `collectAll`

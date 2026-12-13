@@ -371,6 +371,33 @@ describe('serialization schemas', () => {
     expect(result).toEqual({ value: right(42) })
   })
 
+  it('accepts explicit undefined in Standard Schema metadata and issue paths', async () => {
+    const field = {
+      '~standard': {
+        version: 1,
+        vendor: 'external',
+        types: undefined,
+        validate(value: unknown) {
+          return typeof value === 'string'
+            ? { value: Number(value) }
+            : { issues: [{ message: 'Expected text', path: undefined }] }
+        },
+      },
+    } satisfies StandardSchemaV1<string, number>
+
+    const schema = eitherSchema({ value: field })
+    const parse = schema['~standard'].validate
+    const success = await parse({ _tag: 'Right', value: '1201' })
+    expect(success).toEqual({ value: right(1201) })
+    if (!success.issues && success.value._tag === 'Right') {
+      const cents: number = success.value.value
+      expect(cents).toBe(1201)
+    }
+    expect(await parse({ _tag: 'Right', value: false })).toEqual({
+      issues: [{ message: 'Expected text', path: ['value'] }],
+    })
+  })
+
   it('prefixes nested Standard Schema issue paths', async () => {
     const schema = eitherSchema({
       error: stringSchema,

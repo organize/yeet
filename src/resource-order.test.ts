@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { scoped } from './combinators.ts'
-import { type Either, isLeft } from './either.ts'
+import { type Either, isLeft, left } from './either.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -108,7 +108,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
       Array.from({ length: workerCount }, (_, worker) => worker),
       { concurrency: workerCount },
       async (worker, child) =>
-        await scoped(child, async function* ({ raise, signal: childScope }) {
+        await scoped(child, async function* ({ signal: childScope }) {
           yield* childScope.acquire(
             () => worker,
             () => {
@@ -130,7 +130,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
           await allStarted.promise
 
           if (worker === 0) {
-            return raise({ _tag: 'LiveDemoDetected' as const })
+            return left({ _tag: 'LiveDemoDetected' as const })
           }
 
           await aborted(childScope)

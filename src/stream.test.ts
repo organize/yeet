@@ -861,7 +861,7 @@ describe('yeet-style stream flows', () => {
   })
 
   it('uses sse with yield* next and a typed provider error', async () => {
-    const result = await either(async function* (raise) {
+    const result = await either(async function* () {
       const handled: string[] = []
 
       for await (const next of sse(
@@ -874,7 +874,7 @@ describe('yeet-style stream flows', () => {
       )) {
         const event = yield* next
         if (event.event === 'error') {
-          return raise({
+          return left({
             _tag: 'ProviderError' as const,
             data: event.data,
           })

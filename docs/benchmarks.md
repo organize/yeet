@@ -111,6 +111,9 @@ measurements.
 
 ## Async attempt
 
+These measurements predate 0.10. The current fixture compares eager
+`capture(work)` with lazy `attempt(work)` after the removal of `raise`.
+
 The fixture runs a sequential async generator with one step. The work returns
 a fulfilled promise or rejects with a shared error. These local medians measure
 runner overhead, with no I/O or optimizer. Each of five processes per engine

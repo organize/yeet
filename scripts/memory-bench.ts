@@ -90,7 +90,7 @@ const scenarios: Scenario[] = [
     async: false,
     iterations: SYNC_ITERATIONS,
     yeet: () =>
-      either(function* (_raise) {
+      either(function* () {
         const user = yield* getUser('1')
         return user
       }),
@@ -105,9 +105,9 @@ const scenarios: Scenario[] = [
     async: false,
     iterations: SYNC_ITERATIONS,
     yeet: () =>
-      either(function* (raise) {
+      either(function* () {
         const user = yield* getUser('1')
-        if (!user.active) yield* raise('Inactive' as const)
+        if (!user.active) yield* left('Inactive' as const)
         const orders = yield* getOrders(user.id)
         return { user, first: orders[0] }
       }),
@@ -124,7 +124,7 @@ const scenarios: Scenario[] = [
     async: false,
     iterations: SYNC_ITERATIONS,
     yeet: () =>
-      either(function* (_raise) {
+      either(function* () {
         const user = yield* getUser('not-found')
         return user
       }),
@@ -139,10 +139,10 @@ const scenarios: Scenario[] = [
     async: true,
     iterations: ASYNC_ITERATIONS,
     yeet: async () =>
-      either(async function* (raise) {
+      either(async function* () {
         const user = yield* await fetchUser('1')
         const orders = yield* await fetchOrders()
-        if (orders.length === 0) yield* raise('NoOrders' as const)
+        if (orders.length === 0) yield* left('NoOrders' as const)
         return { user, orders }
       }),
     betterResult: async () =>
@@ -158,7 +158,7 @@ const scenarios: Scenario[] = [
     async: true,
     iterations: ASYNC_ITERATIONS,
     yeet: async () =>
-      either(async function* (_raise) {
+      either(async function* () {
         const user = yield* await fetchUser('not-found')
         return user
       }),

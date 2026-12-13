@@ -1,14 +1,8 @@
 import { toRejectedLeft } from './async.ts'
-import { type Either, type Left, right } from './either.ts'
-
-type MaybeLeft = { readonly _tag?: unknown }
+import { type Either, isEither, right } from './either.ts'
 
 export function finishEither(ret: unknown): Either<any, any> {
-  return ret !== null &&
-    typeof ret === 'object' &&
-    (ret as MaybeLeft)._tag === 'Left'
-    ? (ret as unknown as Left<any>)
-    : right(ret)
+  return isEither(ret) ? ret : right(ret)
 }
 
 export function runSync<Eff extends Either<any, any>, Ret>(

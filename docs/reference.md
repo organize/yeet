@@ -6,13 +6,14 @@ Imports below come from the package root unless a subpath is shown.
 
 ## Core
 
-| API                  | Description                      |
-| -------------------- | -------------------------------- |
-| `left(error)`        | Create a `Left<E>`               |
-| `right(value)`       | Create a `Right<A>`              |
-| `isLeft(value)`      | Narrow to `Left`                 |
-| `isRight(value)`     | Narrow to `Right`                |
-| `outcomeTag(result)` | Get a display label for a result |
+| API                  | Description                                         |
+| -------------------- | --------------------------------------------------- |
+| `left(error)`        | Create a `Left<E>`                                  |
+| `right(value)`       | Create a `Right<A>`                                 |
+| `isEither(value)`    | Recognize a live Yeet outcome from an unknown input |
+| `isLeft(value)`      | Narrow to `Left`                                    |
+| `isRight(value)`     | Narrow to `Right`                                   |
+| `outcomeTag(result)` | Get a display label for a result                    |
 
 `outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
 `String(error._tag)` when the error is a tagged object and `String(error)`
@@ -42,7 +43,10 @@ selected domain tags on a settled `Either`. Available from the root and
 | `collect(fn)`                                                                              | Partition yielded values into errors and values            |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
-The callback receives the callable `raise` helper, including `raise.capture`.
+The callback takes no arguments. Both `either` and the scoped runners
+return live Yeet outcomes unchanged and wrap ordinary returns in `Right`.
+Use `right(outcome)` to retain one as data. A plain object with a matching
+`_tag` stays ordinary data. Use `fromJSON` to restore a serialized outcome.
 
 Every generator runner captures uncaught exceptions as `Rejected`, including
 bodies with no yields. For `either`, include `Rejected` in explicit error
@@ -56,7 +60,7 @@ ends iteration. Code that runs before calling a helper remains the
 caller's responsibility. Pass work as a thunk to capture its invocation.
 
 Import `scoped` from the root for resources, child work and cancellation.
-Its callback receives a single `{ raise, signal }` object.
+Its callback receives a single `{ signal }` object.
 
 With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
 the root took 900 bytes gzipped. The same measurement for `scoped` was
@@ -73,9 +77,13 @@ bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
 
 ## Concurrency
 
+Tasks passed to `fork`, `spawn`, the fork groups and `forkEach` can return
+an outcome synchronously or asynchronously. They can also be async
+generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
+
 | API                                               | Description                                                                                                             |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `all(inputs)`                                     | Run independent inputs concurrently and short-circuit by input order                                                    |
+| `all(inputs)`                                     | Wait for independent inputs and select the first failure in input order                                                 |
 | `collectAll(inputs)`                              | Run independent inputs concurrently and partition all outcomes                                                          |
 | `signal.fork(task)`                               | Start a child and inspect its outcome locally or propagate it with `yield* await`                                       |
 | `yield* signal.spawn(task)`                       | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
@@ -89,22 +97,24 @@ bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
 
 ## Guards And Async Helpers
 
-| API                               | Description                                                                        |
-| --------------------------------- | ---------------------------------------------------------------------------------- |
-| `ensure(condition, onFail)`       | Return `Right<void>` or `Left(onFail())`                                           |
-| `ensureNotNull(value, onNull)`    | Unwrap a non-nullish value or return `Left(onNull())`                              |
-| `yield* attempt(work, onReject?)` | Await a thunk in an async flow and short-circuit with `Rejected` or a mapped error |
-| `raise(error)`                    | Create a typed early return value                                                  |
-| `raise(fn)`                       | Capture synchronous throw or promise rejection as `Left<Rejected>`                 |
-| `raise(promiseLike)`              | Capture promise rejection as `Left<Rejected>`                                      |
-| `raise.capture(work)`             | Capture and flatten an outcome without short-circuiting                            |
-| `aborted(reason)`                 | Create an `Aborted` error payload                                                  |
-| `rejected(cause)`                 | Create a `Rejected` error payload                                                  |
-| `siblingSettled()`                | Get the race-loser cancellation reason singleton                                   |
-| `forkEachStopped()`               | Get the stopped-completion-stream reason singleton                                 |
-| `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                      |
+| API                               | Description                                                                                         |
+| --------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `ensure(condition, onFail)`       | Return `Right<void>` or `Left(onFail())`                                                            |
+| `ensureNotNull(value, onNull)`    | Unwrap a non-nullish value or return `Left(onNull())`                                               |
+| `yield* attempt(work, onReject?)` | Await a thunk in an async flow and short-circuit with `Rejected` or a mapped error                  |
+| `capture(work)`                   | Inspect an outcome, value, thunk or promise locally. Throws and rejections become `Left<Rejected>`. |
+| `aborted(reason)`                 | Create an `Aborted` error payload                                                                   |
+| `rejected(cause)`                 | Create a `Rejected` error payload                                                                   |
+| `siblingSettled()`                | Get the race-loser cancellation reason singleton                                                    |
+| `forkEachStopped()`               | Get the stopped-completion-stream reason singleton                                                  |
+| `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                                       |
 
 ## Serialization And Schemas
+
+Import [`parse(schema, input)`](composition.md#parse-with-an-existing-schema)
+and `InvalidInput` from `@big-time/yeet/schema`. The result is a
+`Promise<Either<InvalidInput | Rejected, Output>>` with the schema's
+inferred output. The other helpers below also have root exports.
 
 | API                                | Description                                           |
 | ---------------------------------- | ----------------------------------------------------- |

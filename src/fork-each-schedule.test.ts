@@ -2,7 +2,7 @@ import * as fc from 'fast-check'
 import { setImmediate } from 'node:timers/promises'
 import { expect, it } from 'vitest'
 
-import { aborted, rejected, type Rejected } from './async.ts'
+import { aborted, rejected, type Rejected, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
 import { right } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
@@ -15,6 +15,7 @@ async function exerciseRace(
   releaseFails: readonly boolean[],
   closeFails: boolean,
   reenterClose = false,
+  nested = false,
 ) {
   const parent = new AbortController()
   const held = releaseFails.map(() => Promise.withResolvers<void>())
@@ -51,36 +52,38 @@ async function exerciseRace(
     },
   }
 
+  async function* work(id: number, worker: ScopeSignal) {
+    yield* worker.acquire(
+      () => right(id),
+      async () => {
+        await gate(`start release ${id}`)
+        trace.push(`start release ${id}`)
+        await gate(`finish release ${id}`)
+        trace.push(`finish release ${id}`)
+        if (releaseFails[id]) throw `release ${id}`
+      },
+    )
+    const stopped = Promise.withResolvers<void>()
+    worker.addEventListener(
+      'abort',
+      () => {
+        if (id === 0 && reenterClose) reclosed = reclose?.()
+        stopped.resolve()
+      },
+      { once: true },
+    )
+    held[id]!.resolve()
+    await stopped.promise
+    return id
+  }
+
   const outcome = scoped(parent.signal, async function* ({ signal }) {
     const iterator = signal.forkEach(
       source,
       { concurrency: held.length + 1 },
-      async (id, child) => {
-        return await scoped(child, async function* ({ signal: worker }) {
-          yield* worker.acquire(
-            () => right(id),
-            async () => {
-              await gate(`start release ${id}`)
-              trace.push(`start release ${id}`)
-              await gate(`finish release ${id}`)
-              trace.push(`finish release ${id}`)
-              if (releaseFails[id]) throw `release ${id}`
-            },
-          )
-          const stopped = Promise.withResolvers<void>()
-          worker.addEventListener(
-            'abort',
-            () => {
-              if (id === 0 && reenterClose) reclosed = reclose?.()
-              stopped.resolve()
-            },
-            { once: true },
-          )
-          held[id]!.resolve()
-          await stopped.promise
-          return id
-        })
-      },
+      nested
+        ? async (id, child) => scoped(child, ({ signal }) => work(id, signal))
+        : work,
     )
     reclose = async () => await iterator.return!()
     for await (const item of iterator) {
@@ -143,34 +146,38 @@ function* smallSchedules(prefix: string[] = []): Generator<string[]> {
   }
 }
 
-it('joins cleanup and retains the first failure in every one-worker schedule', async () => {
-  for (const schedule of smallSchedules()) {
-    const pending = new Map<string, () => void>()
-    await Promise.all([
-      exerciseRace(
-        async (label) => {
-          expect(pending.has(label)).toBe(false)
-          await new Promise<void>((resolve) => pending.set(label, resolve))
-        },
-        [true],
-        true,
-        true,
-      ),
-      driveSchedule(),
-    ])
+it.each([false, true])(
+  'joins cleanup in every one-worker schedule (nested scope: %s)',
+  async (nested) => {
+    for (const schedule of smallSchedules()) {
+      const pending = new Map<string, () => void>()
+      await Promise.all([
+        exerciseRace(
+          async (label) => {
+            expect(pending.has(label)).toBe(false)
+            await new Promise<void>((resolve) => pending.set(label, resolve))
+          },
+          [true],
+          true,
+          true,
+          nested,
+        ),
+        driveSchedule(),
+      ])
 
-    async function driveSchedule() {
-      for (const label of schedule) {
-        // Drain promise continuations before checking the next enabled operation.
-        await setImmediate()
-        const release = pending.get(label)
-        expect(release, schedule.join(', ')).toBeDefined()
-        pending.delete(label)
-        release!()
+      async function driveSchedule() {
+        for (const label of schedule) {
+          // Drain promise continuations before checking the next enabled operation.
+          await setImmediate()
+          const release = pending.get(label)
+          expect(release, schedule.join(', ')).toBeDefined()
+          pending.delete(label)
+          release!()
+        }
       }
     }
-  }
-})
+  },
+)
 
 const scheduledTeardown = fc.asyncProperty(
   fc.scheduler(),
