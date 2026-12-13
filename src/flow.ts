@@ -26,9 +26,7 @@ export function either<Eff extends Either<any, any>, Ret>(
 ): Outcome<Eff, Ret> | Promise<Outcome<Eff, Ret>> {
   try {
     const gen = fn(raise)
-    return Symbol.asyncIterator in gen
-      ? runAsync(gen).catch(toRejectedLeft)
-      : runSync(gen)
+    return Symbol.asyncIterator in gen ? runAsync(gen) : runSync(gen)
   } catch (cause) {
     return toRejectedLeft(cause)
   }

@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
 import { createHook } from 'node:async_hooks'
 
-import type { Raise } from '../src/async.ts'
+import type { Raise, ScopeContext } from '../src/async.ts'
 
 import { attempt } from '../src/attempt.ts'
-import { all, collectAll, either, scoped } from '../src/combinators.ts'
-import { type Right, right } from '../src/either.ts'
+import {
+  all,
+  collectAll,
+  either,
+  scoped,
+  deadline,
+  retry,
+} from '../src/combinators.ts'
+import { type Either, type Right, left, right } from '../src/either.ts'
 
 const inputs = Array.from({ length: 32 }, (_, i) => right(i))
 const mixed = inputs.map((value, i): Right<number> | Promise<Right<number>> =>
@@ -52,7 +59,118 @@ async function measure(
   console.log(label, Math.round(rates.sort((a, b) => a - b)[3]!), 'units/s')
 }
 
-if (process.argv.includes('--attempt-optimizer')) {
+if (process.argv.includes('--bounds')) {
+  const { importBenchPair, cleanupBenchFixtures } =
+    await import('./bench-fixture.ts')
+  const source = `
+    import { either, recover, right, left } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}
+    const inputs = [right(1),left({_tag:'Missing',id:1}),left({_tag:'Denied'})]
+    export function lookup(i) {
+      return either(function*(){
+        const n = yield* recover(inputs[i], { Missing: e => right(e.id) })
+        return n + 1
+      })
+    }
+    export function lookupAsync(i) {
+      return either(async function*(){
+        const n = yield* recover(inputs[i], { Missing: e => right(e.id) })
+        return n + 1
+      })
+    }
+  `
+  type Lookup = Either<unknown, number>
+  try {
+    const pair = await importBenchPair<{
+      lookup: (i: number) => Lookup
+      lookupAsync: (i: number) => Promise<Lookup>
+    }>(source, 'recover')
+    for (const [name, { lookup, lookupAsync }] of Object.entries(pair)) {
+      await measure(
+        `${name}-recover`,
+        async () => {
+          let sum = 0
+          for (let i = 0; i < iterations; i++) {
+            for (let j = 0; j < 3; j++) {
+              const result = lookup(j)
+              sum += result._tag === 'Right' ? result.value : -1
+            }
+          }
+          return sum
+        },
+        3,
+      )
+      await measure(
+        `${name}-recover-async`,
+        async () => {
+          let sum = 0
+          for (let i = 0; i < iterations; i++) {
+            const result = await lookupAsync(i % 2)
+            sum += result._tag === 'Right' ? result.value : -1
+          }
+          return sum
+        },
+        2,
+      )
+    }
+  } finally {
+    await cleanupBenchFixtures()
+  }
+  const busy = left({ _tag: 'Busy' })
+  const policy = { attempts: 3, on: ['Busy'] } as const
+  // oxlint-disable-next-line require-yield
+  async function* read(): AsyncGenerator<never, number | typeof busy> {
+    return 1
+  }
+  // oxlint-disable-next-line require-yield
+  async function* blocked() {
+    return busy
+  }
+  async function* leased({ signal }: ScopeContext) {
+    return yield* signal.acquire(
+      () => 1,
+      () => {},
+    )
+  }
+  async function* lookup({ signal }: ScopeContext) {
+    let calls = 0
+    return yield* await retry(
+      { ...policy, signal },
+      async function* ({ signal: child }) {
+        const id = yield* child.acquire(
+          () => ++calls,
+          () => {},
+        )
+        if (id < 3) return busy
+        return id
+      },
+    )
+  }
+  // Keep the measured promise count free of harness wrappers.
+  /* oxlint-disable typescript/promise-function-async */
+  for (const [name, run, expected] of [
+    ['scoped', () => scoped(read), 1],
+    ['deadline', () => deadline({ ms: 60000 }, read), 1],
+    ['deadline-resource', () => deadline({ ms: 60000 }, leased), 1],
+    ['expired', () => deadline({ ms: 0 }, read), -1],
+    ['retry-success', () => retry(policy, read), 1],
+    ['retry-exhausted', () => retry(policy, blocked), -1],
+    ['deadline-retry-resource', () => deadline({ ms: 60000 }, lookup), 3],
+  ] as const) {
+    /* oxlint-enable typescript/promise-function-async */
+    await measure(
+      name,
+      async () => {
+        let sum = 0
+        for (let i = 0; i < iterations; i++) {
+          const result = await run()
+          sum += result._tag === 'Right' ? result.value : -1
+        }
+        return sum
+      },
+      expected,
+    )
+  }
+} else if (process.argv.includes('--attempt-optimizer')) {
   const { importBenchPair, cleanupBenchFixtures } =
     await import('./bench-fixture.ts')
   const source = `

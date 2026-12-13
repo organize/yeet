@@ -33,14 +33,19 @@ import { finishEither } from './generator.ts'
 import { domainTag, type DomainTag } from './recover.ts'
 import { selectSources, type SelectSource } from './select.ts'
 
+const CLOSED = /* @__PURE__ */ Promise.resolve(undefined)
 const NO_CLEANUP_FAILURES: readonly Rejected[] = []
 
 async function runScoped<Eff extends Either<any, any>, Ret>(
   body: ScopeBody<Eff, Ret>,
   scope: ScopeRuntime,
+  ms?: number,
 ): Promise<Either<any, any>> {
   let result: Either<any, any> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    if (ms !== undefined)
+      timer = setTimeout(() => scope.fail(left({ _tag: 'Timeout', ms })), ms)
     const gen = body({ raise, signal: scope.signal })
     let value: unknown
     let hasValue = false
@@ -105,6 +110,7 @@ async function runScoped<Eff extends Either<any, any>, Ret>(
           : withSuppressed(primary, [rejected(cause)])
     } else result = toRejectedLeft(cause)
   } finally {
+    if (timer !== undefined) clearTimeout(timer)
     const closeFailure = await scope.close()
     const cleanupFailures = scope.currentCleanupFailures()
     if (closeFailure !== undefined && closeFailure !== result) {
@@ -380,36 +386,28 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   }
 
   const signal = controller.signal as ScopeSignal
-  Object.defineProperties(signal, {
-    acquire: { configurable: true, value: acquireScopedResource },
-    spawn: { configurable: true, value: spawnScopedTask },
-    fork: { configurable: true, value: forkScopedTask },
-    forkAll: {
-      configurable: true,
-      value: forkGroup.bind(undefined, 'forkAll'),
-    },
-    forkFirst: {
-      configurable: true,
-      value: forkGroup.bind(undefined, 'forkFirst'),
-    },
-    forkRace: {
-      configurable: true,
-      value: forkGroup.bind(undefined, 'forkRace'),
-    },
-    broadcast: {
-      configurable: true,
-      value: async (
-        source: Parameters<typeof broadcast>[1],
-        consumers: Parameters<typeof broadcast>[2],
-        options: Parameters<typeof broadcast>[3],
-      ) =>
-        forkScopedTask(
-          async (child) => await broadcast(child, source, consumers, options),
-        ),
-    },
-    select: { configurable: true, value: select },
-    forkEach: { configurable: true, value: forkEachScopedTasks },
-  })
+  function method(key: keyof ScopeSignal, value: unknown) {
+    Object.defineProperty(signal, key, { configurable: true, value })
+  }
+  method('acquire', acquireScopedResource)
+  method('spawn', spawnScopedTask)
+  method('fork', forkScopedTask)
+  method('forkAll', forkGroup.bind(undefined, 'forkAll'))
+  method('forkFirst', forkGroup.bind(undefined, 'forkFirst'))
+  method('forkRace', forkGroup.bind(undefined, 'forkRace'))
+  method(
+    'broadcast',
+    async (
+      source: Parameters<typeof broadcast>[1],
+      consumers: Parameters<typeof broadcast>[2],
+      options: Parameters<typeof broadcast>[3],
+    ) =>
+      forkScopedTask(
+        async (child) => await broadcast(child, source, consumers, options),
+      ),
+  )
+  method('select', select)
+  method('forkEach', forkEachScopedTasks)
 
   const scope = {
     // The driver must join next() even if cancellation wins. Order its
@@ -428,7 +426,21 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
     },
     // oxlint-disable-next-line typescript/promise-function-async
     close: () => {
-      closePromise ??= closeScope()
+      if (closePromise) return closePromise
+      closing = true
+      parentCleanup?.()
+      // Keep the await boundary without allocating a fresh close promise
+      // when no child, acquisition, reader or resource needs to unwind.
+      if (
+        !children?.size &&
+        !opening &&
+        !readers?.size &&
+        !resources &&
+        !lateFailures &&
+        !failure
+      )
+        return CLOSED
+      closePromise = closeScope()
       return closePromise
     },
     beginAcquisition() {
@@ -467,8 +479,6 @@ function createScopeRuntime(parent?: AbortSignal): ScopeRuntime {
   } as const satisfies ScopeRuntime
 
   async function closeScope(): Promise<Left<any> | undefined> {
-    closing = true
-    parentCleanup?.()
     if (
       (children?.size || opening || readers?.size) &&
       !controller.signal.aborted
@@ -1171,26 +1181,26 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
 }
 
 /** Abort on expiry and wait for the scope to finish unwinding. */
-export async function deadline<Eff extends Either<any, any>, Ret>(
+// oxlint-disable-next-line typescript/promise-function-async
+export function deadline<Eff extends Either<any, any>, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
   body: ScopeBody<Eff, Ret>,
 ): ScopedOutcome<Eff | Left<Timeout>, Ret> {
-  const { ms, signal } = options
-  const invalid = checkDelay(ms)
-  if (invalid) return invalid
-  const scope = createScopeRuntime(signal)
-  const expire = () => scope.fail(left({ _tag: 'Timeout', ms }))
-  if (ms === 0) expire()
-  const timer = ms > 0 ? setTimeout(expire, ms) : undefined
   try {
-    return await runScoped(body, scope)
-  } finally {
-    clearTimeout(timer)
+    const { ms, signal } = options
+    const invalid = checkDelay(ms)
+    if (invalid) return Promise.resolve(invalid)
+    if (signal?.aborted) return Promise.resolve(left(aborted(signal.reason)))
+    if (ms === 0) return Promise.resolve(left({ _tag: 'Timeout', ms }))
+    return runScoped(body, createScopeRuntime(signal), ms)
+  } catch (cause) {
+    return Promise.resolve(toRejectedLeft(cause))
   }
 }
 
-async function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  await new Promise<void>((resolve) => {
+// oxlint-disable-next-line typescript/promise-function-async
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
     function finish() {
       clearTimeout(timer)
       signal?.removeEventListener('abort', finish)

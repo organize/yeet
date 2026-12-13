@@ -218,3 +218,39 @@ it('validates budgets before starting work', async () => {
     })
   }
 })
+
+it('skips the entire factory for zero budgets and gives a cancelled parent priority', async () => {
+  let calls = 0
+  function factory() {
+    calls++
+    return (async function* () {
+      return 1
+    })()
+  }
+  expect(await deadline({ ms: 0 }, factory)).toMatchObject({
+    error: { _tag: 'Timeout', ms: 0 },
+  })
+  expect(
+    await deadline({ ms: 0, signal: AbortSignal.abort('stop') }, factory),
+  ).toMatchObject({ error: aborted('stop') })
+  expect(calls).toBe(0)
+})
+
+it('retires the deadline timer while release is still pending', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const closing = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const job = deadline({ ms: 1000 }, async function* ({ signal }) {
+    return yield* signal.acquire(
+      () => 1,
+      async () => {
+        closing.resolve()
+        await gate.promise
+      },
+    )
+  })
+  await closing.promise
+  expect(vi.getTimerCount()).toBe(0)
+  gate.resolve()
+  expect(await job).toEqual(right(1))
+})
