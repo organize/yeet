@@ -1,13 +1,28 @@
 # Testing and replay
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
-Nightmares I through V on each runtime. The job uploads a `test-evidence`
+Nightmares I through VI on each runtime. The job uploads a `test-evidence`
 artifact with the coverage summary and one JSON record per fast-check property
 and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
 Tests and test helpers are excluded. [CI workflow](../.github/workflows/ci.yml)
 
 ## Concurrency
+
+The [deadline model](../src/bounds-fuzzer.test.ts) checks all six orders
+of completion, parent cancellation and expiry. Each order runs with a
+successful body, a domain error and a defect, each with a clean or broken
+release. These 36 cases use a controlled clock and hold release open to
+check that the caller cannot observe settlement early. This is exhaustive
+for that finite model. The same-tick timer race and cancellation during
+backoff have [separate tests](../src/bounds.test.ts).
+
+The retry property predicts the stopping point from the first attempt
+that succeeds, fails permanently, gets cancelled or fails to release.
+It compares the complete acquisition and release trace with that prefix.
+The recovery property checks handler dispatch against reserved tags and
+prototype keys. The budget property generates invalid delays and attempt
+counts and checks that no work starts.
 
 The [forkEach scheduling tests](../src/fork-each-schedule.test.ts) enumerate all
 40 enabled event orders in the one-worker model. With two to five workers,
@@ -50,6 +65,9 @@ Target the single property named in the report when supplying a path. Omit
 
 | Report property      | Test file                      | Test name filter                        |
 | -------------------- | ------------------------------ | --------------------------------------- |
+| retry-lifecycle      | src/bounds-fuzzer.test.ts      | matches a retry state machine           |
+| recover-dispatch     | src/bounds-fuzzer.test.ts      | dispatches once                         |
+| invalid-budgets      | src/bounds-fuzzer.test.ts      | rejects invalid budgets                 |
 | fork-each            | src/fork-each-schedule.test.ts | preserves primary and suppressed errors |
 | fork-each-regression | src/fork-each-schedule.test.ts | replays the minimized                   |
 | nested-iterators     | src/iterator-fuzzer.test.ts    | unwinds nested iterators                |
