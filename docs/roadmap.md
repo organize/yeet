@@ -30,14 +30,25 @@ and the optimizer optional. Version targets below are planning milestones.
 
 ## 0.9 — Recover and bound work
 
-- [ ] Recover selected domain tags. Narrow each handler's input, subtract
-      handled errors and add handler failures. Preserve unexpected defects,
-      cancellation and suppressed cleanup errors.
-- [ ] Add scoped deadlines. Distinguish timeout from parent cancellation,
-      cancel at expiry and join cleanup before returning. Test simultaneous
-      completion and expiry with a controlled clock.
-- [ ] Retry selected failures in fresh child scopes. Finish releasing each
-      attempt before starting the next. Test cancellation during backoff.
+- [x] [Capture defects in generator runners](reference.md#generator-runners).
+      Include `Rejected` in the inferred error type. Preserve prior failures
+      during cleanup and test the optimizer against the runtime.
+- [x] [Model deadlines and retry lifetimes](testing.md#concurrency).
+      Replay cancellation, expiry and completion in every order. Generate
+      invalid budgets, retry plans and throwing recovery handlers.
+
+- [x] [Recover selected domain tags](composition.md#recover-selected-tags).
+      Narrow each handler's input, subtract handled errors and add handler
+      failures. Preserve unexpected defects, cancellation and suppressed cleanup errors.
+- [x] [Add scoped deadlines](concurrency.md#deadlines-and-retries). Distinguish
+      timeout from parent cancellation, cancel at expiry and join cleanup.
+      Test simultaneous completion and expiry with a controlled clock.
+- [x] [Retry selected failures in fresh scopes](../examples/receipt-recovery.mts).
+      Release each attempt before the next. Test cancellation during backoff
+      and a failing release when the outer deadline expires.
+- [x] [Measure recovery, deadlines and retries](benchmarks.md#recovery-deadlines-and-retries)
+      on Node and Bun. Check optimized recovery against the runtime and
+      count promises on the combined deadline and retry path.
 
 ## Diagnostics and research
 

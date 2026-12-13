@@ -24,6 +24,52 @@ The error is `ExitError<E>`: the task's domain error, cancellation
 cleanup failures (`Suppressed`). A parent signal can carry a reason of any
 type, so `Aborted.reason` starts as `unknown`.
 
+## Deadlines and retries
+
+Give the whole receipt lookup one second, including any wait between
+attempts. Pass the outer signal into `retry` and the fresh attempt signal
+into the ledger. Here `readReceipt` can return `Busy` or `Missing`.
+
+```ts
+import { deadline, retry } from '@big-time/yeet'
+
+const result = await deadline(
+  { ms: 1000, signal: request.signal },
+  async function* ({ signal }) {
+    return yield* await retry(
+      { signal, attempts: 3, on: ['Busy'], backoffMs: 50 },
+      async function* ({ signal: child }) {
+        return yield* await ledger.readReceipt(claimId, child)
+      },
+    )
+  },
+)
+```
+
+`attempts` includes the first call. Each attempt owns a new scope.
+After a plain `Busy`, yeet joins the children and releases the resources
+before waiting 50 ms. Cancellation interrupts the wait. The last allowed
+attempt returns its own outcome. A `Missing` ends the loop immediately,
+as do `Rejected`, `Aborted` and `Suppressed`. Only retry work that is safe
+to repeat. A scope cannot undo a write that reached the ledger.
+
+The deadline timer starts before the body. Expiry aborts the scope with
+`{ _tag: 'Timeout', ms: 1000 }`. A parent that cancels first produces
+`Aborted` with its original reason. Zero milliseconds skips the body.
+Once the scope begins closing, the timer cannot replace the outcome.
+If expiry wins and a release fails, `Suppressed` keeps `Timeout` as its
+primary error.
+
+Cancellation is cooperative. A pending read that ignores the signal can
+delay return indefinitely. Allow time for cleanup even when every read
+cooperates. Delays must be integer milliseconds from 0 to 2,147,483,647.
+The attempt count must be a positive safe integer. Invalid budgets return
+`Left<Rejected>` with a `RangeError` cause before the body starts.
+
+[Run the receipt example](../examples/receipt-recovery.mts) to see a
+busy connection released before the second lookup and a missing receipt
+[recovered from cache](./composition.md#recover-selected-tags).
+
 ## Scoped Forks
 
 Every `scoped` invocation owns a signal, even without a parent. The sequential
@@ -390,9 +436,12 @@ A pending await must settle before the generator can unwind. Pass the child
 signal through to the underlying operation. An uncooperative operation can
 keep the scope open indefinitely.
 
-If a lexical `using` or `await using` disposer throws while the generator is
-unwinding, the exception propagates. Multiple throwing lexical disposers follow
-JavaScript's native `SuppressedError` rules.
+An uncaught body exception or rejected await becomes `Left<Rejected>`.
+If cancellation or a yielded failure already won, a failing lexical
+disposer appears in `Suppressed.suppressed`. When several lexical disposers
+fail together, the rejection cause keeps JavaScript's native
+`SuppressedError` chain. A pending operation that rejects with the exact
+abort reason adds no second failure.
 
 ## Broadcast one source to named consumers
 

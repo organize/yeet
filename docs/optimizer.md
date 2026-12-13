@@ -20,13 +20,21 @@ In an async `either`, the optimizer recognizes direct imports of `attempt`
 from the root and `/flow`, including aliases. It evaluates both arguments in
 order, then invokes and awaits the thunk inside a `try` block. On failure,
 it returns a `Left` containing the mapped error or a `Rejected` value.
-A throw while constructing or invoking the mapper still reaches the
-surrounding code. A wrapper or local variable can hide an operation from
+A mapper that throws yields `Rejected`. An exception while constructing
+the mapper reaches any local catch first. The generated runner captures
+uncaught exceptions just like the interpreter. A wrapper or local variable can hide an operation from
 static analysis, so the generated code checks for a lazy step at runtime.
 
 The same optimization applies to `yield* await raise(() => work())` when
 the argument is an inline function. Existing promises and ambiguous overloads
 still use `raise`. The `scoped` runner always retains its runtime driver.
+
+For `yield* recover(...)` and `yield* await` of `deadline`, `retry` or
+`scoped`, a known import guarantees a settled outcome. The optimizer
+keeps the call and the `Left` check, then awaits the success value. It
+can omit the check for a lazy `Attempt`. Aliased imports qualify.
+Shadowed functions and unknown wrappers retain the runtime check.
+[Recovery measurements](benchmarks.md#recovery-deadlines-and-retries)
 Keep `yield* signal.acquire(...)` and `yield* signal.spawn(...)` in that
 runner. A nested sequential generator delegating to these methods also
 stays on the runtime path. The transform cannot infer arbitrary helpers'
@@ -67,7 +75,7 @@ const result = e(function* () {
   return yield* right(42)
 })
 
-// inferred: Either<never, number>
+// inferred: Either<Rejected, number>
 ```
 
 The optimizer understands a few yeet primitives deeply enough to erase the
@@ -84,7 +92,7 @@ const result = either(function* ({ raise }) {
 })
 // inferred:
 // Either<
-//   "MissingId" | "EmptyId",
+//   "MissingId" | "EmptyId" | Rejected,
 //   { id: string; cached: Either<CacheError, Cached> }
 // >
 ```
@@ -103,7 +111,7 @@ const lowered = (() => {
 })()
 // inferred:
 // Either<
-//   "MissingId" | "EmptyId",
+//   "MissingId" | "EmptyId" | Rejected,
 //   { id: string; cached: Either<CacheError, Cached> }
 // >
 ```

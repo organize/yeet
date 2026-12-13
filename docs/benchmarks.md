@@ -8,6 +8,50 @@ generator runtime, and through source transformed by yeet's unplugin. Stream
 rows compare a small manual NDJSON parser with yeet's full stream helper before
 and after lowering.
 
+## Recovery, deadlines and retries
+
+The [bounds benchmark](../bench/core.mts) measures the cost of managing
+work that finishes immediately. For the combined case, a deadline owns a
+retry loop. Each attempt acquires and releases a resource. The first two
+report `Busy` and the third succeeds. No backoff or network delay enters
+the timed loop.
+
+```sh
+node bench/core.mts --bounds
+bun bench/core.mts --bounds
+node bench/core.mts --bounds --promises
+```
+
+These local measurements compare the 0.9 working tree immediately before
+and after the performance pass. Each cell gives completed operations per
+second, rounded to the nearest thousand. Higher is better. The last column
+counts Node promise initializations per operation, including the caller's
+await, measured separately with `async_hooks`.
+
+| Operation                                 | Node 26.8.1 before → after | Bun 1.4.5 before → after | Promises |
+| ----------------------------------------- | -------------------------: | -----------------------: | -------: |
+| Empty scope                               |              949k → 1,332k |          1,635k → 2,302k |    9 → 8 |
+| Deadline, immediate success               |              813k → 1,095k |          1,379k → 1,981k |   11 → 8 |
+| Deadline with one resource                |                598k → 749k |          1,065k → 1,401k |  18 → 16 |
+| Retry, first attempt succeeds             |              952k → 1,291k |          1,389k → 2,065k |  11 → 10 |
+| Retry, all three fail                     |                318k → 432k |              512k → 710k |  29 → 26 |
+| Deadline with three resource acquisitions |                147k → 180k |              228k → 268k |  64 → 61 |
+| Async recovery, runtime                   |            2,023k → 2,040k |          3,600k → 3,764k |   10 → 9 |
+| Async recovery, optimized                 |          16,812k → 17,072k |        18,547k → 17,525k |    4 → 4 |
+
+Each process warms up three times and reports the median of seven samples
+of 16,384 operations. The table takes the median of three process runs per
+version, reversing the run order for the middle pair. Async recovery
+alternates a success and a handled `Missing`. The separate synchronous
+fixture counts a success, a handled failure and an unhandled failure as
+one unit. Recovery timings varied across runs. The optimizer removes a
+redundant check, with no consistent throughput gain across engines.
+
+A zero budget now skips the scope and generator factory completely. That
+case went from ten promise initializations to two. It measures the cost of
+declining to start work. It says nothing about cancellation latency once
+a task has started.
+
 ## Consumer type checking
 
 Run `bun run bench:types` to rebuild the package and check generated consumers

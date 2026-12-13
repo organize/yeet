@@ -25,24 +25,42 @@ available from `@big-time/yeet/result`. The Standard Schema adapters are
 available from `@big-time/yeet/schema`. Both subpaths share the root entry's
 constructors, including when imported directly in Node or Bun.
 
+[`recover(outcome, handlers)`](composition.md#recover-selected-tags) handles
+selected domain tags on a settled `Either`. Available from the root and
+`@big-time/yeet/flow`.
+
 ## Generator Runners
 
-| API                         | Description                                                |
-| --------------------------- | ---------------------------------------------------------- |
-| `either(fn)`                | Short-circuiting sync or async generator runner            |
-| `scoped([parent,] asyncFn)` | Run with a `ScopeContext` and return `Promise<Exit<E, A>>` |
-| `validate(fn)`              | Accumulate every yielded error                             |
-| `firstOf(fn)`               | Return the first yielded `Right`                           |
-| `collect(fn)`               | Partition yielded values into errors and values            |
+| API                                                                                        | Description                                                |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `either(fn)`                                                                               | Short-circuiting sync or async generator runner            |
+| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeContext` and return `Promise<Exit<E, A>>` |
+| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`         |
+| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                   |
+| `validate(fn)`                                                                             | Accumulate every yielded error                             |
+| `firstOf(fn)`                                                                              | Return the first yielded `Right`                           |
+| `collect(fn)`                                                                              | Partition yielded values into errors and values            |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
 The callback receives the callable `raise` helper, including `raise.capture`.
+
+Every generator runner captures uncaught exceptions as `Rejected`, including
+bodies with no yields. For `either`, include `Rejected` in explicit error
+unions and exhaustive switches. A local `try` block can still handle an
+exception inside the body. A guard factory or `attempt` mapper that throws
+produces a `Left<Rejected>` at the step itself.
+
+`validate` and `firstOf` append defects to the errors already observed.
+`collect` retains both arrays and appends the defect to `errors`. A defect
+ends iteration. Code that runs before calling a helper remains the
+caller's responsibility. Pass work as a thunk to capture its invocation.
+
 Import `scoped` from the root for resources, child work and cancellation.
 Its callback receives a single `{ raise, signal }` object.
 
 With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
-the root took 915 bytes gzipped. The same measurement for `scoped` was
-5,609 bytes. To compare imports in your own project, put one
+the root took 900 bytes gzipped. The same measurement for `scoped` was
+5,601 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js

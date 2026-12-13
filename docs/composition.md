@@ -7,6 +7,41 @@ stops the batch. At the expense form, that would mean asking an employee to
 fix the amount, resubmit, then discover the missing receipt. Pick the helper
 according to what the caller can do with the outcome.
 
+## Recover selected tags
+
+A missing receipt can come from the cache. A denied request has to go
+back to the caller. Apply `recover` to the settled outcome before using
+`yield*`, since delegating the original `Left` would end the generator.
+
+```ts
+import { recover, left, right, type Either } from '@big-time/yeet'
+
+type Missing = { _tag: 'Missing'; id: number }
+type Denied = { _tag: 'Denied'; reason: string }
+
+function receipt(
+  input: Either<Missing | Denied, string>,
+  cache: Map<number, string>,
+) {
+  return recover(input, {
+    Missing: ({ id }) => {
+      const copy = cache.get(id)
+      return copy === undefined ? left({ _tag: 'CacheMiss', id }) : right(copy)
+    },
+  })
+}
+// Either<Rejected | Denied | { readonly _tag: 'CacheMiss'; readonly id: number }, string>
+```
+
+Each key narrows its handler's argument. The handler returns an `Either`
+synchronously and runs at most once. Its new failures and success values
+join the result type. A handler that throws produces `Left<Rejected>`. Both the root and
+`@big-time/yeet/flow` export `recover`.
+
+A success, an unmatched failure, or a `Rejected`, `Aborted` or `Suppressed`
+passes through unchanged. If a transaction failed to close after reporting
+`Missing`, the caller still needs to see both failures. The cache stays shut.
+
 ## Accumulate errors with `validate`
 
 ```ts
@@ -28,7 +63,7 @@ function checkForm(cents: number, receipt: string) {
 }
 
 const form = checkForm(0, '')
-// Either<('InvalidAmount' | 'MissingReceipt')[], { cents: number; receipt: string }>
+// Either<('InvalidAmount' | 'MissingReceipt' | Rejected)[], { cents: number; receipt: string }>
 // Left(['InvalidAmount', 'MissingReceipt'])
 ```
 
@@ -55,11 +90,11 @@ function lookup(id: string, fetchUser: (id: string) => Promise<User>) {
   })
 }
 // Promise<Either<{ readonly _tag: 'UserUnavailable'; readonly id: string;
-//                  readonly cause: unknown }, User>>
+//                  readonly cause: unknown } | Rejected, User>>
 ```
 
-The mapper receives the original cause as `unknown`. If it throws, the
-exception escapes. In a scope, pass `signal` to the underlying operation
+The mapper receives the original cause as `unknown`. If the mapper itself throws,
+its defect becomes `Rejected`. In a scope, pass `signal` to the underlying operation
 inside the thunk for cooperative cancellation.
 
 A successful return passes through unchanged, including an `Either` value.
@@ -84,7 +119,7 @@ function findPolicy(id: string) {
     return yield* readLedger(id)
   })
 }
-// Either<'Corrupt' | 'Offline', Policy>
+// Either<'Corrupt' | 'Offline' | Rejected, Policy>
 ```
 
 Only a cache miss reaches the ledger. An existing `Either` passes through

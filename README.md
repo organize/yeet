@@ -1,6 +1,6 @@
 # yeet
 
-**Typed failures and structured concurrency for TypeScript.** Write a function that can fail at three different steps. Its caller gets a union of the three errors. Run that function across four workers and yeet also takes care of who cancels the workers, who waits for them, and when it's safe to close their connection.
+**Typed failures and structured concurrency for TypeScript.** Write a function that can fail at three different steps. Its caller gets a union of the three domain errors and `Rejected` for unexpected failures. Run that function across four workers and yeet also takes care of who cancels the workers, who waits for them, and when it's safe to close their connection.
 
 The example that earned its place in this repo starts with an expense report. Finance sends a malformed row, eight GPUs billed as ergonomic stationery, and a live demo. The demo stops the batch. The GPU transaction throws during rollback. The caller gets the original incident **and** the rollback defect in one serializable result. Forty backlog rows stay unread. [Read the incident report.](docs/nightmare-i.md)
 
@@ -44,6 +44,7 @@ function approve(claim: Claim) {
 
 // Inferred error: { _tag: 'InvalidAmount'; cents: number }
 //               | { readonly _tag: 'LiveDemo'; readonly id: string }
+//               | Rejected
 // Inferred success: number
 ```
 
@@ -62,6 +63,8 @@ function receipt(claim: Claim): string {
       switch (error._tag) {
         case 'InvalidAmount':
           return `Check the amount: ${error.cents} cents`
+        case 'Rejected':
+          return 'Approval failed unexpectedly'
         case 'LiveDemo':
           return `Send claim ${error.id} to a human`
         default:
@@ -130,7 +133,7 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 
 ## Benchmarks
 
-With Bun 1.4.5, a minified browser bundle importing just `either` measured **915 bytes gzipped**. Importing just `scoped` measured **5,609 bytes**. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
+With Bun 1.4.5, a minified browser bundle importing just `either` measured **900 bytes gzipped**. Importing just `scoped` measured **5,601 bytes**. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
 
 ## Nightmares
 
