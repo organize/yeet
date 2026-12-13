@@ -4,6 +4,7 @@ import {
   type ForkEachCompletion,
   type ForkEachTask,
   type ScopeTask,
+  type Rejected,
 } from './async.ts'
 import { either } from './combinators.ts'
 import {
@@ -11,7 +12,6 @@ import {
   type Left,
   type Right,
   type SerializedEither,
-  isLeft,
   left,
   right,
 } from './either.ts'
@@ -31,10 +31,7 @@ const narrowError: NarrowError = {
   detail: 'specific',
 }
 
-const unwrapInfallible = <A>(result: Either<never, A>): A =>
-  isLeft(result) ? result.error : result.value
-
-describe('variance and infallible inference', () => {
+describe('variance and runner inference', () => {
   it('keeps immutable Either branches covariant', () => {
     const narrowLeft: Left<NarrowError> = left(narrowError)
     const wideLeft: Left<WideError> = narrowLeft
@@ -71,7 +68,7 @@ describe('variance and infallible inference', () => {
     expect(wideCompletion).toBe(narrowCompletion)
   })
 
-  it('infers never for effect-free sync and async either bodies', async () => {
+  it('includes Rejected for yield-free sync and async either bodies', async () => {
     const sync = either(
       // oxlint-disable-next-line require-yield
       function* () {
@@ -85,17 +82,17 @@ describe('variance and infallible inference', () => {
       },
     )
 
-    const typedSync: Either<never, 42> = sync
-    const typedAsync: Promise<Either<never, 'ready'>> = asyncResult
+    const typedSync: Either<Rejected, 42> = sync
+    const typedAsync: Promise<Either<Rejected, 'ready'>> = asyncResult
 
-    expect(unwrapInfallible(typedSync)).toBe(42)
-    expect(unwrapInfallible(await typedAsync)).toBe('ready')
+    expect(typedSync).toMatchObject({ _tag: 'Right', value: 42 })
+    expect(await typedAsync).toMatchObject({ _tag: 'Right', value: 'ready' })
   })
 
   it('preserves generic error types for sequential async delegation', async () => {
     async function read<E>(
       input: Either<E, number>,
-    ): Promise<Either<E, number>> {
+    ): Promise<Either<E | Rejected, number>> {
       return either(async function* () {
         return yield* input
       })

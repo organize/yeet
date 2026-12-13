@@ -106,6 +106,33 @@ function simplify(value: unknown): unknown {
 }
 
 describe('yeet unplugin transform', () => {
+  it('keeps uncaught defects and the accumulated prefix in every lowered runner', async () => {
+    const expected = { _tag: 'Rejected', cause: 'fault' }
+    for (const [runner, step] of [
+      ['either', 'yield* right(1)'],
+      ['validate', 'yield* check(left("earlier"))'],
+      ['firstOf', 'yield left("earlier")'],
+      ['collect', 'yield right(1); yield left("earlier")'],
+    ] as const) {
+      const params = runner === 'validate' ? 'check' : ''
+      const { runtime, optimized, code } = await runBoth(`
+        export function run(){
+          return ${runner}(function* (${params}) {
+            ${step}
+            throw 'fault'
+          })
+        }`)
+      expect(code).not.toContain('function*')
+      const errors = ['earlier', expected]
+      const outcome =
+        runner === 'collect'
+          ? { errors, values: [1] }
+          : { _tag: 'Left', error: runner === 'either' ? expected : errors }
+      expect(runtime).toMatchObject(outcome)
+      expect(optimized).toMatchObject(outcome)
+    }
+  })
+
   it('preserves outcomes and effect order across generated generator bodies', async () => {
     const statement = fc.constantFrom(
       '{ const n = yield* right(mark(1)); total += n }',
@@ -124,14 +151,12 @@ describe('yeet unplugin transform', () => {
           export async function run() {
             const trace = []
             const mark = n => { trace.push(n); return n }
-            try {
-              const result = await either(${asyncMode ? 'async ' : ''}function* () {
+            const result = await either(${asyncMode ? 'async ' : ''}function* () {
                 let total = yield* right(${asyncMode ? 'Promise.resolve(mark(0))' : 'mark(0)'})
                 ${statements.join('\n')}
                 return total
               })
-              return { result, trace }
-            } catch (thrown) { return { thrown, trace } }
+            return { result, trace }
           }`
           const { runtime, optimized, code } = await runBoth(body)
           expect(code).not.toContain('function*')
@@ -296,14 +321,21 @@ describe('yeet unplugin transform', () => {
     expect(transformed?.optimized).toBe(1)
     expect(transformed?.code.replaceAll('@big-time/yeet', '<yeet>'))
       .toMatchInlineSnapshot(`
-      "import { right as _yeetRight } from "<yeet>";
-      import { either as e, right } from '<yeet>';
-      export const result = (() => {
-        const _yeetValue = 41;
-        const value = _yeetValue;
-        return _yeetRight(value + 1);
-      })();"
-    `)
+        "import { right as _yeetRight, left as _yeetLeft } from "<yeet>";
+        import { either as e, right } from '<yeet>';
+        export const result = (() => {
+          try {
+            const _yeetValue = 41;
+            const value = _yeetValue;
+            return _yeetRight(value + 1);
+          } catch (_cause) {
+            return _yeetLeft({
+              _tag: "Rejected",
+              cause: _cause
+            });
+          }
+        })();"
+      `)
   })
 
   it('leaves unrelated or shadowed either calls alone', () => {

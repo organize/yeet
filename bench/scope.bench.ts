@@ -2,6 +2,7 @@ import { describe, it, type Bench } from 'vitest'
 
 import {
   type Exit,
+  type Rejected,
   forkEachStopped,
   rejected,
   siblingSettled,
@@ -384,7 +385,7 @@ async function yeetAbortDuringAcquire(): Promise<Either<unknown, unknown>> {
   })
 }
 
-async function yeetWithoutSignal(): Promise<Either<never, number>> {
+async function yeetWithoutSignal(): Promise<Either<Rejected, number>> {
   // oxlint-disable-next-line require-yield
   return await either(async function* () {
     return 1

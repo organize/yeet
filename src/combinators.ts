@@ -39,8 +39,6 @@ async function runScoped<Eff extends Either<any, any>, Ret>(
   scope: ScopeRuntime,
 ): Promise<Either<any, any>> {
   let result: Either<any, any> | undefined
-  let thrown = false
-  let thrownCause: unknown
   try {
     const gen = body({ raise, signal: scope.signal })
     let value: unknown
@@ -50,17 +48,34 @@ async function runScoped<Eff extends Either<any, any>, Ret>(
     while (true) {
       const existing = scope.currentFailure()
       if (existing !== undefined) {
-        await gen.return(undefined as Ret)
         result = existing
+        await gen.return(undefined as Ret)
         break
       }
 
       const pending = hasValue ? gen.next(value) : gen.next()
       const next = await scope.waitForStep(pending)
       if (isScopeFailure(next)) {
-        await pending
-        await gen.return(undefined as Ret)
+        const settled = await pending
+        // A delegated scope can finish unwinding after cancellation won
+        // this step. Retain its cleanup defects without duplicating those
+        // already recorded by owned children.
+        const late = settled.value
+        if (
+          late instanceof Left &&
+          late !== next &&
+          late !== scope.currentFailure() &&
+          isSuppressedError(late.error)
+        ) {
+          const recorded = scope.currentCleanupFailures()
+          scope.appendCleanupFailures(
+            cleanupFailuresFromError(late.error).filter(
+              (error) => !recorded.includes(error),
+            ),
+          )
+        }
         result = next
+        await gen.return(undefined as Ret)
         break
       }
 
@@ -71,22 +86,26 @@ async function runScoped<Eff extends Either<any, any>, Ret>(
 
       const eff = next.value
       if (eff._tag === 'Left') {
-        await gen.return(undefined as Ret)
         result = eff
+        await gen.return(undefined as Ret)
         break
       }
       value = eff.value
       hasValue = true
     }
   } catch (cause) {
-    thrown = true
-    thrownCause = cause
+    const primary = result ?? scope.currentFailure()
+    if (primary?._tag === 'Left') {
+      // An interrupted operation may reject with the signal's own reason.
+      // Only a distinct failure adds a cleanup defect.
+      result =
+        scope.signal.aborted && Object.is(cause, scope.signal.reason)
+          ? primary
+          : withSuppressed(primary, [rejected(cause)])
+    } else result = toRejectedLeft(cause)
   } finally {
     const closeFailure = await scope.close()
     const cleanupFailures = scope.currentCleanupFailures()
-    if (thrown) {
-      throwWithCleanupFailures(thrownCause, cleanupFailures)
-    }
     if (closeFailure !== undefined && closeFailure !== result) {
       result =
         result?._tag === 'Left'
@@ -100,28 +119,7 @@ async function runScoped<Eff extends Either<any, any>, Ret>(
     }
   }
 
-  if (result === undefined) {
-    throw new Error('Unreachable: scoped completed without a result')
-  }
   return result
-}
-
-function throwWithCleanupFailures(
-  cause: unknown,
-  cleanupFailures: readonly Rejected[],
-): never {
-  let combined = cause
-  for (let index = cleanupFailures.length - 1; index >= 0; index--) {
-    const cleanup = cleanupFailures[index]
-    if (cleanup !== undefined) {
-      combined = new SuppressedError(
-        cleanup.cause,
-        combined,
-        'An error was suppressed during disposal',
-      )
-    }
-  }
-  throw combined
 }
 
 type ScopeRuntime = {
@@ -153,8 +151,8 @@ class AcquisitionIterator implements AsyncIterableIterator<
   unknown
 > {
   #pending: Promise<IteratorResult<Left<any>, any>> | undefined
-  // 0 = active, 1 = done, 2 = yielded failure awaiting the protocol check.
-  #state: 0 | 1 | 2 = 0
+  // A failed acquisition yields once and then completes.
+  #finished = false
   #stopRequested = false
   readonly #done = { done: true, value: undefined } as const
   readonly #owner: ScopeRuntime
@@ -177,36 +175,27 @@ class AcquisitionIterator implements AsyncIterableIterator<
 
   // oxlint-disable-next-line typescript/promise-function-async
   next(): Promise<IteratorResult<Left<any>, any>> {
-    if (this.#state !== 0) {
-      if (this.#state === 2) {
-        this.#state = 1
-        return Promise.reject(
-          new Error('Unreachable: acquisition failure was ignored'),
-        )
-      }
+    if (this.#finished) {
       return Promise.resolve(this.#done)
     }
     if (this.#pending === undefined) {
       this.#pending = this.#run()
       return this.#pending
     }
-    // oxlint-disable-next-line typescript/no-unnecessary-condition
-    return this.#state === 0
-      ? this.#pending.then(() => this.#done)
-      : Promise.resolve(this.#done)
+    return this.#pending.then(() => this.#done)
   }
 
   async return(value?: any): Promise<IteratorReturnResult<any>> {
     this.#stopRequested = true
     if (this.#pending !== undefined) await this.#pending
-    this.#state = 1
+    this.#finished = true
     return { done: true, value }
   }
 
   async throw(cause?: unknown): Promise<IteratorResult<Left<any>, any>> {
     this.#stopRequested = true
     if (this.#pending !== undefined) await this.#pending
-    this.#state = 1
+    this.#finished = true
     throw cause
   }
 
@@ -256,7 +245,7 @@ class AcquisitionIterator implements AsyncIterableIterator<
       const after = dominantFailure(this.#owner)
       if (after !== undefined) return this.#fail(after)
 
-      this.#state = 1
+      this.#finished = true
       return this.#stopRequested ? this.#done : { done: true, value: resource }
     } finally {
       this.#owner.endAcquisition()
@@ -264,7 +253,7 @@ class AcquisitionIterator implements AsyncIterableIterator<
   }
 
   #fail(failure: Left<any>): IteratorYieldResult<Left<any>> {
-    this.#state = 2
+    this.#finished = true
     return { done: false, value: failure }
   }
 }
@@ -1159,7 +1148,10 @@ export function scoped<Eff extends Either<any, any>, Ret>(
   body?: ScopeBody<Eff, Ret>,
 ): Promise<Either<any, any>> {
   const run = typeof parentOrBody === 'function' ? parentOrBody : body
-  if (!run) throw new TypeError('scoped requires an async generator')
+  if (!run)
+    return Promise.resolve(
+      toRejectedLeft(new TypeError('scoped requires an async generator')),
+    )
   const scope = createScopeRuntime(
     typeof parentOrBody === 'function' ? undefined : parentOrBody,
   )
@@ -1207,18 +1199,23 @@ export type Check = typeof check
  */
 export function validate<Eff extends Either<any, any>, Ret>(
   fn: (check: Check) => Generator<Eff, Ret>,
-): Either<InferE<Eff>[], Ret> {
-  const gen = fn(check)
-  let errors: InferE<Eff>[] | undefined
-  let next = gen.next()
+): Either<(InferE<Eff> | Rejected)[], Ret> {
+  let errors: (InferE<Eff> | Rejected)[] | undefined
+  try {
+    const gen = fn(check)
+    let next = gen.next()
 
-  while (!next.done) {
-    const eff = next.value
-    if (eff._tag === 'Left') (errors ??= []).push(eff.error)
-    next = gen.next()
+    while (!next.done) {
+      const eff = next.value
+      if (eff._tag === 'Left') (errors ??= []).push(eff.error)
+      next = gen.next()
+    }
+
+    return errors === undefined ? right(next.value) : left(errors)
+  } catch (cause) {
+    ;(errors ??= []).push(rejected(cause))
+    return left(errors)
   }
-
-  return errors === undefined ? right(next.value) : left(errors)
 }
 
 /**
@@ -1239,22 +1236,27 @@ export function validate<Eff extends Either<any, any>, Ret>(
  */
 export function firstOf<Eff extends Either<any, any>, Ret>(
   fn: () => Generator<Eff, Ret>,
-): Either<InferE<Eff>[], InferA<Eff> | Ret> {
-  const gen = fn()
-  let errors: InferE<Eff>[] | undefined
-  let next = gen.next()
+): Either<(InferE<Eff> | Rejected)[], InferA<Eff> | Ret> {
+  let errors: (InferE<Eff> | Rejected)[] | undefined
+  try {
+    const gen = fn()
+    let next = gen.next()
 
-  while (!next.done) {
-    const eff = next.value
-    if (eff._tag === 'Right') {
-      gen.return(undefined as Ret)
-      return right(eff.value)
+    while (!next.done) {
+      const eff = next.value
+      if (eff._tag === 'Right') {
+        gen.return(undefined as Ret)
+        return right(eff.value)
+      }
+      ;(errors ??= []).push(eff.error)
+      next = gen.next()
     }
-    ;(errors ??= []).push(eff.error)
-    next = gen.next()
-  }
 
-  return errors === undefined ? right(next.value) : left(errors)
+    return errors === undefined ? right(next.value) : left(errors)
+  } catch (cause) {
+    ;(errors ??= []).push(rejected(cause))
+    return left(errors)
+  }
 }
 
 /**
@@ -1282,19 +1284,22 @@ export type Collected<E, A> = { errors: E[]; values: A[] }
  */
 export function collect<Eff extends Either<any, any>>(
   fn: () => Generator<Eff, void>,
-): Collected<InferE<Eff>, InferA<Eff>> {
-  const gen = fn()
-  const errors: InferE<Eff>[] = []
+): Collected<InferE<Eff> | Rejected, InferA<Eff>> {
+  const errors: (InferE<Eff> | Rejected)[] = []
   const values: InferA<Eff>[] = []
-  let next = gen.next()
+  try {
+    const gen = fn()
+    let next = gen.next()
 
-  while (!next.done) {
-    const eff = next.value
-    if (eff._tag === 'Left') errors.push(eff.error)
-    else values.push(eff.value)
-    next = gen.next()
+    while (!next.done) {
+      const eff = next.value
+      if (eff._tag === 'Left') errors.push(eff.error)
+      else values.push(eff.value)
+      next = gen.next()
+    }
+  } catch (cause) {
+    errors.push(rejected(cause))
   }
-
   return { errors, values }
 }
 

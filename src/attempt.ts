@@ -1,5 +1,5 @@
-import { rejected, type Rejected } from './async.ts'
-import { left, right, type Either, type Left } from './either.ts'
+import { failureFrom, rejected, type Rejected } from './async.ts'
+import { right, type Either, type Left } from './either.ts'
 
 /** A lazy asynchronous step. The optimizer uses the same boundary as yield*. */
 class Attempt<E, A> {
@@ -12,28 +12,29 @@ class Attempt<E, A> {
     this.#onReject = onReject
   }
 
-  async #step(): Promise<IteratorResult<Left<E>, A>> {
+  async #step(): Promise<IteratorResult<Left<E | Rejected>, A>> {
     const work = this.#work
     const onReject = this.#onReject
     try {
       return { done: true, value: await work() }
     } catch (cause) {
-      return { done: false, value: left(onReject(cause)) }
+      return { done: false, value: failureFrom(onReject, cause) }
     }
   }
 
   // Lowered flows expect an Either instead of an iterator result.
-  async run(): Promise<Either<E, A>> {
+  async run(): Promise<Either<E | Rejected, A>> {
     const step = await this.#step()
     return step.done ? right(step.value) : step.value
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<Left<E>, A> {
+  [Symbol.asyncIterator](): AsyncIterator<Left<E | Rejected>, A> {
     let started = false
     return {
       // oxlint-disable-next-line typescript/promise-function-async
       next: () => {
-        if (started) throw new Error('Attempt already consumed')
+        if (started)
+          return Promise.resolve({ done: true, value: undefined as A })
         started = true
         return this.#step()
       },
@@ -44,7 +45,7 @@ class Attempt<E, A> {
 /**
  * Delegate with yield* in an async generator to unwrap a possibly throwing
  * operation. A throw or rejection becomes Rejected or the mapped domain error.
- * Exceptions in the mapper escape. Successful values pass through unchanged.
+ * Mapper defects become Rejected. Successful values pass through unchanged.
  */
 export function attempt<T>(
   work: () => T,
@@ -52,7 +53,7 @@ export function attempt<T>(
 export function attempt<T, const E>(
   work: () => T,
   onReject: (cause: unknown) => E,
-): AsyncIterable<Left<E>, Awaited<T>>
+): AsyncIterable<Left<E | Rejected>, Awaited<T>>
 export function attempt(
   work: () => unknown,
   onReject: (cause: unknown) => unknown = rejected,

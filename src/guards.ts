@@ -1,4 +1,5 @@
-import { type Either, type Right, left, right } from './either.ts'
+import { failureFrom, type Rejected } from './async.ts'
+import { type Either, type Right, right } from './either.ts'
 
 const RIGHT_VOID = /* @__PURE__ */ right(undefined) as Right<void>
 
@@ -12,8 +13,8 @@ const RIGHT_VOID = /* @__PURE__ */ right(undefined) as Right<void>
 export function ensure<const E>(
   cond: boolean,
   onFail: () => E,
-): Either<E, void> {
-  return cond ? RIGHT_VOID : left(onFail())
+): Either<E | Rejected, void> {
+  return cond ? RIGHT_VOID : failureFrom(onFail)
 }
 
 /**
@@ -26,6 +27,6 @@ export function ensure<const E>(
 export function ensureNotNull<A, const E>(
   value: A | null | undefined,
   onNull: () => E,
-): Either<E, A> {
-  return value != null ? right(value) : left(onNull())
+): Either<E | Rejected, A> {
+  return value != null ? right(value) : failureFrom(onNull)
 }

@@ -2156,26 +2156,24 @@ describe('signal.acquire', () => {
     })
   })
 
-  it('uses native SuppressedError when the body and resource cleanup throw', async () => {
+  it('keeps body and resource failures in one typed outcome', async () => {
     const bodyError = new Error('body failed')
     const releaseError = new Error('release failed')
 
-    let thrown: unknown
-    try {
-      await scoped(async function* ({ signal }) {
-        yield* signal.acquire(
-          () => 'resource',
-          () => {
-            throw releaseError
-          },
-        )
-        throw bodyError
-      })
-    } catch (cause) {
-      thrown = cause
-    }
-
-    expectSuppressedError(thrown, releaseError, bodyError)
+    const result = await scoped(async function* ({ signal }) {
+      yield* signal.acquire(
+        () => 'resource',
+        () => {
+          throw releaseError
+        },
+      )
+      throw bodyError
+    })
+    expectLeft(result, {
+      _tag: 'Suppressed',
+      error: { _tag: 'Rejected', cause: bodyError },
+      suppressed: [{ _tag: 'Rejected', cause: releaseError }],
+    })
   })
 
   it('does not expose a resource that resolves after parent abort', async () => {
@@ -2403,22 +2401,20 @@ describe('signal.acquire', () => {
     const childError = new Error('child cleanup failed')
     const started = deferred<void>()
 
-    let thrown: unknown
-    try {
-      // oxlint-disable-next-line require-yield
-      await scoped(async function* ({ signal }) {
-        void signal.fork(async (child) => {
-          started.resolve()
-          return await rejectOnAbort(child, childError)
-        })
-        await started.promise
-        throw bodyError
+    // oxlint-disable-next-line require-yield
+    const result = await scoped(async function* ({ signal }) {
+      void signal.fork(async (child) => {
+        started.resolve()
+        return await rejectOnAbort(child, childError)
       })
-    } catch (cause) {
-      thrown = cause
-    }
-
-    expectSuppressedError(thrown, childError, bodyError)
+      await started.promise
+      throw bodyError
+    })
+    expectLeft(result, {
+      _tag: 'Suppressed',
+      error: { _tag: 'Rejected', cause: bodyError },
+      suppressed: [{ _tag: 'Rejected', cause: childError }],
+    })
   })
 
   it('invokes the factory once under concurrent iterator consumption', async () => {
@@ -2576,51 +2572,41 @@ describe('either cleanup and thrown errors', () => {
     expect(events).toEqual(['enter', 'finally:start', 'finally:end'])
   })
 
-  it('propagates thrown errors and still runs finally', () => {
+  it('captures thrown errors and still runs finally', () => {
     const cause = new Error('boom after yield')
     const events: string[] = []
 
-    let thrown: unknown
-    try {
-      either(function* () {
-        try {
-          events.push('enter')
-          yield* right(1)
-          events.push('after-yield')
-          throw cause
-        } finally {
-          events.push('finally')
-        }
-      })
-    } catch (error) {
-      thrown = error
-    }
+    const failure = either(function* () {
+      try {
+        events.push('enter')
+        yield* right(1)
+        events.push('after-yield')
+        throw cause
+      } finally {
+        events.push('finally')
+      }
+    })
 
-    expect(thrown).toBe(cause)
+    expectLeft(failure, { _tag: 'Rejected', cause })
     expect(events).toEqual(['enter', 'after-yield', 'finally'])
   })
 
-  it('propagates errors thrown before the first yield and still runs finally', () => {
+  it('captures errors thrown before the first yield and still runs finally', () => {
     const cause = new Error('boom before yield')
     const events: string[] = []
     const shouldThrow = () => true
 
-    let thrown: unknown
-    try {
-      either(function* () {
-        try {
-          events.push('enter')
-          if (shouldThrow()) throw cause
-          yield* right(1)
-        } finally {
-          events.push('finally')
-        }
-      })
-    } catch (error) {
-      thrown = error
-    }
+    const failure = either(function* () {
+      try {
+        events.push('enter')
+        if (shouldThrow()) throw cause
+        yield* right(1)
+      } finally {
+        events.push('finally')
+      }
+    })
 
-    expect(thrown).toBe(cause)
+    expectLeft(failure, { _tag: 'Rejected', cause })
     expect(events).toEqual(['enter', 'finally'])
   })
 
@@ -2628,23 +2614,18 @@ describe('either cleanup and thrown errors', () => {
     const cause = new Error('finally exploded')
     const events: string[] = []
 
-    let thrown: unknown
-    try {
-      either(function* () {
-        try {
-          events.push('enter')
-          yield* left('Stop' as const)
-        } finally {
-          events.push('finally')
-          // oxlint-disable-next-line no-unsafe-finally
-          throw cause
-        }
-      })
-    } catch (error) {
-      thrown = error
-    }
+    const failure = either(function* () {
+      try {
+        events.push('enter')
+        yield* left('Stop' as const)
+      } finally {
+        events.push('finally')
+        // oxlint-disable-next-line no-unsafe-finally
+        throw cause
+      }
+    })
 
-    expect(thrown).toBe(cause)
+    expectLeft(failure, { _tag: 'Rejected', cause })
     expect(events).toEqual(['enter', 'finally'])
   })
 
@@ -2664,21 +2645,16 @@ describe('either cleanup and thrown errors', () => {
     })
 
     const cause = new Error('using throw')
-    let thrown: unknown
-    try {
-      either(function* () {
-        using resource = disposable('throw', events)
-        events.push(resource.name)
-        yield* right(undefined)
-        throw cause
-      })
-    } catch (error) {
-      thrown = error
-    }
+    const failure = either(function* () {
+      using resource = disposable('throw', events)
+      events.push(resource.name)
+      yield* right(undefined)
+      throw cause
+    })
 
     expectRight(success, 1)
     expectLeft(shortCircuit, 'Stop')
-    expect(thrown).toBe(cause)
+    expectLeft(failure, { _tag: 'Rejected', cause })
     expect(events).toEqual([
       'success',
       'dispose success',
@@ -2705,21 +2681,16 @@ describe('either cleanup and thrown errors', () => {
     })
 
     const cause = new Error('await using throw')
-    let thrown: unknown
-    try {
-      await either(async function* () {
-        await using resource = asyncDisposable('throw', events)
-        events.push(resource.name)
-        yield* right(undefined)
-        throw cause
-      })
-    } catch (error) {
-      thrown = error
-    }
+    const failure = await either(async function* () {
+      await using resource = asyncDisposable('throw', events)
+      events.push(resource.name)
+      yield* right(undefined)
+      throw cause
+    })
 
     expectRight(success, 1)
     expectLeft(shortCircuit, 'Stop')
-    expect(thrown).toBe(cause)
+    expectLeft(failure, { _tag: 'Rejected', cause })
     expect(events).toEqual([
       'success',
       'dispose success:start',
@@ -2738,21 +2709,18 @@ describe('either cleanup and thrown errors', () => {
     const outerError = new Error('outer dispose failed')
     const innerError = new Error('inner dispose failed')
 
-    let thrown: unknown
-    try {
-      await either(async function* () {
-        await using outer = throwingAsyncDisposable('outer', events, outerError)
-        await using inner = throwingAsyncDisposable('inner', events, innerError)
+    const failure = await either(async function* () {
+      await using outer = throwingAsyncDisposable('outer', events, outerError)
+      await using inner = throwingAsyncDisposable('inner', events, innerError)
 
-        events.push(outer.name)
-        events.push(inner.name)
-        yield* left('Stop' as const)
-      })
-    } catch (error) {
-      thrown = error
-    }
+      events.push(outer.name)
+      events.push(inner.name)
+      yield* left('Stop' as const)
+    })
 
-    expectSuppressedError(thrown, outerError, innerError)
+    expect(failure._tag).toBe('Left')
+    if (failure._tag === 'Left' && typeof failure.error === 'object')
+      expectSuppressedError(failure.error.cause, outerError, innerError)
     expect(events).toEqual(['outer', 'inner', 'dispose inner', 'dispose outer'])
   })
 })
@@ -2848,7 +2816,7 @@ describe('scoped cancellation', () => {
     ])
   })
 
-  it('rejects when a disposer throws during abort unwind', async () => {
+  it('preserves the abort when a disposer throws during unwind', async () => {
     const controller = new AbortController()
     const events: string[] = []
     const disposeError = new Error('dispose failed')
@@ -2867,7 +2835,11 @@ describe('scoped cancellation', () => {
     await Promise.resolve()
     controller.abort('Stop')
 
-    await expect(resultPromise).rejects.toBe(disposeError)
+    expectLeft(await resultPromise, {
+      _tag: 'Suppressed',
+      error: { _tag: 'Aborted', reason: 'Stop' },
+      suppressed: [{ _tag: 'Rejected', cause: disposeError }],
+    })
     expect(events).toEqual(['conn', 'dispose conn'])
   })
 
@@ -2890,14 +2862,20 @@ describe('scoped cancellation', () => {
     await Promise.resolve()
     controller.abort('Stop')
 
-    let thrown: unknown
-    try {
-      await resultPromise
-    } catch (error) {
-      thrown = error
-    }
-
-    expectSuppressedError(thrown, outerError, innerError)
+    const outcome = await resultPromise
+    expect(outcome).toMatchObject({
+      error: { _tag: 'Suppressed', error: { _tag: 'Aborted', reason: 'Stop' } },
+    })
+    if (
+      outcome._tag === 'Left' &&
+      typeof outcome.error === 'object' &&
+      outcome.error._tag === 'Suppressed'
+    )
+      expectSuppressedError(
+        outcome.error.suppressed[0]?.cause,
+        outerError,
+        innerError,
+      )
     expect(events).toEqual(['outer', 'inner', 'dispose inner', 'dispose outer'])
   })
 

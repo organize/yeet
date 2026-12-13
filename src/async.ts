@@ -31,6 +31,18 @@ export const rejected = <const Cause>(cause: Cause): Rejected<Cause> => ({
 export const toRejectedLeft = (cause: unknown): Left<Rejected> =>
   left(rejected(cause))
 
+/** Capture a failure factory's own defect at the same boundary. */
+export function failureFrom<E, Args extends unknown[]>(
+  factory: (...args: Args) => E,
+  ...args: Args
+): Left<E | Rejected> {
+  try {
+    return left(factory(...args))
+  } catch (cause) {
+    return toRejectedLeft(cause)
+  }
+}
+
 /**
  * Represents an outcome where the primary failure is preserved, but cleanup or
  * sibling teardown also failed while the scope was unwinding.

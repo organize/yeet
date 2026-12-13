@@ -55,7 +55,7 @@ class LeftIterator<E> implements Iterator<Left<E>, never, unknown> {
   next(): IteratorResult<Left<E>, never> {
     const left = this.#left
     if (left === undefined) {
-      throw new Error('Unreachable: Left yielded but generator continued')
+      return { done: true, value: undefined as never }
     }
     this.#left = undefined
     return { value: left, done: false }

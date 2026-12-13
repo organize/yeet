@@ -330,6 +330,55 @@ function needsGeneratorFrame(fn: NodePath<t.FunctionExpression>): boolean {
   return needed
 }
 
+// Keep the boundary outside user try/finally blocks so local catches
+// run first. Accumulators must remain visible when the body fails.
+function captureDefects(
+  path: NodePath<t.FunctionExpression>,
+  left: t.Identifier | undefined,
+  errors?: t.Identifier,
+  values?: t.Identifier,
+): void {
+  const cause = path.scope.generateUidIdentifier('cause')
+  const defect = t.objectExpression([
+    t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
+    t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
+  ])
+  const body = path.node.body.body
+  const statements = body.splice(0)
+  const recovery: t.Statement[] = []
+  if (errors) {
+    const target = values
+      ? t.cloneNode(errors)
+      : t.assignmentExpression(
+          '??=',
+          t.cloneNode(errors),
+          t.arrayExpression([]),
+        )
+    recovery.push(
+      t.expressionStatement(
+        t.callExpression(t.memberExpression(target, t.identifier('push')), [
+          defect,
+        ]),
+      ),
+    )
+  }
+  recovery.push(
+    t.returnStatement(
+      values && errors
+        ? collectedObject(errors, values)
+        : t.callExpression(t.cloneNode(left!), [
+            errors ? t.cloneNode(errors) : defect,
+          ]),
+    ),
+  )
+  body.push(
+    t.tryStatement(
+      t.blockStatement(statements),
+      t.catchClause(cause, t.blockStatement(recovery)),
+    ),
+  )
+}
+
 function lowerEitherCall(
   callPath: NodePath<t.CallExpression>,
   source: string,
@@ -361,6 +410,7 @@ function lowerEitherCall(
   rewriteRaiseReferences(fnPath, raiseName, () => helper('raise'))
   rewriteEitherReturns(fnPath, rightHelper)
   appendFallthroughReturn(fnPath, rightHelper)
+  captureDefects(fnPath, helper('left'))
 
   const body = fnPath.node.body
   const iife = t.callExpression(
@@ -400,9 +450,6 @@ function lowerValidateCall(
   const rightHelper = getHelper(helpers, 'right')
   const errors = fnPath.scope.generateUidIdentifier('yeetErrors')
 
-  fnPath.node.body.body.unshift(
-    t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
-  )
   rewriteValidateYields(fnPath, checkName, errors)
   rewriteFinalizingReturns(fnPath, (ret) =>
     finishWithErrors(ret, errors, leftHelper, rightHelper),
@@ -418,6 +465,10 @@ function lowerValidateCall(
     ),
   )
 
+  captureDefects(fnPath, leftHelper, errors)
+  fnPath.node.body.body.unshift(
+    t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
+  )
   callPath.replaceWith(
     t.callExpression(t.arrowFunctionExpression([], fnPath.node.body), []),
   )
@@ -447,9 +498,6 @@ function lowerFirstOfCall(
   const rightHelper = getHelper(helpers, 'right')
   const errors = fnPath.scope.generateUidIdentifier('yeetErrors')
 
-  fnPath.node.body.body.unshift(
-    t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
-  )
   rewriteFirstOfYields(fnPath, errors, rightHelper)
   rewriteFinalizingReturns(fnPath, (ret) =>
     finishWithErrors(ret, errors, leftHelper, rightHelper),
@@ -465,6 +513,10 @@ function lowerFirstOfCall(
     ),
   )
 
+  captureDefects(fnPath, leftHelper, errors)
+  fnPath.node.body.body.unshift(
+    t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
+  )
   callPath.replaceWith(
     t.callExpression(t.arrowFunctionExpression([], fnPath.node.body), []),
   )
@@ -485,6 +537,11 @@ function lowerCollectCall(callPath: NodePath<t.CallExpression>): boolean {
   const errors = fnPath.scope.generateUidIdentifier('yeetErrors')
   const values = fnPath.scope.generateUidIdentifier('yeetValues')
 
+  rewriteCollectYields(fnPath, errors, values)
+  rewriteCollectReturns(fnPath, errors, values)
+  fnPath.node.body.body.push(t.returnStatement(collectedObject(errors, values)))
+  captureDefects(fnPath, undefined, errors, values)
+
   fnPath.node.body.body.unshift(
     t.variableDeclaration('const', [
       t.variableDeclarator(t.cloneNode(errors), t.arrayExpression([])),
@@ -493,10 +550,6 @@ function lowerCollectCall(callPath: NodePath<t.CallExpression>): boolean {
       t.variableDeclarator(t.cloneNode(values), t.arrayExpression([])),
     ]),
   )
-  rewriteCollectYields(fnPath, errors, values)
-  rewriteCollectReturns(fnPath, errors, values)
-  fnPath.node.body.body.push(t.returnStatement(collectedObject(errors, values)))
-
   callPath.replaceWith(
     t.callExpression(t.arrowFunctionExpression([], fnPath.node.body), []),
   )
@@ -1127,6 +1180,32 @@ function rewriteYieldExpressions(
   }
 }
 
+// A guard factory or mapper can itself fail. Capture that failure before
+// any surrounding user catch, just as the corresponding runtime step does.
+function mappedFailure(
+  path: NodePath<t.YieldExpression>,
+  left: t.Identifier,
+  expression: t.Expression,
+): t.TryStatement {
+  const cause = path.scope.generateUidIdentifier('defect')
+  const fail = (value: t.Expression) =>
+    generatedReturn(t.callExpression(t.cloneNode(left), [value]))
+  return t.tryStatement(
+    t.blockStatement([fail(expression)]),
+    t.catchClause(
+      cause,
+      t.blockStatement([
+        fail(
+          t.objectExpression([
+            t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
+            t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
+          ]),
+        ),
+      ]),
+    ),
+  )
+}
+
 // Capture both arguments before entering the try. Only invoking the thunk
 // and awaiting its result belong to the rejection boundary.
 function buildAttemptRewrite(
@@ -1175,7 +1254,9 @@ function buildAttemptRewrite(
       t.catchClause(
         cause,
         t.blockStatement([
-          generatedReturn(t.callExpression(t.cloneNode(left), [failure])),
+          mapper
+            ? mappedFailure(path, left, failure)
+            : generatedReturn(t.callExpression(t.cloneNode(left), [failure])),
         ]),
       ),
     ),
@@ -1289,7 +1370,7 @@ function buildEitherYieldRewrite(
     intrinsic.name === 'ensure'
       ? t.unaryExpression('!', t.cloneNode(value))
       : t.binaryExpression('==', t.cloneNode(value), t.nullLiteral()),
-    generatedReturn(t.callExpression(t.cloneNode(leftHelper()), [failure])),
+    t.blockStatement([mappedFailure(path, leftHelper(), failure)]),
   )
 
   return {

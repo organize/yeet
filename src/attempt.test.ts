@@ -42,7 +42,10 @@ it('maps a synchronous throw, infers the tag, and unwinds the generator', async 
     }
   })
   expectTypeOf(result).toEqualTypeOf<
-    Either<{ readonly _tag: 'Offline'; readonly cause: unknown }, number>
+    Either<
+      Rejected | { readonly _tag: 'Offline'; readonly cause: unknown },
+      number
+    >
   >()
   expect(result).toMatchObject({
     _tag: 'Left',
@@ -101,7 +104,7 @@ it('preserves a mapped failure when scope teardown also fails', async () => {
   })
 })
 
-it('keeps successful Either values intact and lets mapper defects escape', async () => {
+it('keeps successful Either values intact and captures mapper defects', async () => {
   const miss = left('missing')
   const hit = await either(async function* () {
     const outcome = yield* attempt(
@@ -115,8 +118,8 @@ it('keeps successful Either values intact and lets mapper defects escape', async
   expect(hit._tag === 'Right' && hit.value.outcome).toBe(miss)
 
   const defect = new Error('mapper')
-  await expect(
-    either(async function* () {
+  expect(
+    await either(async function* () {
       return yield* attempt(
         () => {
           throw new Error('original')
@@ -126,5 +129,22 @@ it('keeps successful Either values intact and lets mapper defects escape', async
         },
       )
     }),
-  ).rejects.toBe(defect)
+  ).toMatchObject({ error: { _tag: 'Rejected', cause: defect } })
+})
+
+it('captures mapper defects on direct iteration and finishes without re-running', async () => {
+  const step = attempt(
+    async () => {
+      throw 'source'
+    },
+    () => {
+      throw 'mapper'
+    },
+  )
+  const cursor = step[Symbol.asyncIterator]()
+  expect(await cursor.next()).toMatchObject({
+    done: false,
+    value: { _tag: 'Left', error: { _tag: 'Rejected', cause: 'mapper' } },
+  })
+  expect(await cursor.next()).toEqual({ done: true, value: undefined })
 })

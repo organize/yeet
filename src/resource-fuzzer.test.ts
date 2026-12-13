@@ -76,63 +76,53 @@ async function runScenario(scenario: Scenario): Promise<void> {
   const controller = new AbortController()
   const events: string[] = []
   const expectedAcquired = acquiredIndices(scenario)
-  let outcome: Either<unknown, readonly number[]> | undefined
-  let thrown: unknown
-
-  try {
-    outcome = await scoped(controller.signal, async function* ({ signal }) {
-      const values: number[] = []
-      for (let index = 0; index < scenario.count; index++) {
-        const resource = yield* signal.acquire(
-          async (received) => {
-            expect(received).toBe(signal)
-            await microtasks((scenario.seed + index) % 3)
-            if (index === scenario.terminalIndex) {
-              if (scenario.terminal === 'left')
-                return left(scenario.domainError)
-              if (scenario.terminal === 'reject') throw scenario.factoryError
-              if (scenario.terminal === 'abort') {
-                controller.abort(scenario.abortReason)
-                await Promise.resolve()
-              }
+  const outcome = await scoped(controller.signal, async function* ({ signal }) {
+    const values: number[] = []
+    for (let index = 0; index < scenario.count; index++) {
+      const resource = yield* signal.acquire(
+        async (received) => {
+          expect(received).toBe(signal)
+          await microtasks((scenario.seed + index) % 3)
+          if (index === scenario.terminalIndex) {
+            if (scenario.terminal === 'left') return left(scenario.domainError)
+            if (scenario.terminal === 'reject') throw scenario.factoryError
+            if (scenario.terminal === 'abort') {
+              controller.abort(scenario.abortReason)
+              await Promise.resolve()
             }
-            return right({ index })
-          },
-          ({ index }) => {
-            events.push(`dispose parent:${index}`)
-            if (scenario.cleanupFails[index])
-              throw scenario.cleanupErrors[index]
-          },
-        )
-        events.push(`use parent:${resource.index}`)
-        values.push(resource.index)
-      }
+          }
+          return right({ index })
+        },
+        ({ index }) => {
+          events.push(`dispose parent:${index}`)
+          if (scenario.cleanupFails[index]) throw scenario.cleanupErrors[index]
+        },
+      )
+      events.push(`use parent:${resource.index}`)
+      values.push(resource.index)
+    }
 
-      if (scenario.nested) {
-        yield* await signal.fork(
-          async (childSignal) =>
-            await scoped(childSignal, async function* ({ signal: childScope }) {
-              const child = yield* childScope.acquire(
-                () => right({ index: scenario.seed }),
-                ({ index }) => {
-                  events.push(`dispose child:${index}`)
-                },
-              )
-              events.push(`use child:${child.index}`)
-              return child.index
-            }),
-        )
-      }
+    if (scenario.nested) {
+      yield* await signal.fork(
+        async (childSignal) =>
+          await scoped(childSignal, async function* ({ signal: childScope }) {
+            const child = yield* childScope.acquire(
+              () => right({ index: scenario.seed }),
+              ({ index }) => {
+                events.push(`dispose child:${index}`)
+              },
+            )
+            events.push(`use child:${child.index}`)
+            return child.index
+          }),
+      )
+    }
 
-      if (scenario.body === 'left')
-        return left({ _tag: 'BodyFailed' as const, seed: scenario.seed })
-      if (scenario.body === 'throw') throw scenario.bodyError
-      return values
-    })
-  } catch (cause) {
-    thrown = cause
-  }
-
+    if (scenario.body === 'left')
+      return left({ _tag: 'BodyFailed' as const, seed: scenario.seed })
+    if (scenario.body === 'throw') throw scenario.bodyError
+    return values
+  })
   const cleanupErrors = expectedAcquired
     .filter((index) => scenario.cleanupFails[index])
     .map((index) => scenario.cleanupErrors[index] as Error)
@@ -147,13 +137,6 @@ async function runScenario(scenario: Scenario): Promise<void> {
   )
   expect(new Set(expectedDisposals).size).toBe(expectedDisposals.length)
 
-  if (scenario.terminal === 'none' && scenario.body === 'throw') {
-    expect(outcome).toBeUndefined()
-    expectNativeSuppression(thrown, cleanupErrors, scenario.bodyError)
-    return
-  }
-
-  expect(thrown).toBeUndefined()
   const primary = primaryError(scenario)
   if (primary !== undefined) {
     expectLeftOutcome(
@@ -174,16 +157,16 @@ async function runScenario(scenario: Scenario): Promise<void> {
     return
   }
 
-  expect(outcome?._tag).toBe('Right')
-  if (outcome?._tag === 'Right') expect(outcome.value).toEqual(expectedAcquired)
+  expect(outcome._tag).toBe('Right')
+  if (outcome._tag === 'Right') expect(outcome.value).toEqual(expectedAcquired)
 }
 
 function expectLeftOutcome(
-  outcome: Either<unknown, unknown> | undefined,
+  outcome: Either<unknown, unknown>,
   error: unknown,
 ): void {
-  expect(outcome?._tag).toBe('Left')
-  if (outcome?._tag === 'Left') expect(outcome.error).toEqual(error)
+  expect(outcome._tag).toBe('Left')
+  if (outcome._tag === 'Left') expect(outcome.error).toEqual(error)
 }
 
 function primaryError(scenario: Scenario): unknown {
@@ -192,6 +175,7 @@ function primaryError(scenario: Scenario): unknown {
   }
   if (scenario.terminal === 'left') return scenario.domainError
   if (scenario.terminal === 'reject') return rejected(scenario.factoryError)
+  if (scenario.body === 'throw') return rejected(scenario.bodyError)
   if (scenario.body === 'left') {
     return { _tag: 'BodyFailed', seed: scenario.seed }
   }
@@ -206,21 +190,6 @@ function acquiredIndices(scenario: Scenario): number[] {
         ? scenario.terminalIndex + 1
         : scenario.terminalIndex
   return Array.from({ length: end }, (_, index) => index)
-}
-
-function expectNativeSuppression(
-  thrown: unknown,
-  cleanupErrors: readonly Error[],
-  bodyError: Error,
-): void {
-  let current = thrown
-  for (const cleanupError of cleanupErrors) {
-    expect(current).toBeInstanceOf(SuppressedError)
-    if (!(current instanceof SuppressedError)) return
-    expect(current.error).toBe(cleanupError)
-    current = current.suppressed
-  }
-  expect(current).toBe(bodyError)
 }
 
 function makeScenario(seed: number): Scenario {

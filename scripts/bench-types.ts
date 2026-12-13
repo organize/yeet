@@ -41,7 +41,8 @@ const error = result.error`
   return `${setup}
 switch (error._tag) {
   ${tags.map((i) => `case 'E${i}': error.id satisfies ${i}; break`).join('\n  ')}
-  ${scoped ? "case 'Aborted': case 'Rejected': case 'Suppressed': break" : ''}
+  ${mode === 'plain' ? '' : "case 'Rejected': break"}
+  ${scoped ? "case 'Aborted': case 'Suppressed': break" : ''}
   default: error satisfies never
 }
 `
