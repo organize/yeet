@@ -1,3 +1,4 @@
+export { recover } from './recover.ts'
 import type { Either, InferE, Left } from './either.ts'
 
 import { toRejectedLeft, raise, type Raise, type Rejected } from './async.ts'

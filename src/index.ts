@@ -1,3 +1,4 @@
+export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
 export type {
