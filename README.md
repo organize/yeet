@@ -198,6 +198,7 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 | `@big-time/yeet/result`        | `left`, `right`, narrowing, and JSON envelopes                                                                         |
 | `@big-time/yeet/flow`          | Sequential sync or async generators, guards, and rejection capture                                                     |
 | `@big-time/yeet`               | Scoped concurrency, cancellation, resources, and composition helpers                                                   |
+| `@big-time/yeet/diagnostics`   | [Inspect pending work and trace cancellation](docs/diagnostics.md)                                                     |
 | `@big-time/yeet/stream`        | Bounded bodies, NDJSON, SSE, and incremental text                                                                      |
 | `@big-time/yeet/schema`        | [Parsing with a Standard Schema](docs/composition.md#parse-with-an-existing-schema) and validating serialized outcomes |
 | `@big-time/yeet/unplugin/vite` | Compiling supported generators into ordinary branches. [Other adapters](docs/optimizer.md)                             |
@@ -227,14 +228,14 @@ in the ferry example. On the separate checkout fixture, generated code delivered
 **2.30×** on Bun.
 
 A minified browser bundle re-exporting only `either` measured **762 bytes**
-gzipped with Bun 1.4.5. For `scoped`, the same test measured **5,865 bytes**.
+gzipped with Bun 1.4.5. For `scoped`, the same test measured **6,119 bytes**.
 [Allocation and timing methodology](docs/benchmarks.md#scope-and-schema-allocation-costs)
 · [Checkout and stream results](docs/benchmarks.md#throughput)
 · [Bundle measurement](docs/reference.md#generator-runners)
 
 ## Nightmares
 
-Seven executable incident reports put several features under stress at once. CI replays them on Node and Bun. [What makes a Nightmare](docs/nightmares.md)
+Eight executable incident reports put several features under stress at once. CI replays them on Node and Bun. [What makes a Nightmare](docs/nightmares.md)
 
 - **[Quarterly Synergy Reconciliation](docs/nightmare-i.md)** follows the expense feed through parsing, concurrent policy checks, failed rollback, and a JSON round trip.
 - **[The Connection Has Tenure](docs/nightmare-ii.md)** poisons a shared connection on release. Any worker still using it during cleanup identifies itself in the incident memo.
@@ -243,5 +244,6 @@ Seven executable incident reports put several features under stress at once. CI 
 - **[The Auditor Only Read the Header](docs/nightmare-v.md)** sends 10,000 pages to a museum tape drive. A forged header and a full reel test two ways to lose the archive.
 - **[The Printer Lost Its Lease](docs/nightmare-vi.md)** interrupts a government print queue in 36 schedules. Three maintenance tickets must come back in order and 9,997 print orders must stay unread.
 - **[The Last Ferry to Yesterday](docs/nightmare-vii.md)** pays two passengers and files one receipt. Restart the refund office after each of 108 shutdowns and prove nobody gets paid twice.
+- **[The Office of Premature Congratulations](docs/nightmare-viii.md)** loses a sack of telegrams during a recount. Follow a live trace to the van that still has it.
 
 [Roadmap](docs/roadmap.md) · [Documentation index](docs/README.md) · [API reference](docs/reference.md) · [Property tests and schedule replay](docs/testing.md) · [MIT license](LICENSE)

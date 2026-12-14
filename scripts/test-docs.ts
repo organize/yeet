@@ -49,6 +49,12 @@ type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
 `
 
 const examples = {
+  diagnostics: `
+${checked(snippets('docs/diagnostics.md')('const trace = createTrace()'), 'Traced', 'typeof outcome')}
+assert.deepEqual(live.pending.map(event => event.kind), ['scoped','release'])
+assert.equal(JSON.parse(report).pending.length, 0)
+assert.deepEqual(outcome, y.left({_tag:'Declined'}))
+`,
   claims: `
 import type {Either} from '@big-time/yeet'
 ${checked(readme('function approve'), 'Policy', 'ReturnType<typeof approve>')}

@@ -80,9 +80,12 @@ caller's responsibility. Pass work as a thunk to capture its invocation.
 Import `scoped` from the root for resources, child work and cancellation.
 Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
 
+Use [`createTrace` and `formatTrace`](diagnostics.md) from
+`@big-time/yeet/diagnostics` to inspect work owned by a scope.
+
 With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
 the root took 762 bytes gzipped. The same measurement for `scoped` was
-5,865 bytes. To compare imports in your own project, put one
+6,119 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js

@@ -12,6 +12,7 @@ applies the same policy to a feed and keeps the ledger open until its last worke
 | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | Decide which checks should stop the job and which should accumulate     | [Composition helpers](composition.md)                                   |
 | Keep a shared connection alive through cancellation and cleanup         | [Concurrency and resources](concurrency.md)                             |
+| Find out why a scope is still waiting                                   | [Diagnostics](diagnostics.md)                                           |
 | Recover from a malformed row or bound a response body                   | [Streams and bytes](streams.md)                                         |
 | Parse unknown input with an existing Standard Schema                    | [Parsing and composition](composition.md#parse-with-an-existing-schema) |
 | Send the complete outcome to another process and validate it on arrival | [Serialization and schemas](serialization.md)                           |
@@ -25,4 +26,4 @@ For a complete program, start with [Quarterly Synergy Reconciliation](nightmare-
 Its post-mortem shows the input bytes actually consumed, the rollback failure, and the JSON
 envelope that reached Finance. For a full shutdown and restart, try
 [The Last Ferry to Yesterday](nightmare-vii.md). The [Nightmare index](nightmares.md)
-collects all seven cases.
+collects all eight cases.
