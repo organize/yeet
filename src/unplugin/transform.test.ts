@@ -1487,10 +1487,7 @@ describe('yeet unplugin transform', () => {
         _tag: 'Right',
         value: { _tag: 'Left', error: 'ReturnedLeft' },
       },
-      first: {
-        _tag: 'Right',
-        value: { _tag: 'Left', error: 'ReturnedLeft' },
-      },
+      first: { _tag: 'Left', error: [] },
     })
   })
 
@@ -1556,6 +1553,46 @@ describe('yeet unplugin transform', () => {
       collected: { errors: ['cache', 'db'], values: ['api'] },
       first: { _tag: 'Right', value: 'api' },
     })
+  })
+
+  it('preserves empty searches, return effects, prior failures and finalizers', async () => {
+    const source = `
+      import {firstOf, left, right} from ${JSON.stringify(YEET_SOURCE)}
+      export function run(steps, broken) {
+        const events = []
+        const result = firstOf(function* () {
+          try {
+            for (const step of steps) {
+              events.push(step)
+              if (step === 'stop') return events.push('returned')
+              if (step === 'throw') throw 'read'
+              yield step === 'miss' ? left('Missing') : right(step)
+            }
+          } finally {
+            events.push('closed')
+            if (broken) throw 'release'
+          }
+        })
+        return {result, events}
+      }`
+    const transformed = transformYeet(source, 'first.js', {
+      moduleNames: [YEET_SOURCE],
+    })
+    expect(transformed?.optimized).toBe(1)
+    const runtime = await importCode(source)
+    const lowered = await importCode(transformed!.code)
+    await checkProperty(
+      'first-of-boundaries',
+      fc.asyncProperty(
+        fc.array(fc.constantFrom('stop', 'throw', 'miss', 'hit'), {
+          maxLength: 8,
+        }),
+        fc.boolean(),
+        async (steps, broken) => {
+          expect(lowered.run(steps, broken)).toEqual(runtime.run(steps, broken))
+        },
+      ),
+    )
   })
 
   it('matches runtime behavior for firstOf success and all-failed paths', async () => {

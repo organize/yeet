@@ -507,19 +507,14 @@ function lowerFirstOfCall(
   const errors = fnPath.scope.generateUidIdentifier('yeetErrors')
 
   rewriteFirstOfYields(fnPath, errors, rightHelper)
-  rewriteFinalizingReturns(fnPath, (ret) =>
-    finishWithErrors(ret, errors, leftHelper, rightHelper),
-  )
-  fnPath.node.body.body.push(
-    t.returnStatement(
-      finishWithErrors(
-        t.unaryExpression('void', t.numericLiteral(0)),
-        errors,
-        leftHelper,
-        rightHelper,
-      ),
-    ),
-  )
+  // Evaluate an explicit return expression for its effects, but only
+  // a yielded Right can win. Exhaustion also covers zero candidates.
+  const exhausted = () =>
+    t.callExpression(t.cloneNode(leftHelper), [
+      t.logicalExpression('??', t.cloneNode(errors), t.arrayExpression([])),
+    ])
+  rewriteFinalizingReturns(fnPath, exhausted)
+  fnPath.node.body.body.push(t.returnStatement(exhausted()))
 
   captureDefects(fnPath, leftHelper, errors)
   fnPath.node.body.body.unshift(

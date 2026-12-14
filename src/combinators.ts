@@ -15,7 +15,8 @@ export { validate, type Check } from './validation.ts'
 /**
  * Runs a generator as a "first success" computation. Yields are tried in
  * order; the first `Right` short-circuits and is returned. If every yielded
- * value fails, returns `Left<E[]>` with all collected errors.
+ * value fails, returns all errors in order. With no candidates the result is
+ * `Left([])`. Only yielded outcomes participate.
  *
  * @param fn - A zero-argument function that returns a generator of `Either` values.
  *
@@ -28,9 +29,9 @@ export { validate, type Check } from './validation.ts'
  * })
  * ```
  */
-export function firstOf<Eff extends Either<any, any>, Ret>(
-  fn: () => Generator<Eff, Ret>,
-): Either<(InferE<Eff> | Rejected)[], InferA<Eff> | Ret> {
+export function firstOf<Eff extends Either<any, any>>(
+  fn: () => Generator<Eff, void>,
+): Either<(InferE<Eff> | Rejected)[], InferA<Eff>> {
   let errors: (InferE<Eff> | Rejected)[] | undefined
   try {
     const gen = fn()
@@ -39,14 +40,14 @@ export function firstOf<Eff extends Either<any, any>, Ret>(
     while (!next.done) {
       const eff = next.value
       if (eff._tag === 'Right') {
-        gen.return(undefined as Ret)
+        gen.return(undefined)
         return right(eff.value)
       }
       ;(errors ??= []).push(eff.error)
       next = gen.next()
     }
 
-    return errors === undefined ? right(next.value) : left(errors)
+    return left(errors ?? [])
   } catch (cause) {
     ;(errors ??= []).push(rejected(cause))
     return left(errors)
