@@ -4,6 +4,7 @@ const runtimeConfig = {
   name: 'runtime',
   entry: {
     index: 'src/index.ts',
+    diagnostics: 'src/diagnostics.ts',
     flow: 'src/flow.ts',
     result: 'src/either.ts',
     schema: 'src/schema.ts',

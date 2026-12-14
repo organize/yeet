@@ -7,6 +7,7 @@ import {
   type Rejected,
   type Timeout,
 } from '@big-time/yeet'
+import { createTrace, formatTrace } from '@big-time/yeet/diagnostics'
 import {
   capture,
   either,
@@ -31,6 +32,13 @@ import webpack from '@big-time/yeet/unplugin/webpack'
 const assert = (ok: boolean) => {
   if (!ok) throw new Error('Packed consumer assertion failed')
 }
+
+const trace = createTrace()
+const traced = await scoped(trace.signal, async function* (owner) {
+  return yield* await owner.fork(() => right(42))
+})
+assert(isRight(traced) && traced.value === 42)
+assert(formatTrace(trace.snapshot()).includes('fork success'))
 
 const miss = capture(left('Missing'))
 const hit = capture(right(42))

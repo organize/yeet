@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { type Rejected, type ScopeSignal, type ScopeTask } from './async.ts'
 import { scoped } from './combinators.ts'
+import { createTrace } from './diagnostics.ts'
 import { type Either, left, right } from './either.ts'
 import { mulberry32 } from './fuzz-random.test-helper.ts'
 
@@ -99,14 +100,15 @@ describe('scoped signal fuzzer', () => {
               kind: id === 0 ? kind : 'right',
             }))
             operations.splice(abortIndex, 0, abort)
-            await runScenario({
+            const scenario: Scenario = {
               mode,
               taskCount: 2,
               operations,
               withParent: true,
               seed: 0,
               parentReason: { _tag: 'ParentAbort', seed: 0 },
-            })
+            }
+            await compareSchedules(scenario)
           }
         }
       }
@@ -117,7 +119,7 @@ describe('scoped signal fuzzer', () => {
     for (let seed = 1; seed <= 240; seed++) {
       const scenario = createScenario(seed)
       try {
-        await runScenario(scenario)
+        await compareSchedules(scenario)
       } catch (cause) {
         throw new Error(formatScenario(scenario), { cause })
       }
@@ -128,7 +130,8 @@ describe('scoped signal fuzzer', () => {
     for (let seed = 1; seed <= 120; seed++) {
       const scenario = createNestedScenario(seed)
       try {
-        await runNestedScenario(scenario)
+        const plain = await runNestedScenario(scenario, false)
+        expect(await runNestedScenario(scenario, true)).toEqual(plain)
       } catch (cause) {
         throw new Error(formatNestedScenario(scenario), { cause })
       }
@@ -136,18 +139,25 @@ describe('scoped signal fuzzer', () => {
   }, 10_000)
 })
 
-async function runScenario(scenario: Scenario): Promise<void> {
+async function compareSchedules(scenario: Scenario) {
+  const plain = await runScenario(scenario, false)
+  expect(await runScenario(scenario, true)).toEqual(plain)
+}
+
+async function runScenario(scenario: Scenario, traced: boolean) {
   const tasks = Array.from({ length: scenario.taskCount }, (_, id) =>
     createFuzzTask(id),
   )
   const expected = computeExpected(scenario, tasks)
   const controller = scenario.withParent ? new AbortController() : undefined
+  const trace = traced ? createTrace(controller) : undefined
+  const parent = trace?.signal ?? controller?.signal
   const resultPromise =
-    controller === undefined
+    parent === undefined
       ? scoped(async function* (signal) {
           return yield* runScopedMode(scenario.mode, signal, tasks)
         })
-      : scoped(controller.signal, async function* (signal) {
+      : scoped(parent, async function* (signal) {
           return yield* runScopedMode(scenario.mode, signal, tasks)
         })
 
@@ -169,15 +179,17 @@ async function runScenario(scenario: Scenario): Promise<void> {
 
   const result = await withTimeout(resultPromise, formatScenario(scenario))
 
+  if (trace) expect(trace.snapshot().pending).toEqual([])
   assertExpectedResult(result, expected, scenario)
   assertTaskInvariants(tasks, expected, scenario)
 
   controller?.abort({ _tag: 'LateAbort', seed: scenario.seed })
   await flushAsyncWork()
   assertTaskInvariants(tasks, expected, scenario)
+  return { result, reasons: tasks.map((task) => task.abortReasons) }
 }
 
-async function runNestedScenario(scenario: NestedScenario): Promise<void> {
+async function runNestedScenario(scenario: NestedScenario, traced: boolean) {
   const leaf = createFuzzTask(0)
   const records = Array.from({ length: scenario.depth }, (_, level) => ({
     level,
@@ -186,11 +198,15 @@ async function runNestedScenario(scenario: NestedScenario): Promise<void> {
     signal: undefined as ScopeSignal | undefined,
   }))
   const controller = new AbortController()
-  const resultPromise = scoped(controller.signal, async function* (signal) {
-    return yield* await signal.fork(
-      createNestedTask(records, leaf, 0, scenario.depth),
-    )
-  })
+  const trace = traced ? createTrace(controller) : undefined
+  const resultPromise = scoped(
+    trace?.signal ?? controller.signal,
+    async function* (signal) {
+      return yield* await signal.fork(
+        createNestedTask(records, leaf, 0, scenario.depth),
+      )
+    },
+  )
 
   await flushAsyncWork()
   for (const record of records) {
@@ -209,6 +225,7 @@ async function runNestedScenario(scenario: NestedScenario): Promise<void> {
     resultPromise,
     formatNestedScenario(scenario),
   )
+  if (trace) expect(trace.snapshot().pending).toEqual([])
   assertNestedExpectedResult(result, scenario, leaf)
 
   controller.abort({ _tag: 'LateNestedAbort', seed: scenario.seed })
@@ -222,6 +239,7 @@ async function runNestedScenario(scenario: NestedScenario): Promise<void> {
     expect(leaf.signal?.aborted, formatNestedScenario(scenario)).toBe(true)
     expect(leaf.abortReasons).toEqual([scenario.parentReason])
   }
+  return { result, reasons: records.map((record) => record.abortReasons) }
 }
 
 function createNestedTask(

@@ -1,3 +1,5 @@
+import type { TraceNode } from './trace-context.ts'
+
 import {
   type Exit,
   type ForkEachTask,
@@ -20,6 +22,7 @@ export type ScopeBody<Eff extends Either<any, any>, Ret> = (
 ) => AsyncGenerator<Eff, Ret, unknown>
 
 export type ScopeRuntime = {
+  readonly trace: TraceNode | undefined
   readonly waitForStep: <T>(pending: Promise<T>) => Promise<T | Left<any>>
   readonly signal: ScopeSignal
   readonly abort: (reason?: unknown) => void
@@ -29,6 +32,7 @@ export type ScopeRuntime = {
   readonly registerResource: (
     resource: unknown,
     release?: (resource: any) => void | PromiseLike<void>,
+    acquisition?: TraceNode,
   ) => void
   readonly fail: (
     failure: Left<any>,
@@ -116,9 +120,12 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
     } else result = toRejectedLeft(cause)
   } finally {
     if (timer !== undefined) clearTimeout(timer)
+    scope.trace?.close(result)
     closeFailure = await scope.close()
   }
-  return finishScope(scope, result, closeFailure)
+  const outcome = finishScope(scope, result, closeFailure)
+  scope.trace?.end(outcome)
+  return outcome
 }
 
 // A synchronous throw must cross the same await as an immediate outcome.
@@ -161,7 +168,15 @@ export async function runScopedTask<E, A>(
   }
 
   const ownedFailure = childScope.currentFailure()
-  return finishScope(childScope, result, await childScope.close(), ownedFailure)
+  childScope.trace?.close(result)
+  const outcome = finishScope(
+    childScope,
+    result,
+    await childScope.close(),
+    ownedFailure,
+  )
+  childScope.trace?.end(outcome)
+  return outcome
 }
 
 // A child's own failure already includes its recorded cleanup defects after

@@ -39,6 +39,11 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./diagnostics": {
+      "types": "./dist/diagnostics.d.mts",
+      "import": "./dist/diagnostics.mjs",
+      "default": "./dist/diagnostics.mjs"
+    },
     "./flow": {
       "types": "./dist/flow.d.mts",
       "import": "./dist/flow.mjs",
