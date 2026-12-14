@@ -33,12 +33,20 @@ const assert = (ok: boolean) => {
   if (!ok) throw new Error('Packed consumer assertion failed')
 }
 
-const trace = createTrace()
+const trace = createTrace({ capacity: 4 })
 const traced = await scoped(trace.signal, async function* (owner) {
   return yield* await owner.fork(() => right(42))
 })
 assert(isRight(traced) && traced.value === 42)
 assert(formatTrace(trace.snapshot()).includes('fork success'))
+assert(trace.snapshot().dropped === 2 && trace.pending().length === 0)
+for (const operation of trace.pending()) {
+  if (operation.kind === 'broadcast.consumer') {
+    const label: string = operation.name
+    const lag: number = operation.lag
+    assert(label.length > 0 && lag >= 0)
+  }
+}
 
 const miss = capture(left('Missing'))
 const hit = capture(right(42))

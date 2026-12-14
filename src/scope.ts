@@ -357,6 +357,7 @@ class Scope implements ScopeRuntime {
 
   #select<const S extends { [K in keyof S]: SelectSource }>(sources: S) {
     return selectSources(sources, {
+      trace: this.trace,
       start: this.#trackReader.bind(this),
       finish: this.#untrackReader.bind(this),
       fail: (cause) => {

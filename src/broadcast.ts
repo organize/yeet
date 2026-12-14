@@ -14,6 +14,7 @@ import {
 } from './either.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { StreamCloseFailure } from './stream-close.ts'
+import { traceOf } from './trace-context.ts'
 
 type Consumer<T> = (items: AsyncIterable<T>, child: ScopeSignal) => unknown
 type Value<R> = R extends Either<any, any> ? InferA<R> : R
@@ -134,6 +135,7 @@ export async function broadcast<T>(
 
   tasks.push(async (child) => {
     const signal = AbortSignal.any([child, stopped.signal])
+    traceOf(child)?.bind(signal)
     signal.addEventListener('abort', notify, { once: true })
     try {
       while (!signal.aborted) {
@@ -166,6 +168,7 @@ export async function broadcast<T>(
     }
   })
 
+  traceOf(scope)?.broadcast(keys, branches, maxLag, () => full > 0)
   const outcome = await scope.forkAll(tasks)
   if (outcome._tag === 'Left') return outcome
   return right(

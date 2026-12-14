@@ -1,3 +1,5 @@
+import type { TraceNode } from './trace-context.ts'
+
 import { rejected, type Rejected } from './async.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { StreamCloseFailure } from './stream-close.ts'
@@ -20,12 +22,15 @@ const nextTurn = /* @__PURE__ */ Promise.resolve()
 
 type Stop = (reason: unknown) => Promise<void>
 type Owner = {
+  trace: TraceNode | undefined
   start(stop: Stop): boolean
   finish(stop: Stop, errors?: Rejected[]): void
   fail(cause: unknown): void
 }
 
 type Reader = {
+  trace?: TraceNode
+  failed?: boolean
   key: PropertyKey
   controller: AbortController
   iterator?: AsyncIterator<unknown> | undefined
@@ -45,6 +50,9 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
   let head: Reader | undefined
   let tail: Reader | undefined
   let active = 0
+  let selection: TraceNode | undefined
+  let consuming: Reader | undefined
+  let failed = false
   let wake: (() => void) | undefined
   const wait = (resolve: () => void): void => {
     wake = resolve
@@ -64,6 +72,7 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
         reader.retired = true
         reader.iterator = undefined
         active--
+        reader.trace?.end()
       } else {
         reader.value = step.value
         if (tail) tail.nextReady = reader
@@ -72,8 +81,10 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
       }
       wake?.()
     } catch (cause) {
-      if (!isClosing()) owner.fail(cause)
-      else {
+      if (!isClosing()) {
+        reader.failed = true
+        owner.fail(cause)
+      } else {
         const reason: unknown = reader.controller.signal.reason
         if (!isCancellation(cause, reason))
           (reader.errors ??= []).push(rejected(cause))
@@ -104,20 +115,32 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
       let failures: Rejected[] | undefined
       for (const reader of readers) {
         if (reader.errors) (failures ??= []).push(...reader.errors)
+        if (reader.failed || reader.errors) {
+          failed = true
+          reader.trace?.reject()
+        } else if (!reader.retired) reader.trace?.end()
       }
+      if (failed) selection?.reject()
+      else selection?.end()
       owner.finish(stop, failures)
       readers.length = 0
     })
+    selection?.close()
     for (const reader of readers) {
-      if (!reader.retired) reader.controller.abort(reason)
+      if (!reader.retired) {
+        reader.trace?.close()
+        reader.controller.abort(reason)
+      }
     }
-    head = tail = undefined
+    consuming = head = tail = undefined
     wake?.()
     return closing
   }
 
   async function* read(): AsyncGenerator<Selected<S>, void> {
     if (closing || !owner.start(stop)) return
+    selection = owner.trace?.child('select')
+    let opening: Reader | undefined
     try {
       for (const key of Reflect.ownKeys(sources) as (keyof S)[]) {
         if (isClosing()) break
@@ -129,8 +152,20 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
           value: undefined,
         }
         readers.push(reader)
+        opening = reader
+        if (selection) {
+          reader.trace = selection.source(key, () =>
+            reader === consuming
+              ? 'consuming'
+              : reader === tail || reader.nextReady
+                ? 'ready'
+                : 'waiting',
+          )
+          reader.trace.bind(reader.controller.signal)
+        }
         const iterable = sources[key](reader.controller.signal)
         reader.iterator = iterable[Symbol.asyncIterator]()
+        opening = undefined
         active++
         reader.pending = pull(reader)
       }
@@ -147,7 +182,9 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
         // Each reader stores only values pulled from its own key.
         const item = [reader.key, reader.value] as unknown as Selected<S>
         reader.value = undefined
+        consuming = reader
         yield item
+        consuming = undefined
         if (!isClosing()) {
           reader.pending = pull(reader)
           // With one live reader there is no other input to wait for.
@@ -155,11 +192,14 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
         }
       }
     } catch (cause) {
+      failed = true
+      if (opening) opening.failed = true
       owner.fail(cause)
     } finally {
       if (!isClosing() && active === 0) {
         closing = nextTurn
         readers.length = 0
+        selection?.end()
         owner.finish(stop)
       } else await stop()
     }

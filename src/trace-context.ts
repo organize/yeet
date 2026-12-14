@@ -14,10 +14,31 @@ export function traceOf(
   }
 }
 
+export type Branch = {
+  readonly active: boolean
+  readonly head: number
+  readonly queue: readonly unknown[]
+}
+export type SourceState = 'waiting' | 'ready' | 'consuming'
+
+type IndexedKind = 'attempt' | 'forkAll' | 'forkFirst' | 'forkEach' | 'forkRace'
+type PlainKind = Exclude<
+  TraceKind,
+  IndexedKind | 'select.source' | 'broadcast.consumer' | 'broadcast.producer'
+>
+
 export type TraceNode = {
+  broadcast: (
+    keys: readonly PropertyKey[],
+    branches: readonly Branch[],
+    maxLag: number,
+    blocked: () => boolean,
+  ) => void
+  source: (key: PropertyKey, read: () => SourceState) => TraceNode
   bind: (signal: AbortSignal) => void
   ended: number | undefined
-  child: (kind: TraceKind, index?: number, cause?: number) => TraceNode
+  child(kind: IndexedKind, index: number, cause?: number): TraceNode
+  child(kind: PlainKind, index?: undefined, cause?: number): TraceNode
   cancel: (result?: object, cause?: number) => void
   close: (result?: object) => void
   end: (result?: object, cause?: number) => void
