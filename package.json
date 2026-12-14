@@ -103,6 +103,7 @@
   "scripts": {
     "bench": "bun run scripts/bench.ts",
     "bench:bun": "bun run scripts/bench.ts --target bun",
+    "bench:diagnostics": "node --expose-gc bench/diagnostics.mts && bun bench/diagnostics.mts",
     "bench:memory": "bun run scripts/memory-bench.ts",
     "bench:node": "bun run scripts/bench.ts --target node",
     "bench:quick": "bun run scripts/bench.ts --quick",

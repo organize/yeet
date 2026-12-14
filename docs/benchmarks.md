@@ -2,7 +2,8 @@
 
 # Benchmarks
 
-For 0.10, start with [scope allocation and throughput](#scope-and-schema-allocation-costs)
+For 0.11, see [diagnostics under load](#diagnostics-under-load) and
+[disabled overhead](#disabled-diagnostics). For 0.10, start with [scope allocation and throughput](#scope-and-schema-allocation-costs)
 or [credit recovery](#ferry-credit-recovery). The [cross-library comparison](#throughput)
 uses a separate set of batched fixtures. Its rates have different units.
 
@@ -11,6 +12,80 @@ The overhead suite runs equivalent fixtures as plain JavaScript with
 generator runtime, and through source transformed by yeet's unplugin. Stream
 rows compare a small manual NDJSON parser with yeet's full stream helper before
 and after lowering.
+
+## Diagnostics under load
+
+Run `bun run bench:diagnostics` for both runtimes. The
+[fixture](../bench/diagnostics.mts) checks results and drains each trace.
+Each row reports microseconds at p50, p95 and p99. The figures are medians
+of three process runs with 100 warmups and 1,000 measured jobs per case.
+P0 is the first 0.11 recorder. The revised recorder shares operation methods
+and constructs indexed worker events at their final size. Both produce the
+same event fields. The off column uses the revised runtime without a recorder.
+
+| Runtime     | Workload      |             Off |         P0 traced |  Revised traced |
+| ----------- | ------------- | --------------: | ----------------: | --------------: |
+| Node 26.8.1 | Burst         |   34 / 88 / 200 |  83 / 190 / 1,648 |  59 / 112 / 176 |
+| Node        | Slow consumer | 240 / 281 / 318 | 290 / 336 / 1,311 | 263 / 294 / 376 |
+| Node        | Cancel        |   25 / 47 / 114 |     57 / 93 / 390 |   50 / 82 / 210 |
+| Bun 1.4.5   | Burst         |   28 / 46 / 306 |     65 / 96 / 435 |   46 / 65 / 362 |
+| Bun         | Slow consumer |   45 / 66 / 291 |    80 / 108 / 387 |   60 / 78 / 350 |
+| Bun         | Cancel        |    22 / 42 / 60 |     56 / 91 / 400 |   42 / 70 / 332 |
+
+- **Burst** launches 64 immediate children with `forkAll` and joins them.
+- **Slow consumer** drains 64 items with eight workers. The reader pauses
+  one event-loop turn after every four results and checks the backlog bound.
+- **Cancel** times the parent abort through joined shutdown of 64 waiting
+  forks, excluding launch. All 64 abort listeners must run.
+
+Burst and slow consumer include recorder creation. Latency excludes snapshot
+inspection and formatting. These are local samples, especially sensitive to GC
+at p99. Even with tracing off, Node burst p99 moved from 150 to 200 µs across
+the two sets of runs with identical untraced code.
+
+### Allocation and retention
+
+Cumulative Node allocation in bytes per job includes setup, assertions and
+the final snapshot. The cancellation row includes launch here. Bun does not
+report the equivalent V8 counter.
+
+| Workload      |     Off | P0 traced | Revised traced |
+| ------------- | ------: | --------: | -------------: |
+| Burst         | 169,810 |   352,846 |        231,743 |
+| Slow consumer | 264,632 |   438,322 |        311,896 |
+| Cancel        | 290,039 |   532,187 |        410,090 |
+
+A separate pass holds 256 completed burst recordings (49,920 events), forces
+GC, then drops the recordings and collects again. Median extra heap while held
+fell from 6.50 to 5.53 MB on Node and from 5.60 to 4.65 MB on Bun. After
+dropping the recordings, heap was within 0.3 MB of baseline on both. Of 256
+weakly sampled root signals, the median still live while holding the revised
+recordings was zero on Node and one on Bun. GC timing varies. These measurements
+do not establish a bound for an indefinitely running trace. Use a new recorder
+per bounded job.
+
+## Disabled diagnostics
+
+How much does a program pay when it never creates a trace? These are
+medians of three alternating runs of the [allocation fixture](../bench/allocations.mts),
+each in a fresh process. The left number is 0.10.0 (`d9171f8`), the right
+number is the 0.11 working tree with tracing off. Run each case separately
+with `node bench/allocations.mts group` or `bun bench/allocations.mts group`.
+
+| Case                     | Node 26.8.1 ns | Node allocated bytes |  Bun 1.4.5 ns |
+| ------------------------ | -------------: | -------------------: | ------------: |
+| `scope`                  |      394 → 397 |        2,051 → 2,061 |     286 → 288 |
+| `group` (four children)  |  2,405 → 2,418 |      13,799 → 13,887 | 2,455 → 2,468 |
+| `lease`                  |      821 → 859 |        4,516 → 4,517 |     504 → 511 |
+| `retry` (three attempts) |  1,227 → 1,222 |        6,734 → 6,832 |     903 → 858 |
+| `worker` (per item)      |      701 → 745 |        3,882 → 3,808 |     663 → 651 |
+
+The largest median slowdown here was about 6% per worker on Node. Individual
+runs overlap, so treat small differences as noise. No events, clocks or
+observer callbacks run without a trace. Scopes still have a context slot
+and check it at lifecycle transitions. A [browser bundle](reference.md)
+of `scoped` grew from 5,865 to 6,119 bytes gzipped. The recorder and renderer
+stay outside that bundle.
 
 ## Scope and schema allocation costs
 
