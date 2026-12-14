@@ -186,3 +186,62 @@ it('observes pending validations when a later cleanup validator throws', async (
   pending.reject('late failure')
   expect(parsed).toEqual(left(rejected('second')))
 })
+
+it('keeps synchronous checks awaitable and observes thenables once', async () => {
+  const sync = parse(
+    {
+      '~standard': {
+        version: 1,
+        vendor: 'local',
+        validate: () => ({ value: 42 }),
+      },
+    },
+    null,
+  )
+  expect(sync).toBeInstanceOf(Promise)
+  expect(await sync).toEqual(right(42))
+
+  let reads = 0
+  const pending = Promise.resolve({ value: 23 })
+  const thenable = {
+    // oxlint-disable-next-line unicorn/no-thenable
+    get then() {
+      reads++
+      return pending.then.bind(pending)
+    },
+  }
+  const parsed = await parse(
+    {
+      '~standard': {
+        version: 1,
+        vendor: 'foreign',
+        // oxlint-disable-next-line typescript/promise-function-async
+        validate: () => thenable as Promise<{ value: number }>,
+      },
+    },
+    null,
+  )
+  expect(parsed).toEqual(right(23))
+  expect(reads).toBe(1)
+})
+
+it('preserves a failed cleanup validation with an empty issue list', async () => {
+  const schema = exitSchema({
+    cause: {
+      '~standard': {
+        version: 1,
+        vendor: 'local',
+        validate: () => ({ issues: [] }),
+      },
+    },
+  })
+  const outcome = await parse(schema, {
+    _tag: 'Left',
+    error: {
+      _tag: 'Suppressed',
+      error: { _tag: 'Aborted', reason: 1 },
+      suppressed: [rejected('offline')],
+    },
+  })
+  expect(outcome).toEqual(left({ _tag: 'InvalidInput', issues: [] }))
+})

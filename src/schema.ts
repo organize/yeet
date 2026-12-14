@@ -6,13 +6,7 @@ import {
   type Suppressed,
   toRejectedLeft,
 } from './async.ts'
-import {
-  type Either,
-  type SerializedEither,
-  fromJSON,
-  left,
-  right,
-} from './either.ts'
+import { type Either, type SerializedEither, left, right } from './either.ts'
 
 const VENDOR = 'yeet'
 
@@ -69,7 +63,10 @@ export async function parse<Output>(
   input: unknown,
 ): Promise<Either<InvalidInput | Rejected, Output>> {
   try {
-    const result = await schema['~standard'].validate(input)
+    const pending = schema['~standard'].validate(input)
+    // Keep a promise API without scheduling a second turn for a plain result.
+    // Let await read a thenable's getter exactly once.
+    const result = 'then' in pending ? await pending : pending
     const { issues } = result
     return issues === undefined
       ? right(result.value)
@@ -329,7 +326,7 @@ function validateSerialized<E, A>(
   if (value._tag === 'Left') {
     if (!('error' in value)) return failure('Expected Left.error', ['error'])
 
-    const unexpected = unexpectedSerializedProperty(value, 'error')
+    const unexpected = unexpectedProperty(value, 'error')
     if (unexpected !== undefined) {
       return failure('Unexpected serialized Either property', [unexpected])
     }
@@ -347,7 +344,7 @@ function validateSerialized<E, A>(
   if (value._tag === 'Right') {
     if (!('value' in value)) return failure('Expected Right.value', ['value'])
 
-    const unexpected = unexpectedSerializedProperty(value, 'value')
+    const unexpected = unexpectedProperty(value, 'value')
     if (unexpected !== undefined) {
       return failure('Unexpected serialized Either property', [unexpected])
     }
@@ -375,7 +372,7 @@ function validateExitError<E, Reason, Cause>(
     if (!('reason' in value))
       return failure('Expected Aborted.reason', ['reason'])
 
-    const unexpected = unexpectedExitErrorProperty(value, ['reason'])
+    const unexpected = unexpectedProperty(value, 'reason')
     if (unexpected !== undefined) {
       return failure('Unexpected Exit error property', [unexpected])
     }
@@ -396,10 +393,7 @@ function validateExitError<E, Reason, Cause>(
       return failure('Expected Suppressed.suppressed', ['suppressed'])
     }
 
-    const unexpected = unexpectedExitErrorProperty(value, [
-      'error',
-      'suppressed',
-    ])
+    const unexpected = unexpectedProperty(value, 'error', 'suppressed')
     if (unexpected !== undefined) {
       return failure('Unexpected Exit error property', [unexpected])
     }
@@ -433,7 +427,7 @@ function validateRejected<Cause>(
   | Promise<StandardSchemaResult<Rejected<Cause>>> {
   if (!('cause' in value)) return failure('Expected Rejected.cause', ['cause'])
 
-  const unexpected = unexpectedExitErrorProperty(value, ['cause'])
+  const unexpected = unexpectedProperty(value, 'cause')
   if (unexpected !== undefined) {
     return failure('Unexpected Exit error property', [unexpected])
   }
@@ -473,14 +467,12 @@ function validateRejectedList<Cause>(
     results.push(Promise.reject(cause))
   }
 
-  return results.some(isPromiseLike)
-    ? Promise.all(
-        results.map(
-          // oxlint-disable-next-line typescript/promise-function-async
-          (result) => Promise.resolve(result),
-        ),
-      ).then(finishRejectedList)
-    : finishRejectedList(results as Entry[])
+  if (results.some(isPromiseLike)) {
+    // Promise.all already assimilates the synchronous entries in this mixed list.
+    // oxlint-disable-next-line typescript/await-thenable
+    return Promise.all(results).then(finishRejectedList)
+  }
+  return finishRejectedList(results as Entry[])
 }
 
 function validateInner<T>(
@@ -531,14 +523,15 @@ function finishRejected<Cause>(
 function finishRejectedList<Cause>(
   results: readonly InnerResult<Rejected<Cause>>[],
 ): InnerResult<readonly Rejected<Cause>[]> {
-  const issues = results.flatMap((result) => result.issues ?? [])
-  if (issues.length > 0) return { issues }
-
-  return {
-    value: results.map(
-      (result) => (result as { readonly value: Rejected<Cause> }).value,
-    ),
+  const values: Rejected<Cause>[] = []
+  let issues: StandardSchemaIssue[] | undefined
+  for (const result of results) {
+    if (result.issues !== undefined) {
+      issues ??= []
+      for (const issue of result.issues) issues.push(issue)
+    } else if (!issues) values.push(result.value)
   }
+  return issues ? { issues } : { value: values }
 }
 
 function finishSuppressed<E, Reason, Cause>(
@@ -585,7 +578,7 @@ function finishLeftHydrated<E, A>(
 ): StandardSchemaResult<Either<E, A>> {
   if (result.issues !== undefined) return result
 
-  return { value: fromJSON<E, A>({ _tag: 'Left', error: result.value }) }
+  return { value: left(result.value) }
 }
 
 function finishRightSerialized<E, A>(
@@ -602,7 +595,7 @@ function finishRightHydrated<E, A>(
 ): StandardSchemaResult<Either<E, A>> {
   if (result.issues !== undefined) return result
 
-  return { value: fromJSON<E, A>({ _tag: 'Right', value: result.value }) }
+  return { value: right(result.value) }
 }
 
 function failure(
@@ -614,22 +607,13 @@ function failure(
   }
 }
 
-function unexpectedSerializedProperty(
+function unexpectedProperty(
   value: SerializedCandidate,
-  payloadKey: 'error' | 'value',
+  payload: string,
+  second?: string,
 ): string | undefined {
   for (const key of Object.keys(value)) {
-    if (key !== '_tag' && key !== payloadKey) return key
-  }
-  return undefined
-}
-
-function unexpectedExitErrorProperty(
-  value: SerializedCandidate,
-  payloadKeys: readonly ('reason' | 'cause' | 'error' | 'suppressed')[],
-): string | undefined {
-  for (const key of Object.keys(value)) {
-    if (key !== '_tag' && !payloadKeys.includes(key as never)) return key
+    if (key !== '_tag' && key !== payload && key !== second) return key
   }
   return undefined
 }
