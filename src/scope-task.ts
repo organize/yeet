@@ -25,6 +25,7 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
   scope: Scope,
   ms?: number,
 ): Promise<Either<any, any>> {
+  const trace = scope.trace
   let result: Either<any, any> | undefined
   let closeFailure: Left<any> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -96,11 +97,11 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
     } else result = toRejectedLeft(cause)
   } finally {
     if (timer !== undefined) clearTimeout(timer)
-    scope.trace?.close(result)
+    trace?.close(result)
     closeFailure = await scope.close()
   }
   const outcome = finishScope(scope, result, closeFailure)
-  scope.trace?.end(outcome)
+  trace?.end(outcome)
   return outcome
 }
 
@@ -143,15 +144,16 @@ export async function runScopedTask<E, A>(
     )
   }
 
+  const trace = childScope.trace
   const ownedFailure = childScope.currentFailure()
-  childScope.trace?.close(result)
+  trace?.close(result)
   const outcome = finishScope(
     childScope,
     result,
     await childScope.close(),
     ownedFailure,
   )
-  childScope.trace?.end(outcome)
+  trace?.end(outcome)
   return outcome
 }
 

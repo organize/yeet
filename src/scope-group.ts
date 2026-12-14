@@ -40,6 +40,7 @@ export function forkGroup(
     return Promise.resolve(empty)
   }
 
+  const trace = owner.trace
   const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
   let collected: unknown[] | undefined
   let remaining = length
@@ -49,10 +50,7 @@ export function forkGroup(
       let handle: ScopedTaskHandle<any, any>
       try {
         const task = tasks[index]!
-        handle = owner.startScopedTask(
-          task,
-          owner.trace?.task(mode, task, index),
-        )
+        handle = owner.startScopedTask(task, trace?.task(mode, task, index))
       } catch (cause) {
         // A getter can fail after earlier siblings have started. Join
         // those siblings before reporting the launch failure.
@@ -65,7 +63,7 @@ export function forkGroup(
       handles[index] = handle
       void handle.promise.then((result) => {
         if (settled) return
-        const winner = handles[index]?.trace?.ended
+        const winner = trace && handles[index]?.scope?.trace?.ended
         handles[index] = undefined
         // A task can return a proxied outcome. A getter failure here
         // must settle the group rather than reject an unobserved callback.
@@ -112,7 +110,7 @@ export function forkGroup(
             ? withSuppressed(failure, cleanup)
             : (leftFromCleanupFailures(cleanup) ?? result)
           if (failure && final !== failure && winner !== undefined)
-            owner.trace?.link(final, winner)
+            trace?.link(final, winner)
           resolve(final)
         })
       })
@@ -129,7 +127,7 @@ async function abortAndCollectScopedTasks(
   for (const handle of handles) {
     if (handle === undefined) continue
 
-    handle.abort(reason, cause)
+    handle.scope?.abort(reason, cause)
     promises.push(handle.promise)
   }
 

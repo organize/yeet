@@ -85,7 +85,7 @@ Use [`createTrace`, `named`, `explain` and `formatTrace`](diagnostics.md) from
 
 With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
 the root took 762 bytes gzipped. The same measurement for `scoped` was
-6,363 bytes. To compare imports in your own project, put one
+6,354 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js

@@ -34,6 +34,7 @@ export function forkEach<Input, E, A>(
     typeof Promise.withResolvers<IteratorResult<Completion, undefined>>
   >
 
+  const trace = owner.trace
   const active = new Map<number, ScopedTaskHandle<E, A>>()
   const completions: Completion[] = []
   const waiters: Waiter[] = []
@@ -90,7 +91,7 @@ export function forkEach<Input, E, A>(
   const startTask = (item: Input, index: number): void => {
     const handle = owner.startScopedTask(
       task,
-      owner.trace?.task('forkEach', task, index),
+      trace?.task('forkEach', task, index),
       false,
       item,
       index,
@@ -209,7 +210,7 @@ export function forkEach<Input, E, A>(
     // callbacks no longer remove handles while teardown joins them.
     const pending: Promise<Exit<E, A>>[] = []
     for (const handle of active.values()) {
-      handle.abort(reason)
+      handle.scope?.abort(reason)
       pending.push(handle.promise)
     }
 

@@ -91,7 +91,7 @@ per bounded job.
 How much does a program pay when it never creates a trace? These are
 medians of three alternating runs of the [allocation fixture](../bench/allocations.mts),
 each in a fresh process. The left number is 0.10.0 (`d9171f8`), the right
-number is the 0.11 working tree with tracing off. Run each case separately
+number is the first 0.11 recorder with tracing off. Run each case separately
 with `node bench/allocations.mts group` or `bun bench/allocations.mts group`.
 
 | Case                     | Node 26.8.1 ns | Node allocated bytes |  Bun 1.4.5 ns |
@@ -104,10 +104,33 @@ with `node bench/allocations.mts group` or `bun bench/allocations.mts group`.
 
 The largest median slowdown here was about 6% per worker on Node. Individual
 runs overlap, so treat small differences as noise. No events, clocks or
-observer callbacks run without a trace. Scopes still have a context slot
-and check it at lifecycle transitions. A [browser bundle](reference.md)
+observer callbacks run without a trace. That version stored a second copy of
+the trace context on each scope. A [browser bundle](reference.md)
 of `scoped` grew from 5,865 to 6,119 bytes gzipped. The recorder and renderer
 stay outside that bundle.
+
+### After task labels and causal reports
+
+The next pass compares `f34c47c` with the revised scope implementation.
+Both support labels and causal reports. Each cell shows the median of five
+fresh processes per version, alternating which version ran first. Tracing
+was off throughout this table.
+
+| Case                     | Node 26.8.1 ns | Node allocated bytes |  Bun 1.4.5 ns |
+| ------------------------ | -------------: | -------------------: | ------------: |
+| `scope`                  |      404 → 413 |        2,087 → 1,912 |     290 → 319 |
+| `group` (four children)  |  2,425 → 2,583 |      13,697 → 12,161 | 2,379 → 2,374 |
+| `lease`                  |      818 → 823 |        4,562 → 4,372 |     526 → 518 |
+| `retry` (three attempts) |  1,224 → 1,227 |        6,850 → 6,235 |     857 → 908 |
+| `worker` (per item)      |      709 → 751 |        3,900 → 3,585 |     628 → 617 |
+
+Scopes now read the trace from their signal and create step and reader
+callbacks on first use. Node allocated 4–11% fewer bytes across these cases.
+Timing was mixed. The four-child group took 7% longer on Node and an empty
+scope took 10% longer on Bun. In a separate single run of the 64-child burst,
+Node allocation fell from 166,092 to 146,071 bytes with tracing off and
+from 234,445 to 218,459 with tracing on. The gzipped browser bundle for
+`scoped` went from 6,363 to 6,354 bytes.
 
 ## Scope and schema allocation costs
 

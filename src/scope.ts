@@ -26,14 +26,13 @@ import { forkGroup } from './scope-group.ts'
 import { acquireResource, type ResourceRelease } from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
-import { selectSources, type SelectSource } from './select.ts'
+import { selectSources } from './select.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
 const CLOSED = /* @__PURE__ */ Promise.resolve(undefined)
 export type ScopedTaskHandle<E, A> = {
   readonly promise: Promise<Exit<E, A>>
-  readonly abort: (reason?: unknown, cause?: number) => void
-  readonly trace?: TraceNode
+  readonly scope: Scope | undefined
 }
 
 type StopReader = (reason: unknown) => Promise<void>
@@ -50,6 +49,8 @@ export class Scope {
   static #signalPrototype: object | undefined
   #operations: BoundOperations | undefined
   readonly #controller = new AbortController()
+  #finishStep: (<T>(value: T) => T | Left<any>) | undefined
+  #stopReaders: (() => void) | undefined
   #observingStep = false
   #stepFailure: Left<any> | undefined
   #children: Set<Promise<Either<any, any>>> | undefined
@@ -62,28 +63,25 @@ export class Scope {
   #failure: Left<any> | undefined
   closing = false
   #closePromise: Promise<Left<any> | undefined> | undefined
-  #parentCleanup: (() => void) | undefined
+  #parent: AbortSignal | undefined
+  #onParentAbort: (() => void) | undefined
 
   readonly signal = this.#controller.signal as ScopeSignal
 
-  readonly trace: TraceNode | undefined
+  // The signal already carries the context for nested scopes. Untraced
+  // scopes need neither a field nor an alternate constructor shape.
+  get trace(): TraceNode | undefined {
+    return traceOf(this.signal)
+  }
 
   constructor(parent?: AbortSignal, trace?: TraceNode) {
-    this.trace = trace
     trace?.bind(this.signal)
     if (parent) {
-      const onAbort = () => {
-        try {
-          const reason = parent.reason
-          this.fail(left(aborted(reason)), reason)
-        } catch (cause) {
-          this.fail(toRejectedLeft(cause))
-        }
-      }
-      if (parent.aborted) onAbort()
+      if (parent.aborted) this.#abortFrom(parent)
       else {
-        parent.addEventListener('abort', onAbort, { once: true })
-        this.#parentCleanup = () => parent.removeEventListener('abort', onAbort)
+        this.#parent = parent
+        this.#onParentAbort = this.#abortFrom.bind(this, parent)
+        parent.addEventListener('abort', this.#onParentAbort, { once: true })
       }
     }
     Object.defineProperty(this.signal, operation, {
@@ -95,6 +93,15 @@ export class Scope {
     )
   }
 
+  #abortFrom(parent: AbortSignal) {
+    try {
+      const reason = parent.reason
+      this.fail(left(aborted(reason)), reason)
+    } catch (cause) {
+      this.fail(toRejectedLeft(cause))
+    }
+  }
+
   static readonly #bind = {
     acquire: (scope: Scope) => acquireResource.bind(null, scope),
     spawn: (scope: Scope) => scope.#spawnScopedTask.bind(scope),
@@ -103,7 +110,7 @@ export class Scope {
     forkFirst: (scope: Scope) => forkGroup.bind(null, scope, 'forkFirst'),
     forkRace: (scope: Scope) => forkGroup.bind(null, scope, 'forkRace'),
     broadcast: (scope: Scope) => scope.#broadcast.bind(scope),
-    select: (scope: Scope) => scope.#select.bind(scope),
+    select: (scope: Scope) => selectSources.bind(null, scope),
     forkEach: (scope: Scope) => forkEach.bind(null, scope),
   } satisfies Record<Operation, (scope: Scope) => unknown>
 
@@ -131,10 +138,12 @@ export class Scope {
     consumers: Parameters<typeof broadcast>[2],
     options: Parameters<typeof broadcast>[3],
   ) {
+    const trace = this.trace?.child('broadcast')
     return this.startScopedTask(
       // oxlint-disable-next-line typescript/promise-function-async
-      (child: ScopeSignal) => broadcast(child, source, consumers, options),
-      this.trace?.child('broadcast'),
+      (child: ScopeSignal) =>
+        broadcast(child, source, consumers, options, trace),
+      trace,
     ).promise
   }
 
@@ -159,39 +168,28 @@ export class Scope {
     })
   }
 
-  #finishStep = <T>(value: T): T | Left<any> => {
+  #settleStep<T>(value: T): T | Left<any> {
     this.#observingStep = false
     return this.#stepFailure ?? value
   }
 
-  #stopReaders = (): void => {
-    for (const stop of this.#readers ?? []) void stop(this.signal.reason)
-  }
-
   trackReader(stop: StopReader): boolean {
     if (this.closing || this.signal.aborted) return false
-    if (!this.#readers?.size)
+    if (!this.#readers?.size) {
+      this.#stopReaders ??= () => {
+        for (const stop of this.#readers ?? []) void stop(this.signal.reason)
+      }
       this.signal.addEventListener('abort', this.#stopReaders, { once: true })
+    }
     ;(this.#readers ??= new Set()).add(stop)
     return true
   }
 
   untrackReader(stop: StopReader, errors?: Rejected[]): void {
     this.#readers?.delete(stop)
-    if (!this.#readers?.size)
+    if (this.#stopReaders && !this.#readers?.size)
       this.signal.removeEventListener('abort', this.#stopReaders)
     if (errors?.length) (this.#lateFailures ??= []).push(...errors)
-  }
-
-  #select<const S extends { [K in keyof S]: SelectSource }>(sources: S) {
-    return selectSources(sources, {
-      trace: this.trace,
-      start: this.trackReader.bind(this),
-      finish: this.untrackReader.bind(this),
-      fail: (cause) => {
-        this.fail(toRejectedLeft(cause))
-      },
-    })
   }
 
   // The driver must join next() even if cancellation wins. Order its
@@ -200,12 +198,13 @@ export class Scope {
   // oxlint-disable-next-line typescript/promise-function-async
   waitForStep<T>(pending: Promise<T>): Promise<T | Left<any>> {
     this.#observingStep = true
-    const step = Promise.resolve(pending).then(this.#finishStep<T>)
+    const finish = (this.#finishStep ??= this.#settleStep.bind(this))
+    const step = Promise.resolve(pending).then(finish<T>)
     if (this.#failure) this.#queueStepFailure(this.#failure)
     return step
   }
 
-  abort = (reason?: unknown, cause?: number): void => {
+  abort(reason?: unknown, cause?: number): void {
     // A group loser or stopped worker has no separate parent signal.
     // Interrupt its generator step as well as notifying pending I/O.
     if (!this.closing)
@@ -221,11 +220,13 @@ export class Scope {
     if (this.#closePromise) return this.#closePromise
     this.closing = true
     try {
-      this.#parentCleanup?.()
+      if (this.#parent)
+        this.#parent.removeEventListener('abort', this.#onParentAbort!)
     } catch (cause) {
       this.appendCleanupFailures([rejected(cause)])
     }
-    this.#parentCleanup = undefined
+    this.#parent = undefined
+    this.#onParentAbort = undefined
     // Keep the await boundary without allocating a fresh close promise
     // when no child, acquisition, reader or resource needs to unwind.
     if (
@@ -377,7 +378,7 @@ export class Scope {
       trace?.end(result)
       return {
         promise: Promise.resolve(result),
-        abort: () => {},
+        scope: undefined,
       }
     }
 
@@ -387,7 +388,7 @@ export class Scope {
       trace?.end(existing)
       return {
         promise: Promise.resolve(existing as Exit<E, A>),
-        abort: childScope.abort,
+        scope: childScope,
       }
     }
 
@@ -408,11 +409,7 @@ export class Scope {
       )
     }
 
-    if (trace) return { promise: childPromise, abort: childScope.abort, trace }
-    return {
-      promise: childPromise,
-      abort: childScope.abort,
-    }
+    return { promise: childPromise, scope: childScope }
   }
 
   #recordLateCleanupFailures(result: Either<any, any>): void {
