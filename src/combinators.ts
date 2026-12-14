@@ -1,9 +1,9 @@
 import { type Rejected, rejected, toRejectedLeft } from './async.ts'
 import {
   type Either,
+  isEither,
   type InferA,
   type InferE,
-  type Right,
   left,
   right,
 } from './either.ts'
@@ -136,38 +136,15 @@ type HasAsyncAllInput<T extends readonly unknown[]> = true extends {
   ? true
   : false
 
-type CanRejectAllInput<T> = T extends PromiseLike<unknown> | (() => unknown)
-  ? true
-  : false
-
-type HasRejectableAllInput<T extends readonly unknown[]> = true extends {
-  [K in keyof T]: CanRejectAllInput<T[K]>
-}[number]
-  ? true
-  : false
-
-type AllResultError<T extends readonly unknown[]> =
-  | AllError<T[number]>
-  | (HasRejectableAllInput<T> extends true ? Rejected : never)
-
-/** Return type produced by {@link all}. */
-type AllResult<T extends readonly AllInput<any, any>[]> =
-  HasAsyncAllInput<T> extends true
-    ? Promise<Either<AllResultError<T>, AllValues<T>>>
-    : Either<AllResultError<T>, AllValues<T>>
-
-/** Return type produced by {@link collectAll}. */
-type CollectAllResult<T extends readonly AllInput<any, any>[]> =
-  HasAsyncAllInput<T> extends true
-    ? Promise<Collected<AllResultError<T>, AllValue<T[number]>>>
-    : Collected<AllResultError<T>, AllValue<T[number]>>
+type Settled<T extends readonly unknown[], Result> =
+  HasAsyncAllInput<T> extends true ? Promise<Result> : Result
 
 /**
  * Runs `Either` values and `Promise<Either>` values together, returning the
  * first `Left` by input order or all success values as a tuple.
  *
  * Async inputs are observed concurrently with `Promise.all`. Promise rejections
- * and synchronous throws from thunk inputs are captured as `Left<Rejected>`.
+ * and defects reading inputs or invoking thunks become `Left<Rejected>`.
  *
  * @param inputs - Eithers, promises of Eithers, or thunks that produce them.
  *
@@ -185,8 +162,9 @@ type CollectAllResult<T extends readonly AllInput<any, any>[]> =
  */
 export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
-): AllResult<T> {
-  return settleInputs(inputs, finishAll) as AllResult<T>
+): Settled<T, Either<AllError<T[number]> | Rejected, AllValues<T>>>
+export function all(inputs: readonly AllInput<any, any>[]): unknown {
+  return settleInputs(inputs, finishAll)
 }
 
 /**
@@ -194,14 +172,15 @@ export function all<const T extends readonly AllInput<any, any>[]>(
  * successes and failures without short-circuiting.
  *
  * Async inputs are observed concurrently with `Promise.all`. Promise rejections
- * and synchronous throws from thunk inputs are captured as `Rejected` errors.
+ * and defects reading inputs or invoking thunks contribute `Rejected` entries.
  *
  * @param inputs - Eithers, promises of Eithers, or thunks that produce them.
  */
 export function collectAll<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
-): CollectAllResult<T> {
-  return settleInputs(inputs, finishCollectAll) as CollectAllResult<T>
+): Settled<T, Collected<AllError<T[number]> | Rejected, AllValue<T[number]>>>
+export function collectAll(inputs: readonly AllInput<any, any>[]): unknown {
+  return settleInputs(inputs, finishCollectAll)
 }
 
 function settleInputs<T>(
@@ -211,11 +190,17 @@ function settleInputs<T>(
   const results: Either<any, any>[] = []
   let pending: Promise<Either<any, any>>[] | undefined
   let lastPending = -1
-  for (let index = 0; index < inputs.length; index++) {
-    const input = inputs[index]!
+  let length: number
+  try {
+    length = inputs.length
+  } catch (cause) {
+    return finish([toRejectedLeft(cause)])
+  }
+  for (let index = 0; index < length; index++) {
     try {
+      const input = inputs[index]!
       const value = typeof input === 'function' ? input() : input
-      if (isPromiseLike(value)) {
+      if (!isEither(value)) {
         // Leave a hole. Only actual promises need to participate in the join.
         const job = Promise.resolve(value).then(undefined, toRejectedLeft)
         ;(pending ??= []).push(job)
@@ -244,17 +229,18 @@ function settleInputs<T>(
 }
 
 function finishAll(results: Either<any, any>[]): Either<any, any[]> {
-  for (const result of results) {
-    if (result._tag === 'Left') return result
-  }
-
-  // This buffer belongs to the runner. After every input has succeeded it
-  // can carry the unwrapped tuple back to the caller.
+  // Read each branch and payload in input order, including accessor defects.
   const values: any[] = results
-  for (let index = 0; index < results.length; index++) {
-    values[index] = (results[index] as Right<any>).value
+  try {
+    for (let index = 0; index < results.length; index++) {
+      const result = results[index]!
+      if (result._tag === 'Left') return result
+      values[index] = result.value
+    }
+    return right(values)
+  } catch (cause) {
+    return toRejectedLeft(cause)
   }
-  return right(values)
 }
 
 function finishCollectAll(results: Either<any, any>[]): Collected<any, any> {
@@ -264,20 +250,19 @@ function finishCollectAll(results: Either<any, any>[]): Collected<any, any> {
 
   for (let index = 0; index < results.length; index++) {
     const result = results[index] as Either<any, any>
-    if (result._tag === 'Left') errors.push(result.error)
-    else values[successes++] = result.value
+    try {
+      if (result._tag === 'Left') errors.push(result.error)
+      else {
+        values[successes] = result.value
+        successes++
+      }
+    } catch (cause) {
+      errors.push(rejected(cause))
+    }
   }
 
   values.length = successes
   return { errors, values }
-}
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return (
-    (typeof value === 'object' || typeof value === 'function') &&
-    value !== null &&
-    typeof (value as { readonly then?: unknown }).then === 'function'
-  )
 }
 
 export { ensure, ensureNotNull } from './guards.ts'

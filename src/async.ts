@@ -185,18 +185,12 @@ export type OutcomeValue<T> =
   T extends Left<any> ? never : T extends Right<infer A> ? A : T
 
 /**
- * The result of capturing work that can throw. Existing `Either` values
- * keep their branches and raw success values become `Right`.
- */
-type Captured<T> = Either<InferE<T> | Rejected, OutcomeValue<T>>
-
-/**
  * Inspect a result locally before deciding whether to propagate it.
  * A thrown value or rejected promise becomes `Left<Rejected>`.
  */
 type Capture = {
-  /** Return the existing outcome by identity. */
-  <E, A>(value: Either<E, A>): Either<E, A>
+  /** Keep an existing outcome and its exact branch by identity. */
+  <T extends Either<unknown, unknown>>(value: T): T
 
   /**
    * Call the thunk now. A synchronous result stays synchronous.
@@ -205,14 +199,16 @@ type Capture = {
    */
   <T>(
     work: () => T,
-  ): [T] extends [never]
-    ? Captured<never>
+  ): [Extract<T, PromiseLike<unknown>>] extends [never]
+    ? Either<InferE<T> | Rejected, OutcomeValue<T>>
     : T extends PromiseLike<infer A>
-      ? Promise<Captured<Awaited<A>>>
-      : Captured<T>
+      ? Promise<Either<InferE<Awaited<A>> | Rejected, OutcomeValue<Awaited<A>>>>
+      : Either<InferE<T> | Rejected, OutcomeValue<T>>
 
   /** Await the promise and preserve an existing `Either` on fulfillment. */
-  <T>(promise: PromiseLike<T>): Promise<Captured<Awaited<T>>>
+  <T>(
+    promise: PromiseLike<T>,
+  ): Promise<Either<InferE<Awaited<T>> | Rejected, OutcomeValue<Awaited<T>>>>
 
   /** Wrap a plain value in `Right`. */
   <const A>(value: A): Right<A>
@@ -239,10 +235,24 @@ export const capture: Capture = ((input: unknown) => {
 
     if (
       value !== null &&
-      (typeof value === 'object' || typeof value === 'function') &&
-      typeof (value as { readonly then?: unknown }).then === 'function'
+      (typeof value === 'object' || typeof value === 'function')
     ) {
-      return Promise.resolve(value).then(finishCaptured, toRejectedLeft)
+      const then = (value as { readonly then?: unknown }).then
+      if (typeof then === 'function') {
+        if (then === Promise.prototype.then && value instanceof Promise)
+          return value.then(finishCaptured, toRejectedLeft)
+        // Assimilate a foreign thenable once, preserving its receiver and
+        // the microtask boundary even when its getter is stateful.
+        const { promise, resolve, reject } = Promise.withResolvers<unknown>()
+        queueMicrotask(() => {
+          try {
+            Reflect.apply(then, value, [resolve, reject])
+          } catch (cause) {
+            reject(cause)
+          }
+        })
+        return promise.then(finishCaptured, toRejectedLeft)
+      }
     }
 
     return right(value)

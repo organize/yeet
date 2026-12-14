@@ -1,16 +1,23 @@
 import { type Rejected, rejected } from './async.ts'
-import { type Either, type InferE, left, right } from './either.ts'
+import { type Either, type InferA, type InferE, left, right } from './either.ts'
 
 /**
  * Yields an `Either` and unwraps the success value, for use inside a
  * {@link validate} generator. Unlike `yield*` inside {@link either}, a `Left`
  * does **not** short-circuit: all checks run and errors are accumulated.
  *
- * Returns `undefined` when the value is a `Left`; the caller should treat the
- * result as potentially undefined within the generator body.
+ * A known Right keeps its payload type. A step that can fail also
+ * returns `undefined` when the result is a Left.
  *
  * @param e - An `Either` value to check.
  */
+function check<T extends Either<unknown, unknown>>(
+  e: T,
+): Generator<
+  T,
+  InferA<T> | ([InferE<T>] extends [never] ? never : undefined),
+  undefined
+>
 function* check<E, A>(
   e: Either<E, A>,
 ): Generator<Either<E, A>, A | undefined, undefined> {

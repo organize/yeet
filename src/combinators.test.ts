@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import {
   type Aborted,
@@ -2889,7 +2889,7 @@ describe('scoped cancellation', () => {
 describe('all', () => {
   it('returns Right with a tuple when every sync Either is Right', () => {
     const result = all([right(1), right('two'), right(true)])
-    const typed: Either<never, [number, string, boolean]> = result
+    const typed: Either<Rejected, [number, string, boolean]> = result
 
     expect(typed).toBe(result)
     expectRight(result, [1, 'two', true])
@@ -3099,18 +3099,14 @@ describe('collectAll', () => {
 
 describe('capture', () => {
   it('preserves an existing Either by identity through capture', () => {
-    const cached = left('CacheMiss' as const)
-
-    const result = either(
-      // oxlint-disable-next-line require-yield
-      function* () {
-        const attempt = capture(cached)
-        expect(attempt).toBe(cached)
-        return attempt._tag === 'Left' ? 'fallback' : attempt.value
-      },
-    )
-
-    expectRight(result, 'fallback')
+    const miss = left('CacheMiss')
+    const hit = right(42)
+    const failure = capture(miss)
+    const success = capture(hit)
+    expect(failure).toBe(miss)
+    expect(success).toBe(hit)
+    expectTypeOf(failure).toEqualTypeOf<typeof miss>()
+    expectTypeOf(success).toEqualTypeOf<typeof hit>()
   })
 
   it('captures raw and throwing synchronous work without short-circuiting', () => {

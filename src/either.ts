@@ -1,3 +1,5 @@
+import type { Rejected } from './async.ts'
+
 /**
  * A value that is either an error `Left<E>` or a success `Right<A>`.
  * @typeParam E - The error type.
@@ -181,8 +183,14 @@ export function right<A>(a: A): Right<A> {
  *
  * @param value - The serialized either value to rehydrate.
  */
-export function fromJSON<E, A>(value: SerializedEither<E, A>): Either<E, A> {
-  return value._tag === 'Left' ? left(value.error) : right(value.value)
+export function fromJSON<E = never, A = never>(
+  value: SerializedEither<E, A>,
+): Either<E | Rejected, A> {
+  try {
+    return value._tag === 'Left' ? left(value.error) : right(value.value)
+  } catch (cause) {
+    return left({ _tag: 'Rejected', cause })
+  }
 }
 
 /**
@@ -197,17 +205,21 @@ export function fromJSON<E, A>(value: SerializedEither<E, A>): Either<E, A> {
 export function isSerializedEither(
   value: unknown,
 ): value is SerializedEither<unknown, unknown> {
-  if (!isSerializedEitherCandidate(value)) return false
+  try {
+    if (!isSerializedEitherCandidate(value)) return false
 
-  if (value._tag === 'Left') {
-    return hasOnlySerializedKeys(value, 'error')
+    if (value._tag === 'Left') {
+      return hasOnlySerializedKeys(value, 'error')
+    }
+
+    if (value._tag === 'Right') {
+      return hasOnlySerializedKeys(value, 'value')
+    }
+
+    return false
+  } catch {
+    return false
   }
-
-  if (value._tag === 'Right') {
-    return hasOnlySerializedKeys(value, 'value')
-  }
-
-  return false
 }
 
 /**
@@ -227,7 +239,11 @@ export type InferA<T> = T extends Right<infer A> ? A : never
  * @param value - The value to test.
  */
 export function isLeft<E, A>(value: Either<E, A>): value is Left<E> {
-  return value._tag === 'Left'
+  try {
+    return value._tag === 'Left'
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -235,7 +251,11 @@ export function isLeft<E, A>(value: Either<E, A>): value is Left<E> {
  * @param value - The value to test.
  */
 export function isRight<E, A>(value: Either<E, A>): value is Right<A> {
-  return value._tag === 'Right'
+  try {
+    return value._tag === 'Right'
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -243,13 +263,17 @@ export function isRight<E, A>(value: Either<E, A>): value is Right<A> {
  * converted to a string. Inspect the error itself for typed control flow.
  */
 export function outcomeTag(outcome: Either<unknown, unknown>): string {
-  if (outcome._tag === 'Right') return 'Right'
-  const { error } = outcome
-  return String(
-    typeof error === 'object' && error !== null && '_tag' in error
-      ? error._tag
-      : error,
-  )
+  try {
+    if (outcome._tag === 'Right') return 'Right'
+    const { error } = outcome
+    return String(
+      typeof error === 'object' && error !== null && '_tag' in error
+        ? error._tag
+        : error,
+    )
+  } catch {
+    return 'Left'
+  }
 }
 
 function toSerializedPayload<T>(

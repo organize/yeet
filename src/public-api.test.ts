@@ -142,7 +142,7 @@ it('keeps the runtime entry points focused and shares constructor identities', (
     'Left Right aborted all attempt capture collect collectAll deadline either ensure ensureNotNull firstOf forkEachStopped fromJSON isEither isLeft isRight isSerializedEither left outcomeTag recover rejected retry right scoped siblingSettled suppressed validate',
   )
   expect(names(flow)).toBe(
-    'attempt capture either ensure ensureNotNull isEither left recover right',
+    'attempt capture either ensure ensureNotNull isEither isLeft isRight left recover right',
   )
   expect(names(result)).toBe(
     'Left Right fromJSON isEither isLeft isRight isSerializedEither left outcomeTag right',
@@ -155,6 +155,8 @@ it('keeps the runtime entry points focused and shares constructor identities', (
   )
   expect(yeet.left).toBe(result.left)
   expect(flow.right).toBe(result.right)
+  expect(flow.isLeft).toBe(result.isLeft)
+  expect(flow.isRight).toBe(result.isRight)
 })
 
 it('keeps detached signal methods bound to their original scope', async () => {
