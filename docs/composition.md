@@ -1,4 +1,4 @@
-[← README](../README.md) · [Documentation](README.md)
+[Guide](README.md) · [API reference](reference.md)
 
 # Composition helpers
 
@@ -9,19 +9,29 @@ according to what the caller can do with the outcome.
 
 ## Choose how the work runs
 
-| Helper                                                   | What starts                                                 | What the caller gets                                                |
-| -------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| [`parse(schema, input)`](#parse-with-an-existing-schema) | The schema checks unknown input                             | Its transformed output or the original issues                       |
-| `validate(generator)`                                    | Checks run in sequence                                      | The final return value or all errors                                |
-| `firstOf`                                                | One synchronous alternative at a time                       | First success or all failures                                       |
-| `collect`                                                | A synchronous generator runs to completion unless it throws | Separate lists of values and errors                                 |
-| `all`                                                    | All inputs, including thunks                                | A tuple or the first failure in input order after all inputs settle |
-| `collectAll`                                             | All inputs, including thunks                                | Separate lists after all inputs settle                              |
-| `signal.forkAll`                                         | Concurrent child tasks                                      | A tuple or the first observed failure                               |
-| `signal.forkFirst`                                       | Concurrent child tasks                                      | First success or all failures in input order                        |
-| `signal.forkRace`                                        | Concurrent child tasks                                      | First outcome                                                       |
+For dependent steps, [`either`](../README.md#quick-start) stops at the first
+failure. Decide what to do **before** delegating a result with `yield*`.
 
-The fork groups cancel and join unfinished siblings before returning.
+- [`capture`](#capture-instead-of-short-circuit) keeps a result local so you can inspect it.
+- [`recover`](#recover-selected-tags) gives selected domain failures a second path.
+- [`attempt`](#map-a-rejection-with-attempt) can give a thrown or rejected operation a domain error.
+- [`ensure`](#narrow-a-value-with-a-guard) checks a condition or narrows a value you already have.
+
+For several checks or independent jobs, choose what should run after a failure.
+
+| Helper                                                      | What starts                                                 | What the caller gets                                                |
+| ----------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
+| [`parse(schema, input)`](#parse-with-an-existing-schema)    | The schema checks unknown input                             | Its transformed output or the original issues                       |
+| [`validate(generator)`](#accumulate-errors-with-validate)   | Checks run in sequence                                      | The final return value or all errors                                |
+| [`firstOf`](#ordered-fallback-with-firstof)                 | One synchronous alternative at a time                       | First success or all failures                                       |
+| [`collect`](#partition-a-batch-with-collect)                | A synchronous generator runs to completion unless it throws | Separate lists of values and errors                                 |
+| [`all`](#independent-inputs-with-all-and-collectall)        | All inputs, including thunks                                | A tuple or the first failure in input order after all inputs settle |
+| [`collectAll`](#independent-inputs-with-all-and-collectall) | All inputs, including thunks                                | Separate lists after all inputs settle                              |
+| `signal.forkAll`                                            | Concurrent child tasks                                      | A tuple or the first observed failure                               |
+| `signal.forkFirst`                                          | Concurrent child tasks                                      | First success or all failures in input order                        |
+| `signal.forkRace`                                           | Concurrent child tasks                                      | First outcome                                                       |
+
+[Fork groups](concurrency.md#run-a-group) cancel and join unfinished siblings before returning.
 A cleanup failure can change the outcome. Use `signal.forkEach` to
 limit concurrency and consume one completion at a time.
 
@@ -310,3 +320,7 @@ const { values, errors } = collect(function* () {
 
 Here `approve` is the [README policy](../README.md#quick-start). Every claim
 gets a decision, including the ones after the live demo.
+
+---
+
+[Guide](README.md) · [Own work and resources](concurrency.md)

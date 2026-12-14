@@ -89,7 +89,16 @@ const result = await postBatch(new AbortController().signal, (async function*(){
 }))
 assert.deepEqual(result, y.right(1))
 assert.deepEqual(posted, ['A','closed'])
-const decision = approve(claims[0]!)
+${checked(readme('function reimburse'), 'Reimbursement', 'ReturnType<typeof reimburse>')}
+let payments = 0
+const pay = async (cents: number) => { payments++; return String(cents) }
+assert.deepEqual(decision, y.left({_tag:'LiveDemo',id:'A17'}))
+assert.deepEqual(await reimburse(claims[1]!,pay), y.left({_tag:'LiveDemo',id:'B'}))
+assert.equal(payments,0)
+assert.deepEqual(await reimburse(claims[0]!,pay), y.right('12'))
+assert.equal(payments,1)
+assert.equal(y.outcomeTag(await reimburse(claims[0]!,()=>{throw 'offline'})), 'Rejected')
+assert.equal(y.outcomeTag(await reimburse(claims[0]!,()=>Promise.reject('offline'))), 'Rejected')
 if (decision._tag === 'Left') {
   // @ts-expect-error a failure has no success payload
   decision.value
@@ -188,8 +197,14 @@ const feed = await readClaims(new Response('bad\\n42\\n'),new AbortController().
 assert.deepEqual(feed,y.right({records:[42],malformed:1}))
 `,
   serialization: `
-const json = JSON.stringify(y.right({id:'17',email:'a@example.org'}))
+import type {Either} from '@big-time/yeet'
+import type {InvalidInput} from '@big-time/yeet/schema'
+const input: unknown = JSON.parse(JSON.stringify(y.right({id:'17',email:'a@example.org'})))
 ${schemas('const ApiError = z.object')}
+${checked(schemas('const decoded = await parse'), 'Decoded', 'typeof decoded')}
+assert.deepEqual(decoded,y.right(y.left({code:'Denied',message:'Ask the account owner'})))
+assert.equal(y.outcomeTag(await parse(HydratedUserResult,{_tag:'Left',error:{code:'Denied'}})), 'InvalidInput')
+${schemas('const parsed = await SerializedUserResult')}
 ${schemas('if (parsed.issues')}
 ${schemas('if (hydrated.issues')}
 ${schemas('const SerializedUserExit')}

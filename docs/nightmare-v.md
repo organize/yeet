@@ -1,4 +1,4 @@
-[← Nightmares](./nightmares.md) · [Documentation](./README.md)
+[← Nightmares](./nightmares.md) · [How broadcast limits lag](concurrency.md#broadcast-one-source-to-named-consumers)
 
 # Nightmare V: The Auditor Only Read the Header
 
@@ -73,7 +73,7 @@ The specimen starts with `%PDF-1.7` and continues with `blank 2` through
 `blank 10000`, one line apiece. The test checks every number. Even two
 perfectly blank pages can be shelved in the wrong order.
 
-## Run It
+## Run it
 
 ```sh
 node examples/nightmare-v.mts

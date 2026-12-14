@@ -1,4 +1,4 @@
-[← Nightmares](./nightmares.md) · [Documentation](./README.md)
+[← Nightmares](./nightmares.md) · [How selection shares turns](concurrency.md#the-reviewer-gets-a-turn)
 
 # Nightmare IV: The Reviewer Said Stop
 
@@ -72,7 +72,7 @@ once and nobody tried to print afterwards.
 City Hall has since recalled the retraction. The publication record still
 says “Oops.”
 
-## Run It
+## Run it
 
 ```sh
 node examples/nightmare-iv.mts

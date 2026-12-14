@@ -1,29 +1,51 @@
-# Documentation
+# Guide
 
-[← README](../README.md)
+[Yeet](../README.md) represents success and failure as values. Start with
+[one expense claim](../README.md#quick-start). You'll see the inferred error
+union, write a caller that handles every case, then reuse the policy in an
+[async payment](../README.md#add-an-async-step) and a [batch job](../README.md#four-workers-one-ledger).
 
-[Roadmap](roadmap.md) · [0.10 release notes](releases/v0.10.0.md) · [Migration guide](../README.md#upgrading-from-09)
+## How do I read a flow?
 
-Start with the [expense policy](../README.md#quick-start). Its return type tells
-the receipt printer which messages it needs. The [nightly posting job](../README.md#four-workers-one-ledger)
-applies the same policy to a feed and keeps the ledger open until its last worker finishes.
+Look at the line that receives a result. It tells you who handles the failure.
 
-| When you need to…                                                       | Read                                                                    |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Decide which checks should stop the job and which should accumulate     | [Composition helpers](composition.md)                                   |
-| Keep a shared connection alive through cancellation and cleanup         | [Concurrency and resources](concurrency.md)                             |
-| Find out why a scope is still waiting                                   | [Diagnostics](diagnostics.md)                                           |
-| Recover from a malformed row or bound a response body                   | [Streams and bytes](streams.md)                                         |
-| Parse unknown input with an existing Standard Schema                    | [Parsing and composition](composition.md#parse-with-an-existing-schema) |
-| Send the complete outcome to another process and validate it on arrival | [Serialization and schemas](serialization.md)                           |
-| Understand which recovery handlers can be inlined                       | [Credit recovery](optimizer.md#recovering-a-payment)                    |
-| Measure scope allocation and signal retention                           | [Allocation costs](benchmarks.md#scope-and-schema-allocation-costs)     |
-| Compile a hot generator into branches                                   | [Build-time optimizer](optimizer.md)                                    |
-| Check an import, signature, or bundle size                              | [API reference](reference.md)                                           |
-| Reproduce throughput measurements or a failing schedule                 | [Benchmarks](benchmarks.md) · [Testing and replay](testing.md)          |
+| In a generator                             | What happens                                                                     |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| `const result = await read()`              | If `read` returns an `Either`, you can inspect either branch here.               |
+| `const row = yield* await read()`          | Wait for the `Either`. Keep its success value or end the flow with its failure.  |
+| `const row = yield* attempt(() => read())` | Handle a plain value or an `Either`. Capture throws and rejections at this step. |
+| `return left(error)`                       | Send a failure directly to the caller.                                           |
+| `return right(result)`                     | Keep a result as data inside a success.                                          |
 
-For a complete program, start with [Quarterly Synergy Reconciliation](nightmare-i.md).
-Its post-mortem shows the input bytes actually consumed, the rollback failure, and the JSON
-envelope that reached Finance. For a full shutdown and restart, try
-[The Last Ferry to Yesterday](nightmare-vii.md). The [Nightmare index](nightmares.md)
-collects all eight cases.
+Use `either` for a sequence of steps. Switch to `scoped` when the work owns a
+resource, starts children or needs cancellation. Both let you use ordinary
+TypeScript control flow between steps.
+
+## Build a feature
+
+| I want to…                                                   | Start here                                                          |
+| ------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Check unknown input with a schema I already use              | [Parse and transform](composition.md#parse-with-an-existing-schema) |
+| Show every problem on a form                                 | [Accumulate errors](composition.md#accumulate-errors-with-validate) |
+| Fall back to a cache for one error                           | [Recover selected tags](composition.md#recover-selected-tags)       |
+| Choose between sequential and concurrent work                | [Composition](composition.md)                                       |
+| Retry a busy service within one time budget                  | [Deadlines and retries](concurrency.md#deadlines-and-retries)       |
+| Keep a shared connection open until the last worker finishes | [Resource ownership](concurrency.md#scoped-resources)               |
+| Process a large feed without starting every job at once      | [Bounded workers](concurrency.md#bounded-workers)                   |
+| Read a response, NDJSON or server-sent events                | [Streams and bytes](streams.md)                                     |
+| Validate a result received from another service              | [Serialization and schemas](serialization.md)                       |
+
+## Investigate a problem
+
+- **The request won’t finish.** [Inspect pending work](diagnostics.md) and find the child, reader or disposer still holding the door.
+- **Cleanup failed too.** [Read the primary failure and release errors](diagnostics.md#which-failure-escaped).
+- **The build left a generator in place.** [Ask the optimizer why](optimizer.md#why-a-call-stayed-on-the-runtime).
+- **A hot loop looks expensive.** [Measure it](benchmarks.md) and [configure the optimizer](optimizer.md#configuration).
+
+## Look things up
+
+The [API reference](reference.md) groups exports by job. The [Nightmares](nightmares.md)
+are complete programs with assertions. For the full tour, board
+[The Last Ferry to Yesterday](nightmare-vii.md). Bring your receipt.
+
+[Testing and replay](testing.md) · [Release notes](https://github.com/organize/yeet/releases)

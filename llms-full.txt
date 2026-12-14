@@ -8,14 +8,6 @@ Import result constructors and `outcomeTag` from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
-Import createTrace, named, explain and formatTrace from `@big-time/yeet/diagnostics`.
-Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
-live operations including named broadcast queues and select inputs.
-Set capacity to bound retained events or use zero with onEvent to stream only.
-formatTrace(trace.snapshot()) renders retained history and live work.
-Use named(label, callback) to identify tasks and explain(trace.snapshot())
-to follow primary failures and inspect failed releases per root.
-
 ## Install
 
 ```sh
@@ -137,7 +129,7 @@ const result = await either(async function* () {
 const config = yield* attempt(() => JSON.parse(readConfigFile()))
 ```
 
-Cancellation: pass an `AbortSignal` first. If it aborts mid-run, the result is `Left<Aborted>`.
+Pass a parent `AbortSignal` as the first argument of `scoped`. If it aborts mid-run, the result is `Left<Aborted>`.
 The `scoped`, `deadline` and `retry` callbacks receive a ScopeSignal directly.
 Sequential `either` takes no context.
 Use `deadline({ ms, signal }, body)` for a budget and
@@ -280,7 +272,7 @@ const answer = yield* await signal.forkFirst([
 // all-failed error: [ExitError<OpenAIError>, ExitError<AnthropicError>, ExitError<LocalModelError>]
 ```
 
-## streams and bytes
+## Streams and bytes
 
 Stream helpers are dependency-free and live on a separate subpath:
 
@@ -298,6 +290,7 @@ import {
 } from '@big-time/yeet/stream'
 ```
 
+Set explicit limits with maxBytes, maxLineBytes or maxChars as applicable.
 Use `bytes` / `text` / `json` when you want one final bounded value:
 
 ```ts
@@ -335,13 +328,13 @@ draining a stream. `each` may return a `Left` to stop early; throws and rejected
 callbacks become `Left<StreamConsumerError>`.
 
 Use `chunks` / `lines` / `ndjson` / `sse` when each streamed item should compose
-inside `either`:
+inside `scoped`.
 
 ```ts
 const result = await scoped(parent, async function* (signal) {
-  const res = yield* await capture(fetch(url, { signal }))
+  const res = yield* attempt(() => fetch(url, { signal }))
 
-  for await (const next of sse(res.body, { signal })) {
+  for await (const next of sse(res, { signal })) {
     const event = yield* next
     if (event.event === 'error') return left({ _tag: 'ProviderError', data: event.data })
     yield* await handleProviderEvent(event)
@@ -364,15 +357,11 @@ const result = await scoped(parent, async function* (signal) {
 // Exit<StreamError | ValidateToolEventError | SaveEventError, "ok">
 ```
 
-Cancellation is cooperative. Pass the same signal to `scoped(signal, ...)`, the
-stream helper, and the underlying I/O operation. The driver can stop advancing
+Pass the parent signal to scoped and its child signal to the stream helper and I/O. The driver can stop advancing
 and close iterators, but it cannot interrupt a source that ignores the signal
 and never settles.
 A failed stream close can produce a final Left<StreamReadError>. A bare
 break ignores an iterator's return value. Use consume to see early close failures.
-An empty firstOf yields Left([]). Only yielded Right candidates can win.
-Include Rejected in the error types of all, collectAll and fromJSON even
-with immediate inputs, since reading an accessor can throw.
 
 Malformed NDJSON yields `Left<ParseError>` for that line and continues if the
 consumer keeps iterating. Byte limits, line limits, invalid chunks, and decode
@@ -403,7 +392,7 @@ Pass a thunk or promise to capture thrown/rejected work. Raw successes become
 `Left<Rejected>`. Do not `yield*` a captured outcome unless you deliberately
 want to propagate it.
 
-## validate — accumulate ALL errors
+## validate — accumulate independent errors
 
 Import `parse` and the `InvalidInput` type from `@big-time/yeet/schema`.
 Use `yield* await parse(schema, input)` in async flows. Standard Schema v1
@@ -452,6 +441,8 @@ const { values, errors } = collect(function* () {
 ```
 
 ## all / collectAll — run several together
+
+Include Rejected even for immediate inputs because reading an accessor can throw.
 
 `all` accepts `Either`, `Promise<Either>`, or thunks returning either. Async inputs are observed concurrently. `all` returns the first `Left` by input order, or a tuple of all success values. `collectAll` never short-circuits and partitions into `{ values, errors }`.
 
@@ -517,7 +508,17 @@ Nested schemas are optional; without them the outer `{ _tag, error | value }` en
 For `Exit`, omitting the domain `error` schema accepts only yeet's built-in
 `Aborted`, `Rejected`, and `Suppressed` error payloads.
 
-## Build-time transform (optional, recommended for hot paths)
+## Diagnostics
+
+Import createTrace, named, explain and formatTrace from `@big-time/yeet/diagnostics`.
+Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
+live operations including named broadcast queues and select inputs.
+Set capacity to bound retained events or use zero with onEvent to stream only.
+formatTrace(trace.snapshot()) renders retained history and live work.
+Use named(label, callback) to identify tasks and explain(trace.snapshot())
+to follow primary failures and inspect failed releases per root.
+
+## Build-time transform
 
 The optional unplugin lowers supported inline generators in `either`,
 `validate`, `firstOf` and `collect`. It can fuse constructors, both forms

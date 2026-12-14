@@ -16,7 +16,12 @@ The scenario asks whether all of that can still settle as one truthful value.
 
 [Read the executable source.](../examples/nightmare-i.mts)
 
-## What Must Hold
+Follow [the input](streams.md#structured-streams) to see why a malformed row
+is recoverable. Then follow [the workers](concurrency.md#bounded-workers) to
+see why the live demo stops the batch. The [wire format](serialization.md#scoped-results)
+explains how Finance sees both the incident and the failed rollback.
+
+## What must hold
 
 - malformed NDJSON is recoverable per item and does not kill the feed;
 - `forkEach` never pulls the forty backlog rows once the batch stops;
@@ -27,7 +32,7 @@ The scenario asks whether all of that can still settle as one truthful value.
 - the complete `Exit` survives JSON serialization and Standard Schema
   rehydration.
 
-## Stable Tail
+## What reaches Finance
 
 The timestamped audit table is intentionally noisy. The stable tail is the
 proof:
@@ -61,7 +66,7 @@ produced during teardown, so it remains attached. The stopped GPU and late
 workers also return domain `Left`s, but those are losing child outcomes rather
 than additional failures of the batch and are discarded.
 
-## Run It
+## Run it
 
 ```sh
 node examples/nightmare-i.mts

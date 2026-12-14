@@ -8,14 +8,6 @@ Import result constructors and `outcomeTag` from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
-Import createTrace, named, explain and formatTrace from `@big-time/yeet/diagnostics`.
-Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
-live operations including named broadcast queues and select inputs.
-Set capacity to bound retained events or use zero with onEvent to stream only.
-formatTrace(trace.snapshot()) renders retained history and live work.
-Use named(label, callback) to identify tasks and explain(trace.snapshot())
-to follow primary failures and inspect failed releases per root.
-
 ## Core idiom
 
 ```ts
@@ -23,7 +15,7 @@ import { attempt, capture, either, scoped, left, right, type Either } from '@big
 
 const result = either(function* () {
   const user = yield* getUser(id)
-  if (!user.active) return left('Inactive' as const)
+  if (!user.active) return left('Inactive')
   const orders = yield* getOrders(user.id)
   return { user, orders }
 })
@@ -177,6 +169,7 @@ Stream helpers are imported from `@big-time/yeet/stream`, not the root:
 import { bytes, collectText, consume, ndjson, sse } from '@big-time/yeet/stream'
 ```
 
+Set explicit limits with maxBytes, maxLineBytes or maxChars as applicable.
 Use `bytes` / `text` / `json` for one bounded final value:
 
 ```ts
@@ -213,7 +206,7 @@ Use `ndjson` / `sse` when each parsed item should compose with `yield*`:
 const result = await scoped(parent, async function* (signal) {
   const res = yield* attempt(() => fetch(url, { signal }))
 
-  for await (const next of sse(res.body, { signal })) {
+  for await (const next of sse(res, { signal })) {
     const event = yield* next
     if (event.event === 'error') return left(event.data)
     yield* await handleProviderEvent(event)
@@ -230,9 +223,6 @@ Main stream APIs:
 `sse`.
 A failed stream close can produce a final Left<StreamReadError>. A bare
 break ignores an iterator's return value. Use consume to see early close failures.
-An empty firstOf yields Left([]). Only yielded Right candidates can win.
-Include Rejected in the error types of all, collectAll and fromJSON even
-with immediate inputs, since reading an accessor can throw.
 
 Malformed NDJSON yields `Left<ParseError>` per bad line and continues if the
 consumer keeps iterating. Byte limits, line limits, invalid chunks, and decode
@@ -242,7 +232,7 @@ Breaking a `chunks` / `lines` / `ndjson` / `sse` loop, or returning `Left` from
 reasons are passed to `cancel(reason)`: abort `signal.reason`, external error
 cause, or the fatal stream error.
 
-## Other helpers
+## Schemas and composition
 
 Import `parse` and the `InvalidInput` type from `@big-time/yeet/schema`.
 Use `yield* await parse(schema, input)` in async flows. Standard Schema v1
@@ -265,7 +255,19 @@ Serialization helpers: `fromJSON`, `isSerializedEither`. Import these from `/sch
 `serializedEitherSchema`, `eitherSchema`, `exitErrorSchema`,
 `serializedExitSchema`, `exitSchema`.
 
-Optional optimizer: import a bundler adapter from `@big-time/yeet/unplugin/*`
+## Diagnostics
+
+Import createTrace, named, explain and formatTrace from `@big-time/yeet/diagnostics`.
+Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
+live operations including named broadcast queues and select inputs.
+Set capacity to bound retained events or use zero with onEvent to stream only.
+formatTrace(trace.snapshot()) renders retained history and live work.
+Use named(label, callback) to identify tasks and explain(trace.snapshot())
+to follow primary failures and inspect failed releases per root.
+
+## Build-time transform
+
+Import a bundler adapter from `@big-time/yeet/unplugin/*`
 to lower supported inline generator calls at build time. Inside lowered
 `either`, direct `right`, `left`, `ensure`, and `ensureNotNull` steps
 are fused so they do not allocate an intermediate `Either`; immutable `const`

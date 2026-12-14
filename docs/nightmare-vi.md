@@ -1,4 +1,4 @@
-[← Nightmares](./nightmares.md) · [Documentation](./README.md)
+[← Nightmares](./nightmares.md) · [How a child stops its parent](concurrency.md#start-a-child-with-typed-failures)
 
 # Nightmare VI: The Printer Lost Its Lease
 
@@ -79,7 +79,7 @@ There is one outstanding objection. An unplugged printer could produce
 equally good figures. With a healthy lease the ministry orders a smaller
 edition. All 60 copies of “How to cancel a print job” come out.
 
-## Run It
+## Run it
 
 ```sh
 node examples/nightmare-vi.mts

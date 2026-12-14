@@ -1,13 +1,7 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+Security fixes apply to the latest release of Yeet.
 
-yeet is currently pre-1.0. until push comes to shove, the only supported version is the latest one.
-
-| Version  | Supported          |
-| -------- | ------------------ |
-| _latest_ | :white_check_mark: |
-
-## Reporting a Vulnerability
-
-please create an issue
+To report a vulnerability, [open an issue](https://github.com/organize/yeet/issues/new)
+with the affected package version and runtime. Keep credentials, private data
+and sensitive reproduction details out of the public issue.

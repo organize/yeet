@@ -1,8 +1,27 @@
-[← README](../README.md) · [Documentation](./README.md)
+[Guide](README.md) · [Quick start](../README.md#quick-start)
 
-# API Reference
+# API reference
 
-Imports below come from the package root unless a subpath is shown.
+Import from `@big-time/yeet` unless a section names a subpath.
+[Start with a working example](../README.md#quick-start) if you're new to Yeet.
+
+[Results](#core) · [Runners](#generator-runners) · [Concurrency](#concurrency) ·
+[Guards and async helpers](#guards-and-async-helpers) · [Schemas](#serialization-and-schemas) ·
+[Streams](#streams-and-bytes) · [Diagnostics](#diagnostics) · [Build plugin](optimizer.md#configuration)
+
+## Read an inferred type
+
+| Type             | Meaning                                                   |
+| ---------------- | --------------------------------------------------------- |
+| `Either<E, A>`   | `Left<E>` or `Right<A>`                                   |
+| `Exit<E, A>`     | `Either<ExitError<E>, A>` for scoped work                 |
+| `ExitError<E>`   | Domain errors plus `Aborted`, `Rejected` and `Suppressed` |
+| `InferE<Result>` | All failures a caller can observe                         |
+| `InferA<Result>` | The success payload                                       |
+
+For an async function `load`, use `type Result = Awaited<ReturnType<typeof load>>`
+before applying `InferE` or `InferA`. With a scoped function, `InferE<Result>`
+includes cleanup and cancellation failures.
 
 ## Where failures become values
 
@@ -44,7 +63,7 @@ constructors, including when imported directly in Node or Bun.
 selected domain tags on a settled `Either`. Available from the root and
 `@big-time/yeet/flow`.
 
-## Generator Runners
+## Generator runners
 
 | API                                                                                        | Description                                                    |
 | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
@@ -61,7 +80,7 @@ The sequential entry also exports `isEither`, `isLeft`, `isRight` and the
 types `Either`, `InferE`, `InferA` and `Rejected`. Use the same guards and
 payload types when switching between the two imports.
 
-The callback takes no arguments. Both `either` and the scoped runners
+The `either` callback takes no arguments. Both `either` and the scoped runners
 return live Yeet outcomes unchanged and wrap ordinary returns in `Right`.
 Use `right(outcome)` to retain one as data. A plain object with a matching
 `_tag` stays ordinary data. Use `fromJSON` to restore a serialized outcome.
@@ -79,22 +98,6 @@ caller's responsibility. Pass work as a thunk to capture its invocation.
 
 Import `scoped` from the root for resources, child work and cancellation.
 Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
-
-Use [`createTrace`, `named`, `explain` and `formatTrace`](diagnostics.md) from
-`@big-time/yeet/diagnostics` to inspect work owned by a scope.
-
-With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
-the root took 762 bytes gzipped. The same measurement for `scoped` was
-6,354 bytes. To compare imports in your own project, put one
-re-export in `entry.mjs` and measure the bundled consumer:
-
-```js
-export { either } from '@big-time/yeet'
-```
-
-```sh
-bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
-```
 
 ## Concurrency
 
@@ -116,7 +119,7 @@ generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
 | `signal.select(sources)`                          | Consume a fair async iterable of correlated `[source, item]` tuples. [Example](concurrency.md#the-reviewer-gets-a-turn) |
 | `signal.acquire(...)`                             | Acquire a raw resource owned by the current async scope                                                                 |
 
-## Guards And Async Helpers
+## Guards and async helpers
 
 | API                               | Description                                                                                         |
 | --------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -137,7 +140,7 @@ value. A boolean predicate preserves its type. In an async generator,
 one promise immediately. Each delegation of `attempt(() => read())` starts
 a new read. Use the thunk inside a retry loop.
 
-## Serialization And Schemas
+## Serialization and schemas
 
 Import [`parse(schema, input)`](composition.md#parse-with-an-existing-schema)
 and `InvalidInput` from `@big-time/yeet/schema`. The result is a
@@ -156,7 +159,7 @@ below are available from the root and `/result`.
 | `serializedExitSchema(options?)`   | Standard Schema validator for serialized `Exit` JSON  |
 | `exitSchema(options?)`             | Standard Schema validator that hydrates to `Exit`     |
 
-## Streams And Bytes
+## Streams and bytes
 
 Import these from `@big-time/yeet/stream`.
 
@@ -172,12 +175,31 @@ Import these from `@big-time/yeet/stream`.
 | `ndjson(source, options?)`      | Yield parsed NDJSON records as `Either` values            |
 | `sse(source, options?)`         | Yield server-sent events as `Either` values               |
 
-## Value Objects
+## Diagnostics
 
-`Left` and `Right` are small classes with `Symbol.iterator`, `toJSON`, and
-`Symbol.toPrimitive` support. They work nicely with `yield*`, JSON
-serialization, and straightforward tag checks.
+Import these helpers from `@big-time/yeet/diagnostics`.
+[Read a trace](diagnostics.md) for a complete example.
 
----
+| API                                           | Use                                                               |
+| --------------------------------------------- | ----------------------------------------------------------------- |
+| `createTrace({ signal, capacity, onEvent }?)` | Create a recorder. Pass `trace.signal` as the parent of the work. |
+| `named(label, callback)`                      | Label a callback without changing its call signature.             |
+| `trace.pending()`                             | Inspect open operations, elapsed time and stream state.           |
+| `trace.snapshot()`                            | Copy retained events, pending work and the dropped event count.   |
+| `formatTrace(snapshot)`                       | Render a chronological timeline.                                  |
+| `explain(snapshot)`                           | Get a summary and per-root causes, cancellations and releases.    |
 
-[← Documentation](./README.md)
+## Bundle size
+
+With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
+the root took 762 bytes gzipped. The same measurement for `scoped` was
+6,354 bytes. To compare imports in your own project, put one
+re-export in `entry.mjs` and measure the bundled consumer:
+
+```js
+export { either } from '@big-time/yeet'
+```
+
+```sh
+bun build entry.mjs --minify --target=browser --format=esm | gzip -9nc | wc -c
+```

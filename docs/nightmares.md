@@ -1,4 +1,4 @@
-[← README](../README.md) · [Documentation](./README.md)
+[Guide](README.md) · [API reference](reference.md)
 
 # Nightmares
 
@@ -6,13 +6,13 @@ A Nightmare is an executable incident report. Give several parts of yeet
 a job to do together, then arrange for something to go wrong at the least
 convenient moment. A little institutional absurdity helps.
 
-When adding a case, start with what someone would have to explain the next
-morning. Which writes escaped? Who was still holding the connection? How
-much of the backlog did we touch? Make those answers assertions. Put real
-work in flight before triggering the incident, use explicit handshakes to
-replay it, and include a control that would catch a system that simply
-stopped doing work. Keep isolated API examples in the reference and unit
-tests.
+New to Yeet? Start with [the expense report](nightmare-i.md).
+For a smaller question about cleanup, try [the shared connection](nightmare-ii.md).
+For a full shutdown, restart and audit, [the ferry](nightmare-vii.md) sails
+twice a year, both times on the same evening.
+
+Each report links to its executable source. [Run a case](#run-them) to see
+what actually happened before reading the post-mortem.
 
 ## I. Quarterly Synergy Reconciliation
 
@@ -71,31 +71,30 @@ Can the duty clerk find the missing twelve telegrams before anyone delivers one?
 
 [Incident report](./nightmare-viii.md) · [Executable source](../examples/nightmare-viii.mts)
 
-## Run Them
+## Run them
+
+From the repository root, run `bun install` and `bun run build`. Choose a
+case by its Roman numeral. To catch the ferry on either runtime, run
 
 ```sh
-node examples/nightmare-i.mts
-node examples/nightmare-ii.mts
-node examples/nightmare-iii.mts
-node examples/nightmare-iv.mts
-node examples/nightmare-v.mts
-node examples/nightmare-vi.mts
 node examples/nightmare-vii.mts
-node examples/nightmare-viii.mts
-
-bun examples/nightmare-i.mts
-bun examples/nightmare-ii.mts
-bun examples/nightmare-iii.mts
-bun examples/nightmare-iv.mts
-bun examples/nightmare-v.mts
-bun examples/nightmare-vi.mts
 bun examples/nightmare-vii.mts
-bun examples/nightmare-viii.mts
 ```
 
-All eight examples are type-checked with the repository and are intentionally absent
-from the published package. The npm tarball has suffered enough.
+To replay every incident on Node, run
 
----
+```sh
+for report in examples/nightmare-*.mts; do node "$report" || break; done
+```
 
-[← Documentation](./README.md)
+The examples live in the repository. The npm tarball has suffered enough.
+
+## Write a Nightmare
+
+When adding a case, start with what someone would have to explain the next
+morning. Which writes escaped? Who was still holding the connection? How
+much of the backlog did we touch? Make those answers assertions. Put real
+work in flight before triggering the incident, use explicit handshakes to
+replay it, and include a control that would catch a system that simply
+stopped doing work. Keep isolated API examples in the reference and unit
+tests.

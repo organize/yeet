@@ -1,4 +1,19 @@
+[Guide](README.md) · [Nightmares](nightmares.md)
+
 # Testing and replay
+
+From the repository root, install dependencies with `bun install`. Pick the
+smallest check that answers your question.
+
+| I changed…                  | Run                                                            |
+| --------------------------- | -------------------------------------------------------------- |
+| A guide or an inferred type | `bun run test:docs`                                            |
+| A package export            | `bun run test:package`                                         |
+| Runtime behavior            | `bun run test:coverage` and `bun test ./src/`                  |
+| A scheduling property       | [Replay the seed and shrink path](#reproduce-a-fast-check-run) |
+| An end-to-end example       | [Run its Nightmare](nightmares.md#run-them)                    |
+
+## CI evidence
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
 Nightmares I through VIII on each runtime. The job uploads a `test-evidence`
@@ -12,7 +27,7 @@ Tests and test helpers are excluded. [CI workflow](../.github/workflows/ci.yml)
 Run `bun run test:docs` to build the package, type-check the examples and
 run them on Node and Bun. The [harness](../scripts/test-docs.ts) extracts
 the actual TypeScript blocks from the README and composition guide, plus
-selected deadline, stream, serialization and release examples. It supplies
+selected deadline, diagnostics, stream, serialization and release examples. It supplies
 local fixtures for the ledger, network and bank.
 
 For examples registered with `checked`, the result type in the code comment
@@ -75,7 +90,7 @@ The [forkEach scheduling tests](../src/fork-each-schedule.test.ts) enumerate all
 `fc.scheduler()` controls explicit gates before cancellation and at the start
 and end of teardown. The property checks primary error selection, ordered
 suppressed errors, exactly-once cleanup, and settlement after cleanup. The
-suite replays the previously minimized reentrant-close failure on every run.
+suite also exercises reentrant close on every run.
 
 The [select properties](../src/select.test.ts) vary when readers become ready
 and count the turns each ready reader waits. The cleanup property schedules
@@ -139,6 +154,7 @@ Target the single property named in the report when supplying a path. Omit
 
 | Report property              | Test file                      | Test name filter                        |
 | ---------------------------- | ------------------------------ | --------------------------------------- |
+| trace-ownership              | src/trace-invariants.test.ts   | preserves effects, settlement           |
 | retry-lifecycle              | src/bounds-fuzzer.test.ts      | matches a retry state machine           |
 | recover-dispatch             | src/bounds-fuzzer.test.ts      | dispatches once                         |
 | invalid-budgets              | src/bounds-fuzzer.test.ts      | rejects invalid budgets                 |

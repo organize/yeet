@@ -1,10 +1,23 @@
-[← README](../README.md) · [Documentation](./README.md)
+[Guide](README.md) · [API reference](reference.md)
 
-# Serialization And Schemas
+# Serialization and schemas
 
 `Left` and `Right` serialize to small tagged JSON objects. The same envelope can carry a posted amount or the reason a claim was refused.
 
+Choose the decoder by how much you trust the sender.
+
+| What arrived?                                      | Use                                                                          |
+| -------------------------------------------------- | ---------------------------------------------------------------------------- |
+| A trusted envelope your application wrote          | [`fromJSON`](#hydrating-trusted-json)                                        |
+| A response from another service                    | [`parse` with `eitherSchema`](#validating-untrusted-json)                    |
+| A scoped job's result, including teardown failures | [`exitSchema`](#scoped-results)                                              |
+| A plain payload without an outcome envelope        | [`parse` with your own schema](composition.md#parse-with-an-existing-schema) |
+
+## Send a result
+
 ```ts
+import { left, right } from '@big-time/yeet/result'
+
 JSON.stringify(left('Nope'))
 // {"_tag":"Left","error":"Nope"}
 // inferred: string
@@ -17,7 +30,8 @@ JSON.stringify(right({ id: 'user-1' }))
 `toJSON()` eagerly converts nested values that provide their own `toJSON`.
 Native `Error` objects become plain `{ name, message, ...fields }` objects. This
 keeps the returned transport object boring even in frameworks that inspect
-prototypes before JSON encoding, as some server-function and RPC layers do.
+prototypes before JSON encoding. If a custom serializer can throw, wrap the
+call in `capture(() => JSON.stringify(result))`.
 
 ```ts
 class NotFound extends Error {
@@ -33,7 +47,7 @@ left(new NotFound('User not found')).toJSON()
 // inferred: SerializedLeft<{ _tag: "NotFound"; message: string }>
 ```
 
-## Hydrating Trusted JSON
+## Hydrating trusted JSON
 
 For trusted values that already have the serialized shape, `fromJSON` hydrates
 them back into `Left` / `Right` instances:
@@ -58,14 +72,15 @@ if (isSerializedEither(parsed)) {
 `isSerializedEither(value)` detects yeet's strict outer envelope. It does not
 validate nested payloads; that is what schemas are for.
 
-## Validating Untrusted JSON
+## Validating untrusted JSON
 
-When the JSON came from outside the room, use a schema. `yeet` accepts Standard
-Schema-compatible validators for the `error` and `value` payloads, so you can
-bring Zod, Valibot, ArkType, TypeBox adapters, or whatever your project already
-uses. `yeet` does not import any of them. It calls the supplied validators through their `~standard` interface.
+A server can send a perfectly valid refusal. Keep two questions separate.
+Did we understand the message? If so, did the request succeed?
 
-With Zod, pass schemas directly when you want validation or hydration:
+The example uses Zod for the payloads. Any Standard Schema v1 validator
+works. Start with a decoded `unknown` value. For a raw HTTP response,
+[`json(response, { maxBytes })`](streams.md#bounded-bodies) can handle the
+byte limit and JSON syntax first.
 
 ```ts
 import { eitherSchema, serializedEitherSchema } from '@big-time/yeet/schema'
@@ -95,16 +110,34 @@ const HydratedUserResult = eitherSchema({
   value: User,
 })
 // inferred: EitherSchema<ApiError, User>
+```
 
-const parsed = await SerializedUserResult['~standard'].validate(
-  JSON.parse(json),
-)
-// inferred: Standard Schema result containing SerializedEither<ApiError, User>
+```ts
+import { parse } from '@big-time/yeet/schema'
 
-const hydrated = await HydratedUserResult['~standard'].validate(
-  JSON.parse(json),
-)
-// inferred: Standard Schema result containing Either<ApiError, User>
+const message: unknown = {
+  _tag: 'Left',
+  error: { code: 'Denied', message: 'Ask the account owner' },
+}
+
+const decoded = await parse(HydratedUserResult, message)
+// decoded: Either<InvalidInput | Rejected, Either<ApiError, User>>
+```
+
+This returns `Right(Left({ code: 'Denied', … }))`. The outer `Right` says
+the envelope is valid. The inner `Left` is the server's answer. Remove
+`message` from the error payload and the **outer** result becomes
+`Left<InvalidInput>`. A validator defect produces `Left<Rejected>`.
+
+### Choose the transport shape
+
+If a framework calls Standard Schema directly, choose its output shape at
+the boundary. Here `input` is the decoded response.
+
+```ts
+const parsed = await SerializedUserResult['~standard'].validate(input)
+const hydrated = await HydratedUserResult['~standard'].validate(input)
+// hydrated.value on success: Either<ApiError, User>
 ```
 
 `serializedEitherSchema` returns the plain transport shape:
@@ -133,7 +166,9 @@ if (hydrated.issues === undefined) {
 Nested schemas are optional. Without them, `yeet` validates the outer
 `{ _tag, error | value }` envelope and leaves the payload as `unknown`.
 
-Scoped async work has a small extra vocabulary: domain errors, `Aborted`,
+## Scoped results
+
+A scoped job can report a domain failure, `Aborted`,
 `Rejected`, and `Suppressed`. Use `exitErrorSchema`, `serializedExitSchema`, and
 `exitSchema` when you want that whole outcome to be a portable value.
 
@@ -160,15 +195,12 @@ built-in `Aborted`, `Rejected`, and `Suppressed` error payloads. Add `reason` or
 
 ## Exporting JSON Schema
 
-Standard Schema and Standard JSON Schema are separate interfaces. If a nested
-schema only implements validation, validation still works; its JSON Schema slot
-is emitted as `{}` because `yeet` refuses to invent facts in a nice hat.
+Runtime validation and JSON Schema export are separate capabilities.
+If a nested schema only implements validation, its JSON Schema slot is
+`{}`. The exported description accepts anything in that slot.
 
-For JSON Schema export with Zod, be explicit. Zod's documented API is
-`z.toJSONSchema(schema)`, with `{ io: 'input' }` when you need the input side of
-a transforming schema. Recent Zod versions may expose Standard JSON Schema
-directly, but a tiny adapter keeps the README honest and lets you use Zod's
-conversion options.
+For a transforming schema, clients need the input shape and consumers need
+the output shape. This adapter exposes both through Zod's `toJSONSchema`.
 
 ```ts
 import { serializedEitherSchema } from '@big-time/yeet/schema'
@@ -213,8 +245,7 @@ const jsonSchema = SerializedUserResult['~standard'].jsonSchema.output({
 // inferred: JsonSchema
 ```
 
-TypeBox and TypeMap fit the same hole. Compile or adapt TypeBox schemas into
-validators that expose `~standard`, then pass them in:
+For TypeBox, compile the schemas into validators that expose `~standard`.
 
 ```ts
 import { serializedEitherSchema } from '@big-time/yeet/schema'
@@ -249,4 +280,4 @@ software that enjoys receiving small rectangles of truth.
 
 ---
 
-[← Documentation](./README.md)
+[Guide](README.md) · [Read a stream of messages](streams.md)

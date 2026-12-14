@@ -1,25 +1,23 @@
-[← README](../README.md) · [Documentation](./README.md)
+[Guide](README.md) · [API reference](reference.md)
 
-# Streams And Bytes
+# Streams and bytes
 
-Stream helpers live on a separate subpath so the core stays tiny:
+A single receipt fits in memory. A year of receipts may deserve a different
+plan. Import the helpers you need from `@big-time/yeet/stream`.
 
-```ts
-import { bytes, collectText, consume, ndjson, sse } from '@big-time/yeet/stream'
-```
+| Input                           | Helper                                                    | What you receive                                      |
+| ------------------------------- | --------------------------------------------------------- | ----------------------------------------------------- |
+| One body                        | [`bytes`, `text`, `json`](#bounded-bodies)                | A promise of one result                               |
+| A feed                          | [`chunks`, `lines`, `ndjson`, `sse`](#structured-streams) | An async iterable of results                          |
+| Text deltas                     | [`collectText`](#text-deltas)                             | A promise of the joined string as a result            |
+| A stream you only need to drain | [`consume`](#text-deltas)                                 | A final result after the callback processes each item |
 
-They are dependency-free and built for the sort of code that reads request
-bodies, AI SDK deltas, NDJSON tool streams, and server-sent events. The rule is
-simple: helpers that return one final value return `Promise<Either<...>>`;
-helpers that produce many values are async iterables of `Either`, so each item
-can be handled with the same old `yield*`.
+**Set limits explicitly.** Use `maxBytes` for the whole byte source,
+`maxLineBytes` for individual lines and `maxChars` for accumulated text.
+Use `fatal: true` to report malformed UTF-8 as a decode failure. Pass the
+scope signal to both the source and the reader.
 
-Stream helpers also compose with the build-time optimizer in non-abortable
-flows. Bounded steps like `yield* await json(body)` and structured item steps
-like `for await (const next of ndjson(body)) { const item = yield* next }`
-lower to plain `await`s, loops, and `Left` checks. The parser still decodes bytes and enforces the configured limits.
-
-## Bounded Bodies
+## Bounded bodies
 
 Use `bytes`, `text`, and `json` when you want one bounded result:
 
@@ -27,7 +25,7 @@ Use `bytes`, `text`, and `json` when you want one bounded result:
 import { scoped } from '@big-time/yeet'
 import { bytes } from '@big-time/yeet/stream'
 
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const file = yield* await bytes(request, {
     maxBytes: 25_000_000,
     signal,
@@ -75,17 +73,16 @@ A token of `9007199254740993` becomes `9007199254740993n`. A token of
 `ParseError`, and an NDJSON consumer can continue with the next record.
 Parsed output has type `unknown` until the caller validates it.
 
-## AI Text Deltas
+## Text deltas
 
-For token or text streams, `collectText` avoids allocating a `Right` for every
-successful chunk. It drains the stream, optionally tees each delta, and joins
-once:
+A chat client may need to display each delta and save the complete answer.
+`collectText` passes each delta to `tee` and joins the text once at the end.
 
 ```ts
 import { scoped } from '@big-time/yeet'
 import { collectText } from '@big-time/yeet/stream'
 
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const text = yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -105,6 +102,7 @@ If you do not want a final string, use `consume(source, { each, signal })`.
 
 ```ts
 import { left } from '@big-time/yeet'
+import { consume } from '@big-time/yeet/stream'
 
 const result = await consume(generation.textStream, {
   signal,
@@ -118,38 +116,7 @@ const result = await consume(generation.textStream, {
 // result: Either<Aborted | StreamError | 'QuotaReached', void>
 ```
 
-## Structured Streams
-
-For protocols where each item can fail independently, use the async iterable
-helpers. They allocate an `Either` per parsed item because that is what makes
-`yield* next` work. In exchange, the loop stays ordinary JavaScript:
-
-```ts
-import { attempt, left, scoped } from '@big-time/yeet'
-import { sse } from '@big-time/yeet/stream'
-
-const result = await scoped(signal, async function* (signal) {
-  const res = yield* attempt(() => fetch(url, { signal }))
-
-  for await (const next of sse(res, { signal })) {
-    const event = yield* next
-
-    if (event.event === 'error') {
-      return left({ _tag: 'ProviderError' as const, data: event.data })
-    }
-
-    yield* await handleProviderEvent(event)
-  }
-
-  return 'done' as const
-})
-
-// inferred:
-// Exit<
-//   StreamError | ProviderError | HandleProviderEventError,
-//   "done"
-// >
-```
+## Structured streams
 
 An expense feed can recover from a malformed record and still stop on a broken
 connection. Check the error before yielding the row:
@@ -177,8 +144,39 @@ function readClaims(response: Response, parent: AbortSignal) {
 ```
 
 A successful row has type `unknown`: valid JSON could just as easily be
-`42` as an expense. Validate its fields before passing it to the posting job.
+`42` as an expense. [Validate its fields](composition.md#parse-with-an-existing-schema) before passing it to the posting job.
 A byte limit, decoder failure, or source read error ends the stream.
+
+For server-sent events, the provider can report an error inside a perfectly
+valid event. Here a broken stream and a provider refusal both stop the job,
+with distinct tags for the caller.
+
+```ts
+import { attempt, left, scoped } from '@big-time/yeet'
+import { sse } from '@big-time/yeet/stream'
+
+const result = await scoped(parent, async function* (signal) {
+  const res = yield* attempt(() => fetch(url, { signal }))
+
+  for await (const next of sse(res, { signal })) {
+    const event = yield* next
+
+    if (event.event === 'error') {
+      return left({ _tag: 'ProviderError', data: event.data })
+    }
+
+    yield* await handleProviderEvent(event)
+  }
+
+  return 'done' as const
+})
+
+// inferred:
+// Exit<
+//   StreamError | ProviderError | HandleProviderEventError,
+//   "done"
+// >
+```
 
 Cancellation follows the same cooperative rule as `scoped(signal, ...)`: pass
 the signal to the driver and to the stream helper. If the source ignores the
@@ -200,10 +198,8 @@ loop, or `consume()` stops because `each` returns a `Left`, yeet cancels the
 underlying `ReadableStream` instead of merely releasing the reader lock. When
 there is a concrete reason, yeet passes it through to `cancel(reason)`:
 `signal.reason` for aborts, the external error cause for `options.error`, and
-the typed stream error for fatal stream failures. A plain consumer `break` has
-no deeper reason to hand down; sometimes the answer is simply "we are done
-here."
+the typed stream error for fatal stream failures. A plain `break` passes no reason.
 
 ---
 
-[← Documentation](./README.md)
+[Guide](README.md) · [Share one source across consumers](concurrency.md#broadcast-one-source-to-named-consumers)

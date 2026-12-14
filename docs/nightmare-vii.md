@@ -1,4 +1,4 @@
-[← Nightmares](./nightmares.md) · [Documentation](./README.md)
+[← Nightmares](./nightmares.md) · [How retries release resources](concurrency.md#deadlines-and-retries)
 
 # Nightmare VII: The Last Ferry to Yesterday
 

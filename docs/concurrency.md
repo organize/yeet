@@ -1,8 +1,27 @@
-[← README](../README.md) · [Documentation](./README.md)
+[Guide](README.md) · [API reference](reference.md)
 
-# Cancellation And Structured Concurrency
+# Cancellation and structured concurrency
 
-Import `scoped` from the package root when a job owns resources or child tasks.
+A scope owns work until it finishes. If a request ends halfway through a
+batch, its children have to stop using the ledger before the ledger closes.
+The caller gets the result after that cleanup.
+
+## Choose a lifetime
+
+| What needs to happen?                                                   | Use                                                     |
+| ----------------------------------------------------------------------- | ------------------------------------------------------- |
+| Cancel a lookup when the request ends                                   | [`scoped`](#start-a-scope)                              |
+| Give the whole job a budget                                             | [`deadline` and `retry`](#deadlines-and-retries)        |
+| Decide locally what to do with one child's failure                      | [`fork`](#scoped-forks)                                 |
+| Stop the job if a background task fails                                 | [`spawn`](#start-a-child-with-typed-failures)           |
+| Release a resource after its last user finishes                         | [`acquire`](#scoped-resources)                          |
+| Require every result, take the first success or accept the first answer | [`forkAll`, `forkFirst` and `forkRace`](#run-a-group)   |
+| Limit concurrent work on a feed                                         | [`forkEach`](#bounded-workers)                          |
+| Give several readers the same input                                     | [`broadcast`](#broadcast-one-source-to-named-consumers) |
+| Take turns across ready inputs                                          | [`select`](#the-reviewer-gets-a-turn)                   |
+
+## Start a scope
+
 Pass a parent signal to tie its lifetime to a request. In this example the
 ledger client returns `Promise<Either<LedgerError, Receipt>>`.
 
@@ -21,7 +40,7 @@ and binds each operation on first access, so `const { fork } = signal`
 keeps the original owner. These methods are inherited, non-enumerable
 properties. Use `'fork' in signal` when testing for their presence.
 
-The runner and each child task return `Promise<Exit<E, A>>`. The success type is still `A`.
+The runner and a fork promise both give you `Promise<Exit<E, A>>`. A success carries `A`.
 The error is `ExitError<E>`: the task's domain error, cancellation
 (`Aborted`), a rejection (`Rejected`), or a primary failure accompanied by
 cleanup failures (`Suppressed`). A parent signal can carry a reason of any
@@ -74,15 +93,10 @@ The attempt count must be a positive safe integer. Invalid budgets return
 busy connection released before the second lookup and a missing receipt
 [recovered from cache](./composition.md#recover-selected-tags).
 
-## Scoped Forks
+## Scoped forks
 
-Every `scoped` invocation owns a signal, even without a parent. The sequential
-`either` runner passes no arguments. To migrate a generator that uses a signal,
-use `scoped` and take the signal as its only argument. A scope can fail even without a single `yield*`, for example
-when a selected reader throws.
-
-`signal.fork(task)` starts child work under that scope and gives the task its own
-child `ScopeSignal`.
+`signal.fork(task)` starts work immediately and gives the task its own
+`ScopeSignal`. Start both requests before awaiting either one.
 
 ```ts
 const result = await scoped(async function* (signal) {
@@ -123,7 +137,7 @@ the task's error type. The same rules apply to `spawn`, `forkAll`,
 `forkFirst`, `forkRace` and `forkEach`. A separate `scoped(child, …)`
 is useful when a resource must close partway through a longer task.
 
-A fork starts immediately. Its promise resolves to an outcome you can inspect,
+The promise resolves to an outcome you can inspect,
 recover from, or propagate with `yield* await`. The same rule applies to
 `forkAll`, `forkFirst`, `forkRace` and `broadcast`. Each group still cancels
 its own losing tasks. An ignored result can lose a domain error.
@@ -133,11 +147,11 @@ cancel the parent and siblings, even while the parent awaits another task.
 On normal return, short-circuit, throw, or parent abort, the scope cancels
 and joins outstanding children before settling.
 
-If cleanup fails while the scope is unwinding, yeet keeps the original cause and
-attaches teardown failures as `Suppressed` data:
+If cleanup fails while the scope is unwinding, Yeet keeps the original cause.
+The resulting `Suppressed<E, Rejected>` has this shape.
 
 ```ts
-type Suppressed<E = unknown> = {
+type CleanupFailure<E> = {
   readonly _tag: 'Suppressed'
   readonly error: E
   readonly suppressed: readonly Rejected[]
@@ -184,7 +198,7 @@ const quote = await scoped(async function* (signal) {
 Each `join()` returns the same promise. The scope owns cancellation and
 cleanup whether you join explicitly or leave the handle unused.
 
-## Scoped Resources
+## Scoped resources
 
 `yield* signal.acquire(factory, release)` opens the resource when the
 generator reaches that line. In this example the connection belongs to the job
@@ -270,19 +284,11 @@ connection, touch it during abort teardown, and turn any early release into a
 tagged defect in the final memo.
 
 Cancellation remains cooperative. A factory that ignores its signal and never
-settles can keep the scope waiting forever. Generators that use the scope run through the runtime driver.
+settles can keep the scope waiting forever.
 
-Choose a scoped method by what the consumer needs next.
+## Run a group
 
-| Method                               | Returns when                        | Failure behavior                                          |
-| ------------------------------------ | ----------------------------------- | --------------------------------------------------------- |
-| `signal.fork(task)`                  | That child settles                  | The caller decides whether to propagate the outcome       |
-| `yield* signal.spawn(task)`          | The child starts                    | The launch contributes the child's failure types          |
-| `signal.forkAll(tasks)`              | Every child returns `Right`         | First failure cancels the remaining siblings              |
-| `signal.forkFirst(tasks)`            | Any child returns `Right`           | Failures accumulate; exhaustion returns an ordered tuple  |
-| `signal.forkRace(tasks)`             | Any child returns `Right` or `Left` | The first outcome wins and cancels the remaining siblings |
-| `signal.forkEach(items, opts, task)` | The consumer asks for a completion  | Each outcome is data; stopping cancels unfinished work    |
-| `signal.select(sources)`             | A named input has an item ready     | A thrown read fails the scope and closes the other inputs |
+### Require every result
 
 When the work is naturally a batch, use `signal.forkAll`. It starts every task
 with a child signal, returns values in input order, and cancels siblings on the
@@ -302,7 +308,9 @@ const result = await scoped(async function* (signal) {
 // Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
 ```
 
-Use `signal.forkFirst` when every candidate starts now but only the first
+### Take the first success
+
+Use `signal.forkFirst` when all candidates start together and the first
 `Right` wins. A `Left` or rejection is recorded while viable siblings keep
 running. Once a `Right` arrives, unfinished candidates are aborted with
 `siblingSettled()` and awaited. If everything fails, the result is a
@@ -349,6 +357,32 @@ const result = await scoped(async function* (signal) {
 
 `signal.forkFirst([])` returns `Left([])`: there was no candidate that could
 possibly succeed, and no exceptional ceremony is required to say so.
+
+### Take the first answer
+
+A fast cache miss wins a race against a slow hit. If you want the hit, use
+`forkFirst` instead.
+
+Use `signal.forkRace` when the first typed outcome wins. A winning `Right`
+aborts the losers with `siblingSettled()` (`{ _tag: 'SiblingSettled' }`) without
+failing the enclosing scope; a winning `Left` aborts the losers with that
+failure. Delegate the outcome to short-circuit the scope.
+
+```ts
+const result = await scoped(async function* (signal) {
+  const profile = yield* await signal.forkRace([
+    (signal) => fetchFromEdgeCache(id, signal),
+    (signal) => fetchFromOrigin(id, signal),
+  ] as const)
+
+  return profile
+})
+
+// inferred:
+// Exit<EdgeError | OriginError, Profile>
+```
+
+## Bounded workers
 
 Use `signal.forkEach` when the input may be large, the fan-out must be bounded,
 and results should arrive as work finishes rather than in input order. The
@@ -413,9 +447,7 @@ const result = await scoped(async function* (signal) {
 Breaking the loop, calling `.return()`, or disposing the iterator with
 `await using` closes the input and aborts unfinished children with
 `forkEachStopped()` (`{ _tag: 'ForkEachStopped' }`). Yeet waits for both source
-and child teardown before settling. As ever, cancellation is cooperative: a
-source pull or mapper that ignores its signal and never settles can delay that
-close forever.
+and child teardown before settling. A pending source pull or worker that ignores cancellation can keep the scope open.
 
 If an input pull fails while workers own resources, its `Rejected` error stays
 primary even if the parent cancels during teardown. If cancellation happens
@@ -425,24 +457,7 @@ Calling `.return()` again during teardown joins the same close operation.
 The scope also closes partially consumed iterators before releasing its
 resources, including when a manual `.next()` is still pending.
 
-Use `signal.forkRace` when the first typed outcome wins. A winning `Right`
-aborts the losers with `siblingSettled()` (`{ _tag: 'SiblingSettled' }`) without
-failing the enclosing scope; a winning `Left` aborts the losers with that
-failure. Delegate the outcome to short-circuit the scope.
-
-```ts
-const result = await scoped(async function* (signal) {
-  const profile = yield* await signal.forkRace([
-    (signal) => fetchFromEdgeCache(id, signal),
-    (signal) => fetchFromOrigin(id, signal),
-  ] as const)
-
-  return profile
-})
-
-// inferred:
-// Exit<EdgeError | OriginError, Profile>
-```
+## Cancellation and cleanup
 
 When the signal aborts, yeet returns `Left<Aborted>` and calls `gen.return()`,
 so `finally`, `using`, and `await using` cleanup get their turn.
@@ -451,25 +466,16 @@ so `finally`, `using`, and `await using` cleanup get their turn.
 type Aborted = { readonly _tag: 'Aborted'; readonly reason: unknown }
 ```
 
-That `reason` is honestly `unknown`. `controller.abort()` with no argument gives
-you the platform's default `AbortError` `DOMException`; `controller.abort(x)`
-gives you `x`. Yeet does not comb its hair into a library-shaped error for you.
+`controller.abort()` supplies the platform's default `AbortError`.
+`controller.abort(x)` can supply any reason. Narrow it before reading its fields.
 
-Inside scoped child tasks, avoid returning a domain-flavored
-`Left<{ _tag: 'Cancelled' }>` solely because `signal.aborted`. It widens the
-task's error union, and losing forked tasks are discarded anyway. Let the
-operation honor the signal, reserve `Left` for failures the parent should see,
-and let yeet's `Aborted` / `SiblingSettled` values explain the cancellation.
+Pass the parent signal to `scoped` and the child's signal to its I/O. A
+pending await has to settle before the generator can unwind. Synchronous
+work and an uncooperative read can keep the scope open indefinitely.
+[Inspect pending work](diagnostics.md) to find the holdout.
 
-Cancellation is cooperative, because JavaScript is cooperative. The driver can
-stop advancing the generator and unwind resources, but it cannot interrupt
-synchronous CPU-bound work, and it cannot cancel an in-flight promise unless
-that operation honors the same signal. Pass the signal to both layers: yeet for
-the flow boundary, your I/O for the actual work.
-
-A pending await must settle before the generator can unwind. Pass the child
-signal through to the underlying operation. An uncooperative operation can
-keep the scope open indefinitely.
+Let the signal carry cancellation. Returning a custom `Left<Cancelled>`
+just because `signal.aborted` adds an extra case to every caller's type.
 
 An uncaught body exception or rejected await becomes `Left<Rejected>`.
 If cancellation or a yielded failure already won, a failing lexical
@@ -540,4 +546,4 @@ source declaration order within the selection.
 
 ---
 
-[← Documentation](./README.md)
+[Guide](README.md) · [Inspect a running scope](diagnostics.md)

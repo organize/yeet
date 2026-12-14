@@ -1,4 +1,4 @@
-[← Nightmares](./nightmares.md) · [Documentation](./README.md)
+[← Nightmares](./nightmares.md) · [How bounded workers pull items](concurrency.md#bounded-workers)
 
 # Nightmare III: The Backlog That Never Opened
 
@@ -69,7 +69,7 @@ The final tally lists all three and 97 distinct fresh bags. Both
 cursors close. We now have evidence that somebody knows how to open the
 second queue.
 
-## Run It
+## Run it
 
 ```sh
 node examples/nightmare-iii.mts

@@ -1,6 +1,15 @@
-[← Documentation](README.md) · [Scope ownership](concurrency.md)
+[Guide](README.md) · [Scope ownership](concurrency.md)
 
-# Why is the ledger still open?
+# Diagnostics
+
+| Question                                   | Tool                                                                        |
+| ------------------------------------------ | --------------------------------------------------------------------------- |
+| Why is the ledger still open?              | [Read a timeline](#read-a-timeline) with `formatTrace`                      |
+| Which operation failed first in the chain? | [Follow the cause](#which-failure-escaped) with `explain`                   |
+| Who is holding up the stream?              | [Inspect live queues](#watching-a-slow-consumer) with `pending()`           |
+| Can I leave this running?                  | [Bound history](#controlling-history) or [export events](#exporting-traces) |
+
+## Read a timeline
 
 The bank declined the payment. The worker has stopped. Why hasn't the job
 returned? A scope waits for its resources, too. Take a snapshot while the
@@ -65,7 +74,7 @@ inherit the recording. Pass the current scope signal explicitly to nested
 `scoped`, `deadline` and `retry` calls. An unrelated scope has its own lifetime
 and will stay out of the recording.
 
-- `events` is chronological. Each event's `id` starts at 1 within a recording.
+- `events` is chronological. Event IDs start at 1 within each recording.
   `at` is elapsed milliseconds. `operation` is the ID of its start event.
   `parent` points to the owning operation or is null at the root.
 - `kind` names the operation. Group members and workers carry a zero-based
@@ -73,6 +82,8 @@ and will stay out of the recording.
 - `phase` starts at `start`. A `cancel` records a request to stop and
   `closing` marks teardown. Either can still leave work pending. The final
   phase is `success`, `failure` or `unknown` for an opaque outcome.
+  A sibling that already finished when the winner was announced has no
+  later cancellation event.
 - `cause` links to an earlier event when known. A race winner can cause
   a sibling cancellation even on success. A forwarded outcome can be
   linked by object identity. Rebuilding an error loses that link.

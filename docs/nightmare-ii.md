@@ -1,4 +1,4 @@
-[← Nightmares](./nightmares.md) · [Documentation](./README.md)
+[← Nightmares](./nightmares.md) · [How scope resources close](concurrency.md#scoped-resources)
 
 # Nightmare II: The Connection Has Tenure
 
@@ -88,7 +88,7 @@ The same contracts are locked by
 [src/resource-order.test.ts](../src/resource-order.test.ts), including a
 deliberately poisoned control proving that `UsedAfterRelease` reaches the memo.
 
-## Run It
+## Run it
 
 ```sh
 node examples/nightmare-ii.mts

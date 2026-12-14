@@ -1,6 +1,6 @@
 [← Nightmares](nightmares.md) · [Executable source](../examples/nightmare-viii.mts) · [Reading a trace](diagnostics.md)
 
-# VIII. The Office of Premature Congratulations
+# Nightmare VIII: The Office of Premature Congratulations
 
 The mayor believes the first duty of an elected official is to thank the
 electorate promptly. Last year the thank-you telegrams went out at 9.03 pm.
@@ -74,3 +74,5 @@ a turn calling the recount. The next van in the rota always jams. A fourth
 shift gets the all-clear and delivers every letter. The program runs each
 shift with tracing off and on, comparing the complete outcome, attempts,
 deliveries and returns. Every recording must finish with no pending work.
+
+[← Nightmares](nightmares.md) · [Replay a schedule](testing.md#concurrency)
