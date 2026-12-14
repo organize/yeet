@@ -67,7 +67,7 @@ const payments = ndjson(body, {
     return value
   },
 })
-// payments: AsyncGenerator<Either<Aborted | StreamError, unknown>, void, unknown>
+// payments: AsyncGenerator<Either<Aborted | StreamError, unknown>, void | Left<StreamReadError>, unknown>
 ```
 
 A token of `9007199254740993` becomes `9007199254740993n`. A token of
@@ -183,6 +183,16 @@ A byte limit, decoder failure, or source read error ends the stream.
 Cancellation follows the same cooperative rule as `scoped(signal, ...)`: pass
 the signal to the driver and to the stream helper. If the source ignores the
 signal and leaves a pull pending, joining that source during cleanup can still take time.
+
+## Closing a stream
+
+A failed close at exhaustion produces a final `Left<StreamReadError>`.
+When pulling manually, check the value returned by `await iterator.return()`
+too. A bare `break` waits for cleanup but JavaScript discards that return
+value. Use `consume` if you need to observe a failure while stopping early.
+If cancellation has a reason and closing fails, the read error’s `cause`
+is a native `SuppressedError` with the close defect in `error` and the
+cancellation reason in `suppressed`.
 
 Consumer-driven exits tear down the source too. If you `break` a
 `for await (const next of ndjson(...) | sse(...) | lines(...) | chunks(...))`

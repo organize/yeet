@@ -195,7 +195,8 @@ a summary and writes the raw samples, compiler version and machine details to
 `bench-results.types.json`. CI archives the file with the test evidence.
 Type errors fail the run. Timing thresholds can wait for a history of CI runs.
 
-For 256 launches with distinct child errors, median check time fell from
+In the earlier scope optimization pass, median check time for 256 launches
+with distinct child errors fell from
 **197 ms to 35 ms** and instantiations fell from 29,792 to 22,874. Previously
 each launch included the full `ExitError` union. Now the generator combines
 child domain errors and the scope adds the common failure types once.
@@ -208,27 +209,32 @@ fixtures now show similar costs at 256 tags.
 
 ### Local baseline
 
+The table below uses the 0.10 development declarations. Comparing
+the same harness just before and after the editor hover changes, the
+256-step sequential case took 85 → 82 ms and the scoped case 83 → 81 ms.
+These small differences fall within run-to-run variation.
+
 TypeScript 7.1.1-rc on an Apple M5, macOS arm64. Each cell shows median
 check time in milliseconds with the observed minimum and maximum. A zero
 is below the compiler's reporting precision.
 
 | Fixture              |   8 |  32 |        128 |        256 |
 | -------------------- | --: | --: | ---------: | ---------: |
-| Plain union          |   0 |   0 |          1 |    1 (1–2) |
-| `either` + `attempt` |   1 |   2 | 12 (11–12) | 37 (35–39) |
-| `scoped` + `attempt` |   1 |   2 |         11 | 35 (34–38) |
-| `spawn`, distinct    |   1 |   2 | 12 (11–12) | 35 (34–42) |
-| `spawn`, shared      |   1 |   2 |          4 |   8 (8–10) |
+| Plain union          |   0 |   0 |          1 |    2 (1–2) |
+| `either` + `attempt` |   1 |   3 | 22 (21–23) | 82 (81–96) |
+| `scoped` + `attempt` |   1 |   3 | 22 (21–23) | 81 (80–86) |
+| `spawn`, distinct    |   1 |   2 | 12 (12–14) | 38 (36–42) |
+| `spawn`, shared      |   1 |   2 |    4 (4–7) |  10 (9–10) |
 
 Type instantiations were identical across all five samples of each fixture.
 
 | Fixture              |     8 |    32 |    128 |    256 |
 | -------------------- | ----: | ----: | -----: | -----: |
 | Plain union          |     0 |     0 |      0 |      0 |
-| `either` + `attempt` | 1,236 | 1,716 |  3,636 |  6,196 |
-| `scoped` + `attempt` | 1,412 | 2,252 |  5,612 | 10,092 |
-| `spawn`, distinct    | 1,794 | 3,834 | 11,994 | 22,874 |
-| `spawn`, shared      | 1,710 | 3,462 | 10,470 | 19,814 |
+| `either` + `attempt` | 1,296 | 2,016 |  4,896 |  8,736 |
+| `scoped` + `attempt` | 1,535 | 2,711 |  7,415 | 13,687 |
+| `spawn`, distinct    | 2,069 | 4,373 | 13,589 | 25,877 |
+| `spawn`, shared      | 1,964 | 3,908 | 11,684 | 22,052 |
 
 Each size counts steps in one async generator or members of a declared
 union for the plain control. Each step contributes a distinct tag and

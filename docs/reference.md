@@ -4,6 +4,20 @@
 
 Imports below come from the package root unless a subpath is shown.
 
+## Where failures become values
+
+Use `capture(() => read())` or `yield* attempt(() => read())` when starting
+an operation can throw. JavaScript evaluates `read()` before calling
+`capture(read())`. No runner can intercept an exception that happens before
+it receives control. The same applies to getters in expressions passed as
+arguments. Use `parse` to capture a validator defect and wrap
+`JSON.stringify` in `capture` when a payload can have a throwing `toJSON`.
+
+`all` and `collectAll` include `Rejected` for defects reading inputs and
+their payloads. `collectAll` keeps the other successes. `fromJSON` also
+reports unreadable envelope fields as `Rejected`. Use a schema when you
+need to verify the envelope and payloads.
+
 ## Core
 
 | API                  | Description                                         |
@@ -17,7 +31,7 @@ Imports below come from the package root unless a subpath is shown.
 
 `outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
 `String(error._tag)` when the error is a tagged object and `String(error)`
-otherwise. For exhaustive handling, switch on `result._tag`, then on
+otherwise. A throwing label getter or string conversion falls back to `'Left'`. For exhaustive handling, switch on `result._tag`, then on
 `result.error._tag` if the error is a tagged union. TypeScript narrows the
 matching payload in each arm. [Worked example](../README.md#quick-start)
 
@@ -32,17 +46,21 @@ selected domain tags on a settled `Either`. Available from the root and
 
 ## Generator Runners
 
-| API                                                                                        | Description                                               |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `either(fn)`                                                                               | Short-circuiting sync or async generator runner           |
-| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `Promise<Exit<E, A>>` |
-| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`        |
-| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                  |
-| `validate(fn)`                                                                             | Accumulate every yielded error                            |
-| `firstOf(fn)`                                                                              | Return the first yielded `Right`                          |
-| `collect(fn)`                                                                              | Partition yielded values into errors and values           |
+| API                                                                                        | Description                                                    |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                |
+| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `Promise<Exit<E, A>>`      |
+| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`             |
+| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                       |
+| `validate(fn)`                                                                             | Accumulate every yielded error                                 |
+| `firstOf(fn)`                                                                              | Return the first yielded `Right` or `Left([])` for empty input |
+| `collect(fn)`                                                                              | Partition yielded values into errors and values                |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
+The sequential entry also exports `isEither`, `isLeft`, `isRight` and the
+types `Either`, `InferE`, `InferA` and `Rejected`. Use the same guards and
+payload types when switching between the two imports.
+
 The callback takes no arguments. Both `either` and the scoped runners
 return live Yeet outcomes unchanged and wrap ordinary returns in `Right`.
 Use `right(outcome)` to retain one as data. A plain object with a matching
@@ -64,7 +82,7 @@ Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
 
 With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
 the root took 762 bytes gzipped. The same measurement for `scoped` was
-5,638 bytes. To compare imports in your own project, put one
+5,865 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js

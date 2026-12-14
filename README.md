@@ -12,7 +12,7 @@ ESM, TypeScript declarations, zero runtime dependencies. Requires Node **26+** o
 
 ## Upgrading from 0.9
 
-The examples here target the upcoming 0.10 release. For the published
+The examples here target the upcoming [0.10 release](docs/releases/v0.10.0.md). For the published
 API, see the [0.9 README](https://github.com/organize/yeet/blob/v0.9.0/README.md).
 
 | 0.9                                                 | 0.10                                     |
@@ -59,6 +59,23 @@ For a named operation `load`, use `Awaited<ReturnType<typeof load>>`
 for its settled result. For an `Either` or `Exit` result, `InferE<Result>`
 includes every observable failure and `InferA<Result>` extracts the success
 value. For a fork, the observable failures include scope failures.
+
+`capture(left('Missing'))` now keeps `Left<'Missing'>`. Remove explicit
+`capture<E, A>(outcome)` arguments and let the existing outcome supply its
+type. A raw stream passed to `consume` with a side-effect-only `each`
+callback now infers `Either<Aborted | StreamError, void>`. Returning a
+`Left` adds its error to that union.
+
+### Empty searches and defects
+
+- `firstOf` now returns `Left([])` for zero candidates. Replace
+  `return fallback` with `yield right(fallback)` if a default should win
+  after every earlier attempt failed. Use a bare `return` to stop searching.
+- Include `Rejected` when annotating `all`, `collectAll` and `fromJSON`,
+  even for immediate inputs. Reading a getter can fail.
+- A [stream](docs/streams.md#closing-a-stream) that fails to close can
+  report a final `Left<StreamReadError>`. Code that explicitly annotates
+  the generator return type should allow `void | Left<StreamReadError>`.
 
 ## Upgrading from 0.7
 
@@ -210,7 +227,7 @@ in the ferry example. On the separate checkout fixture, generated code delivered
 **2.30×** on Bun.
 
 A minified browser bundle re-exporting only `either` measured **762 bytes**
-gzipped with Bun 1.4.5. For `scoped`, the same test measured **5,638 bytes**.
+gzipped with Bun 1.4.5. For `scoped`, the same test measured **5,865 bytes**.
 [Allocation and timing methodology](docs/benchmarks.md#scope-and-schema-allocation-costs)
 · [Checkout and stream results](docs/benchmarks.md#throughput)
 · [Bundle measurement](docs/reference.md#generator-runners)

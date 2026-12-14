@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-[Roadmap](roadmap.md)
+[Roadmap](roadmap.md) · [0.10 release notes](releases/v0.10.0.md) · [Migration guide](../README.md#upgrading-from-09)
 
 Start with the [expense policy](../README.md#quick-start). Its return type tells
 the receipt printer which messages it needs. The [nightly posting job](../README.md#four-workers-one-ledger)

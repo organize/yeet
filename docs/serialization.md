@@ -51,7 +51,7 @@ const parsed = JSON.parse(json) as SerializedEither<string, User>
 
 if (isSerializedEither(parsed)) {
   const result = fromJSON(parsed)
-  // inferred: Either<string, User>
+  // inferred: Either<string | Rejected, User>
 }
 ```
 

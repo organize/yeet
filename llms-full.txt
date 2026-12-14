@@ -2,7 +2,7 @@
 
 TypeScript ESM library for Node 26+ and Bun 1.4.5+. Use
 `@big-time/yeet/flow` for sequential sync or async generators. Its callback
-takes no arguments. Use the root
+takes no arguments. The same entry exports isEither, isLeft, isRight, InferE and InferA. Use the root
 `@big-time/yeet` for scopes with child tasks and cancellation.
 Import result constructors and `outcomeTag` from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
@@ -360,6 +360,12 @@ Cancellation is cooperative. Pass the same signal to `scoped(signal, ...)`, the
 stream helper, and the underlying I/O operation. The driver can stop advancing
 and close iterators, but it cannot interrupt a source that ignores the signal
 and never settles.
+A failed stream close can produce a final Left<StreamReadError>. A bare
+break ignores an iterator's return value. Use consume to see early close failures.
+An empty firstOf yields Left([]). Only yielded Right candidates can win.
+Include Rejected in the error types of all, collectAll and fromJSON even
+with immediate inputs, since reading an accessor can throw.
+
 Malformed NDJSON yields `Left<ParseError>` for that line and continues if the
 consumer keeps iterating. Byte limits, line limits, invalid chunks, and decode
 failures are stream-fatal.
@@ -417,14 +423,14 @@ const result = validate(function* (check) {
 
 Tries yielded `Either`s in order; returns the first `Right`. If all fail, returns
 `Left<E[]>` with every error. Use `signal.forkFirst` when the attempts should run
-concurrently under a scope.
+concurrently under a scope. An empty firstOf returns Left([]). Only yield candidates, never return a default value.
 
 ```ts
 const user = firstOf(function* () {
   yield getUserFromCache(id)
   yield getUserFromReplica(id)
   yield getUserFromPrimary(id)
-}) // Either<(Error | Rejected)[], User | void>
+}) // Either<(Error | Rejected)[], User>
 ```
 
 ## collect — partition without short-circuiting
@@ -513,7 +519,7 @@ of `ensure`, `ensureNotNull` and asynchronous `attempt` steps. A local
 Static `recover` maps with literal keys and arrow handlers can lower to
 direct tag dispatch. A single-use local producer with one matching literal
 failure and a final `right(...)` can also inline into a direct
-`return recover(...)`. Dynamic maps keep runtime dispatch.
+`return recover(...)`. Dynamic maps keep runtime dispatch. Pass onBailout(event) to any adapter to report skipped calls with id, line, column, combinator, reason and message.
 
 ```ts
 // vite.config.ts

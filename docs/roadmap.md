@@ -52,7 +52,7 @@ and the optimizer optional. Version targets below are planning milestones.
 
 ## 0.10 — Make the pieces fit
 
-Checked items are implemented. The remaining examples show proposed syntax.
+The examples below use the 0.10 API.
 Start with the call sites in [the ferry](nightmare-vii.md) and
 [the print queue](nightmare-vi.md). Keep a change if it makes both the
 happy path and the failure policy easier to read. Remove superseded
@@ -174,6 +174,20 @@ through [`parse`](composition.md#parse-with-an-existing-schema).
 - [x] [Profile runtime allocations](benchmarks.md#scope-and-schema-allocation-costs)
       for scopes, fork groups, resource acquisition, attempts and schema
       decoding. Check signal retention separately from allocation rates.
+- [x] Check editor hovers for flows, groups and deadlines. Keep a captured
+      branch precise and expose narrowing guards and inference types on `/flow`.
+- [x] [Explain skipped optimizer calls](optimizer.md#why-a-call-stayed-on-the-runtime)
+      without changing generated programs.
+- [x] [Test the packed exports](testing.md#packed-consumers) in isolated
+      Node and Bun projects. Prepare [release notes](releases/v0.10.0.md)
+      and [migration guidance](../README.md#upgrading-from-09).
+- [x] Make `firstOf` a search over yielded candidates. Verify an empty
+      search, a successful `undefined` and optimizer parity. Check one-sided
+      validation, serialized outcomes and stream inputs.
+- [x] [Compile and run the documentation](testing.md#executable-documentation)
+      on both runtimes, including inferred types and negative assertions.
+- [x] [Probe defect boundaries](testing.md#defect-boundaries) with throwing
+      accessors, hostile thenables, cancellation and nested cleanup failures.
 
 ## Diagnostics and research
 

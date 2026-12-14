@@ -287,13 +287,13 @@ const policy = firstOf(function* () {
   yield readCache(id)
   yield readLocalArchive(id)
 })
-// policy: Either<('Miss' | 'Corrupt' | 'Offline' | Rejected)[], Policy | void>
+// policy: Either<('Miss' | 'Corrupt' | 'Offline' | Rejected)[], Policy>
 ```
 
 A cache hit ends the generator before the archive lookup starts. If both
-return a `Left`, the result carries both errors in lookup order. The inferred
-success includes `void` because `firstOf` includes the generator’s return
-type, and this generator has no explicit `return`.
+return a `Left`, the result carries both errors in lookup order. With no candidates,
+the result is `Left([])`. Only a yielded `Right` can succeed. Yield a final
+`right(defaultPolicy)` for a fallback. A bare `return` ends the search.
 [`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 
 ## Partition a batch with `collect`
