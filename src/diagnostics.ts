@@ -436,6 +436,10 @@ class Operation implements TraceNode {
   }
 
   #emit(phase: Phase, cause?: number, tag?: string, result?: object) {
+    // A proxy descriptor trap can synchronously start another traced job.
+    // Finish inspecting application data before reserving an event ID.
+    const primaryTag =
+      tag === 'Suppressed' ? tagOf(field(result, 'error')) : undefined
     const id = this.#recording.count + 1
     const at = this.#recording.now()
     const operation = this.#id
@@ -464,10 +468,7 @@ class Operation implements TraceNode {
       if (cause !== undefined) entry.cause = cause
       if (tag !== undefined) entry.tag = tag
       if (this.#label !== undefined) entry.label = this.#label
-      if (tag === 'Suppressed') {
-        const primaryTag = tagOf(field(result, 'error'))
-        if (primaryTag !== undefined) entry.primaryTag = primaryTag
-      }
+      if (primaryTag !== undefined) entry.primaryTag = primaryTag
       event = entry
     }
     const transition = Object.freeze(event) as TraceEvent
@@ -522,6 +523,9 @@ class Operation implements TraceNode {
   }
 
   cancel(result?: object, from?: number) {
+    // An immediate group loser can settle before the winner's reaction
+    // runs. Its signal still receives the reason, but its lifetime is over.
+    if (!this.#latest) return
     // A retry can sit between an aborted parent and the active attempt.
     let ancestor = this.#parent
     while (ancestor && !ancestor.#cancellation) ancestor = ancestor.#parent

@@ -5,6 +5,7 @@ import { scoped } from './combinators.ts'
 import { createTrace } from './diagnostics.ts'
 import { type Either, left, right } from './either.ts'
 import { mulberry32 } from './fuzz-random.test-helper.ts'
+import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 type Mode = 'spawn' | 'forkAll' | 'forkFirst' | 'forkRace'
 
@@ -179,7 +180,7 @@ async function runScenario(scenario: Scenario, traced: boolean) {
 
   const result = await withTimeout(resultPromise, formatScenario(scenario))
 
-  if (trace) expect(trace.snapshot().pending).toEqual([])
+  if (trace) assertTraceLifetimes(trace.snapshot())
   assertExpectedResult(result, expected, scenario)
   assertTaskInvariants(tasks, expected, scenario)
 
@@ -225,7 +226,7 @@ async function runNestedScenario(scenario: NestedScenario, traced: boolean) {
     resultPromise,
     formatNestedScenario(scenario),
   )
-  if (trace) expect(trace.snapshot().pending).toEqual([])
+  if (trace) assertTraceLifetimes(trace.snapshot())
   assertNestedExpectedResult(result, scenario, leaf)
 
   controller.abort({ _tag: 'LateNestedAbort', seed: scenario.seed })

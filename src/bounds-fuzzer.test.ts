@@ -2,8 +2,10 @@ import * as fc from 'fast-check'
 import { setImmediate as flush } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 
+import { createTrace } from './diagnostics.ts'
 import { deadline, left, recover, retry, right, type Either } from './index.ts'
 import { checkProperty } from './property.test-helper.ts'
+import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 const failure = (cause: unknown) => ({ _tag: 'Rejected', cause })
 function end(primary: unknown, defects: unknown[], value: number) {
@@ -150,78 +152,88 @@ const schedules = events.flatMap((a) =>
     .map((b) => [a, b, events.find((c) => c !== a && c !== b)!]),
 )
 
-it('checks every order of body settlement, parent cancellation and expiry against a first-event model', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  try {
-    let checked = 0
-    for (const order of schedules) {
-      for (const action of ['success', 'domain', 'defect'] as const) {
-        for (const broken of [true, false]) {
-          const request = new AbortController()
-          const gate = Promise.withResolvers<void>()
-          const release = Promise.withResolvers<void>()
-          const trace: string[] = []
-          const job = deadline(
-            { ms: 5, signal: request.signal },
-            async function* (signal) {
-              yield* signal.acquire(
-                () => 1,
-                async () => {
-                  trace.push('release')
-                  await release.promise
-                  if (broken) throw 'cleanup'
-                },
-              )
-              await gate.promise
-              if (action === 'defect') throw 'body'
-              if (action === 'domain') return left({ _tag: 'Denied' })
-              return 7
-            },
-          ).then((result) => {
-            trace.push('settled')
-            return result
-          })
-          await flush()
-          for (const event of order) {
-            if (event === 'complete') gate.resolve()
-            if (event === 'cancel') request.abort('parent')
-            if (event === 'expire') vi.advanceTimersByTime(5)
+it.each([false, true])(
+  'checks every order of body settlement, parent cancellation and expiry against a first-event model (traced=%s)',
+  async (traced) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let checked = 0
+      for (const order of schedules) {
+        for (const action of ['success', 'domain', 'defect'] as const) {
+          for (const broken of [true, false]) {
+            const request = new AbortController()
+            const gate = Promise.withResolvers<void>()
+            const release = Promise.withResolvers<void>()
+            const trace: string[] = []
+            const recording = traced ? createTrace(request) : undefined
+            const job = deadline(
+              { ms: 5, signal: recording?.signal ?? request.signal },
+              async function* (signal) {
+                yield* signal.acquire(
+                  () => 1,
+                  async () => {
+                    trace.push('release')
+                    await release.promise
+                    if (broken) throw 'cleanup'
+                  },
+                )
+                await gate.promise
+                if (action === 'defect') throw 'body'
+                if (action === 'domain') return left({ _tag: 'Denied' })
+                return 7
+              },
+            ).then((result) => {
+              trace.push('settled')
+              return result
+            })
             await flush()
+            for (const event of order) {
+              if (event === 'complete') gate.resolve()
+              if (event === 'cancel') request.abort('parent')
+              if (event === 'expire') vi.advanceTimersByTime(5)
+              await flush()
+            }
+            expect(trace).toEqual(['release'])
+            if (recording)
+              expect(recording.pending().map((event) => event.kind)).toEqual([
+                'deadline',
+                'release',
+              ])
+            release.resolve()
+            const result = await job
+            if (recording) assertTraceLifetimes(recording.snapshot())
+            const body =
+              action === 'success'
+                ? undefined
+                : action === 'domain'
+                  ? { _tag: 'Denied' }
+                  : failure('body')
+            const primary =
+              order[0] === 'complete'
+                ? body
+                : order[0] === 'cancel'
+                  ? { _tag: 'Aborted', reason: 'parent' }
+                  : { _tag: 'Timeout', ms: 5 }
+            const defects = []
+            if (order[0] !== 'complete' && action === 'defect')
+              defects.push('body')
+            if (broken) defects.push('cleanup')
+            expect(
+              result.toJSON(),
+              JSON.stringify({ order, action, broken }),
+            ).toEqual(end(primary, defects, 7))
+            expect(trace).toEqual(['release', 'settled'])
+            expect(vi.getTimerCount()).toBe(0)
+            checked++
           }
-          expect(trace).toEqual(['release'])
-          release.resolve()
-          const result = await job
-          const body =
-            action === 'success'
-              ? undefined
-              : action === 'domain'
-                ? { _tag: 'Denied' }
-                : failure('body')
-          const primary =
-            order[0] === 'complete'
-              ? body
-              : order[0] === 'cancel'
-                ? { _tag: 'Aborted', reason: 'parent' }
-                : { _tag: 'Timeout', ms: 5 }
-          const defects = []
-          if (order[0] !== 'complete' && action === 'defect')
-            defects.push('body')
-          if (broken) defects.push('cleanup')
-          expect(
-            result.toJSON(),
-            JSON.stringify({ order, action, broken }),
-          ).toEqual(end(primary, defects, 7))
-          expect(trace).toEqual(['release', 'settled'])
-          expect(vi.getTimerCount()).toBe(0)
-          checked++
         }
       }
+      expect(checked).toBe(36)
+    } finally {
+      vi.useRealTimers()
     }
-    expect(checked).toBe(36)
-  } finally {
-    vi.useRealTimers()
-  }
-})
+  },
+)
 
 it('rejects invalid budgets as data without starting work', async () => {
   const invalid = fc.oneof(

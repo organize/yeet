@@ -36,8 +36,18 @@ adapters are imported. The test does not run six separate bundlers.
 [The scope fuzzer](../src/scope-fuzzer.test.ts) runs 54 exhaustive two-child
 schedules, 240 seeded groups and 120 nested schedules both with tracing off
 and on. Compare outcomes and abort reasons against each other and the model.
-Every trace must drain. [Nightmare VIII](nightmare-viii.md) also compares
+The [replay check](../src/trace-invariants.test-helper.ts) requires one
+terminal event per operation, children settled before their owner, causes
+pointing backwards and a distinct successful acquisition for each release.
+[Nightmare VIII](nightmare-viii.md) also compares
 observable side effects during a failed release.
+
+The [`trace-ownership` property](../src/trace-invariants.test.ts) combines
+group races, retries and failing disposers. It compares results and resource
+effects across untraced, full and bounded recordings. A bounded recorder
+must deliver the same events to its observer and retain exactly the expected
+suffix, even at capacity zero. Separate cases exercise observers that start
+another scope, throw or return a rejected promise.
 
 [Nightmare VII](nightmare-vii.md) runs 108 shutdowns and replays the
 manifest after each one. To inspect an individual incident, run
@@ -47,7 +57,8 @@ the stop signal, manifest order and physical release order.
 The [deadline model](../src/bounds-fuzzer.test.ts) checks all six orders
 of completion, parent cancellation and expiry. Each order runs with a
 successful body, a domain error and a defect, each with a clean or broken
-release. These 36 cases use a controlled clock and hold release open to
+release. All 36 cases run with tracing off and on. A controlled clock lets the
+model hold release open to
 check that the caller cannot observe settlement early. This is exhaustive
 for that finite model. The same-tick timer race and cancellation during
 backoff have [separate tests](../src/bounds.test.ts).
