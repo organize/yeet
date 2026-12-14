@@ -64,6 +64,13 @@ again at line one without paying anyone twice?
 
 [Incident report](./nightmare-vii.md) · [Executable source](../examples/nightmare-vii.mts)
 
+## VIII. The Office of Premature Congratulations
+
+The polls have barely closed. Three vans are ready and the recount is in.
+Can the duty clerk find the missing twelve telegrams before anyone delivers one?
+
+[Incident report](./nightmare-viii.md) · [Executable source](../examples/nightmare-viii.mts)
+
 ## Run Them
 
 ```sh
@@ -74,6 +81,7 @@ node examples/nightmare-iv.mts
 node examples/nightmare-v.mts
 node examples/nightmare-vi.mts
 node examples/nightmare-vii.mts
+node examples/nightmare-viii.mts
 
 bun examples/nightmare-i.mts
 bun examples/nightmare-ii.mts
@@ -82,9 +90,10 @@ bun examples/nightmare-iv.mts
 bun examples/nightmare-v.mts
 bun examples/nightmare-vi.mts
 bun examples/nightmare-vii.mts
+bun examples/nightmare-viii.mts
 ```
 
-All seven examples are type-checked with the repository and are intentionally absent
+All eight examples are type-checked with the repository and are intentionally absent
 from the published package. The npm tarball has suffered enough.
 
 ---

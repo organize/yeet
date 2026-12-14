@@ -1,7 +1,7 @@
 # Testing and replay
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
-Nightmares I through VII on each runtime. The job uploads a `test-evidence`
+Nightmares I through VIII on each runtime. The job uploads a `test-evidence`
 artifact with the coverage summary and one JSON record per fast-check property
 and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
@@ -32,6 +32,12 @@ drains a stream and exercises a Vite transform with a skipped call. All six
 adapters are imported. The test does not run six separate bundlers.
 
 ## Concurrency
+
+[The scope fuzzer](../src/scope-fuzzer.test.ts) runs 54 exhaustive two-child
+schedules, 240 seeded groups and 120 nested schedules both with tracing off
+and on. Compare outcomes and abort reasons against each other and the model.
+Every trace must drain. [Nightmare VIII](nightmare-viii.md) also compares
+observable side effects during a failed release.
 
 [Nightmare VII](nightmare-vii.md) runs 108 shutdowns and replays the
 manifest after each one. To inspect an individual incident, run
