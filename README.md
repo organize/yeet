@@ -228,7 +228,7 @@ in the ferry example. On the separate checkout fixture, generated code delivered
 **2.30×** on Bun.
 
 A minified browser bundle re-exporting only `either` measured **762 bytes**
-gzipped with Bun 1.4.5. For `scoped`, the same test measured **6,119 bytes**.
+gzipped with Bun 1.4.5. For `scoped`, the same test measured **6,286 bytes**.
 [Allocation and timing methodology](docs/benchmarks.md#scope-and-schema-allocation-costs)
 · [Checkout and stream results](docs/benchmarks.md#throughput)
 · [Bundle measurement](docs/reference.md#generator-runners)

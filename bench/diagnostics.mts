@@ -165,3 +165,48 @@ for (const traced of [false, true]) {
   await measure('cancel', traced, async () => cancel(traced))
   await retain(traced)
 }
+
+// Inspect a single open root after its children have all settled. The timing
+// excludes creating the history and includes reading the returned view.
+async function inspect(workers: number, capacity?: number) {
+  const trace = createTrace(capacity === undefined ? {} : { capacity })
+  const result = await scoped(trace.signal, async function* (owner) {
+    const jobs = Array.from({ length: workers }, (_, i) => i)
+    for await (const { result } of owner.forkEach(
+      jobs,
+      { concurrency },
+      (item) => right(item),
+    ))
+      yield* result
+    const history = trace.snapshot()
+    assert.equal(history.dropped + history.events.length, workers * 3 + 1)
+    assert.equal(
+      history.events.length,
+      Math.min(capacity ?? Infinity, workers * 3 + 1),
+    )
+    function sample(read: () => number) {
+      const samples: number[] = []
+      for (let i = 0; i < 121; i++) {
+        const start = now()
+        const count = read()
+        const elapsed = now() - start
+        assert.equal(count, 1)
+        if (i >= 20) samples.push(elapsed)
+      }
+      return Math.round(samples.sort((a, b) => a - b)[50]! * 1e6)
+    }
+    console.log(
+      workers,
+      history.events.length,
+      sample(() => trace.pending().length),
+      sample(() => trace.snapshot().pending.length),
+    )
+  })
+  assert.equal(result._tag, 'Right')
+  assert.equal(trace.pending().length, 0)
+}
+
+console.log('workers retained pending_ns snapshot_ns')
+for (const count of [100, 10000, 50000]) await inspect(count)
+await inspect(50000, 1024)
+await inspect(50000, 0)

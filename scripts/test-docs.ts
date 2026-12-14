@@ -55,6 +55,13 @@ assert.deepEqual(live.pending.map(event => event.kind), ['scoped','release'])
 assert.equal(JSON.parse(report).pending.length, 0)
 assert.deepEqual(outcome, y.left({_tag:'Declined'}))
 `,
+  backpressure: `
+${checked(snippets('docs/diagnostics.md')('const trace = createTrace({ capacity: 64 })'), 'Broadcast', 'typeof result')}
+type Live = Check<Same<typeof live, readonly import('@big-time/yeet/diagnostics').PendingOperation[]>>
+assert.equal(live.find(op=>op.kind==='broadcast.producer')?.state,'blocked')
+assert.ok(live.some(op=>op.kind==='broadcast.consumer' && op.name==='archive' && op.lag===2))
+assert.deepEqual(result,y.right({archive:3,preview:true}))
+`,
   claims: `
 import type {Either} from '@big-time/yeet'
 ${checked(readme('function approve'), 'Policy', 'ReturnType<typeof approve>')}

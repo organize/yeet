@@ -79,6 +79,90 @@ and will stay out of the recording.
 - `pending` contains the latest event for each open operation. Ordinary
   promises inside a body are visible only through their owning operation.
 
+## Watching a slow consumer
+
+The archive has stopped reading. With a queue of two entries the producer
+can get exactly two letters ahead. Inspect the live queues while the archive
+is paused, then let it drain.
+
+```ts
+import { scoped } from '@big-time/yeet'
+import { createTrace } from '@big-time/yeet/diagnostics'
+
+const trace = createTrace({ capacity: 64 })
+const resume = Promise.withResolvers<void>()
+const full = Promise.withResolvers<void>()
+
+const job = scoped(trace.signal, async function* (scope) {
+  return yield* await scope.broadcast(
+    async function* () {
+      yield 'first'
+      yield 'second'
+      yield 'third'
+    },
+    {
+      async archive(letters) {
+        await resume.promise
+        let count = 0
+        for await (const _ of letters) count++
+        return count
+      },
+      async preview(letters) {
+        for await (const letter of letters) {
+          if (letter === 'second') full.resolve()
+        }
+        return true
+      },
+    },
+    { maxLag: 2 },
+  )
+})
+
+await full.promise
+const live = trace.pending()
+// live: readonly PendingOperation[]
+for (const op of live) {
+  if (op.kind === 'broadcast.consumer') {
+    console.log(op.name, op.lag, op.maxLag)
+    // op.lag: number
+  }
+}
+resume.resolve()
+const result = await job
+// result: Exit<never, { archive: number; preview: boolean }>
+```
+
+Look for `broadcast.producer` in state `blocked` and the `archive` consumer
+with `lag` equal to `maxLag`. A consumer that has stopped reading but is
+still finishing its callback can appear as `retired`. Lag counts queued
+items and excludes the item already handed to a consumer.
+
+For `select`, each `select.source` carries the input name. A source may be
+`waiting` for its next item, `ready` in the queue, or `consuming` while
+the caller handles its item. Names come from the original keys, with symbols
+converted to strings. These are live observations. Queue changes do not
+generate per-item events.
+
+## Controlling history
+
+Use `trace.pending()` to poll live work. Each entry includes `elapsedMs`
+since the operation started, even after its start event leaves the history.
+The cost depends on the number of open operations. A full `snapshot()`
+also copies retained history.
+
+| Options                                 | History in each snapshot                            |
+| --------------------------------------- | --------------------------------------------------- |
+| `createTrace()`                         | All events for the lifetime of the recorder         |
+| `createTrace({ capacity: 1024 })`       | The latest 1,024 events in chronological order      |
+| `createTrace({ capacity: 0, onEvent })` | No history. The observer still receives every event |
+
+Use a nonnegative safe integer. An invalid or unreadable capacity disables
+history. The limit applies to events, independently of live operations.
+`snapshot.dropped` counts omitted events. Event IDs never reset on eviction.
+A cause or parent may point outside the window. To find an event by ID,
+use `snapshot.events[id - snapshot.dropped - 1]` and handle `undefined`.
+Keep the observer feed if you need to resolve older links.
+
 ## Exporting traces
 
 Use `createTrace({ onEvent })` for a synchronous feed of frozen events.
@@ -86,9 +170,8 @@ The recorder ignores thrown errors and rejected promises from the observer.
 Keep the callback short. It runs on the application's thread.
 
 Snapshots retain event metadata and string error tags. They omit payloads,
-stack traces, resources and raw abort reasons. Treat tags as public data.
-Each recorder keeps its entire history, so use one per request or bounded
-job. Without a traced signal, the runtime creates no events. The recorder
+stack traces, resources and raw abort reasons. Treat tags and input names as public data.
+For long-running jobs, choose a bounded capacity. Without a traced signal, the runtime creates no events. The recorder
 and renderer ship together in the optional diagnostics entry point.
 
 [Follow a blocked release in Nightmare VIII](nightmare-viii.md) ·

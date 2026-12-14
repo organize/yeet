@@ -13,6 +13,27 @@ generator runtime, and through source transformed by yeet's unplugin. Stream
 rows compare a small manual NDJSON parser with yeet's full stream helper before
 and after lowering.
 
+## Live inspection
+
+The last section of `bun run bench:diagnostics` polls a single open root
+after its workers finish. Times below are medians of 101 reads after 20
+warmups in a local run. The two columns per runtime compare `pending()`
+with `snapshot().pending`, in microseconds. The latter copies history.
+
+| Workers | Events retained | Node 26.8.1 pending / snapshot | Bun 1.4.5 pending / snapshot |
+| ------: | --------------: | -----------------------------: | ---------------------------: |
+|     100 |             301 |                    0.29 / 0.33 |                  0.38 / 0.42 |
+|  10,000 |          30,001 |                   0.25 / 17.00 |                  0.13 / 8.67 |
+|  50,000 |         150,001 |                   0.25 / 91.29 |                 0.13 / 41.25 |
+|  50,000 |           1,024 |                    0.21 / 0.71 |                  0.08 / 1.00 |
+|  50,000 |               0 |                    0.21 / 0.25 |                  0.08 / 0.13 |
+
+Sub-microsecond readings approach the timer resolution. The useful distinction
+is how the cost scales with history. See [controlling history](diagnostics.md#controlling-history)
+for capacity settings. The tables below describe the earlier recorder pass
+before bounded history and stream inspection. With stream inspection, the
+minified browser bundle for `scoped` is 6,286 bytes gzipped.
+
 ## Diagnostics under load
 
 Run `bun run bench:diagnostics` for both runtimes. The

@@ -9,9 +9,10 @@ adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
 Import createTrace and formatTrace from `@big-time/yeet/diagnostics`.
-Pass trace.signal to scoped, deadline or retry. Inspect trace.snapshot().pending
-during teardown or formatTrace(trace.snapshot()) for the full timeline.
-Use a fresh trace per job because it retains event history.
+Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
+live operations including named broadcast queues and select inputs.
+Set capacity to bound retained events or use zero with onEvent to stream only.
+formatTrace(trace.snapshot()) renders retained history and live work.
 
 ## Install
 
@@ -565,6 +566,6 @@ root types: Either Left Right InferE InferA Rejected Aborted Timeout Exit ExitEr
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
 /schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema
-/diagnostics: createTrace formatTrace Trace TraceSnapshot TraceEvent TraceKind
+/diagnostics: createTrace formatTrace Trace TraceSnapshot TraceEvent TraceKind PendingOperation
 /stream: bytes text json chunks consume collectText lines ndjson sse
 ```
