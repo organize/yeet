@@ -26,6 +26,7 @@ The shift budget applies to the combined queue.
 const jobs = Iterator.concat(cursor('retry', 200), cursor('fresh', 1000)).take(
   100,
 )
+// jobs: IteratorObject<string, undefined, unknown>
 ```
 
 There are enough retries to occupy the entire shift. Even opening the

@@ -48,7 +48,6 @@ import {
 type User = { id: string }
 
 const parsed = JSON.parse(json) as SerializedEither<string, User>
-// inferred: SerializedEither<string, User>
 
 if (isSerializedEither(parsed)) {
   const result = fromJSON(parsed)
@@ -111,8 +110,12 @@ const hydrated = await HydratedUserResult['~standard'].validate(
 `serializedEitherSchema` returns the plain transport shape:
 
 ```ts
-// { value: { _tag: 'Left', error: { code, message } } }
-// { value: { _tag: 'Right', value: { id, email } } }
+if (parsed.issues === undefined) {
+  // parsed.value: SerializedEither<ApiError, User>
+  if (parsed.value._tag === 'Left') {
+    const error = parsed.value.error // error: ApiError
+  }
+}
 ```
 
 `eitherSchema` validates the same JSON, then hydrates the output into real
@@ -120,7 +123,10 @@ const hydrated = await HydratedUserResult['~standard'].validate(
 
 ```ts
 if (hydrated.issues === undefined) {
-  // hydrated.value is Left<ApiError> | Right<User>
+  // hydrated.value: Either<ApiError, User>
+  if (hydrated.value._tag === 'Right') {
+    const user = hydrated.value.value // user: User
+  }
 }
 ```
 

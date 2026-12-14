@@ -47,6 +47,7 @@ const result = await deadline(
     )
   },
 )
+// result: Exit<Busy | Missing | Timeout, Receipt>
 ```
 
 `attempts` includes the first call. Each attempt owns a new scope.
@@ -112,6 +113,7 @@ const result = await scoped(async function* (signal) {
 
   return yield* await request
 })
+// result: Exit<ConnectError | FindUserError, string>
 ```
 
 The child owns the connection. The parent can inspect the result only
@@ -161,7 +163,7 @@ const report = await scoped(request.signal, async function* (signal) {
   yield* signal.spawn((child) => renewLease(job.id, child))
   return yield* await writeReport(job, signal)
 })
-// If renewal can return Left<LeaseLost>, the report's error union includes LeaseLost.
+// report: Exit<LeaseLost | WriteError, Report>
 ```
 
 Delegating with `yield*` starts the child and returns a handle while the
@@ -173,6 +175,7 @@ const quote = await scoped(async function* (signal) {
   const rates = yield* signal.spawn((child) =>
     fetchRates(invoice.currency, child),
   )
+  // rates: SpawnedTask<RateError, Rates>
   const items = yield* await loadLineItems(invoice.id, signal)
   return price(items, yield* await rates.join())
 })
@@ -221,6 +224,7 @@ const result = await scoped(async function* (signal) {
   const writer = yield* signal.acquire((child) => openWriter(path, child))
   return yield* await writeReport(writer)
 })
+// result: Exit<OpenError | WriteError, Report>
 ```
 
 This is particularly handy for streamed output. The writer stays open while
@@ -485,6 +489,7 @@ const upload = await scoped(request.signal, async function* (signal) {
     { format: inspectHeader, digest: sha256, staged: stageUpload },
     { maxLag: 2 },
   )
+  // format: FileFormat, digest: string, staged: StagedUpload
   return yield* await publish(staged, { format, digest }, signal)
 })
 ```
@@ -517,6 +522,7 @@ const draft = await scoped(async function* (signal) {
   }
   return text
 })
+// draft: Exit<never, string>
 ```
 
 The first pull opens the inputs. Each can have one pending read or one ready

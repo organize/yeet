@@ -158,7 +158,7 @@ const result = await scoped(async function* (signal) {
   }
   return 'indexed' as const
 })
-// Promise resolves to Either<Aborted | Rejected | EmbedError | SaveError, 'indexed'>
+// result: Exit<EmbedError | SaveError, 'indexed'>
 ```
 
 ## Streams
@@ -177,6 +177,7 @@ const result = await scoped(parent, async function* (signal) {
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
 })
+// result: Exit<StreamError | ExtractTextError | IndexDocumentError, IndexedDocument>
 ```
 
 Stream helpers also compose with the build-time optimizer in non-abortable
@@ -195,6 +196,7 @@ const result = await scoped(parent, async function* (signal) {
     signal,
   })
 })
+// result: Exit<StreamError, string>
 ```
 
 Use `ndjson` / `sse` when each parsed item should compose with `yield*`:
@@ -211,6 +213,7 @@ const result = await scoped(parent, async function* (signal) {
 
   return 'done' as const
 })
+// result: Exit<StreamError | string | HandleProviderEventError, 'done'>
 ```
 
 Main stream APIs:

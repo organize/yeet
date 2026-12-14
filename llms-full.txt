@@ -50,7 +50,7 @@ Inside an `either(...)` generator you unwrap a `Right` with `yield*`. If the val
 
 ```ts
 const result = either(function* () {
-  const value = yield* right(42) // value is 42
+  const value = yield* right(42) // value: number
   yield* left('Nope')            // short-circuits here; returns Left<'Nope'>
   return value
 }) // Either<Rejected | 'Nope', number>
@@ -100,6 +100,7 @@ const checkout = either(function* () {
   const cart = yield* getCart(user.id)
   return { user, cart }
 })
+// checkout: Either<SessionError | 'CheckoutDisabled' | UserError | CartError | Rejected, { user: User; cart: Cart }>
 ```
 
 Async — await the `Either`, then `yield*` it:
@@ -111,13 +112,14 @@ const result = await either(async function* () {
   if (orders.length === 0) return left('NoOrders')
   return { user, orders }
 })
+// result: Either<FetchUserError | OrderError | 'NoOrders' | Rejected, { user: User; orders: Order[] }>
 ```
 
 Promises/thenables and operations that can throw on start go through `attempt`, turning rejections and throws into `Left<Rejected>` instead of escaping as exceptions:
 
 ```ts
 const result = await either(async function* () {
-  const response = yield* attempt(() => fetch('/api/user'))
+  const response = yield* attempt(() => fetch('/api/user')) // response: Response
   if (!response.ok) return left({ _tag: 'HttpError', status: response.status })
   const data = yield* attempt(() => response.json() as Promise<unknown>)
   return data
@@ -141,6 +143,7 @@ const result = await scoped(parent, async function* (signal) {
   const b = yield* await step2(a, signal)
   return b
 })
+// result: Exit<Step1Error | Step2Error, Step2Value>
 ```
 
 `ScopeSignal` is a real `AbortSignal` plus scoped child work:
@@ -249,7 +252,7 @@ const result = await scoped(async function* (signal) {
   }
   return 'indexed' as const
 })
-// Promise resolves to Either<Aborted | Rejected | EmbedError | SaveError, 'indexed'>
+// result: Exit<EmbedError | SaveError, 'indexed'>
 ```
 
 `forkEach` keeps `active tasks + queued completions <= concurrency` and permits
@@ -295,7 +298,7 @@ const result = await scoped(parent, async function* (signal) {
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
 })
-// Either<Aborted | StreamError | ExtractTextError | IndexDocumentError, IndexedDocument>
+// Exit<StreamError | ExtractTextError | IndexDocumentError, IndexedDocument>
 ```
 
 Stream helpers compose with the build-time optimizer in non-abortable flows:
@@ -316,7 +319,7 @@ const result = await scoped(parent, async function* (signal) {
     error: providerError.promise,
   })
 })
-// Either<Aborted | StreamError, string>
+// Exit<StreamError, string>
 ```
 
 Use `consume(source, { each, signal })` when you only need side effects while
@@ -338,7 +341,7 @@ const result = await scoped(parent, async function* (signal) {
 
   return 'done' as const
 })
-// Either<Aborted | Rejected | StreamError | ProviderError | HandleProviderEventError, "done">
+// Exit<StreamError | ProviderError | HandleProviderEventError, "done">
 ```
 
 ```ts
@@ -350,7 +353,7 @@ const result = await scoped(parent, async function* (signal) {
   }
   return 'ok' as const
 })
-// Either<Aborted | StreamError | ValidateToolEventError | SaveEventError, "ok">
+// Exit<StreamError | ValidateToolEventError | SaveEventError, "ok">
 ```
 
 Cancellation is cooperative. Pass the same signal to `scoped(signal, ...)`, the
@@ -378,6 +381,7 @@ const result = either(function* () {
   if (cached.error !== 'CacheMiss') return left(cached.error)
   return yield* getUserFromDatabase(id)
 })
+// result: Either<Exclude<CacheError, 'CacheMiss'> | DatabaseError | Rejected, User>
 ```
 
 Pass a thunk or promise to capture thrown/rejected work. Raw successes become
@@ -406,7 +410,7 @@ const result = validate(function* (check) {
   const name = yield* check(validateName(input.name)) // still runs
   return { age, name }
 })
-// Either<(Rejected | 'TooYoung' | 'TooOld' | 'Empty' | 'TooLong')[], { age?: number; name?: string }>
+// Either<(Rejected | 'TooYoung' | 'TooOld' | 'Empty' | 'TooLong')[], { age: number | undefined; name: string | undefined }>
 ```
 
 ## firstOf — first success wins
@@ -420,7 +424,7 @@ const user = firstOf(function* () {
   yield getUserFromCache(id)
   yield getUserFromReplica(id)
   yield getUserFromPrimary(id)
-}) // Either<(Error | Rejected)[], User>
+}) // Either<(Error | Rejected)[], User | void>
 ```
 
 ## collect — partition without short-circuiting
@@ -429,6 +433,8 @@ const user = firstOf(function* () {
 const { values, errors } = collect(function* () {
   for (const item of items) yield processItem(item)
 })
+// values: ProcessedItem[]
+// errors: (ItemError | Rejected)[]
 ```
 
 ## all / collectAll — run several together
@@ -440,6 +446,7 @@ const result = await either(async function* () {
   const [user, settings] = yield* await all([fetchUser(id), fetchSettings(id)])
   return { user, settings }
 })
+// result: Either<FetchUserError | FetchSettingsError | Rejected, { user: User; settings: Settings }>
 
 // tuple-typed:
 const r = await all([right(1), Promise.resolve(right('two')), () => right(true)])
@@ -450,8 +457,11 @@ const r2 = await either(async function* () {
   const [u, s] = yield* await all([capture(fetch('/api/user')), capture(fetch('/api/settings'))])
   return { u, s }
 })
+// r2: Either<Rejected, { u: Response; s: Response }>
 
 const { values, errors } = await collectAll(ids.map((id) => () => fetchUser(id)))
+// values: User[]
+// errors: (FetchUserError | Rejected)[]
 ```
 
 ## Guards
@@ -462,7 +472,7 @@ ensureNotNull<A, E>(value: A | null | undefined, onNull: () => E): Either<E | Re
 ```
 
 ```ts
-const id = yield* ensureNotNull(input.userId, () => 'MissingUserId')
+const id = yield* ensureNotNull(input.userId, () => 'MissingUserId') // id: string
 yield* ensure(id.length > 0, () => 'EmptyUserId')
 ```
 

@@ -32,6 +32,7 @@ return recover(issueCredit(books, ticket), {
       return ticket
     }),
 })
+// Inferred return: Either<DisputedFare | Rejected, Ticket>
 ```
 
 The optimizer can simplify this in two steps.
@@ -163,9 +164,9 @@ const lowered = (() => {
   const cached = capture(readCache(id))
   return right({ id, cached })
 })()
-// inferred:
+// inferred for this simplified sketch:
 // Either<
-//   "MissingId" | "EmptyId" | Rejected,
+//   "MissingId" | "EmptyId",
 //   { id: string; cached: Either<CacheError, Cached> }
 // >
 ```

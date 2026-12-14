@@ -38,8 +38,8 @@ const result = await scoped(signal, async function* (signal) {
 })
 
 // inferred:
-// Either<
-//   Aborted | StreamError | ExtractTextError | IndexDocumentError,
+// Exit<
+//   StreamError | ExtractTextError | IndexDocumentError,
 //   IndexedDocument
 // >
 ```
@@ -67,6 +67,7 @@ const payments = ndjson(body, {
     return value
   },
 })
+// payments: AsyncGenerator<Either<Aborted | StreamError, unknown>, void, unknown>
 ```
 
 A token of `9007199254740993` becomes `9007199254740993n`. A token of
@@ -95,7 +96,7 @@ const result = await scoped(signal, async function* (signal) {
   return text
 })
 
-// inferred: Either<Aborted | StreamError, string>
+// result: Exit<StreamError, string>
 ```
 
 If you do not want a final string, use `consume(source, { each, signal })`.
@@ -103,15 +104,18 @@ If you do not want a final string, use `consume(source, { each, signal })`.
 `Left<StreamConsumerError>`.
 
 ```ts
+import { left } from '@big-time/yeet'
+
 const result = await consume(generation.textStream, {
   signal,
   each(delta) {
+    if (meter.full()) return left('QuotaReached')
     writer.write(delta)
     meter.add(delta.length)
   },
 })
 
-// inferred: Either<Aborted | StreamError, void>
+// result: Either<Aborted | StreamError | 'QuotaReached', void>
 ```
 
 ## Structured Streams
@@ -141,8 +145,8 @@ const result = await scoped(signal, async function* (signal) {
 })
 
 // inferred:
-// Either<
-//   Aborted | Rejected | StreamError | ProviderError | HandleProviderEventError,
+// Exit<
+//   StreamError | ProviderError | HandleProviderEventError,
 //   "done"
 // >
 ```
@@ -169,6 +173,7 @@ function readClaims(response: Response, parent: AbortSignal) {
     return { records, malformed }
   })
 }
+// readClaims(…) → Promise<Exit<StreamError, { records: unknown[]; malformed: number }>>
 ```
 
 A successful row has type `unknown`: valid JSON could just as easily be

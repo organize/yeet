@@ -83,9 +83,10 @@ In 0.9 the clerk delegated twice, once for each failure channel. Now one
 step keeps both in the inferred error union.
 
 ```ts
-async function* refund() {
+const refund = await either(async function* () {
   return yield* attempt(() => requestRefund(shift, ticket), classifyCableFault)
-}
+})
+// refund: Either<DisputedFare | ReceiptLost | Rejected, Ticket>
 ```
 
 Only a throw or rejection goes to `classifyCableFault`. A returned
@@ -104,7 +105,8 @@ const jobs = signal.forkEach(
   rows,
   { concurrency: 3 },
   async function* (row, worker) {
-    const ticket = yield* row
+    // worker: ScopeSignal
+    const ticket = yield* row // ticket: Ticket
     const connection = yield* worker.acquire(open, close)
     return yield* attempt(() => connection.credit(ticket))
   },

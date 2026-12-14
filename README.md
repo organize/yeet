@@ -92,10 +92,11 @@ function approve(claim: Claim) {
   })
 }
 
-// Inferred error: { _tag: 'InvalidAmount'; cents: number }
-//               | { readonly _tag: 'LiveDemo'; readonly id: string }
-//               | Rejected
-// Inferred success: number
+// approve(claim) → Either<ClaimError, number>
+// ClaimError =
+//   | { readonly _tag: 'InvalidAmount'; readonly cents: number }
+//   | { readonly _tag: 'LiveDemo'; readonly id: string }
+//   | Rejected
 ```
 
 `Either<E, A>` has two branches. Inside the generator, `yield*` gives you the value of a `Right<A>`. A yielded `Left<E>` ends the flow at that line. The final `return claim.cents` becomes a `Right<number>`.
@@ -107,6 +108,7 @@ function receipt(claim: Claim): string {
   const result = approve(claim)
   switch (result._tag) {
     case 'Right':
+      // result.value: number
       return `Approved: ${result.value} cents`
     case 'Left': {
       const error = result.error
@@ -116,6 +118,7 @@ function receipt(claim: Claim): string {
         case 'Rejected':
           return 'Approval failed unexpectedly'
         case 'LiveDemo':
+          // error: { readonly _tag: 'LiveDemo'; readonly id: string }
           return `Send claim ${error.id} to a human`
         default:
           return error satisfies never
@@ -152,20 +155,22 @@ function postBatch(
       claims,
       { concurrency: 4 },
       async function* (claim, child) {
-        const cents = yield* approve(claim)
+        const cents = yield* approve(claim) // cents: number
         return yield* attempt(() => ledger.post(claim.id, cents, child))
       },
     )
     for await (const { result } of workers) {
+      // result: Exit<ClaimError, void>
       yield* result
       posted++
     }
     return posted
   })
 }
+// postBatch(…) → Promise<Exit<ClaimError, number>>
 ```
 
-The inferred return type can be written as `Promise<Exit<ClaimError, number>>`, where `ClaimError = InferE<ReturnType<typeof approve>>`. A synchronous throw or rejected write becomes `Rejected`. [Map a rejection to a domain error](docs/composition.md#map-a-rejection-with-attempt) with the second argument to `attempt`. Cancelling the parent produces `Aborted`. If a claim stops the batch and closing the ledger also fails, `Suppressed` carries the claim error and the cleanup rejection. Writes that already completed stay posted.
+The workers carry the policy errors into the batch. `ClaimError` is shorthand for `InferE<ReturnType<typeof approve>>`. A synchronous throw or rejected write becomes `Rejected`. [Map a rejection to a domain error](docs/composition.md#map-a-rejection-with-attempt) with the second argument to `attempt`. Cancelling the parent produces `Aborted`. If a claim stops the batch and closing the ledger also fails, `Suppressed` carries the claim error and the cleanup rejection. Writes that already completed stay posted.
 
 The placement of `yield* result` is a policy decision. Here it stops the batch on the first failed completion. A reconciliation job that should finish the feed can inspect each `result._tag`, record failed claim IDs, and continue. [Concurrency and resource ownership](docs/concurrency.md) · [Reading NDJSON one record at a time](docs/streams.md)
 

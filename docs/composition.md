@@ -103,6 +103,7 @@ function fare(input: unknown) {
     return ticket.cents
   })
 }
+// fare(input) → Promise<Either<InvalidInput | Rejected, number>>
 ```
 
 A schema can itself produce an outcome. Parsing a valid error envelope
@@ -160,6 +161,7 @@ function filedBy(receipt: Receipt) {
       (row) => row.status === 'signed',
       (row) => ({ _tag: 'Unsigned', status: row.status }),
     )
+    // signed: { status: 'signed'; clerk: string }
     return signed.clerk
   })
 }
@@ -208,9 +210,10 @@ channels. The mapper sees only throws and rejections. An existing `Left`
 propagates unchanged and a `Right` supplies its value.
 
 ```ts
-async function* refund() {
+const refund = await either(async function* () {
   return yield* attempt(() => bank.credit(ticket), classifyCableFault)
-}
+})
+// refund: Either<DisputedFare | ReceiptLost | Rejected, Ticket>
 ```
 
 In [the ferry](nightmare-vii.md), a broken cable becomes `ReceiptLost`
@@ -274,7 +277,8 @@ const { values, errors } = await collectAll(
 ## Ordered fallback with `firstOf`
 
 `firstOf` tries yielded results in order and returns on the first success.
-That makes it useful when asking the archive costs money.
+That makes it useful when asking the archive costs money. Here the cache
+can report `'Miss'` or `'Corrupt'`, and the archive can report `'Offline'`.
 
 ```ts
 import { firstOf } from '@big-time/yeet'
@@ -283,10 +287,13 @@ const policy = firstOf(function* () {
   yield readCache(id)
   yield readLocalArchive(id)
 })
+// policy: Either<('Miss' | 'Corrupt' | 'Offline' | Rejected)[], Policy | void>
 ```
 
 A cache hit ends the generator before the archive lookup starts. If both
-return a `Left`, the result carries both errors in lookup order.
+return a `Left`, the result carries both errors in lookup order. The inferred
+success includes `void` because `firstOf` includes the generator’s return
+type, and this generator has no explicit `return`.
 [`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 
 ## Partition a batch with `collect`
@@ -298,7 +305,7 @@ const { values, errors } = collect(function* () {
   for (const claim of claims) yield approve(claim)
 })
 // values: number[]
-// errors: the policy errors from approve, in encounter order
+// errors: ClaimError[]
 ```
 
 Here `approve` is the [README policy](../README.md#quick-start). Every claim

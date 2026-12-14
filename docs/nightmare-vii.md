@@ -74,6 +74,7 @@ also hands us the original token. We keep its digits as the bank key.
 
 ```ts
 reviver(field, value, context) {
+  // context.source: string | undefined
   return field === 'id' ? context.source : value
 }
 ```
