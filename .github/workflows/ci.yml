@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Quality
+      - name: Build and check quality
         run: bun run quality
 
       - name: Choose a shared Node and Bun property seed
@@ -52,13 +52,13 @@ jobs:
           done
 
       - name: Smoke test the packed package on Node and Bun
-        run: bun run test:package
+        run: node scripts/test-package.ts
 
       - name: Compile and run documentation examples against the build
         run: node scripts/test-docs.ts
 
       - name: Measure consumer type checking
-        run: bun run bench:types
+        run: node scripts/bench-types.ts
 
       - name: Archive property seeds, coverage and type benchmarks
         if: always()
