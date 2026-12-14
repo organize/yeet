@@ -2,11 +2,146 @@
 
 # Benchmarks
 
+For 0.10, start with [scope allocation and throughput](#scope-and-schema-allocation-costs)
+or [credit recovery](#ferry-credit-recovery). The [cross-library comparison](#throughput)
+uses a separate set of batched fixtures. Its rates have different units.
+
 The overhead suite runs equivalent fixtures as plain JavaScript with
 `try`/`throw`/`catch`, with the installed `better-result`, through yeet's normal
 generator runtime, and through source transformed by yeet's unplugin. Stream
 rows compare a small manual NDJSON parser with yeet's full stream helper before
 and after lowering.
+
+## Scope and schema allocation costs
+
+These measurements compare the 0.10 working tree immediately before
+and after the runtime performance pass. Both include the credit optimizer
+and direct signal callbacks. The baseline already awaits worker results
+directly. The [allocation fixture](../bench/allocations.mts) checks the
+outcome of each batch. Run the same command with a case name such as
+`group` to profile just that case.
+
+```sh
+node bench/allocations.mts
+bun bench/allocations.mts
+node --expose-gc bench/allocations.mts retained
+```
+
+The table shows median results across three runs, alternating which
+version ran first. Each run takes seven samples of 4,096 operations after
+three warmups. Node 26.8.1 reports cumulative V8 allocation, including
+objects collected during a sample. The byte counts exclude native
+allocations. Bun 1.4.5 contributes timing only. Lower is better.
+
+| Operation                       | V8 bytes per operation |       Node ns |        Bun ns |
+| ------------------------------- | ---------------------: | ------------: | ------------: |
+| Empty scope                     |          4,263 → 2,073 |     850 → 415 |     521 → 311 |
+| Three attempts returning Busy   |         13,359 → 6,712 | 2,626 → 1,260 |   1,534 → 921 |
+| Acquire a promised resource     |          6,806 → 4,481 |   1,328 → 870 |     849 → 563 |
+| Four ordinary forkAll children  |        25,212 → 13,609 | 4,791 → 2,805 | 5,169 → 2,546 |
+| Lazy attempt                    |          2,855 → 2,745 |     534 → 682 |     300 → 271 |
+| Already-started attempt         |          2,716 → 2,590 |     544 → 669 |     342 → 277 |
+| Parse a successful exit         |              818 → 611 |       94 → 87 |       82 → 56 |
+| Parse eight suppressed failures |          3,425 → 2,603 |     375 → 305 |     662 → 283 |
+| One bounded worker              |          6,017 → 3,782 |   1,087 → 812 |   1,172 → 712 |
+
+The scope shares its bookkeeping methods and binds signal operations
+on first access. A four-child group creates five scopes. Its successful
+children no longer start an async cleanup callback apiece. The schema
+fixture decodes a live outcome from a serialized envelope. A synchronous
+result skips an extra await, and cleanup validation collects issues in
+one pass.
+
+The Node attempt timings were sensitive to fixture order. Both rows
+slowed down in the full run above. Running `attempt` and `pending`
+individually in five fresh processes per version gave medians of
+651 → 598 ns and 589 → 575 ns respectively. The cursor saves a closure
+per delegation, but these timings do not establish a consistent speedup.
+
+The separate retention check samples one in 100 signals while opening
+80,000 scopes, each with a child task. After yielding to the event loop
+and requesting collection twice per batch, no sampled signal remained
+live on Node. Collection timing depends on the engine.
+
+### Scope and broadcast throughput
+
+The [bounds](../bench/core.mts) and [broadcast](../bench/broadcast.mts)
+fixtures count operations or source items per second. Higher is better.
+Short runs vary with scheduling and garbage collection.
+
+| Case                                       | Node before → after | Bun before → after |
+| ------------------------------------------ | ------------------: | -----------------: |
+| Empty scope                                |       1.22M → 1.94M |      1.75M → 3.44M |
+| Deadline                                   |       1.04M → 1.60M |      1.79M → 2.94M |
+| Deadline with resource                     |       0.68M → 0.99M |      1.24M → 1.69M |
+| Three attempts with resources and deadline |       0.16M → 0.23M |      0.25M → 0.28M |
+| One broadcast reader, lag 1                |       2.61M → 3.03M |      5.96M → 5.64M |
+| Four broadcast readers, lag 2              |       2.48M → 2.63M |      4.32M → 4.31M |
+| Four readers, one stalled                  |       2.41M → 2.60M |      4.29M → 4.21M |
+
+Broadcast now counts full queues instead of scanning all consumers
+before each pull. The Bun results varied. Three isolated reruns per
+version gave 5.86M → 6.89M items/s for one reader and 4.28M → 4.07M
+with a stalled reader. Both runtimes verified the checksum across
+32 million deliveries with `bench/broadcast.mts --stress`.
+
+## Ferry credit recovery
+
+The [credit fixture](../bench/recovery.mts) cycles through an exact duplicate,
+a disputed fare and a new credit. It compares all three outcomes with the
+interpreter and checks the total after every sample. Each stage uses the
+same requests. A local alias hides either `recover` or `issueCredit` from
+the optimizer to isolate the effect of [each pass](optimizer.md#recovering-a-payment).
+
+```sh
+node bench/recovery.mts
+bun bench/recovery.mts
+```
+
+Local median nanoseconds per credit over 15 samples of 60,000 credits,
+after four warmups. Lower is faster.
+
+| Stage                      | Node 26.8.1 | Bun 1.4.5 |
+| -------------------------- | ----------: | --------: |
+| Interpreter                |       283.3 |      97.0 |
+| Generator lowering only    |        33.1 |      28.2 |
+| Add static dispatch        |        25.6 |      26.8 |
+| Inline the credit producer |        22.0 |      23.4 |
+
+Generator lowering accounts for most of the gain. Compared with that
+baseline, the two recovery passes together reduced time per credit by
+34% on Node and 17% on Bun in this run. This measures the synchronous
+bank operation in isolation. The complete ferry also pays for streaming,
+scheduling, cancellation and cleanup.
+
+## Scoped workers
+
+[The worker fixture](../bench/workers.mts) drains 2,048 numbers through
+`forkEach` with concurrency eight. Each callback adds one. The generator
+delegates to a `Right` and the nested variant runs that same generator in
+an additional child scope. The consumer checks the sum on every pass.
+
+```sh
+node bench/workers.mts
+bun bench/workers.mts
+node bench/workers.mts --promises
+```
+
+Local medians in microseconds per item, after four warmups and 15 timed
+passes. Promise counts cover the full drain in a separate Node process.
+
+| Worker       | Node 26.8.1 | Bun 1.4.5 | Node promises |
+| ------------ | ----------: | --------: | ------------: |
+| Ordinary     |        0.73 |      0.73 |        26,629 |
+| Generator    |        0.93 |      1.08 |        47,112 |
+| Nested scope |        1.71 |      1.78 |        45,064 |
+
+The nested case initialized 49,170 promises at `1e4c91f`. Awaiting the
+callback result directly saves two promises per item when it returns a
+native promise. The iterator now skips redundant refill requests and
+returns a waiting consumer's promise directly. Use an ordinary callback
+for a single outcome and a generator when a worker needs delegated steps.
+An extra scope makes sense when resources need a separate lifetime.
 
 ## Recovery, deadlines and retries
 
@@ -197,7 +332,7 @@ second for the scoped generator.
 | async `either` with `raise`, no scope |                 0.87 → 0.86 |              2.14 → 2.10 |
 | scoped async `either`, per yield      |                 3.33 → 8.24 |             9.66 → 12.45 |
 
-The baseline is v0.7.0. Each process runs three warmups and seven timed samples
+This historical comparison starts at v0.7.0. Each process runs three warmups and seven timed samples
 of 16,384 calls or yields. The table gives the median of five process medians
 per revision, alternating which revision ran first.
 
@@ -217,7 +352,7 @@ node --expose-gc bench/core.mts --heap
 
 ## Named stream selection
 
-Each run drains 16,384 items through `signal.select` inside async `either`.
+The current fixture drains 16,384 items through `signal.select` inside `scoped`.
 Hot sources yield immediately. In the staggered case, one in four yields waits
 an extra microtask, offset by source index. The table compares the original
 selector and the optimized reader queue in millions of items per second.
@@ -241,9 +376,9 @@ bun bench/select.mts
 node bench/select.mts --promises
 ```
 
-## Reproduce It
+## Reproduce the cross-library comparison
 
-These measurements use five benchmark files, the quick timing profile, and
+The throughput and stream tables below use five benchmark files, the quick timing profile, and
 one benchmark worker at a time. Both workers load the modules natively to avoid
 Vite export-getter overhead in the timed code. Run the commands sequentially.
 
@@ -255,9 +390,12 @@ bun run bench --target bun --quick
 The quick profile requests 1,000 ms of measurement per variant and 300 ms of
 warmup. The runner writes Vitest JSON and a CSV for each runtime. The
 [combined CSV](../bench-results.csv) records sample counts, latency percentiles,
-and relative margins of error for the published run.
+and relative margins of error for all 120 variants per runtime. Its `hz`
+column uses the reciprocal of mean latency. Vitest’s live display may
+also show the mean of individual throughput samples, which differs when
+latencies vary.
 
-The separate Bun memory benchmark compares retained and transient allocations for
+The separate Bun memory benchmark compares retained results and batch heap growth for
 yeet and better-result. Run `bun run bench:memory` to reproduce the
 [memory report](../memory-results.txt).
 
@@ -269,46 +407,49 @@ Each engine uses its own vanilla baseline. The runtime and lowered yeet
 variants are imported from identical source, and their outputs are checked
 before timing.
 
-### Node 26.14.0
+### Node 26.8.1
 
 | Scenario            | Vanilla | better-result | yeet runtime | yeet lowered |
 | ------------------- | ------: | ------------: | -----------: | -----------: |
-| Sync single success | 479,001 |        39,672 |       41,879 |      367,716 |
-| Sync two successes  | 368,262 |        36,403 |       37,543 |      207,638 |
-| Sync failure        |  18,259 |        31,590 |       31,694 |      214,609 |
-| Async two successes | 153,868 |        16,898 |       13,519 |       61,926 |
-| Complex checkout    | 191,487 |        15,954 |       18,710 |      117,799 |
+| Sync single success | 463,291 |        38,134 |       39,807 |      351,852 |
+| Sync two successes  | 321,425 |        35,902 |       35,721 |      200,294 |
+| Sync failure        |   8,167 |        28,938 |       30,258 |      210,755 |
+| Async two successes | 158,025 |        15,766 |       19,615 |       60,917 |
+| Complex checkout    | 186,495 |        15,359 |       17,128 |       96,511 |
 
 ### Bun 1.4.5
 
 | Scenario            | Vanilla | better-result | yeet runtime | yeet lowered |
 | ------------------- | ------: | ------------: | -----------: | -----------: |
-| Sync single success | 528,338 |       111,879 |      130,573 |      412,824 |
-| Sync two successes  | 343,029 |        95,685 |      108,233 |      300,976 |
-| Sync failure        |  54,055 |       102,506 |      124,780 |      593,220 |
-| Async two successes | 158,524 |        25,289 |       23,402 |       93,869 |
-| Complex checkout    | 183,196 |        40,471 |       52,973 |      122,991 |
+| Sync single success | 522,368 |        99,775 |      100,773 |      380,581 |
+| Sync two successes  | 361,394 |        83,501 |       91,475 |      224,323 |
+| Sync failure        |  53,816 |        92,751 |      100,820 |      543,754 |
+| Async two successes | 148,865 |        25,223 |       29,303 |       85,563 |
+| Complex checkout    | 162,106 |        33,331 |       44,003 |      101,000 |
 
 ## What The Transform Buys
 
 Lowered throughput divided by runtime throughput for each fixture.
 
-| Scenario            | Node 26.14.0 | Bun 1.4.5 |
-| ------------------- | -----------: | --------: |
-| Sync single success |        8.78× |     3.16× |
-| Sync two successes  |        5.53× |     2.78× |
-| Sync failure        |        6.77× |     4.75× |
-| Async two successes |        4.58× |     4.01× |
-| Complex checkout    |        6.30× |     2.32× |
+| Scenario            | Node 26.8.1 | Bun 1.4.5 |
+| ------------------- | ----------: | --------: |
+| Sync single success |       8.84× |     3.78× |
+| Sync two successes  |       5.61× |     2.45× |
+| Sync failure        |       6.97× |     5.39× |
+| Async two successes |       3.11× |     2.92× |
+| Complex checkout    |       5.63× |     2.30× |
 
 ## Streams
 
 Each invocation drains 48 NDJSON records. Each measured batch contains 64 invocations.
 
-| Runtime      | Manual parser | yeet stream | yeet stream lowered |
-| ------------ | ------------: | ----------: | ------------------: |
-| Node 26.14.0 |         1,479 |         682 |                 871 |
-| Bun 1.4.5    |         2,694 |       1,124 |               1,522 |
+| Runtime     | Manual parser | yeet stream | yeet stream lowered |
+| ----------- | ------------: | ----------: | ------------------: |
+| Node 26.8.1 |           705 |         199 |                 327 |
+| Bun 1.4.5   |         2,327 |       1,046 |               1,422 |
+
+Treat the Node stream result of 199 batches per second as a rough estimate.
+Its relative margin of error was 19.33%.
 
 ## Broadcast
 
@@ -319,6 +460,9 @@ Run `node bench/broadcast.mts` or `bun bench/broadcast.mts`. Each sample sends 6
 | 1 consumer, lag 1                    |          2,245,374 |  2,533,037 |        3,394,995 | 5,665,773 |
 | 4 consumers, lag 2                   |          2,108,165 |  2,582,907 |        2,896,315 | 4,192,761 |
 | 4 consumers, one stalled, lag 32,768 |            250,722 |  2,404,050 |        2,442,988 | 3,603,362 |
+
+This earlier comparison isolates the queue change. See the [0.10 throughput
+table](#scope-and-broadcast-throughput) for the latest backpressure measurements.
 
 The original branch queue shifted one item off the front for every read. The revised queue advances an index, releases consumed references, and compacts a large backlog in batches. Add `--stress` for one checksum-verified pass of one million source items across 32 consumers.
 

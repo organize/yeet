@@ -15,6 +15,8 @@ applies the same policy to a feed and keeps the ledger open until its last worke
 | Recover from a malformed row or bound a response body                   | [Streams and bytes](streams.md)                                         |
 | Parse unknown input with an existing Standard Schema                    | [Parsing and composition](composition.md#parse-with-an-existing-schema) |
 | Send the complete outcome to another process and validate it on arrival | [Serialization and schemas](serialization.md)                           |
+| Understand which recovery handlers can be inlined                       | [Credit recovery](optimizer.md#recovering-a-payment)                    |
+| Measure scope allocation and signal retention                           | [Allocation costs](benchmarks.md#scope-and-schema-allocation-costs)     |
 | Compile a hot generator into branches                                   | [Build-time optimizer](optimizer.md)                                    |
 | Check an import, signature, or bundle size                              | [API reference](reference.md)                                           |
 | Reproduce throughput measurements or a failing schedule                 | [Benchmarks](benchmarks.md) · [Testing and replay](testing.md)          |

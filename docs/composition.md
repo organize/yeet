@@ -83,7 +83,8 @@ const ticket = await parse(ticketSchema, { id: '17', cents: '1201' })
 
 The example uses Zod. Any Standard Schema v1 validator works, and Yeet
 has no runtime dependency on a schema library. `parse` accepts `unknown`
-and always returns a promise, including for synchronous validators.
+and always returns a promise. It inspects a plain validation result
+immediately and awaits asynchronous results before inspecting them.
 
 - A success contains the schema's output, including any transformations.
 - An `InvalidInput` carries the original `issues` array. Use `recover` to
@@ -141,10 +142,38 @@ A failed `check` contributes an error and gives the generator `undefined` for
 that step. Later checks still run. If any failed, the caller gets their errors
 in encounter order.
 
+## Narrow a value with a guard
+
+If a check should also narrow the value, pass the value and predicate to
+`ensure`. The receipt desk already has a typed union. It only needs to know
+whether the clerk has signed this particular receipt.
+
+```ts
+import { either, ensure } from '@big-time/yeet/flow'
+
+type Receipt = { status: 'draft' } | { status: 'signed'; clerk: string }
+
+function filedBy(receipt: Receipt) {
+  return either(function* () {
+    const signed = yield* ensure(
+      receipt,
+      (row) => row.status === 'signed',
+      (row) => ({ _tag: 'Unsigned', status: row.status }),
+    )
+    return signed.clerk
+  })
+}
+```
+
+A type predicate narrows the returned value. A boolean predicate keeps its
+original type. Both receive the original object, and the error factory only
+runs on a failed check. Either callback can throw a defect, which becomes
+`Rejected`. Use `ensure(condition, onFail)` when you only need to proceed or stop.
+
 ## Map a rejection with `attempt`
 
 Use `yield* attempt(work)` in an async `either` or `scoped` generator.
-Each delegation calls `work` once. The result is awaited, and a synchronous
+For a thunk, each delegation calls `work` once. The result is awaited, and a synchronous
 throw or rejection stops the flow with `Rejected`. A second argument lets
 the caller name the failure.
 
@@ -162,6 +191,13 @@ function lookup(id: string, fetchUser: (id: string) => Promise<User>) {
 // Promise<Either<{ readonly _tag: 'UserUnavailable'; readonly id: string;
 //                  readonly cause: unknown } | Rejected, User>>
 ```
+
+If the request has already started, pass the promise directly. Creating
+`const lookup = attempt(pending, classify)` observes rejection immediately,
+even if the flow stops before reaching `yield* lookup`. Delegating twice
+shares one request and one mapping. Use a thunk inside `retry` to start a
+fresh operation each time. A throw while evaluating `attempt(read())`
+happens before `attempt` receives the argument.
 
 The mapper receives the original cause as `unknown`. If the mapper itself throws,
 its defect becomes `Rejected`. In a scope, pass `signal` to the underlying operation

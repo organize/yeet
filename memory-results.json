@@ -17,38 +17,38 @@
         "mode": "transient",
         "iterations": 200000,
         "before": {
-          "rss": 19497656,
-          "heapTotal": 847872,
-          "heapUsed": 361261,
-          "external": 104173,
+          "rss": 22594208,
+          "heapTotal": 931840,
+          "heapUsed": 374745,
+          "external": 91737,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 26559160,
-          "heapTotal": 9089024,
-          "heapUsed": 391165,
-          "external": 114845,
+          "rss": 30720672,
+          "heapTotal": 9238528,
+          "heapUsed": 410333,
+          "external": 108269,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 7061504,
-          "heapTotal": 8241152,
-          "heapUsed": 29904,
-          "external": 10672,
+          "rss": 8126464,
+          "heapTotal": 8306688,
+          "heapUsed": 35588,
+          "external": 16532,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 26559160,
-          "heapTotal": 929792,
-          "heapUsed": 363888,
-          "external": 105216,
+          "rss": 30720672,
+          "heapTotal": 1046528,
+          "heapUsed": 385645,
+          "external": 100397,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 7061504,
-          "heapTotal": 81920,
-          "heapUsed": 2627,
-          "external": 1043,
+          "rss": 8126464,
+          "heapTotal": 114688,
+          "heapUsed": 10900,
+          "external": 8660,
           "arrayBuffers": 0
         },
         "checksum": 630000
@@ -59,24 +59,24 @@
         "mode": "retained",
         "iterations": 200000,
         "before": {
-          "rss": 19841696,
-          "heapTotal": 815104,
-          "heapUsed": 374697,
-          "external": 113417,
+          "rss": 24740536,
+          "heapTotal": 915456,
+          "heapUsed": 390885,
+          "external": 103573,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 38863520,
-          "heapTotal": 12808192,
-          "heapUsed": 11591685,
-          "external": 129093,
+          "rss": 44843704,
+          "heapTotal": 12449792,
+          "heapUsed": 11607714,
+          "external": 119426,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 17367040,
-          "heapTotal": 12025856,
-          "heapUsed": 9606008,
-          "external": 7896,
+          "rss": 18087936,
+          "heapTotal": 11567104,
+          "heapUsed": 9604545,
+          "external": 6433,
           "arrayBuffers": 0
         },
         "checksum": 630051
@@ -93,38 +93,38 @@
         "mode": "transient",
         "iterations": 200000,
         "before": {
-          "rss": 20579000,
-          "heapTotal": 830464,
-          "heapUsed": 343630,
-          "external": 92510,
+          "rss": 23773904,
+          "heapTotal": 964608,
+          "heapUsed": 381662,
+          "external": 96878,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 26460856,
-          "heapTotal": 9219072,
-          "heapUsed": 373571,
-          "external": 105363,
+          "rss": 30737104,
+          "heapTotal": 9320448,
+          "heapUsed": 411567,
+          "external": 109823,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 5881856,
-          "heapTotal": 8388608,
-          "heapUsed": 29941,
-          "external": 12853,
+          "rss": 6963200,
+          "heapTotal": 8355840,
+          "heapUsed": 29905,
+          "external": 12945,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 26460856,
-          "heapTotal": 846848,
-          "heapUsed": 350906,
-          "external": 98282,
+          "rss": 30737104,
+          "heapTotal": 1030144,
+          "heapUsed": 388646,
+          "external": 102294,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 5881856,
-          "heapTotal": 16384,
-          "heapUsed": 7276,
-          "external": 5772,
+          "rss": 6963200,
+          "heapTotal": 65536,
+          "heapUsed": 6984,
+          "external": 5416,
           "arrayBuffers": 0
         },
         "checksum": 1470000
@@ -135,24 +135,24 @@
         "mode": "retained",
         "iterations": 200000,
         "before": {
-          "rss": 22430368,
-          "heapTotal": 814080,
-          "heapUsed": 359658,
-          "external": 103978,
+          "rss": 25723552,
+          "heapTotal": 931840,
+          "heapUsed": 397174,
+          "external": 108054,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 37929632,
-          "heapTotal": 8236032,
-          "heapUsed": 8373983,
-          "external": 117231,
+          "rss": 42107552,
+          "heapTotal": 8058880,
+          "heapUsed": 8411291,
+          "external": 121419,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 13664256,
-          "heapTotal": 7454720,
-          "heapUsed": 6402689,
-          "external": 4513,
+          "rss": 14598144,
+          "heapTotal": 7208960,
+          "heapUsed": 6400873,
+          "external": 3129,
           "arrayBuffers": 0
         },
         "checksum": 1470051
@@ -169,38 +169,38 @@
         "mode": "transient",
         "iterations": 200000,
         "before": {
-          "rss": 21562016,
-          "heapTotal": 880640,
-          "heapUsed": 376580,
-          "external": 118180,
+          "rss": 24904376,
+          "heapTotal": 997376,
+          "heapUsed": 389837,
+          "external": 105725,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 30327456,
-          "heapTotal": 9056256,
-          "heapUsed": 420256,
-          "external": 140672,
+          "rss": 34079416,
+          "heapTotal": 9107456,
+          "heapUsed": 425181,
+          "external": 122125,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 8765440,
-          "heapTotal": 8175616,
-          "heapUsed": 43676,
-          "external": 22492,
+          "rss": 9175040,
+          "heapTotal": 8110080,
+          "heapUsed": 35344,
+          "external": 16400,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 30343840,
-          "heapTotal": 897024,
-          "heapUsed": 386219,
-          "external": 126315,
+          "rss": 34079416,
+          "heapTotal": 1079296,
+          "heapUsed": 394693,
+          "external": 108805,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 8781824,
-          "heapTotal": 16384,
-          "heapUsed": 9639,
-          "external": 8135,
+          "rss": 9175040,
+          "heapTotal": 81920,
+          "heapUsed": 4856,
+          "external": 3080,
           "arrayBuffers": 0
         },
         "checksum": 630000
@@ -211,24 +211,24 @@
         "mode": "retained",
         "iterations": 200000,
         "before": {
-          "rss": 22086328,
-          "heapTotal": 815104,
-          "heapUsed": 388904,
-          "external": 126376,
+          "rss": 26821304,
+          "heapTotal": 915456,
+          "heapUsed": 405301,
+          "external": 116949,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 57180880,
-          "heapTotal": 21622784,
-          "heapUsed": 18008928,
-          "external": 145312,
+          "rss": 62325432,
+          "heapTotal": 21592064,
+          "heapUsed": 18023822,
+          "external": 134494,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 34930712,
-          "heapTotal": 20873216,
-          "heapUsed": 16011524,
-          "external": 13124,
+          "rss": 33538048,
+          "heapTotal": 20742144,
+          "heapUsed": 16006305,
+          "external": 8129,
           "arrayBuffers": 0
         },
         "checksum": 630051
@@ -245,38 +245,38 @@
         "mode": "transient",
         "iterations": 200000,
         "before": {
-          "rss": 22479520,
-          "heapTotal": 830464,
-          "heapUsed": 352830,
-          "external": 100878,
+          "rss": 25477840,
+          "heapTotal": 964608,
+          "heapUsed": 391978,
+          "external": 106138,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 31392416,
-          "heapTotal": 9169920,
-          "heapUsed": 390959,
-          "external": 118799,
+          "rss": 33620688,
+          "heapTotal": 9254912,
+          "heapUsed": 428779,
+          "external": 121611,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 8912896,
-          "heapTotal": 8339456,
-          "heapUsed": 38129,
-          "external": 17921,
+          "rss": 8142848,
+          "heapTotal": 8290304,
+          "heapUsed": 36801,
+          "external": 15473,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 31392416,
-          "heapTotal": 846848,
-          "heapUsed": 364222,
-          "external": 110510,
+          "rss": 33620688,
+          "heapTotal": 980992,
+          "heapUsed": 401822,
+          "external": 114670,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 8912896,
+          "rss": 8142848,
           "heapTotal": 16384,
-          "heapUsed": 11392,
-          "external": 9632,
+          "heapUsed": 9844,
+          "external": 8532,
           "arrayBuffers": 0
         },
         "checksum": 1470000
@@ -287,24 +287,24 @@
         "mode": "retained",
         "iterations": 200000,
         "before": {
-          "rss": 24642208,
-          "heapTotal": 830464,
-          "heapUsed": 370958,
-          "external": 114030,
+          "rss": 27525840,
+          "heapTotal": 931840,
+          "heapUsed": 408446,
+          "external": 118078,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 44876448,
-          "heapTotal": 15281152,
-          "heapUsed": 14786959,
-          "external": 129503,
+          "rss": 47170256,
+          "heapTotal": 15300608,
+          "heapUsed": 14824599,
+          "external": 133703,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 18235392,
-          "heapTotal": 14483456,
-          "heapUsed": 12802817,
-          "external": 5601,
+          "rss": 17629184,
+          "heapTotal": 14401536,
+          "heapUsed": 12802973,
+          "external": 5757,
           "arrayBuffers": 0
         },
         "checksum": 1470051
@@ -321,38 +321,38 @@
         "mode": "transient",
         "iterations": 200000,
         "before": {
-          "rss": 20742816,
-          "heapTotal": 847872,
-          "heapUsed": 374975,
-          "external": 113183,
+          "rss": 23610016,
+          "heapTotal": 964608,
+          "heapUsed": 383431,
+          "external": 97111,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 27574944,
-          "heapTotal": 9285632,
-          "heapUsed": 408735,
-          "external": 128815,
+          "rss": 30311072,
+          "heapTotal": 9467904,
+          "heapUsed": 406339,
+          "external": 105715,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 6832128,
-          "heapTotal": 8437760,
-          "heapUsed": 33760,
-          "external": 15632,
+          "rss": 6701056,
+          "heapTotal": 8503296,
+          "heapUsed": 22908,
+          "external": 8604,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 27591328,
-          "heapTotal": 847872,
-          "heapUsed": 378362,
-          "external": 115786,
+          "rss": 30311072,
+          "heapTotal": 980992,
+          "heapUsed": 394579,
+          "external": 106979,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 6848512,
-          "heapTotal": 0,
-          "heapUsed": 3387,
-          "external": 2603,
+          "rss": 6701056,
+          "heapTotal": 16384,
+          "heapUsed": 11148,
+          "external": 9868,
           "arrayBuffers": 0
         },
         "checksum": 1050000
@@ -363,24 +363,24 @@
         "mode": "retained",
         "iterations": 200000,
         "before": {
-          "rss": 21119672,
-          "heapTotal": 815104,
-          "heapUsed": 385127,
-          "external": 119591,
+          "rss": 24134304,
+          "heapTotal": 931840,
+          "heapUsed": 400035,
+          "external": 109187,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 39142072,
-          "heapTotal": 12234752,
-          "heapUsed": 11601451,
-          "external": 135051,
+          "rss": 41583288,
+          "heapTotal": 11794432,
+          "heapUsed": 11615112,
+          "external": 123176,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 17580032,
-          "heapTotal": 11452416,
-          "heapUsed": 9610028,
-          "external": 11468,
+          "rss": 16941080,
+          "heapTotal": 10895360,
+          "heapUsed": 9601973,
+          "external": 3973,
           "arrayBuffers": 0
         },
         "checksum": 1050051
@@ -397,38 +397,38 @@
         "mode": "transient",
         "iterations": 200000,
         "before": {
-          "rss": 22692560,
-          "heapTotal": 830464,
-          "heapUsed": 349630,
-          "external": 96798,
+          "rss": 25854600,
+          "heapTotal": 964608,
+          "heapUsed": 387690,
+          "external": 101610,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 29459152,
-          "heapTotal": 9333760,
-          "heapUsed": 371535,
-          "external": 103023,
+          "rss": 31015584,
+          "heapTotal": 9402368,
+          "heapUsed": 410219,
+          "external": 107835,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 6766592,
-          "heapTotal": 8503296,
-          "heapUsed": 21905,
+          "rss": 5160984,
+          "heapTotal": 8437760,
+          "heapUsed": 22529,
           "external": 6225,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 29459152,
-          "heapTotal": 830464,
-          "heapUsed": 357470,
-          "external": 103774,
+          "rss": 31015584,
+          "heapTotal": 980992,
+          "heapUsed": 395490,
+          "external": 108354,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 6766592,
-          "heapTotal": 0,
-          "heapUsed": 7840,
-          "external": 6976,
+          "rss": 5160984,
+          "heapTotal": 16384,
+          "heapUsed": 7800,
+          "external": 6744,
           "arrayBuffers": 0
         },
         "checksum": 2310000
@@ -439,24 +439,24 @@
         "mode": "retained",
         "iterations": 200000,
         "before": {
-          "rss": 24560264,
-          "heapTotal": 797696,
-          "heapUsed": 368346,
-          "external": 111370,
+          "rss": 26919584,
+          "heapTotal": 931840,
+          "heapUsed": 405194,
+          "external": 114778,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 37601952,
-          "heapTotal": 7318528,
-          "heapUsed": 8381035,
-          "external": 123531,
+          "rss": 40370872,
+          "heapTotal": 7452672,
+          "heapUsed": 8415559,
+          "external": 124615,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 11419672,
-          "heapTotal": 6569984,
-          "heapUsed": 6398917,
-          "external": 1093,
+          "rss": 11796504,
+          "heapTotal": 6553600,
+          "heapUsed": 6395765,
+          "external": -1867,
           "arrayBuffers": 0
         },
         "checksum": 2310051
@@ -473,38 +473,38 @@
         "mode": "transient",
         "iterations": 50000,
         "before": {
-          "rss": 17695392,
-          "heapTotal": 1141760,
-          "heapUsed": 427686,
-          "external": 170678,
+          "rss": 18842296,
+          "heapTotal": 964608,
+          "heapUsed": 422586,
+          "external": 139146,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 27493024,
-          "heapTotal": 9006080,
-          "heapUsed": 478862,
-          "external": 200766,
+          "rss": 30687928,
+          "heapTotal": 9091072,
+          "heapUsed": 453770,
+          "external": 156042,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 9797632,
-          "heapTotal": 7864320,
-          "heapUsed": 51176,
-          "external": 30088,
+          "rss": 11845632,
+          "heapTotal": 8126464,
+          "heapUsed": 31184,
+          "external": 16896,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 27493024,
-          "heapTotal": 912384,
-          "heapUsed": 433021,
-          "external": 175789,
+          "rss": 30687928,
+          "heapTotal": 980992,
+          "heapUsed": 425626,
+          "external": 140682,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 9797632,
-          "heapTotal": -229376,
-          "heapUsed": 5335,
-          "external": 5111,
+          "rss": 11845632,
+          "heapTotal": 16384,
+          "heapUsed": 3040,
+          "external": 1536,
           "arrayBuffers": 0
         },
         "checksum": 156000
@@ -515,24 +515,24 @@
         "mode": "retained",
         "iterations": 50000,
         "before": {
-          "rss": 18875040,
-          "heapTotal": 830464,
-          "heapUsed": 843086,
-          "external": 183550,
+          "rss": 19202720,
+          "heapTotal": 931840,
+          "heapUsed": 837939,
+          "external": 149571,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 33178272,
-          "heapTotal": 6384640,
-          "heapUsed": 4849896,
-          "external": 189736,
+          "rss": 34210488,
+          "heapTotal": 6371328,
+          "heapUsed": 4843074,
+          "external": 154866,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 13598720,
-          "heapTotal": 5586944,
-          "heapUsed": 3596741,
-          "external": -651,
+          "rss": 14368792,
+          "heapTotal": 5488640,
+          "heapUsed": 3593462,
+          "external": -2746,
           "arrayBuffers": 0
         },
         "checksum": 156051
@@ -549,38 +549,38 @@
         "mode": "transient",
         "iterations": 50000,
         "before": {
-          "rss": 18186912,
-          "heapTotal": 846848,
-          "heapUsed": 409931,
-          "external": 153483,
+          "rss": 21365432,
+          "heapTotal": 1112064,
+          "heapUsed": 440039,
+          "external": 149319,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 28590752,
-          "heapTotal": 9022464,
-          "heapUsed": 480928,
-          "external": 188112,
+          "rss": 30278352,
+          "heapTotal": 9123840,
+          "heapUsed": 501064,
+          "external": 171448,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 10403840,
-          "heapTotal": 8175616,
-          "heapUsed": 70997,
-          "external": 34629,
+          "rss": 8912920,
+          "heapTotal": 8011776,
+          "heapUsed": 61025,
+          "external": 22129,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 28590752,
-          "heapTotal": 830464,
-          "heapUsed": 408359,
-          "external": 150311,
+          "rss": 30278352,
+          "heapTotal": 997376,
+          "heapUsed": 446591,
+          "external": 155103,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 10403840,
-          "heapTotal": -16384,
-          "heapUsed": -1572,
-          "external": -3172,
+          "rss": 8912920,
+          "heapTotal": -114688,
+          "heapUsed": 6552,
+          "external": 5784,
           "arrayBuffers": 0
         },
         "checksum": 364000
@@ -591,24 +591,24 @@
         "mode": "retained",
         "iterations": 50000,
         "before": {
-          "rss": 19038880,
-          "heapTotal": 830464,
-          "heapUsed": 812892,
-          "external": 152124,
+          "rss": 22692560,
+          "heapTotal": 948224,
+          "heapUsed": 850328,
+          "external": 156120,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 31556256,
-          "heapTotal": 5139456,
-          "heapUsed": 4026335,
-          "external": 164991,
+          "rss": 35439312,
+          "heapTotal": 5208064,
+          "heapUsed": 4063379,
+          "external": 168595,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 11829248,
-          "heapTotal": 4341760,
-          "heapUsed": 2814146,
-          "external": 16642,
+          "rss": 12075008,
+          "heapTotal": 4440064,
+          "heapUsed": 2806394,
+          "external": 8058,
           "arrayBuffers": 0
         },
         "checksum": 364051
@@ -625,38 +625,38 @@
         "mode": "transient",
         "iterations": 50000,
         "before": {
-          "rss": 16237216,
-          "heapTotal": 961536,
-          "heapUsed": 408493,
-          "external": 149997,
+          "rss": 17367664,
+          "heapTotal": 1046528,
+          "heapUsed": 397193,
+          "external": 111497,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 25199264,
-          "heapTotal": 9071616,
-          "heapUsed": 464177,
-          "external": 184513,
+          "rss": 25494152,
+          "heapTotal": 9107456,
+          "heapUsed": 435409,
+          "external": 134257,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 8962048,
-          "heapTotal": 8110080,
-          "heapUsed": 55684,
-          "external": 34516,
+          "rss": 8126488,
+          "heapTotal": 8060928,
+          "heapUsed": 38216,
+          "external": 22760,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 25199264,
-          "heapTotal": 1027072,
-          "heapUsed": 411588,
-          "external": 151332,
+          "rss": 25543304,
+          "heapTotal": 1062912,
+          "heapUsed": 402109,
+          "external": 114765,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 8962048,
-          "heapTotal": 65536,
-          "heapUsed": 3095,
-          "external": 1335,
+          "rss": 8175640,
+          "heapTotal": 16384,
+          "heapUsed": 4916,
+          "external": 3268,
           "arrayBuffers": 0
         },
         "checksum": 260000
@@ -667,24 +667,24 @@
         "mode": "retained",
         "iterations": 50000,
         "before": {
-          "rss": 17121976,
-          "heapTotal": 830464,
-          "heapUsed": 817026,
-          "external": 155106,
+          "rss": 18170552,
+          "heapTotal": 931840,
+          "heapUsed": 808766,
+          "external": 118750,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 28115640,
-          "heapTotal": 4271104,
-          "heapUsed": 3229232,
-          "external": 165680,
+          "rss": 29033168,
+          "heapTotal": 4356096,
+          "heapUsed": 3219753,
+          "external": 129081,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 10436608,
-          "heapTotal": 3571712,
-          "heapUsed": 2007337,
-          "external": 7881,
+          "rss": 10158104,
+          "heapTotal": 3522560,
+          "heapUsed": 2003078,
+          "external": 5494,
           "arrayBuffers": 0
         },
         "checksum": 260051
@@ -701,38 +701,38 @@
         "mode": "transient",
         "iterations": 50000,
         "before": {
-          "rss": 15925944,
-          "heapTotal": 1010688,
-          "heapUsed": 395900,
-          "external": 138316,
+          "rss": 18957008,
+          "heapTotal": 1112064,
+          "heapUsed": 433400,
+          "external": 142408,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 24953528,
-          "heapTotal": 9071616,
-          "heapUsed": 450337,
-          "external": 169745,
+          "rss": 27804368,
+          "heapTotal": 9140224,
+          "heapUsed": 503053,
+          "external": 174749,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 9027584,
-          "heapTotal": 8060928,
-          "heapUsed": 54437,
-          "external": 31429,
+          "rss": 8847360,
+          "heapTotal": 8028160,
+          "heapUsed": 69653,
+          "external": 32341,
           "arrayBuffers": 0
         },
         "postGc": {
-          "rss": 24953528,
-          "heapTotal": 1043456,
-          "heapUsed": 398220,
-          "external": 138876,
+          "rss": 27804368,
+          "heapTotal": 1161216,
+          "heapUsed": 435684,
+          "external": 142868,
           "arrayBuffers": 0
         },
         "postGcDelta": {
-          "rss": 9027584,
-          "heapTotal": 32768,
-          "heapUsed": 2320,
-          "external": 560,
+          "rss": 8847360,
+          "heapTotal": 49152,
+          "heapUsed": 2284,
+          "external": 460,
           "arrayBuffers": 0
         },
         "checksum": 572000
@@ -743,24 +743,24 @@
         "mode": "retained",
         "iterations": 50000,
         "before": {
-          "rss": 16270008,
-          "heapTotal": 846848,
-          "heapUsed": 798777,
-          "external": 137513,
+          "rss": 19612344,
+          "heapTotal": 931840,
+          "heapUsed": 836469,
+          "external": 141797,
           "arrayBuffers": 0
         },
         "after": {
-          "rss": 27591352,
-          "heapTotal": 3746816,
-          "heapUsed": 2415448,
-          "external": 152744,
+          "rss": 30491320,
+          "heapTotal": 3815424,
+          "heapUsed": 2453424,
+          "external": 157312,
           "arrayBuffers": 0
         },
         "delta": {
-          "rss": 10846208,
+          "rss": 10256384,
           "heapTotal": 3063808,
-          "heapUsed": 1217234,
-          "external": 18226,
+          "heapUsed": 1217486,
+          "external": 18478,
           "arrayBuffers": 0
         },
         "checksum": 572051

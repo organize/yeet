@@ -22,15 +22,17 @@ API, see the [0.9 README](https://github.com/organize/yeet/blob/v0.9.0/README.md
 | `return raise(error)`                               | `return left(error)`                     |
 | `raise.capture(work)`                               | `capture(work)`                          |
 | `yield* await raise(() => read())`                  | `yield* attempt(() => read())`           |
-| `yield* await raise(pending)`                       | `yield* await capture(pending)`          |
+| `yield* await raise(pending)`                       | `yield* attempt(pending)`                |
 
 The `scoped`, `deadline` and `retry` callbacks now take a `ScopeSignal`
 directly. Replace `({ signal })` with `(signal)` and `({ signal: child })`
 with `(child)`. Remove `ScopeContext` annotations. Options such as
 `deadline({ signal, ms: 500 }, body)` still accept a parent signal.
 
-Import `left`, `capture` and `attempt` from the root or `/flow`. To start
-work immediately, call `capture`. An `attempt` starts on delegation.
+Import `left`, `capture` and `attempt` from the root or `/flow`. Use
+`capture` for local inspection. With `attempt(() => read())`, each delegation
+starts a read. With `attempt(pending)`, the promise is already running and
+each delegation shares the same outcome.
 Passing a function to `left` stores the function as the error.
 
 Returning a live `Left` or `Right` from `either` or a scope preserves that
@@ -123,7 +125,7 @@ function receipt(claim: Claim): string {
 }
 ```
 
-For a log label, `outcomeTag(result)` gives you `'Right'`, `'InvalidAmount'`, or `'LiveDemo'` here. Switching on the original discriminant also gives you the corresponding payload. [Result values and narrowing](docs/reference.md#core)
+For a log label, `outcomeTag(result)` gives you `'Right'`, `'InvalidAmount'`, `'LiveDemo'`, or `'Rejected'` here. Switching on the original discriminant also gives you the corresponding payload. [Result values and narrowing](docs/reference.md#core)
 
 ## Four workers, one ledger
 
@@ -180,7 +182,33 @@ The placement of `yield* result` is a policy decision. Here it stops the batch o
 
 ## Benchmarks
 
-With Bun 1.4.5, a minified browser bundle importing just `either` measured **763 bytes gzipped**. Importing just `scoped` measured **5,503 bytes**. The optional optimizer tackles a different cost. On the checkout fixture, its generated code ran at **6.30×** the generator runtime's throughput on Node 26.14.0 and **2.32×** on Bun 1.4.5. [Bundle measurement](docs/reference.md#generator-runners) · [Throughput and methodology](docs/benchmarks.md)
+The 0.10 performance pass cut V8 allocation for an empty scope by **51%**
+and a group of four child tasks by **46%**. The table compares the same
+0.10 fixtures before and after the runtime changes. Times are nanoseconds
+per operation. Lower is better.
+
+| Operation                      |        V8 bytes |   Node 26.8.1 |     Bun 1.4.5 |
+| ------------------------------ | --------------: | ------------: | ------------: |
+| Empty scope                    |   4,263 → 2,073 |     850 → 415 |     521 → 311 |
+| Three attempts returning Busy  |  13,359 → 6,712 | 2,626 → 1,260 |   1,534 → 921 |
+| Four ordinary forkAll children | 25,212 → 13,609 | 4,791 → 2,805 | 5,169 → 2,546 |
+| Lazy attempt                   |   2,855 → 2,745 |     534 → 682 |     300 → 271 |
+| Parse a successful exit        |       818 → 611 |       94 → 87 |       82 → 56 |
+| One bounded worker             |   6,017 → 3,782 |   1,087 → 812 |   1,172 → 712 |
+
+On Node, `attempt` used fewer bytes but ran slower in the full suite.
+The timing reversed in isolated runs, so there's no clear speedup.
+
+The optional optimizer [fuses credit recovery](docs/optimizer.md#recovering-a-payment)
+in the ferry example. On the separate checkout fixture, generated code delivered
+**5.63×** the interpreter's throughput on Node and
+**2.30×** on Bun.
+
+A minified browser bundle re-exporting only `either` measured **762 bytes**
+gzipped with Bun 1.4.5. For `scoped`, the same test measured **5,638 bytes**.
+[Allocation and timing methodology](docs/benchmarks.md#scope-and-schema-allocation-costs)
+· [Checkout and stream results](docs/benchmarks.md#throughput)
+· [Bundle measurement](docs/reference.md#generator-runners)
 
 ## Nightmares
 

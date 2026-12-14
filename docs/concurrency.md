@@ -16,7 +16,10 @@ const result = await scoped(request.signal, async function* (signal) {
 ```
 
 The callback receives its own `ScopeSignal`. Pass it directly to I/O
-or use its methods to start child tasks.
+or use its methods to start child tasks. Yeet keeps the native signal
+and binds each operation on first access, so `const { fork } = signal`
+keeps the original owner. These methods are inherited, non-enumerable
+properties. Use `'fork' in signal` when testing for their presence.
 
 The runner and each child task return `Promise<Exit<E, A>>`. The success type is still `A`.
 The error is `ExitError<E>`: the task's domain error, cancellation

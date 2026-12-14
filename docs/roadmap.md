@@ -151,6 +151,14 @@ through [`parse`](composition.md#parse-with-an-existing-schema).
       envelope. Check mixed tuples, explicit task annotations and the
       primary domain error after a failed release.
 
+### 5. Reuse existing promises and type guards
+
+- [x] Let `attempt(pending)` observe a promise immediately and share the
+      settled step. Keep thunks lazy and repeatable. Test direct and saved
+      steps against optimized code.
+- [x] Narrow delegated values with `ensure(value, guard, onFail)`. Preserve
+      callback order, capture defects and keep the two-argument form.
+
 ### Release checks
 
 - [x] Migrate the quick start, receipt recovery and Nightmares II, VI and VII.
@@ -159,16 +167,19 @@ through [`parse`](composition.md#parse-with-an-existing-schema).
       Keep `/flow` independent of the scope runtime.
 - [x] Replay all seven Nightmares on Node and Bun. Compare optimized
       sequential flows with the interpreter and publish migration guidance.
-- [ ] Separate task execution, scope teardown and sequential combinators
-      where shared code emerges. Measure worker costs across both runtimes.
+- [x] Separate task execution, scope teardown and sequential combinators.
+      [Measure worker costs](benchmarks.md#scoped-workers) across both runtimes.
+- [x] [Profile runtime allocations](benchmarks.md#scope-and-schema-allocation-costs)
+      for scopes, fork groups, resource acquisition, attempts and schema
+      decoding. Check signal retention separately from allocation rates.
 
 ## Diagnostics and research
 
-- [ ] Use the ferry's `recover(issueCredit(books, ticket), …)` as the first
-      producer-consumer fusion fixture. Start with static handler dispatch.
-      Preserve getter reads, identity, evaluation order and the boundary
-      around the handler. Compare side-effect traces as well as outcomes
-      before attempting local function inlining.
+- [x] [Fuse the ferry's credit recovery](optimizer.md#recovering-a-payment).
+      Compare static dispatch and single-use producer inlining against
+      generator lowering alone on [both runtimes](benchmarks.md#ferry-credit-recovery).
+      Check identity, getter traces, failure boundaries and randomized
+      payment histories against the interpreter.
 
 - [ ] Trace scope lifetimes, child outcomes, cancellation and resource release.
       Measure disabled overhead. Render a timeline that identifies pending work.

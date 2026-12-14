@@ -25,11 +25,17 @@ Returning a live Left or Right from either or a scope preserves the outcome.
 Use right(outcome) for intentional nesting. A delegated attempt unwraps one
 outcome layer and propagates a returned Left without calling the mapper.
 
-In async generators use `yield* attempt(() => fetchUser(id))` to turn a throw
-or rejection into `Rejected`. Supply a mapper such as
-`cause => ({ _tag: 'UserUnavailable', cause })` as the second argument for
-a typed domain error. The thunk starts on delegation. Both the root and
-`/flow` export `attempt`.
+Import `attempt`, `ensure` and `recover` from the root or `/flow`.
+Use `yield* attempt(() => fetchUser(id))` to capture a throwing start or a
+rejected promise. The thunk runs once per delegation. Use `yield* attempt(pending)`
+for an already-started promise. The step observes it immediately and shares
+its outcome. An optional mapper receives only throws and rejections.
+
+Use `yield* ensure(value, guard, onFail)` to return a narrowed value or fail
+with `onFail(value)`. Use `yield* ensure(condition, onFail)` for a boolean check.
+Apply `recover(outcome, { Missing: error => right(cached) })` before delegating
+the outcome. Unmatched errors, Rejected, Aborted and Suppressed pass through.
+A throwing guard, error factory, mapper or recovery handler yields Rejected.
 
 ## Mental model
 
@@ -47,7 +53,7 @@ const result = either(function* () {
   const value = yield* right(42) // value is 42
   yield* left('Nope')            // short-circuits here; returns Left<'Nope'>
   return value
-}) // Either<'Nope', 42>
+}) // Either<Rejected | 'Nope', number>
 ```
 
 `return left(error)` is the typed early-exit.
@@ -57,10 +63,10 @@ const result = either(function* () {
   const user = yield* getUser(id)               // Left short-circuits
   if (!user.active) return left('Inactive')    // typed early exit; narrows user.active below
   return user
-}) // Either<'UserNotFound' | 'Inactive', User>
+}) // Either<Rejected | 'UserNotFound' | 'Inactive', User>
 ```
 
-The error union is inferred from the `Left`s you `yield*` and the `Left` values you return. Do not annotate the generator body.
+The error union includes Rejected, yielded failures and returned failures. Do not annotate the generator body.
 
 ## Core API
 
@@ -78,8 +84,8 @@ type Either<E, A> = Left<E> | Right<A>
 ## either — run a generator, short-circuit on the first Left
 
 ```ts
-either(fn: () => Generator<Either<any, any>, Ret>): Either<E, A>
-either(fn: () => AsyncGenerator<...>): Promise<Either<E, A>>
+either(fn: () => Generator<Either<any, any>, Ret>): Either<E | Rejected, A>
+either(fn: () => AsyncGenerator<...>): Promise<Either<E | Rejected, A>>
 scoped(fn: (signal: ScopeSignal) => AsyncGenerator<...>): Promise<Exit<E, A>>
 scoped(parent: AbortSignal, fn: (signal: ScopeSignal) => AsyncGenerator<...>): Promise<Exit<E, A>>
 ```
@@ -124,9 +130,13 @@ const config = yield* attempt(() => JSON.parse(readConfigFile()))
 Cancellation: pass an `AbortSignal` first. If it aborts mid-run, the result is `Left<Aborted>`.
 The `scoped`, `deadline` and `retry` callbacks receive a ScopeSignal directly.
 Sequential `either` takes no context.
+Use `deadline({ ms, signal }, body)` for a budget and
+`retry({ attempts: 3, on: ['Busy'], signal }, body)` for a fresh scope per
+attempt. An expired deadline returns Timeout. Pass the deadline signal into
+retry to bound all attempts together.
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const a = yield* await step1()
   const b = yield* await step2(a, signal)
   return b
@@ -280,7 +290,7 @@ import {
 Use `bytes` / `text` / `json` when you want one final bounded value:
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const file = yield* await bytes(request, { maxBytes: 25_000_000, signal })
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
@@ -298,7 +308,7 @@ Use `collectText` for AI SDK-style text deltas when you need the final string.
 It avoids allocating a `Right` for every successful chunk:
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   return yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -317,7 +327,7 @@ Use `chunks` / `lines` / `ndjson` / `sse` when each streamed item should compose
 inside `either`:
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const res = yield* await capture(fetch(url, { signal }))
 
   for await (const next of sse(res.body, { signal })) {
@@ -332,7 +342,7 @@ const result = await scoped(signal, async function* (signal) {
 ```
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   for await (const next of ndjson(toolResultStream, { maxBytes: 1_000_000, signal })) {
     const event = yield* next
     const valid = yield* validateToolEvent(event)
@@ -387,7 +397,7 @@ Use generator validation for independent domain errors, loops or dependent check
 Use the injected `check` helper. Failures don't stop the run; every check executes. Returns `Left<E[]>` if any failed, else `Right<Ret>`. `check(...)` returns `undefined` inside the generator when its input was a `Left`.
 
 ```ts
-validate(fn: (check: Check) => Generator<...>): Either<E[], Ret>
+validate(fn: (check: Check) => Generator<...>): Either<(E | Rejected)[], Ret>
 ```
 
 ```ts
@@ -396,7 +406,7 @@ const result = validate(function* (check) {
   const name = yield* check(validateName(input.name)) // still runs
   return { age, name }
 })
-// Either<('TooYoung' | 'TooOld' | 'Empty' | 'TooLong')[], { age?: number; name?: string }>
+// Either<(Rejected | 'TooYoung' | 'TooOld' | 'Empty' | 'TooLong')[], { age?: number; name?: string }>
 ```
 
 ## firstOf — first success wins
@@ -410,7 +420,7 @@ const user = firstOf(function* () {
   yield getUserFromCache(id)
   yield getUserFromReplica(id)
   yield getUserFromPrimary(id)
-}) // Either<Error[], User>
+}) // Either<(Error | Rejected)[], User>
 ```
 
 ## collect — partition without short-circuiting
@@ -447,8 +457,8 @@ const { values, errors } = await collectAll(ids.map((id) => () => fetchUser(id))
 ## Guards
 
 ```ts
-ensure<E>(cond: boolean, onFail: () => E): Either<E, void>
-ensureNotNull<A, E>(value: A | null | undefined, onNull: () => E): Either<E, A>
+ensure<E>(cond: boolean, onFail: () => E): Either<E | Rejected, void>
+ensureNotNull<A, E>(value: A | null | undefined, onNull: () => E): Either<E | Rejected, NonNullable<A>>
 ```
 
 ```ts
@@ -485,7 +495,15 @@ For `Exit`, omitting the domain `error` schema accepts only yeet's built-in
 
 ## Build-time transform (optional, recommended for hot paths)
 
-`yeet` ships an unplugin that lowers `either` / `validate` / `firstOf` / `collect` generators into plain branches at build time — `const x = yield* f()` becomes `const t = f(); if (t._tag === 'Left') return t; const x = t.value`. This removes generator allocation/resume/close overhead entirely. Async flows fuse direct `yield* attempt(work, mapper?)` into try/await code. Inside lowered `either`, direct `right`, `left`, `ensure`, and `ensureNotNull` steps are fused too, so their intermediate Either is never created. Local `capture(...)` boundaries and immutable `const` aliases initialized by Either-producing calls are supported. It is optional: code runs correctly without it; the transform only changes performance, not behavior.
+The optional unplugin lowers supported inline generators in `either`,
+`validate`, `firstOf` and `collect`. It can fuse constructors, both forms
+of `ensure`, `ensureNotNull` and asynchronous `attempt` steps. A local
+`capture(...)` still gives the caller an outcome to inspect.
+
+Static `recover` maps with literal keys and arrow handlers can lower to
+direct tag dispatch. A single-use local producer with one matching literal
+failure and a final `right(...)` can also inline into a direct
+`return recover(...)`. Dynamic maps keep runtime dispatch.
 
 ```ts
 // vite.config.ts
@@ -495,14 +513,14 @@ export default { plugins: [yeet.vite({ /* moduleNames?: ['@big-time/yeet'] */ })
 
 Bundler entrypoints: `yeet.vite`, `yeet.webpack`, `yeet.rollup`, `yeet.esbuild`, `yeet.rspack`, `yeet.bun` (also `yeet.raw` for the underlying transform).
 
-A call is lowered only when it is a direct `either(function* () { ... })` literal whose delegated `yield*`s sit in supported statement positions. Lowering is skipped (the runtime generator is used instead) when the generator references `this` or `arguments`, uses a mutable or unproven indirect yield, uses non-delegated `yield`, or is stored in a variable rather than passed inline. These cases still work — they just keep the (slower) generator runtime.
+An `either` call is lowered only when it is a direct `either(function* () { ... })` literal whose delegated `yield*`s sit in supported statement positions. Lowering is skipped (the runtime generator is used instead) when the generator references `this` or `arguments`, uses a mutable or unproven indirect yield, uses non-delegated `yield`, or is stored in a variable rather than passed inline. These cases still work — they just keep the (slower) generator runtime.
 
 ## Idioms and pitfalls (for code generation)
 
 - There is NO method-chain API. Do not generate `.map`, `.flatMap`, `.andThen`, `.mapErr`, `.pipe`. Use `either(function* () { ... })` with `yield*`.
 - `yield* x` unwraps a `Right` to its value; a yielded `Left` short-circuits the enclosing runner.
 - Use `return left(error)` for typed early exit. `left('X')` alone (without `return`) just builds a `Left`; you usually `return` it.
-- Don't annotate the error type — it is inferred. Use `as const` on string-literal errors when you want a narrow literal type: `return left('Inactive' as const)`.
+- Don't annotate the error type — it is inferred. The constructor preserves literal errors in `return left('Inactive')`.
 - Async: `const x = yield* await fetchThing()` where `fetchThing` returns `Promise<Either>`. Wrap raw promises and throwing starts with `attempt(() => work())` so rejections/throws become `Left<Rejected>`.
 - Scoped resources and child work: inside `scoped`, use `yield* signal.acquire(factory, release?)`, `signal.fork((signal) => task(signal))`, `yield* await signal.forkAll([...])`, `yield* await signal.forkFirst([...])`, `yield* await signal.forkRace([...])`, or `signal.forkEach(items, { concurrency }, task)`. `acquire` owns resources for the scope; the fork helpers own child work.
 - Streams: import helpers from `@big-time/yeet/stream`, not the root. Use `collectText` / `consume` for hot text-delta drains, and `for await (const next of ndjson(...) | sse(...)) { const item = yield* next }` for structured streams.

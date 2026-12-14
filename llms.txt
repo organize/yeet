@@ -26,18 +26,24 @@ Returning a live Left or Right from either or a scope preserves the outcome.
 Use right(outcome) for intentional nesting. A delegated attempt unwraps one
 outcome layer and propagates a returned Left without calling the mapper.
 
-In async generators use `yield* attempt(() => fetchUser(id))` to turn a throw
-or rejection into `Rejected`. Supply a mapper such as
-`cause => ({ _tag: 'UserUnavailable', cause })` as the second argument for
-a typed domain error. The thunk starts on delegation. Both the root and
-`/flow` export `attempt`.
+Import `attempt`, `ensure` and `recover` from the root or `/flow`.
+Use `yield* attempt(() => fetchUser(id))` to capture a throwing start or a
+rejected promise. The thunk runs once per delegation. Use `yield* attempt(pending)`
+for an already-started promise. The step observes it immediately and shares
+its outcome. An optional mapper receives only throws and rejections.
+
+Use `yield* ensure(value, guard, onFail)` to return a narrowed value or fail
+with `onFail(value)`. Use `yield* ensure(condition, onFail)` for a boolean check.
+Apply `recover(outcome, { Missing: error => right(cached) })` before delegating
+the outcome. Unmatched errors, Rejected, Aborted and Suppressed pass through.
+A throwing guard, error factory, mapper or recovery handler yields Rejected.
 
 Rules for generated code:
 
 - Use `yield* eitherValue` inside `either(...)`.
 - Use `return left(error)` for typed early exit.
 - For async `Promise<Either<E, A>>`, write `const x = yield* await step()`.
-- For raw promises or starts that can throw, write `yield* await capture(promise)`
+- For raw promises or starts that can throw, write `yield* attempt(promise)`
   or `yield* attempt(() => start())`; failures become `Left<Rejected>`.
 - Do not invent method chains. Yeet intentionally has no chain API.
 - Do not annotate the generator error type; let TypeScript infer it.
@@ -45,17 +51,21 @@ Rules for generated code:
 ## Cancellation
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const user = yield* await fetchUser(id, signal)
   return user
 })
 // Exit<FetchUserError, User>
 ```
 
-Cancellation is cooperative. Pass the same signal to `scoped`, stream helpers,
-and underlying I/O.
+Cancellation is cooperative. Pass the parent signal into `scoped` and the
+callback’s signal into stream helpers and underlying I/O.
 The `scoped`, `deadline` and `retry` callbacks receive a ScopeSignal directly.
 Sequential `either` takes no context.
+Use `deadline({ ms, signal }, body)` for a budget and
+`retry({ attempts: 3, on: ['Busy'], signal }, body)` for a fresh scope per
+attempt. An expired deadline returns Timeout. Pass the deadline signal into
+retry to bound all attempts together.
 
 Tasks for fork, spawn, forkAll, forkFirst, forkRace and forkEach can be
 async generators. Use `async function* (child) { … }` or, for forkEach,
@@ -162,7 +172,7 @@ import { bytes, collectText, consume, ndjson, sse } from '@big-time/yeet/stream'
 Use `bytes` / `text` / `json` for one bounded final value:
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const file = yield* await bytes(request, { maxBytes: 25_000_000, signal })
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
@@ -178,7 +188,7 @@ Use `collectText` or `consume` for hot AI text-delta drains; these avoid a
 `Right` allocation per successful chunk:
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   return yield* await collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
@@ -190,7 +200,7 @@ const result = await scoped(signal, async function* (signal) {
 Use `ndjson` / `sse` when each parsed item should compose with `yield*`:
 
 ```ts
-const result = await scoped(signal, async function* (signal) {
+const result = await scoped(parent, async function* (signal) {
   const res = yield* attempt(() => fetch(url, { signal }))
 
   for await (const next of sse(res.body, { signal })) {
@@ -243,3 +253,8 @@ to lower supported inline generator calls at build time. Inside lowered
 `either`, direct `right`, `left`, `ensure`, and `ensureNotNull` steps
 are fused so they do not allocate an intermediate `Either`; immutable `const`
 aliases are also supported.
+
+Static `recover` maps with literal keys and arrow handlers can lower to
+direct tag dispatch. A single-use local producer with one matching literal
+failure and a final `right(...)` can also inline into a direct
+`return recover(...)`. Dynamic maps keep runtime dispatch.

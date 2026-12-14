@@ -63,8 +63,8 @@ Import `scoped` from the root for resources, child work and cancellation.
 Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
 
 With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
-the root took 763 bytes gzipped. The same measurement for `scoped` was
-5,503 bytes. To compare imports in your own project, put one
+the root took 762 bytes gzipped. The same measurement for `scoped` was
+5,638 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js
@@ -100,14 +100,21 @@ generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
 | API                               | Description                                                                                         |
 | --------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `ensure(condition, onFail)`       | Return `Right<void>` or `Left(onFail())`                                                            |
+| `ensure(value, guard, onFail)`    | Return the value narrowed by the guard or call `onFail(value)`. Callback throws become `Rejected`.  |
 | `ensureNotNull(value, onNull)`    | Unwrap a non-nullish value or return `Left(onNull())`                                               |
-| `yield* attempt(work, onReject?)` | Await a thunk in an async flow and short-circuit with `Rejected` or a mapped error                  |
+| `yield* attempt(work, onReject?)` | Await a thunk or existing promise and short-circuit with `Rejected` or a mapped error               |
 | `capture(work)`                   | Inspect an outcome, value, thunk or promise locally. Throws and rejections become `Left<Rejected>`. |
 | `aborted(reason)`                 | Create an `Aborted` error payload                                                                   |
 | `rejected(cause)`                 | Create a `Rejected` error payload                                                                   |
 | `siblingSettled()`                | Get the race-loser cancellation reason singleton                                                    |
 | `forkEachStopped()`               | Get the stopped-completion-stream reason singleton                                                  |
 | `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                                       |
+
+A [type guard](composition.md#narrow-a-value-with-a-guard) narrows the returned
+value. A boolean predicate preserves its type. In an async generator,
+[`attempt(pending)`](composition.md#map-a-rejection-with-attempt) observes
+one promise immediately. Each delegation of `attempt(() => read())` starts
+a new read. Use the thunk inside a retry loop.
 
 ## Serialization And Schemas
 

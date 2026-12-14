@@ -9,16 +9,16 @@ RSS is coarse and may move in page-sized chunks; heapUsed is usually the most us
 
 Scenario                                     Impl            Batch heap/op       Batch RSS/op        Retained heap/op      Retained RSS/op
 -------------------------------------------  --------------  ------------------  ------------------  --------------------  ----------------
-either - single yield, success               yeet            0 B/op              35 B/op             48 B/op               87 B/op
-either - single yield, success               better-result   0 B/op              29 B/op             32 B/op               68 B/op
-either - two yields, success                 yeet            0 B/op              44 B/op             80 B/op               175 B/op
-either - two yields, success                 better-result   0 B/op              45 B/op             64 B/op               91 B/op
-either - single yield, short-circuit         yeet            0 B/op              34 B/op             48 B/op               88 B/op
-either - single yield, short-circuit         better-result   0 B/op              34 B/op             32 B/op               57 B/op
-either async - two yields, success           yeet            1 B/op              196 B/op            72 B/op               272 B/op
-either async - two yields, success           better-result   1 B/op              208 B/op            56 B/op               237 B/op
-either async - single yield, short-circuit   yeet            1 B/op              179 B/op            40 B/op               209 B/op
-either async - single yield, short-circuit   better-result   1 B/op              181 B/op            24 B/op               217 B/op
+either - single yield, success               yeet            0 B/op              41 B/op             48 B/op               90 B/op
+either - single yield, success               better-result   0 B/op              35 B/op             32 B/op               73 B/op
+either - two yields, success                 yeet            0 B/op              46 B/op             80 B/op               168 B/op
+either - two yields, success                 better-result   0 B/op              41 B/op             64 B/op               88 B/op
+either - single yield, short-circuit         yeet            0 B/op              34 B/op             48 B/op               85 B/op
+either - single yield, short-circuit         better-result   0 B/op              26 B/op             32 B/op               59 B/op
+either async - two yields, success           yeet            1 B/op              237 B/op            72 B/op               287 B/op
+either async - two yields, success           better-result   1 B/op              178 B/op            56 B/op               242 B/op
+either async - single yield, short-circuit   yeet            1 B/op              163 B/op            40 B/op               203 B/op
+either async - single yield, short-circuit   better-result   1 B/op              177 B/op            24 B/op               205 B/op
 
 ## Retained heap comparison
 

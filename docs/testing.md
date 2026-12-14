@@ -46,11 +46,25 @@ The [broadcast properties](../src/broadcast-fuzzer.test.ts) schedule source pull
 
 For a longer run, set `FC_RUNS=2500` and `FC_SEED=123` when running the property file on either runtime. A replay path or pinned regression runs one case.
 
+## Recovery and schema checks
+
+The [recovery fixture](../src/unplugin/transform.test.ts) sends the same
+randomized payment history through the interpreter and the optimizer.
+It checks which tickets the bank recorded, whether each success returns
+the original ticket and how much the bank paid on a disputed fare.
+Separate cases compare getter traces and the boundary between a producer
+exception and a handler defect. [How fusion works](optimizer.md#recovering-a-payment)
+
+The [schema property](../src/parse.test.ts) compares `parse` with the
+vendor's result, including a successful transformation to `undefined`.
+The [allocation benchmark](benchmarks.md#scope-and-schema-allocation-costs)
+measures decoding and signal retention outside the correctness suite.
+
 ## Reproduce a fast-check run
 
 CI chooses one fresh signed 32-bit seed for Node and Bun. Each property runs
-100 generated cases by default. The separate pinned regression runs from its
-saved seed and shrink path. A report contains the property name, seed,
+100 generated cases by default. Each pinned regression runs from its saved
+seed and shrink path. A report contains the property name, seed,
 runtime, fast-check version, run and shrink counts, and the path when available.
 Failures also include fast-check's counterexample and scheduler trace when
 applicable. Locally, failures write to `fuzz-results/`. Set `FUZZ_REPORT_DIR`
@@ -68,16 +82,23 @@ For Bun, use `bun test` with the same file, filter, and environment variables.
 Target the single property named in the report when supplying a path. Omit
 `FC_PATH` to repeat a full seeded run.
 
-| Report property      | Test file                      | Test name filter                        |
-| -------------------- | ------------------------------ | --------------------------------------- |
-| retry-lifecycle      | src/bounds-fuzzer.test.ts      | matches a retry state machine           |
-| recover-dispatch     | src/bounds-fuzzer.test.ts      | dispatches once                         |
-| invalid-budgets      | src/bounds-fuzzer.test.ts      | rejects invalid budgets                 |
-| fork-each            | src/fork-each-schedule.test.ts | preserves primary and suppressed errors |
-| fork-each-regression | src/fork-each-schedule.test.ts | replays the minimized                   |
-| nested-iterators     | src/iterator-fuzzer.test.ts    | unwinds nested iterators                |
-| ndjson               | src/stream-fuzzer.test.ts      | matches a whole-buffer                  |
-| optimizer            | src/unplugin/transform.test.ts | preserves outcomes and effect order     |
+| Report property              | Test file                      | Test name filter                        |
+| ---------------------------- | ------------------------------ | --------------------------------------- |
+| retry-lifecycle              | src/bounds-fuzzer.test.ts      | matches a retry state machine           |
+| recover-dispatch             | src/bounds-fuzzer.test.ts      | dispatches once                         |
+| invalid-budgets              | src/bounds-fuzzer.test.ts      | rejects invalid budgets                 |
+| fork-each                    | src/fork-each-schedule.test.ts | preserves primary and suppressed errors |
+| fork-each-regression         | src/fork-each-schedule.test.ts | replays the minimized                   |
+| nested-iterators             | src/iterator-fuzzer.test.ts    | unwinds nested iterators                |
+| ndjson                       | src/stream-fuzzer.test.ts      | matches a whole-buffer                  |
+| select-fairness              | src/select.test.ts             | gives every ready source                |
+| select-cleanup               | src/select.test.ts             | joins interrupted pulls                 |
+| broadcast-delivery           | src/broadcast-fuzzer.test.ts   | delivers ordered prefixes               |
+| broadcast-cleanup            | src/broadcast-fuzzer.test.ts   | joins a pending pull                    |
+| broadcast-cleanup-regression | src/broadcast-fuzzer.test.ts   | replays the duplicated rollback         |
+| parse-schema                 | src/parse.test.ts              | matches the vendor                      |
+| recovery-ferry               | src/unplugin/transform.test.ts | replays ferry credits                   |
+| optimizer                    | src/unplugin/transform.test.ts | preserves outcomes and effect order     |
 
 The hand-written scope, resource, stream, and forkEach seed sweeps replay their
 fixed ranges directly from the test files.

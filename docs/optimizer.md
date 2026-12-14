@@ -2,10 +2,10 @@
 
 # Build-Time Optimizer
 
-Yeet ships an optional unplugin optimizer. Your source stays the same; the
-plugin looks for inline generator calls to `either`, `validate`, `firstOf`, and
-`collect` that it can prove, then lowers them into plain early-return or
-accumulator JavaScript. It also fuses yeet's own constructors and guards when
+Yeet's optional unplugin optimizer turns supported inline generators in
+`either`, `validate`, `firstOf` and `collect` into ordinary JavaScript
+branches and loops. It can [specialize `recover`](#recovering-a-payment)
+even outside a generator. It also fuses yeet's own constructors and guards when
 they are consumed immediately, removing intermediate `Either` values as well
 as the generator. `capture(...)` is understood as a local outcome
 boundary in lowered generators. If the plugin cannot prove the shape, it leaves
@@ -14,16 +14,64 @@ the original runtime call exactly where it found it.
 Both the root `either` and the sequential `@big-time/yeet/flow` entry are
 recognized. A transformed sequential flow imports its helpers from `/flow`.
 
+### Recovering a payment
+
+In [the ferry](../examples/nightmare-vii.mts), the bank may already have
+paid a passenger. Only a duplicate needs the amount checked.
+
+```ts
+return recover(issueCredit(books, ticket), {
+  AlreadyPaid: (prior) =>
+    either(function* () {
+      yield* ensure(prior.cents === ticket.cents, () => ({
+        _tag: 'DisputedFare',
+        id: prior.id,
+        paid: prior.cents,
+        due: ticket.cents,
+      }))
+      return ticket
+    }),
+})
+```
+
+The optimizer can simplify this in two steps.
+
+1. **Static dispatch.** An inline object of distinct, literal keys and
+   arrow handlers becomes a tag switch. The producer runs once before
+   the recovery boundary. A success or an unmatched failure keeps its
+   identity. A match reads the error again for the selected handler,
+   as the interpreter does. Throwing tag lookups and handler defects
+   become `Rejected`. Computed keys, getters, methods, spreads, reserved
+   tags and dynamic maps keep the runtime call.
+2. **Local producer inlining.** For a direct `return recover(...)` with
+   one handler, the optimizer recognizes a private, single-use module
+   function with one matching literal `left({ _tag: … })` branch and
+   a final `right(...)`. The success path returns directly. The failure
+   path sends the payload straight to the handler, skipping the temporary
+   `Left` and tag switch. A nullish handler result reconstructs the
+   original failure. The generated handler runs outside the producer's
+   local bindings. The original declaration remains available for the
+   bundler to tree-shake.
+
+The inliner checks bindings and accepts a limited set of statements and
+arguments. Shadowed free names, shared producers, nested functions and
+frame-sensitive operations such as `this` or `arguments` keep the producer
+call. Static dispatch can still apply. [Benchmark and method](benchmarks.md#ferry-credit-recovery)
+
 ### Async steps
 
 In an async `either`, the optimizer recognizes direct imports of `attempt`
 from the root and `/flow`, including aliases. It evaluates both arguments in
-order, then invokes and awaits the thunk inside a `try` block. On failure,
+order, then awaits the existing promise or calls and awaits the thunk inside a `try` block. On failure,
 it returns a `Left` containing the mapped error or a `Rejected` value.
 A mapper that throws yields `Rejected`. An exception while constructing
 the mapper reaches any local catch first. The generated runner captures
 uncaught exceptions just like the interpreter. A wrapper or local variable can hide an operation from
-static analysis, so the generated code checks for a lazy step at runtime.
+static analysis, so the generated code checks for an attempt step at runtime.
+
+For `ensure(value, guard, onFail)`, generated code evaluates all three
+arguments once in order. It calls the guard and only invokes the factory
+on failure. A throw from either callback becomes `Rejected`.
 
 A returned `Left` bypasses the mapper. A returned `Right` supplies its
 payload. The generated code checks live outcomes with `isEither`, so
@@ -31,8 +79,8 @@ a serialized envelope remains ordinary data. The `scoped` runner always retains 
 
 For `yield* recover(...)` and `yield* await` of `deadline`, `retry` or
 `scoped`, a known import guarantees a settled outcome. The optimizer
-keeps the call and the `Left` check, then awaits the success value. It
-can omit the check for a lazy `Attempt`. Aliased imports qualify.
+keeps the `Left` check and awaits the success value. It leaves scope calls
+intact and skips the check for an `Attempt`. Aliased imports qualify.
 Shadowed functions and unknown wrappers retain the runtime check.
 [Recovery measurements](benchmarks.md#recovery-deadlines-and-retries)
 Keep `yield* signal.acquire(...)` and `yield* signal.spawn(...)` in that
@@ -161,35 +209,34 @@ generator-runtime throughput. The benchmark checks both alternating inputs
 and verifies that the generated module has no remaining references to the
 imported combinators before starting the timer.
 
-| Fixture                        | Node 26.14.0 | Bun 1.4.5 |
-| ------------------------------ | -----------: | --------: |
-| Single sync success            |       30.11× |     4.97× |
-| Two sync successes             |        8.31× |     3.62× |
-| Sync short-circuit             |       11.22× |    11.26× |
-| Two async successes            |        5.23× |     3.84× |
-| Async short-circuit            |        6.95× |     5.60× |
-| Validation, both pass          |       10.47× |    10.62× |
-| Validation, both fail          |        9.58× |     8.49× |
-| First success on third attempt |       11.76× |     8.62× |
-| Guards, success                |        9.64× |    10.64× |
-| Guards, failure                |       13.10× |    10.44× |
-| Capture, cached success        |        9.66× |     7.72× |
-| Capture, fallback              |        8.86× |     4.29× |
-| JSON document                  |        2.07× |     2.02× |
-| NDJSON item loop               |        1.26× |     1.40× |
-| SSE item loop                  |        1.18× |     1.32× |
-| Collect 10 items               |        6.41× |     4.70× |
-| Collect 100 items              |        3.62× |     4.41× |
+| Fixture                        | Node 26.8.1 | Bun 1.4.5 |
+| ------------------------------ | ----------: | --------: |
+| Single sync success            |      26.33× |     5.85× |
+| Two sync successes             |       6.46× |     4.21× |
+| Sync short-circuit             |      12.79× |    17.24× |
+| Two async successes            |       2.12× |     2.89× |
+| Async short-circuit            |       6.95× |     4.96× |
+| Validation, both pass          |      11.19× |    13.13× |
+| Validation, both fail          |      12.51× |     7.47× |
+| First success on third attempt |       9.02× |    11.57× |
+| Guards, success                |       6.36× |    10.86× |
+| Guards, failure                |      11.20× |    11.85× |
+| Capture, cached success        |       9.10× |    13.19× |
+| Capture, fallback              |       6.74× |     4.48× |
+| JSON document                  |       2.14× |     1.97× |
+| NDJSON item loop               |       1.22× |     1.49× |
+| SSE item loop                  |       1.19× |     1.27× |
+| Collect 10 items               |       6.12× |     5.13× |
+| Collect 100 items              |       3.85× |     4.44× |
 
-The collect fixtures use braced loop bodies. In the previous benchmark the
-unbraced loops took the runtime fallback on both sides of the comparison.
+The collect fixtures use braced loop bodies so both sizes qualify for lowering.
 See the [benchmark guide](./benchmarks.md) for the timing profile and raw data.
 
 ### Cost of the correctness fixes
 
-A separate run compared generated code from the previous optimizer
-(`478ee18`) with this revision on the same fixtures, dependencies, and quick
-profile. Each cell shows **previous → current batches per second**. The async
+This historical comparison measured generated code before (`478ee18`)
+and after the thenable correctness fixes on the same fixtures, dependencies
+and quick profile. Each cell shows **before → after batches per second**. The async
 fixture uses 64 invocations per batch and the three stream fixtures use 16.
 These fixtures exercise ordinary success values. The new code also awaits
 thenable payloads at async delegation and return sites.
