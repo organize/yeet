@@ -8,11 +8,13 @@ Import result constructors and `outcomeTag` from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
-Import createTrace and formatTrace from `@big-time/yeet/diagnostics`.
+Import createTrace, named, explain and formatTrace from `@big-time/yeet/diagnostics`.
 Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
 live operations including named broadcast queues and select inputs.
 Set capacity to bound retained events or use zero with onEvent to stream only.
 formatTrace(trace.snapshot()) renders retained history and live work.
+Use named(label, callback) to identify tasks and explain(trace.snapshot())
+to follow primary failures and inspect failed releases per root.
 
 ## Core idiom
 

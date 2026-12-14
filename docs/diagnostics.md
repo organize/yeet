@@ -79,6 +79,60 @@ and will stay out of the recording.
 - `pending` contains the latest event for each open operation. Ordinary
   promises inside a body are visible only through their owning operation.
 
+## Which failure escaped?
+
+A card charge fails, then closing the ledger fails too. Give the callbacks
+labels so that the incident report can identify both pieces of work.
+
+```ts
+import { left, right, scoped } from '@big-time/yeet'
+import { createTrace, explain, named } from '@big-time/yeet/diagnostics'
+
+const recording = createTrace()
+const charge = named('charge-card', () => left({ _tag: 'Declined' }))
+
+const payment = await scoped(
+  recording.signal,
+  named('checkout', async function* (owner) {
+    yield* owner.acquire(
+      named('ledger', () => right('open')),
+      async () => Promise.reject('disk offline'),
+    )
+    return yield* await owner.fork(charge)
+  }),
+)
+// payment: Exit<{ readonly _tag: 'Declined' }, never>
+
+const report = explain(recording.snapshot())
+// report: TraceExplanation
+console.log(report.summary)
+```
+
+```text
+"checkout" · failure
+  "Declined" in "charge-card"
+  Releases · 0 succeeded, 1 failed
+  Release failed in "ledger"
+```
+
+The caller receives `Suppressed`. The report follows the primary cause
+back to the charge. The ledger appears separately under `failedReleases`.
+A release inherits its acquisition label unless the disposer has its own.
+
+Use `named(label, callback)` with scopes, deadline and retry bodies, fork
+groups, individual forks, spawned tasks, workers and acquisitions. It returns
+a new callable and leaves the original alone. A label adds no await boundary.
+A named worker still has its input index. Stream keys remain in `name` and
+the optional callback label lives in `label`.
+
+Each entry in `report.roots` describes one visible root in launch order.
+A failed root's `chain` starts with its final event and follows recorded
+causes to `origin`. Successful and pending roots have empty chains, even if
+a retry failed earlier. The cancellation and release lists include the
+whole visible subtree, including race losers. If a link falls outside the
+retained window, `origin` is undefined. Check `report.dropped` before using
+counts from a bounded recording. With no history, only live roots are visible.
+
 ## Watching a slow consumer
 
 The archive has stopped reading. With a queue of two entries the producer
@@ -170,7 +224,7 @@ The recorder ignores thrown errors and rejected promises from the observer.
 Keep the callback short. It runs on the application's thread.
 
 Snapshots retain event metadata and string error tags. They omit payloads,
-stack traces, resources and raw abort reasons. Treat tags and input names as public data.
+stack traces, resources and raw abort reasons. Treat labels, tags and input names as public data.
 For long-running jobs, choose a bounded capacity. Without a traced signal, the runtime creates no events. The recorder
 and renderer ship together in the optional diagnostics entry point.
 

@@ -56,6 +56,17 @@ back, the office receives `Suppressed` with `Recount` as the primary error
 and a single `Rejected` cleanup failure. Losing the recount would leave
 the official explanation for cancelling an election as “Bent crowbar”.
 
+The last lines come from [`explain`](diagnostics.md#which-failure-escaped).
+The clerk can file them without knowing the order in which the vans parked.
+
+```text
+deadline #1 · failure
+  "Recount" in "Harbour"
+  Cancellation requests · 2
+  Releases · 2 succeeded, 1 failed
+  Release failed in "Hill sack"
+```
+
 ## Audit the audit
 
 Run the file without an argument for a quiet replay. All three routes take

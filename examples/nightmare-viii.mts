@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 
-import { createTrace, formatTrace } from '../src/diagnostics.ts'
+import { createTrace, formatTrace, named, explain } from '../src/diagnostics.ts'
 import { deadline, left, retry, right, type ScopeSignal } from '../src/index.ts'
 
 // The Office of Premature Congratulations
@@ -44,7 +44,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
   function dispatch(route: Route) {
     return async function* (crew: ScopeSignal) {
       const sack = yield* crew.acquire(
-        () => right(new Set<string>()),
+        named(`${route} sack`, () => right(new Set<string>())),
         async (letters) => {
           returned.push(route)
           if (returned.length === routes.length) unloading.resolve()
@@ -90,7 +90,8 @@ async function shift(recount: Route | undefined, traced: boolean) {
   const job = deadline(
     { ms: 5000, ...(trace && { signal: trace.signal }) },
     async function* (office) {
-      return yield* await office.forkAll(routes.map(dispatch))
+      const vans = routes.map((route) => named(route, dispatch(route)))
+      return yield* await office.forkAll(vans)
     },
   )
 
@@ -105,6 +106,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
       assert.ok(jam)
       const van = live.events.find((event) => event.id === jam.parent)
       assert.equal(van?.index, routes.indexOf(stuck))
+      assert.equal(van.label, stuck)
       const winner = live.events.find(
         (event) =>
           event.kind === 'forkAll' &&
@@ -129,7 +131,20 @@ async function shift(recount: Route | undefined, traced: boolean) {
   assert.equal([...attempts.values()].filter((count) => count === 2).length, 3)
   assert.equal(delivered.size, recount ? 0 : 36)
   assert.equal(recovered.size, recount ? 36 : 0)
-  assert.equal(trace?.snapshot().pending.length ?? 0, 0)
+  if (trace) {
+    const snapshot = trace.snapshot()
+    assert.equal(snapshot.pending.length, 0)
+    const report = explain(snapshot)
+    const office = report.roots[0]!
+    assert.equal(office.origin?.label, recount)
+    assert.equal(office.cancellations.length, recount ? 2 : 0)
+    assert.equal(office.releases.length, routes.length)
+    assert.deepEqual(
+      office.failedReleases.map((event) => event.label),
+      recount ? [`${stuck} sack`] : [],
+    )
+    if (recount && process.argv[2] === recount) console.log(report.summary)
+  }
   if (recount) {
     assert.equal(outcome._tag, 'Left')
     assert.deepEqual(outcome.error, {

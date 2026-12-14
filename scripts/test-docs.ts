@@ -55,6 +55,12 @@ assert.deepEqual(live.pending.map(event => event.kind), ['scoped','release'])
 assert.equal(JSON.parse(report).pending.length, 0)
 assert.deepEqual(outcome, y.left({_tag:'Declined'}))
 `,
+  explanation: `
+${checked(snippets('docs/diagnostics.md')("named('charge-card'"), 'Charge', 'typeof payment')}
+assert.equal(report.roots[0]?.origin?.label,'charge-card')
+assert.equal(report.roots[0]?.failedReleases[0]?.label,'ledger')
+assert.equal(report.roots[0]?.root.primaryTag,'Declined')
+`,
   backpressure: `
 ${checked(snippets('docs/diagnostics.md')('const trace = createTrace({ capacity: 64 })'), 'Broadcast', 'typeof result')}
 type Live = Check<Same<typeof live, readonly import('@big-time/yeet/diagnostics').PendingOperation[]>>

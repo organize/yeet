@@ -31,8 +31,9 @@ with `snapshot().pending`, in microseconds. The latter copies history.
 Sub-microsecond readings approach the timer resolution. The useful distinction
 is how the cost scales with history. See [controlling history](diagnostics.md#controlling-history)
 for capacity settings. The tables below describe the earlier recorder pass
-before bounded history and stream inspection. With stream inspection, the
-minified browser bundle for `scoped` is 6,286 bytes gzipped.
+before bounded history and stream inspection. The minified browser bundle for
+`scoped` measured 6,286 bytes gzipped after stream inspection and 6,363 bytes
+after adding task labels and preserving causal links across cleanup.
 
 ## Diagnostics under load
 
