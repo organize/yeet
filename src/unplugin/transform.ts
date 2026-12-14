@@ -3,6 +3,8 @@ import { parse } from '@babel/parser'
 import traverse, { type NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 
+import { lowerRecovery } from './recovery.ts'
+
 export type YeetTransformOptions = {
   moduleNames?: readonly string[]
   streamModuleNames?: readonly string[]
@@ -15,7 +17,7 @@ export type YeetTransformResult = {
   bailed: number
 }
 
-type CombinatorName = 'either' | 'validate' | 'firstOf' | 'collect'
+type CombinatorName = 'recover' | 'either' | 'validate' | 'firstOf' | 'collect'
 type EitherIntrinsicName =
   | 'attempt'
   | 'ensure'
@@ -56,6 +58,7 @@ const FLOW_MODULE = '@big-time/yeet/flow'
 const DEFAULT_MODULE_NAMES = ['@big-time/yeet', 'yeet', FLOW_MODULE]
 const DEFAULT_STREAM_MODULE_NAMES = ['@big-time/yeet/stream', 'yeet/stream']
 const COMBINATOR_NAMES = new Set<CombinatorName>([
+  'recover',
   'either',
   'validate',
   'firstOf',
@@ -79,7 +82,7 @@ const HELPER_IMPORTS = {
   left: 'left',
   right: 'right',
 } satisfies Record<HelperKey, string>
-const MAYBE_COMBINATOR = /\b(?:either|validate|firstOf|collect)\b/
+const MAYBE_COMBINATOR = /\b(?:either|validate|firstOf|collect|recover)\b/
 
 export function transformYeet(
   code: string,
@@ -141,14 +144,22 @@ function getYeetCombinatorImport(
   const callee = path.get('callee') as NodePath<t.Identifier>
   const binding = path.scope.getBinding(callee.node.name)
   const bindingPath = binding?.path
-  if (!bindingPath?.isImportSpecifier()) return undefined
+  if (
+    !bindingPath?.isImportSpecifier() ||
+    bindingPath.node.importKind === 'type'
+  )
+    return undefined
 
   const imported = bindingPath.node.imported
   const name = t.isIdentifier(imported) ? imported.name : imported.value
   if (!isCombinatorName(name)) return undefined
 
   const declaration = bindingPath.parentPath
-  if (!declaration.isImportDeclaration()) return undefined
+  if (
+    !declaration.isImportDeclaration() ||
+    declaration.node.importKind === 'type'
+  )
+    return undefined
 
   const source = declaration.node.source.value
   return moduleNames.includes(source) ? { name, source } : undefined
@@ -176,8 +187,7 @@ function getEitherIntrinsicCall(
   if (!callee.isIdentifier()) return undefined
 
   const name = getImportedName(callee, source)
-  // Keep the runtime call for dispatch or ownership. These results are
-  // already settled, so they cannot be lazy attempts.
+  // Recovery and scope results are settled, even when dispatch stays dynamic.
   if (
     name === 'recover' ||
     (awaited && (name === 'deadline' || name === 'retry' || name === 'scoped'))
@@ -192,16 +202,13 @@ function getEitherIntrinsicCall(
   }
 
   const intrinsic = name as EitherIntrinsicName
-  const expectedArguments =
-    intrinsic === 'ensure' || intrinsic === 'ensureNotNull' ? 2 : 1
+  const arity = expression.node.arguments.length
   if (intrinsic === 'attempt') {
-    if (
-      !path.getFunctionParent()?.node.async ||
-      ![1, 2].includes(expression.node.arguments.length)
-    )
+    if (!path.getFunctionParent()?.node.async || ![1, 2].includes(arity))
       return undefined
-  } else if (expression.node.arguments.length !== expectedArguments)
-    return undefined
+  } else if (intrinsic === 'ensure') {
+    if (arity !== 2 && arity !== 3) return undefined
+  } else if (arity !== (intrinsic === 'ensureNotNull' ? 2 : 1)) return undefined
 
   const args: t.Expression[] = []
   for (const input of expression.node.arguments) {
@@ -217,10 +224,18 @@ function getImportedName(
   source: string,
 ): string | undefined {
   const bindingPath = path.scope.getBinding(path.node.name)?.path
-  if (!bindingPath?.isImportSpecifier()) return undefined
+  if (
+    !bindingPath?.isImportSpecifier() ||
+    bindingPath.node.importKind === 'type'
+  )
+    return undefined
 
   const declaration = bindingPath.parentPath
-  if (!declaration.isImportDeclaration()) return undefined
+  if (
+    !declaration.isImportDeclaration() ||
+    declaration.node.importKind === 'type'
+  )
+    return undefined
   const imported = bindingPath.node.imported
   const name = t.isIdentifier(imported) ? imported.name : imported.value
   const from = declaration.node.source.value
@@ -246,6 +261,19 @@ function lowerCombinatorCall(
   target: { readonly name: CombinatorName; readonly source: string },
   state: TransformState,
 ): boolean {
+  if (target.name === 'recover') {
+    const program = callPath.scope.getProgramParent().path
+    if (!program.isProgram()) return false
+    return lowerRecovery(
+      callPath,
+      (callee) => getImportedName(callee, target.source),
+      () =>
+        getHelper(
+          ensureHelpers(program, target.source, state, ['left']),
+          'left',
+        ),
+    )
+  }
   const [callback] = callPath.get('arguments')
   if (callback?.isFunctionExpression() && needsGeneratorFrame(callback))
     return false
@@ -1062,12 +1090,15 @@ function mappedFailure(
   path: NodePath<t.YieldExpression>,
   left: t.Identifier,
   expression: t.Expression,
+  condition?: t.Expression,
 ): t.TryStatement {
   const cause = path.scope.generateUidIdentifier('defect')
   const fail = (value: t.Expression) =>
     generatedReturn(t.callExpression(t.cloneNode(left), [value]))
   return t.tryStatement(
-    t.blockStatement([fail(expression)]),
+    t.blockStatement([
+      condition ? t.ifStatement(condition, fail(expression)) : fail(expression),
+    ]),
     t.catchClause(
       cause,
       t.blockStatement([
@@ -1082,8 +1113,8 @@ function mappedFailure(
   )
 }
 
-// Capture both arguments before entering the try. Only invoking the thunk
-// and awaiting its result belong to the rejection boundary.
+// Capture both arguments before entering the try. Only invoking a thunk
+// and awaiting the operation belong to the rejection boundary.
 function buildAttemptRewrite(
   path: NodePath<t.YieldExpression>,
   statement: NodePath<t.Statement>,
@@ -1114,7 +1145,20 @@ function buildAttemptRewrite(
     )
   }
   const discard = isDirectYieldExpressionStatement(path)
-  const call = t.awaitExpression(t.callExpression(t.cloneNode(thunk), []))
+  const invoke = t.callExpression(t.cloneNode(thunk), [])
+  const call = t.awaitExpression(
+    t.isArrowFunctionExpression(work) || t.isFunctionExpression(work)
+      ? invoke
+      : t.conditionalExpression(
+          t.binaryExpression(
+            '===',
+            t.unaryExpression('typeof', t.cloneNode(thunk)),
+            t.stringLiteral('function'),
+          ),
+          invoke,
+          t.cloneNode(thunk),
+        ),
+  )
   prelude.push(
     t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(value))]),
     t.tryStatement(
@@ -1263,32 +1307,52 @@ function buildEitherYieldRewrite(
 
   const value = path.scope.generateUidIdentifier('yeetValue')
   const onFail = path.scope.generateUidIdentifier('yeetOnFail')
-  const failure = t.callExpression(t.cloneNode(onFail), [])
-  const fail = t.ifStatement(
-    intrinsic.name === 'ensure'
-      ? t.unaryExpression('!', t.cloneNode(value))
-      : t.binaryExpression('==', t.cloneNode(value), t.nullLiteral()),
-    t.blockStatement([mappedFailure(path, helper('left'), failure)]),
-  )
-
+  const third = intrinsic.arguments[2]
+  const conditionOnly = intrinsic.name === 'ensure' && !third
+  const bindings = [constDeclaration(value, first)]
+  let fail: t.Statement
+  if (third) {
+    // Evaluate all arguments before invoking the predicate. Both callbacks
+    // are inside the failure boundary, but their argument expressions aren't.
+    const predicate = path.scope.generateUidIdentifier('predicate')
+    bindings.push(
+      constDeclaration(predicate, second),
+      constDeclaration(onFail, third),
+    )
+    fail = mappedFailure(
+      path,
+      helper('left'),
+      t.callExpression(t.cloneNode(onFail), [t.cloneNode(value)]),
+      t.unaryExpression(
+        '!',
+        t.callExpression(t.cloneNode(predicate), [t.cloneNode(value)]),
+      ),
+    )
+  } else {
+    bindings.push(constDeclaration(onFail, second))
+    fail = t.ifStatement(
+      conditionOnly
+        ? t.unaryExpression('!', t.cloneNode(value))
+        : t.binaryExpression('==', t.cloneNode(value), t.nullLiteral()),
+      t.blockStatement([
+        mappedFailure(
+          path,
+          helper('left'),
+          t.callExpression(t.cloneNode(onFail), []),
+        ),
+      ]),
+    )
+  }
   return {
     path,
     statement,
-    replacement:
-      intrinsic.name === 'ensure'
-        ? t.unaryExpression('void', t.numericLiteral(0))
-        : asyncGenerator
-          ? t.awaitExpression(t.cloneNode(value))
-          : t.cloneNode(value),
-    removeStatement:
-      intrinsic.name === 'ensure' && isDirectYieldExpressionStatement(path),
-    prelude: [
-      t.variableDeclaration('const', [
-        t.variableDeclarator(t.cloneNode(value), t.cloneNode(first, true)),
-        t.variableDeclarator(t.cloneNode(onFail), t.cloneNode(second, true)),
-      ]),
-      fail,
-    ],
+    replacement: conditionOnly
+      ? t.unaryExpression('void', t.numericLiteral(0))
+      : asyncGenerator
+        ? t.awaitExpression(t.cloneNode(value))
+        : t.cloneNode(value),
+    removeStatement: conditionOnly && isDirectYieldExpressionStatement(path),
+    prelude: [...bindings, fail],
   }
 }
 

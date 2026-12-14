@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, expectTypeOf, it } from 'vitest'
 
 import {
   either,
@@ -88,4 +88,48 @@ it('checks live outcomes without reading a user tag or throwing on revoked proxi
     return serialized
   })
   expect(result._tag === 'Right' && result.value).toBe(serialized)
+})
+
+it('narrows a delegated value with a guard and keeps the original object', () => {
+  type Item = { kind: 'receipt'; id: number } | { kind: 'draft' }
+  const read = (item: Item) =>
+    either(function* () {
+      const receipt = yield* ensure(
+        item,
+        (x) => x.kind === 'receipt',
+        (x) => ({ _tag: 'Unposted', item: x }),
+      )
+      expectTypeOf(receipt).toEqualTypeOf<{ kind: 'receipt'; id: number }>()
+      return receipt
+    })
+  const receipt = { kind: 'receipt', id: 2 } as const
+  const hit = read(receipt)
+  expect(hit._tag === 'Right' && hit.value).toBe(receipt)
+  expect(read({ kind: 'draft' })).toEqual(
+    left({ _tag: 'Unposted', item: { kind: 'draft' } }),
+  )
+  const present = <T>(x: T) => ensureNotNull(x, () => 'Missing')
+  expectTypeOf(present<unknown>).returns.toEqualTypeOf<
+    Either<Rejected | 'Missing', NonNullable<unknown>>
+  >()
+})
+
+it('captures guard defects and calls the error factory only on a failed check', () => {
+  const calls: number[] = []
+  const check = (n: number) =>
+    ensure(
+      n,
+      (value) => {
+        if (value < 0) throw 'predicate'
+        return value > 0
+      },
+      (value) => {
+        calls.push(value)
+        throw 'factory'
+      },
+    )
+  expect(check(1)).toEqual(right(1))
+  expect(check(-1)).toEqual(left({ _tag: 'Rejected', cause: 'predicate' }))
+  expect(check(0)).toEqual(left({ _tag: 'Rejected', cause: 'factory' }))
+  expect(calls).toEqual([0])
 })

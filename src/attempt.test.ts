@@ -209,3 +209,72 @@ it('preserves one live outcome layer and leaves tagged data alone', async () => 
     }),
   ).toEqual(right(data))
 })
+
+it('observes an eager rejection before delegation and maps it once', async () => {
+  const seen: unknown[] = []
+  const step = attempt(Promise.reject<number>('late'), (cause) => {
+    seen.push(cause)
+    return { _tag: 'Offline', cause }
+  })
+  await Promise.resolve()
+  expect(seen).toEqual(['late'])
+  const read = async () =>
+    either(async function* () {
+      return yield* step
+    })
+  const first = await read()
+  expectTypeOf(first).toEqualTypeOf<
+    Either<
+      Rejected | { readonly _tag: 'Offline'; readonly cause: unknown },
+      number
+    >
+  >()
+  expect(first).toEqual(left({ _tag: 'Offline', cause: 'late' }))
+  expect(await read()).toBe(first)
+  expect(seen).toHaveLength(1)
+})
+
+it('shares a single thenable observation and preserves a fulfilled domain error', async () => {
+  const miss = left('missing')
+  let reads = 0
+  const pending = {
+    // oxlint-disable-next-line unicorn/no-thenable
+    get then() {
+      reads++
+      const promise = Promise.resolve(miss)
+      return promise.then.bind(promise)
+    },
+  }
+  const step = attempt(pending, () => 'offline' as const)
+  const result = await either(async function* () {
+    const n = yield* attempt(Promise.resolve(right(42)))
+    expectTypeOf(n).toEqualTypeOf<number>()
+    return yield* step
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Either<Rejected | 'missing' | 'offline', never>
+  >()
+  expect(result).toBe(miss)
+  expect(reads).toBe(1)
+})
+
+it('isolates overlapping cursors while sharing an eager operation', async () => {
+  let starts = 0
+  const deferred = Promise.withResolvers<number>()
+  const operation = attempt(async () => {
+    starts++
+    return deferred.promise
+  })
+  const shared = attempt(deferred.promise)
+  const cursors = [operation, operation, shared, shared].map((step) =>
+    step[Symbol.asyncIterator](),
+  )
+  const pending = cursors.map(async (cursor) => cursor.next())
+  expect(starts).toBe(2)
+  for (const cursor of cursors)
+    expect(await cursor.next()).toEqual({ done: true, value: undefined })
+  deferred.resolve(42)
+  for (const result of await Promise.all(pending))
+    expect(result).toEqual({ done: true, value: 42 })
+  expect(starts).toBe(2)
+})

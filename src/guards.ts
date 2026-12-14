@@ -1,32 +1,51 @@
-import { failureFrom, type Rejected } from './async.ts'
+import { failureFrom, toRejectedLeft, type Rejected } from './async.ts'
 import { type Either, type Right, right } from './either.ts'
 
 const RIGHT_VOID = /* @__PURE__ */ right(undefined) as Right<void>
 
-/**
- * Returns `Right<void>` when `cond` is `true`, otherwise calls `onFail` and
- * returns its result as `Left<E>`.
- *
- * @param cond - The condition to assert.
- * @param onFail - Produces the error value when the condition is false.
- */
+/** Check a condition. Only a false condition calls the error factory. */
 export function ensure<const E>(
   cond: boolean,
   onFail: () => E,
-): Either<E | Rejected, void> {
-  return cond ? RIGHT_VOID : failureFrom(onFail)
+): Either<E | Rejected, void>
+/**
+ * Return the original value narrowed by a type guard. The error factory
+ * receives the input on failure. Throws from either callback become Rejected.
+ *
+ * @example
+ * ```ts
+ * const id = yield* ensure(input, (x) => typeof x === 'string', () => 'BadId')
+ * ```
+ */
+export function ensure<A, B extends A, const E>(
+  value: A,
+  guard: (value: A) => value is B,
+  onFail: (value: A) => E,
+): Either<E | Rejected, B>
+/** Check a value with a synchronous predicate, preserving it on success. */
+export function ensure<A, const E>(
+  value: A,
+  predicate: (value: A) => boolean,
+  onFail: (value: A) => E,
+): Either<E | Rejected, A>
+export function ensure<A, E>(
+  value: A,
+  check: (() => E) | ((value: A) => boolean),
+  onFail?: (value: A) => E,
+): Either<E | Rejected, A | void> {
+  if (onFail === undefined)
+    return value ? RIGHT_VOID : failureFrom(check as () => E)
+  try {
+    return check(value) ? right(value) : failureFrom(onFail, value)
+  } catch (cause) {
+    return toRejectedLeft(cause)
+  }
 }
 
-/**
- * Returns `Right<A>` when `value` is non-nullish, otherwise calls `onNull`
- * and returns its result as `Left<E>`.
- *
- * @param value - The potentially nullish value.
- * @param onNull - Produces the error value when `value` is `null` or `undefined`.
- */
+/** Return a non-nullish value or call the error factory for null and undefined. */
 export function ensureNotNull<A, const E>(
   value: A | null | undefined,
   onNull: () => E,
-): Either<E | Rejected, A> {
+): Either<E | Rejected, NonNullable<A>> {
   return value != null ? right(value) : failureFrom(onNull)
 }

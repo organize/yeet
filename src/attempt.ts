@@ -12,22 +12,31 @@ import {
   type Left,
 } from './either.ts'
 
-/** A lazy asynchronous step. The optimizer uses the same boundary as yield*. */
+type Work = (() => unknown) | PromiseLike<unknown>
+type Step = IteratorResult<Left<unknown>, unknown>
+
+/** A thunk runs per delegation. An eager operation shares one settled step. */
 class Attempt {
   readonly _tag = 'Attempt'
-  readonly #work: () => unknown
+  readonly #work: (() => unknown) | Promise<Step>
   readonly #onReject: (cause: unknown) => unknown
 
-  constructor(work: () => unknown, onReject: (cause: unknown) => unknown) {
-    this.#work = work
+  constructor(work: Work, onReject: (cause: unknown) => unknown) {
     this.#onReject = onReject
+    this.#work = typeof work === 'function' ? work : this.#settle(work)
   }
 
-  async #step(): Promise<IteratorResult<Left<unknown>, unknown>> {
-    const work = this.#work
+  // oxlint-disable-next-line typescript/promise-function-async
+  step(): Promise<Step> {
+    return typeof this.#work === 'function'
+      ? this.#settle(this.#work)
+      : this.#work
+  }
+
+  async #settle(work: Work): Promise<Step> {
     const onReject = this.#onReject
     try {
-      const result = await work()
+      const result = await (typeof work === 'function' ? work() : work)
       if (isEither(result)) {
         if (result._tag === 'Left') return { done: false, value: result }
         return { done: true, value: result.value }
@@ -40,20 +49,29 @@ class Attempt {
 
   // Lowered flows expect an Either instead of an iterator result.
   async run(): Promise<Either<unknown, unknown>> {
-    const step = await this.#step()
+    const step = await this.step()
     return step.done ? right(step.value) : step.value
   }
 
   [Symbol.asyncIterator](): AsyncIterator<Left<unknown>, unknown> {
-    let started = false
-    return {
-      // oxlint-disable-next-line typescript/promise-function-async
-      next: () => {
-        if (started) return Promise.resolve({ done: true, value: undefined })
-        started = true
-        return this.#step()
-      },
-    }
+    return new AttemptCursor(this)
+  }
+}
+
+// Each delegation owns one cursor, even when two flows share a step.
+class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
+  #attempt: Attempt | undefined
+
+  constructor(attempt: Attempt) {
+    this.#attempt = attempt
+  }
+
+  // oxlint-disable-next-line typescript/promise-function-async
+  next(): Promise<Step> {
+    const attempt = this.#attempt
+    if (!attempt) return Promise.resolve({ done: true, value: undefined })
+    this.#attempt = undefined
+    return attempt.step()
   }
 }
 
@@ -63,19 +81,23 @@ class Attempt {
  * Mapper defects become Rejected. A returned Left propagates without invoking
  * the mapper. A returned Right yields its payload. Use right(outcome) to
  * pass an outcome to the caller as data.
+ *
+ * A thunk runs once per delegation. An existing promise is observed
+ * immediately and shares one outcome across delegations. Use a thunk
+ * when starting the operation itself can throw.
  */
 export function attempt<T>(
-  work: () => T,
+  work: (() => T) | PromiseLike<T>,
 ): AsyncIterable<Left<Rejected | InferE<Awaited<T>>>, OutcomeValue<Awaited<T>>>
 export function attempt<T, const E>(
-  work: () => T,
+  work: (() => T) | PromiseLike<T>,
   onReject: (cause: unknown) => E,
 ): AsyncIterable<
   Left<E | Rejected | InferE<Awaited<T>>>,
   OutcomeValue<Awaited<T>>
 >
 export function attempt(
-  work: () => unknown,
+  work: Work,
   onReject: (cause: unknown) => unknown = rejected,
 ): AsyncIterable<Left<unknown>, unknown> {
   return new Attempt(work, onReject)

@@ -107,6 +107,270 @@ function simplify(value: unknown): unknown {
 }
 
 describe('yeet unplugin transform', () => {
+  it('dispatches static tags with the runtime getter order and failure boundary', async () => {
+    const source = `
+      import { recover as handle, right } from ${JSON.stringify(YEET_SOURCE)}
+      export function run(mode) {
+        const events = []
+        const note = key => {
+          events.push(key)
+          if (mode === key) throw key
+        }
+        let reads = 0
+        const failure = new Proxy(function () {}, {
+          has(_, key) { note('has'); return mode !== 'absent' },
+          get(_, key) { note('tag'); return mode === 'miss' ? 'Other' : 'Missing' }
+        })
+        const input = {
+          get _tag() { note('branch'); return mode === 'right' ? 'Right' : 'Left' },
+          get error() { note('read' + ++reads); return reads === 1 ? failure : 42 }
+        }
+        function lookup() {
+          return handle((note('produce'), input), {
+            Missing: value => {
+              note('handle')
+              return mode === 'null' ? null : right(value)
+            },
+            'Other': () => right('other')
+          })
+        }
+        try {
+          const result = lookup()
+          return { events, result: result === input ? 'same' : result }
+        } catch (escaped) { return { events, escaped } }
+      }
+    `
+    const transformed = transformYeet(source, 'dispatch.js', {
+      moduleNames: [YEET_SOURCE],
+    })
+    expect(transformed?.optimized).toBe(1)
+    expect(transformed?.code).not.toContain('handle(')
+    const runtime = await importCode(source)
+    const lowered = await importCode(transformed!.code)
+    for (const mode of [
+      'ok',
+      'right',
+      'absent',
+      'miss',
+      'null',
+      'produce',
+      'branch',
+      'read1',
+      'read2',
+      'has',
+      'tag',
+      'handle',
+    ]) {
+      expect(lowered.run(mode), mode).toEqual(runtime.run(mode))
+    }
+  })
+
+  it('leaves observable handler maps, shadowed names and reserved keys alone', () => {
+    for (const map of [
+      'handlers',
+      '{ Missing: handler }',
+      '{ ...handlers }',
+      '{ Missing() { return this } }',
+      '{ get Missing() { return handler } }',
+      '{ [key]: () => value }',
+      '{ Missing: () => a, Missing: () => b }',
+      ...['__proto__', 'Aborted', 'Suppressed', 'Rejected'].map(
+        (k) => `{${k}: () => value}`,
+      ),
+    ]) {
+      expect(
+        transformYeet(
+          `
+        import { recover } from '@big-time/yeet/flow'
+        function run(input) { return recover(input, ${map}) }
+        function local(recover) { return recover(input, { Missing: () => value }) }
+      `,
+          'dispatch.js',
+        ),
+        map,
+      ).toBeNull()
+    }
+  })
+
+  it('preserves identity and performs at most one recovery in expression position', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import { recover } from ${JSON.stringify(YEET_SOURCE)}
+      export function run() {
+        const next = left({_tag:'Denied'})
+        const inputs = [right(1), left(null), left(42), left({_tag:'Rejected'}),
+          left({_tag:'Suppressed'}), left({_tag:'Aborted'}), left({_tag:'toString'}),
+          left({_tag:'Missing'}), next]
+        return inputs.map(input => {
+          const result = recover(input, {
+            Missing: () => next,
+            Denied: () => right('denied')
+          })
+          return [result === input, result === next, result]
+        })
+      }
+    `)
+    expect(code).not.toContain('recover(')
+    expect(optimized).toEqual(runtime)
+  })
+
+  it('keeps producer effects outside the handler boundary and isolates both scopes', async () => {
+    const body = `
+      import { recover } from ${JSON.stringify(YEET_SOURCE)}
+      function issue(book, ticket) {
+        const prior = book.read(ticket)
+        if (prior) return left({_tag:'Paid', prior, amount: ticket.amount})
+        book.post(ticket)
+        return right(ticket)
+      }
+      export function run(mode) {
+        const trace = []
+        const note = (key, value) => {
+          trace.push(key)
+          if (mode === key) throw key
+          return value
+        }
+        const ticket = {get amount() {return note('amount', 20)}}
+        const prior = 'caller'
+        const book = {read: () => note('read',mode !== 'new' && mode !== 'post'), post: () => note('post')}
+        function refund() {
+          return recover(issue(note('book',book), note('ticket',ticket)), {
+            Paid: e => note('handle', mode === 'empty' ? undefined : right([prior,e.amount]))
+          })
+        }
+        try {
+          const outcome = refund()
+          return { trace, outcome: outcome.value === ticket ? 'ticket' : outcome }
+        } catch (escaped) { return { trace, escaped } }
+      }
+    `
+    for (const mode of [
+      'book',
+      'ticket',
+      'read',
+      'amount',
+      'post',
+      'handle',
+      'empty',
+      'new',
+      'duplicate',
+    ]) {
+      const { runtime, optimized, code } = await runBoth(body, [mode])
+      expect(code).not.toContain('issue(note')
+      expect(optimized, mode).toEqual(runtime)
+    }
+  })
+
+  it('retains the producer call when its frame or bindings matter', async () => {
+    for (const expression of [
+      'arguments[0]',
+      'this',
+      'rate',
+      '(() => x)()',
+      'x++',
+      'eval("x")',
+    ]) {
+      const { runtime, optimized, code } = await runBoth(`
+        import { recover } from ${JSON.stringify(YEET_SOURCE)}
+        const rate = 1
+        function issue(x) {
+          const n = ${expression}
+          if (x) return left({_tag:'Paid', n})
+          return right(x)
+        }
+        export function run() {
+          const rate = 2
+          return recover(issue(10), {Paid: e => right(e.n)})
+        }
+      `)
+      expect(code).toContain('issue(10)')
+      expect(code).not.toContain('recover(')
+      expect(optimized).toEqual(runtime)
+    }
+  })
+
+  it('requires an unambiguous producer, tag and constructor before inlining', () => {
+    for (const [declaration, failure] of [
+      ['function issue(x = 1)', "left({_tag:'Paid'})"],
+      ['export function issue(x)', "left({_tag:'Paid'})"],
+      ['function issue(x)', "left({_tag:'Paid', ...x})"],
+      ['function issue(x)', "left({_tag:'Paid', _tag:'Other'})"],
+      ['function issue(x)', 'left({_tag:x.tag})'],
+      ['function issue(x)', "left({_tag:'Other'})"],
+      ['function issue(x)', "custom({_tag:'Paid'})"],
+    ]) {
+      const result = transformYeet(
+        `
+        import { recover, left, right } from '@big-time/yeet/flow'
+        ${declaration} {
+          if (x) return ${failure}
+          return right(x)
+        }
+        function run() { return recover(issue(10), {Paid: e => right(e)}) }
+      `,
+        'bail.js',
+      )
+      expect(result?.code).toContain('issue(10)')
+    }
+  })
+
+  it('replays ferry credits, duplicates and disputed fares against the interpreter', async () => {
+    const source = `
+      import { either, ensure, left, right, recover } from ${JSON.stringify(YEET_SOURCE)}
+      function issueCredit(books, ticket) {
+        const {id, cents} = ticket
+        const prior = books.bank.get(id)
+        if (prior !== undefined) return left({_tag:'AlreadyPaid', id, cents:prior})
+        books.bank.set(id, cents)
+        books.statement.push(ticket)
+        return right(ticket)
+      }
+      function reconcile(books, ticket) {
+        return recover(issueCredit(books, ticket), {
+          AlreadyPaid: prior => either(function* () {
+            yield* ensure(prior.cents === ticket.cents, () => ({
+              _tag:'DisputedFare', id:prior.id, paid:prior.cents, due:ticket.cents
+            }))
+            return ticket
+          })
+        })
+      }
+      export function run(tickets) {
+        const books = { bank:new Map(), statement:[] }
+        const results = tickets.map(ticket => {
+          const result = reconcile(books, ticket)
+          return [result.value === ticket, result]
+        })
+        return [books.statement, results]
+      }
+    `
+    const lowered = transformYeet(source, 'ferry.js', {
+      moduleNames: [YEET_SOURCE],
+    })
+    expect(lowered?.optimized).toBe(2)
+    expect(lowered?.code.split('function reconcile')[1]).not.toContain(
+      'issueCredit(',
+    )
+    expect(lowered?.code).not.toContain('switch (')
+    expect(lowered?.code).not.toMatch(/\b(?:recover|either|ensure)\(/)
+    const runtime = await importCode(source)
+    const optimized = await importCode(lowered!.code)
+    await checkProperty(
+      'recovery-ferry',
+      fc.asyncProperty(
+        fc.array(
+          fc.record({
+            id: fc.integer({ min: 0, max: 3 }),
+            cents: fc.integer({ min: 0, max: 5 }),
+          }),
+          { maxLength: 40 },
+        ),
+        async (tickets) => {
+          expect(optimized.run(tickets)).toEqual(runtime.run(tickets))
+        },
+      ),
+    )
+  })
+
   it('skips lazy dispatch for imported recovery and awaited scope results', async () => {
     const body = `
       import {recover as handle, deadline, retry, scoped} from ${JSON.stringify(YEET_SOURCE)}
@@ -866,6 +1130,65 @@ describe('yeet unplugin transform', () => {
     expect(result?.optimized).toBe(1)
     expect(result?.code).not.toContain('read(load)')
     expect(result?.code).toContain('catch')
+  })
+
+  it('preserves predicate evaluation order, narrowing and callback defects', async () => {
+    const body = `
+      import { ensure } from ${JSON.stringify(YEET_SOURCE)}
+      export function run(mode) {
+        const events = []
+        const mark = (name, value) => (events.push(name), value)
+        const result = either(function* () {
+          const value = yield* ensure(
+            mark('input', 42),
+            mark('guard', n => {
+              events.push(n)
+              if (mode === 'predicate') throw 'guard'
+              return mode === 'pass'
+            }),
+            mark('factory', n => {
+              events.push(-n)
+              if (mode === 'factory') throw 'factory'
+              return 'invalid'
+            })
+          )
+          return value + 1
+        })
+        return { result, events }
+      }
+    `
+    for (const mode of ['pass', 'fail', 'predicate', 'factory']) {
+      const { runtime, optimized, code } = await runBoth(body, [mode])
+      expect(code).not.toContain('ensure(')
+      expect(optimized).toEqual(runtime)
+    }
+  })
+
+  it('lowers eager promises without calling them or remapping domain failures', async () => {
+    const body = `
+      import { attempt } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(mode) {
+        const events = []
+        const miss = left('missing')
+        const pending = mode === 'reject' ? Promise.reject('offline')
+          : Promise.resolve(mode === 'miss' ? miss : right(20))
+        const result = await either(async function* () {
+          const n = yield* attempt(pending, cause => {
+            events.push(cause)
+            return 'mapped'
+          })
+          const saved = attempt(Promise.resolve(right(22)))
+          const m = yield* saved
+          return n + m
+        })
+        return { result, events, same: result === miss }
+      }
+    `
+    for (const mode of ['reject', 'miss', 'success']) {
+      const { runtime, optimized, code } = await runBoth(body, [mode])
+      expect(code).not.toContain('function*')
+      expect(optimized).toEqual(runtime)
+    }
   })
 
   it('unwraps returned outcomes once in direct, discarded and indirect attempts', async () => {
