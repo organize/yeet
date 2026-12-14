@@ -61,8 +61,8 @@ export function recover(
     ((error: unknown) => Either<unknown, unknown>) | undefined
   >,
 ): Either<unknown, unknown> {
-  if (outcome._tag === 'Right') return outcome
   try {
+    if (outcome._tag === 'Right') return outcome
     const tag = domainTag(outcome.error)
     if (tag === undefined || !Object.hasOwn(handlers, tag)) return outcome
     return handlers[tag]?.(outcome.error) ?? outcome

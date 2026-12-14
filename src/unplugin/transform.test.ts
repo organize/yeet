@@ -162,6 +162,13 @@ describe('yeet unplugin transform', () => {
       'handle',
     ]) {
       expect(lowered.run(mode), mode).toEqual(runtime.run(mode))
+      if (mode === 'branch')
+        expect(runtime.run(mode)).toMatchObject({
+          result: {
+            _tag: 'Left',
+            error: { _tag: 'Rejected', cause: 'branch' },
+          },
+        })
     }
   })
 

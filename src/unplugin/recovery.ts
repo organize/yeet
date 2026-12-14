@@ -123,12 +123,12 @@ export function lowerRecovery(
     ]),
   )
   const dispatch = [
-    t.ifStatement(
-      t.binaryExpression('===', field('_tag'), t.stringLiteral('Right')),
-      pass(),
-    ),
     t.tryStatement(
       t.blockStatement([
+        t.ifStatement(
+          t.binaryExpression('===', field('_tag'), t.stringLiteral('Right')),
+          pass(),
+        ),
         t.variableDeclaration('const', [
           t.variableDeclarator(error, field('error')),
         ]),
@@ -145,8 +145,8 @@ export function lowerRecovery(
     ),
   ]
 
-  // The producer and outer tag read can throw through the caller. Only
-  // handler selection and execution belong inside the recovery boundary.
+  // Argument evaluation precedes recover. All outcome reads, including
+  // the branch tag, belong inside its defect boundary.
   if (path.parentPath.isReturnStatement()) {
     path.parentPath.replaceWith(
       t.blockStatement([
