@@ -1,9 +1,8 @@
-import type { TraceNode } from './trace-context.ts'
+import type { Scope } from './scope.ts'
 
 import {
   type Exit,
   type ForkEachTask,
-  type Rejected,
   type ScopeSignal,
   type ScopeTask,
   rejected,
@@ -21,32 +20,9 @@ export type ScopeBody<Eff extends Either<any, any>, Ret> = (
   signal: ScopeSignal,
 ) => AsyncGenerator<Eff, Ret, unknown>
 
-export type ScopeRuntime = {
-  readonly trace: TraceNode | undefined
-  readonly waitForStep: <T>(pending: Promise<T>) => Promise<T | Left<any>>
-  readonly signal: ScopeSignal
-  readonly abort: (reason?: unknown) => void
-  readonly close: () => Promise<Left<any> | undefined>
-  readonly beginAcquisition: () => boolean
-  readonly endAcquisition: () => void
-  readonly registerResource: (
-    resource: unknown,
-    release?: (resource: any) => void | PromiseLike<void>,
-    acquisition?: TraceNode,
-  ) => void
-  readonly fail: (
-    failure: Left<any>,
-    reason?: unknown,
-    cleanupFailures?: readonly Rejected[],
-  ) => void
-  readonly appendCleanupFailures: (failures: readonly Rejected[]) => void
-  readonly currentFailure: () => Left<any> | undefined
-  readonly currentCleanupFailures: () => readonly Rejected[]
-}
-
 export async function runScoped<Eff extends Either<any, any>, Ret>(
   body: ScopeBody<Eff, Ret> | AsyncGenerator<Eff, Ret, unknown>,
-  scope: ScopeRuntime,
+  scope: Scope,
   ms?: number,
 ): Promise<Either<any, any>> {
   let result: Either<any, any> | undefined
@@ -146,7 +122,7 @@ function invokeTask<E, A>(
 }
 
 export async function runScopedTask<E, A>(
-  childScope: ScopeRuntime,
+  childScope: Scope,
   task: ScopeTask<E, A> | ForkEachTask<any, E, A>,
   item?: unknown,
   index = -1,
@@ -182,7 +158,7 @@ export async function runScopedTask<E, A>(
 // A child's own failure already includes its recorded cleanup defects after
 // close. An independent body failure stays primary and receives them once.
 function finishScope<E, A>(
-  scope: ScopeRuntime,
+  scope: Scope,
   result: Exit<E, A>,
   closeFailure: Left<any> | undefined,
   ownedFailure?: Left<any>,
@@ -197,7 +173,7 @@ function finishScope<E, A>(
 }
 
 function finishScopedTaskResult<E, A>(
-  childScope: ScopeRuntime,
+  childScope: Scope,
   result: Exit<E, A>,
 ): Exit<E, A> {
   const failure = childScope.currentFailure()

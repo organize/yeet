@@ -1,0 +1,138 @@
+import type { Scope, ScopedTaskHandle } from './scope.ts'
+
+import {
+  type ScopeTask,
+  type Exit,
+  type Rejected,
+  aborted,
+  siblingSettled,
+  toRejectedLeft,
+} from './async.ts'
+import { type Left, left, right } from './either.ts'
+import {
+  cleanupFailuresFromSettledChildren,
+  leftFromCleanupFailures,
+  withSuppressed,
+} from './scope-cleanup.ts'
+
+// oxlint-disable-next-line typescript/promise-function-async
+export function forkGroup(
+  owner: Scope,
+  mode: 'forkAll' | 'forkFirst' | 'forkRace',
+  tasks: readonly ScopeTask<any, any>[],
+): Promise<Exit<any, any>> {
+  if (owner.currentFailure() !== undefined)
+    return Promise.resolve(left(aborted(owner.signal.reason)))
+  let length: number
+  try {
+    length = tasks.length
+  } catch (cause) {
+    return Promise.resolve(toRejectedLeft(cause))
+  }
+  if (length === 0) {
+    if (mode === 'forkAll') return Promise.resolve(right([]))
+    const empty =
+      mode === 'forkFirst'
+        ? left([])
+        : toRejectedLeft(
+            new TypeError('signal.forkRace() requires at least one task'),
+          )
+    return Promise.resolve(empty)
+  }
+
+  const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
+  let collected: unknown[] | undefined
+  let remaining = length
+  let settled = false
+  return new Promise((resolve) => {
+    for (let index = 0; index < length; index++) {
+      let handle: ScopedTaskHandle<any, any>
+      try {
+        const task = tasks[index]!
+        handle = owner.startScopedTask(
+          task,
+          owner.trace?.task(mode, task, index),
+        )
+      } catch (cause) {
+        // A getter can fail after earlier siblings have started. Join
+        // those siblings before reporting the launch failure.
+        settled = true
+        void abortAndCollectScopedTasks(handles, cause).then((cleanup) =>
+          resolve(withSuppressed(toRejectedLeft(cause), cleanup)),
+        )
+        return
+      }
+      handles[index] = handle
+      void handle.promise.then((result) => {
+        if (settled) return
+        const winner = handles[index]?.trace?.ended
+        handles[index] = undefined
+        // A task can return a proxied outcome. A getter failure here
+        // must settle the group rather than reject an unobserved callback.
+        let failure: Left<unknown> | undefined
+        let payload: unknown
+        try {
+          if (result._tag === 'Left') {
+            failure = result
+            payload = result.error
+          } else {
+            payload = result.value
+          }
+        } catch (cause) {
+          failure = toRejectedLeft(cause)
+          payload = failure.error
+        }
+        if (
+          (mode === 'forkAll' && !failure) ||
+          (mode === 'forkFirst' && failure)
+        ) {
+          collected ??= []
+          collected[index] = payload
+          if (--remaining > 0) return
+          settled = true
+          if (mode === 'forkAll') resolve(right(collected))
+          else resolve(left(collected))
+          return
+        }
+
+        settled = true
+        void abortAndCollectScopedTasks(
+          handles,
+          failure ? payload : siblingSettled(),
+          winner,
+        ).then((cleanup) => {
+          // A parent abort already owns the outcome. The task handles have
+          // reported their late cleanup failures to this scope as they settled.
+          const interrupted = owner.currentFailure()
+          if (interrupted) {
+            resolve(left(aborted(owner.signal.reason)))
+            return
+          }
+          const final = failure
+            ? withSuppressed(failure, cleanup)
+            : (leftFromCleanupFailures(cleanup) ?? result)
+          if (failure && final !== failure && winner !== undefined)
+            owner.trace?.link(final, winner)
+          resolve(final)
+        })
+      })
+    }
+  })
+}
+
+async function abortAndCollectScopedTasks(
+  handles: readonly (ScopedTaskHandle<any, any> | undefined)[],
+  reason: unknown,
+  cause?: number,
+): Promise<readonly Rejected[]> {
+  const promises: Promise<Exit<any, any>>[] = []
+  for (const handle of handles) {
+    if (handle === undefined) continue
+
+    handle.abort(reason, cause)
+    promises.push(handle.promise)
+  }
+
+  if (promises.length === 0) return []
+  return cleanupFailuresFromSettledChildren(await Promise.allSettled(promises))
+}

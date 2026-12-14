@@ -359,15 +359,10 @@ type TaskValue<R> =
     ? OutcomeValue<Ret>
     : InferA<Awaited<R>>
 
-/** Extract domain failures from a task's yielded steps and return value. */
-type ScopeTaskError<T> = T extends (signal: ScopeSignal) => infer R
-  ? TaskError<R>
-  : never
-
-/** Extract the success value returned by an ordinary or generator task. */
-type ScopeTaskValue<T> = T extends (signal: ScopeSignal) => infer R
-  ? TaskValue<R>
-  : never
+// Groups infer a tuple of callbacks. Reuse the same outcome inference as
+// fork, spawn and forkEach for each callback's return type.
+type ScopeTaskError<T extends ScopeTask<any, any>> = TaskError<ReturnType<T>>
+type ScopeTaskValue<T extends ScopeTask<any, any>> = TaskValue<ReturnType<T>>
 
 /** Success values from `forkAll`, aligned with the input task tuple. */
 type ScopeTaskValues<T extends readonly ScopeTask<any, any>[]> = {

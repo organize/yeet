@@ -1,0 +1,127 @@
+import {
+  type Exit,
+  type OutcomeValue,
+  type ScopeDomainError,
+  type Rejected,
+  aborted,
+  toRejectedLeft,
+} from './async.ts'
+import { type Either, type Left, left } from './either.ts'
+import { domainTag, type DomainTag } from './recover.ts'
+import { runScoped, type ScopeBody } from './scope-task.ts'
+import { Scope, type GeneratorErrors } from './scope.ts'
+import { traceOf, type TraceNode } from './trace-context.ts'
+
+/** The scope's own time budget expired. */
+export type Timeout = { readonly _tag: 'Timeout'; readonly ms: number }
+
+function checkDelay(ms: number): Left<Rejected> | undefined {
+  if (!Number.isInteger(ms) || ms < 0 || ms > 2_147_483_647)
+    return toRejectedLeft(
+      new RangeError('Expected an integer delay between 0 and 2147483647 ms'),
+    )
+  return undefined
+}
+
+/** Abort on expiry and wait for the scope to finish unwinding. */
+// oxlint-disable-next-line typescript/promise-function-async
+export function deadline<Eff extends Either<any, any>, Ret>(
+  options: { readonly ms: number; readonly signal?: AbortSignal },
+  body: ScopeBody<Eff, Ret>,
+): Promise<
+  Exit<Timeout | ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
+> {
+  try {
+    const { ms, signal } = options
+    const invalid = checkDelay(ms)
+    if (invalid) return Promise.resolve(invalid)
+    const trace = traceOf(signal)?.task('deadline', body)
+    const cancelled = signal?.aborted
+    if (cancelled || ms === 0) {
+      const failure = cancelled
+        ? left(aborted(signal.reason))
+        : left({ _tag: 'Timeout', ms })
+      trace?.cancel(failure)
+      trace?.end(failure)
+      return Promise.resolve(failure)
+    }
+    return runScoped(body, new Scope(signal, trace), ms)
+  } catch (cause) {
+    return Promise.resolve(toRejectedLeft(cause))
+  }
+}
+
+// oxlint-disable-next-line typescript/promise-function-async
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    function finish() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal?.addEventListener('abort', finish, { once: true })
+  })
+}
+
+// Contextual typing checks options before it infers an inline generator's
+// yields. Allow strings during that pass, then check the inferred tags.
+type RetryTag<Eff, Ret> =
+  Either<any, any> extends Eff ? string : DomainTag<GeneratorErrors<Eff, Ret>>
+
+/** Retry selected primary domain failures after each scope closes. */
+export async function retry<Eff extends Either<any, any>, Ret>(
+  options: {
+    readonly attempts: number
+    readonly on: readonly RetryTag<Eff, Ret>[]
+    readonly backoffMs?: number
+    readonly signal?: AbortSignal
+  },
+  body: ScopeBody<Eff, Ret>,
+): Promise<
+  Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
+> {
+  let trace: TraceNode | undefined
+  let cause: number | undefined
+  try {
+    const { attempts, on, backoffMs = 0, signal } = options
+    if (!Number.isSafeInteger(attempts) || attempts < 1)
+      return toRejectedLeft(
+        new RangeError('Expected a positive safe integer number of attempts'),
+      )
+    const invalid = checkDelay(backoffMs)
+    if (invalid) return invalid
+    const tags: readonly string[] = on
+    trace = traceOf(signal)?.task('retry', body)
+    for (let n = 1; ; n++) {
+      if (signal?.aborted) break
+      const attempt = trace?.child('attempt', n, cause)
+      const result = await runScoped(body, new Scope(signal, attempt))
+      cause = attempt?.ended
+      if (result._tag === 'Right' || n === attempts) {
+        trace?.end(result, cause)
+        return result
+      }
+      const tag = domainTag(result.error)
+      if (tag === undefined || !tags.includes(tag)) {
+        trace?.end(result, cause)
+        return result
+      }
+      if (signal?.aborted) break
+      if (backoffMs) {
+        const wait = trace?.child('backoff', undefined, cause)
+        await pause(backoffMs, signal)
+        wait?.end(signal?.aborted ? left(aborted(signal.reason)) : undefined)
+        cause = wait?.ended
+      }
+    }
+    const failure = left(aborted(signal.reason))
+    trace?.cancel(failure)
+    trace?.end(failure)
+    return failure
+  } catch (cause) {
+    const failure = toRejectedLeft(cause)
+    trace?.end(failure)
+    return failure
+  }
+}

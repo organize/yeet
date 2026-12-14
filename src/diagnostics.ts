@@ -1,9 +1,53 @@
+import type { ScopeSignal } from './async.ts'
+
 import {
   context,
   type TraceNode,
   type Branch,
   type SourceState,
 } from './trace-context.ts'
+
+export {
+  explain,
+  type RootExplanation,
+  type TraceExplanation,
+} from './trace-explain.ts'
+
+const label = Symbol('Yeet task label')
+
+type Callback = (...args: never[]) => unknown
+// The argument tuple supplies contextual types from the call site while F
+// preserves overloaded and generic tasks. Standalone callbacks get a signal.
+type NamedTask<F, Args extends unknown[]> = F extends Callback
+  ? F
+  : (...args: Args) => unknown
+
+/** Give a callback a trace label. The original task stays untouched and can
+ * be reused with other labels. Calling the returned function forwards the
+ * receiver, arguments and exact result without adding an await boundary.
+ */
+export function named<
+  Args extends unknown[] = [ScopeSignal],
+  F extends Callback = Callback,
+>(name: string, task: ((...args: Args) => unknown) & F): NamedTask<F, Args>
+export function named<F extends Callback>(name: string, task: F): F {
+  if (typeof task !== 'function' || typeof name !== 'string') return task
+  return new Proxy(task, {
+    get(target, key, receiver): unknown {
+      return key === label ? name : Reflect.get(target, key, receiver)
+    },
+  })
+}
+
+function taskLabel(task: object | undefined): string | undefined {
+  if (!task) return undefined
+  try {
+    const name: unknown = Reflect.get(task, label)
+    return typeof name === 'string' ? name : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** Operations owned by a trace. Group members and workers carry an input index. */
 export type TraceKind =
@@ -45,6 +89,8 @@ type Transition<K extends TraceKind, P extends Phase> = Readonly<{
   phase: P
   cause?: number
   tag?: string
+  label?: string
+  primaryTag?: string
 }> &
   Metadata<K>
 
@@ -296,6 +342,9 @@ class Operation implements TraceNode {
   readonly #parent: Operation | undefined
   readonly #kind: TraceKind
   readonly #index: number | undefined
+  readonly #label: string | undefined
+  #bodyFailed = false
+  #normalClose = false
   #stream: StreamView | undefined
   #branches: ((index: number) => StreamView) | undefined
   #latest: TraceEvent | undefined
@@ -314,9 +363,11 @@ class Operation implements TraceNode {
     index?: number,
     cause?: number,
     stream?: StreamView,
+    name?: string,
   ) {
     this.#recording = recording
     this.#parent = parent
+    this.#label = kind === 'attempt' && parent ? parent.#label : name
     this.#stream = stream
     this.#kind = stream?.kind ?? kind
     this.#index = index
@@ -384,7 +435,7 @@ class Operation implements TraceNode {
     )
   }
 
-  #emit(phase: Phase, cause?: number, tag?: string) {
+  #emit(phase: Phase, cause?: number, tag?: string, result?: object) {
     const id = this.#recording.count + 1
     const at = this.#recording.now()
     const operation = this.#id
@@ -394,7 +445,7 @@ class Operation implements TraceNode {
     // Indexed workers dominate long streams. Allocate their frequent records
     // at final size rather than extending every event after construction.
     let event: EventFields
-    if (index !== undefined && tag === undefined) {
+    if (index !== undefined && tag === undefined && this.#label === undefined) {
       event =
         cause === undefined
           ? { id, at, operation, parent, kind, phase, index }
@@ -412,6 +463,11 @@ class Operation implements TraceNode {
       if (this.#stream && 'name' in this.#stream) entry.name = this.#stream.name
       if (cause !== undefined) entry.cause = cause
       if (tag !== undefined) entry.tag = tag
+      if (this.#label !== undefined) entry.label = this.#label
+      if (tag === 'Suppressed') {
+        const primaryTag = tagOf(field(result, 'error'))
+        if (primaryTag !== undefined) entry.primaryTag = primaryTag
+      }
       event = entry
     }
     const transition = Object.freeze(event) as TraceEvent
@@ -426,6 +482,10 @@ class Operation implements TraceNode {
   }
 
   child(kind: TraceKind, index?: number, cause?: number) {
+    return new Operation(this.#recording, this, kind, index, cause)
+  }
+
+  task(kind: TraceKind, task: object, index?: number) {
     if (kind === 'forkAll' && this.#branches && index !== undefined) {
       const stream = this.#branches(index)
       return new Operation(
@@ -433,15 +493,28 @@ class Operation implements TraceNode {
         this,
         stream.kind,
         undefined,
-        cause,
+        undefined,
         stream,
       )
     }
-    return new Operation(this.#recording, this, kind, index, cause)
+    return new Operation(
+      this.#recording,
+      this,
+      kind,
+      index,
+      undefined,
+      undefined,
+      taskLabel(task),
+    )
   }
 
   bind(signal: AbortSignal) {
     Object.defineProperty(signal, context, { value: this })
+  }
+
+  link(result: object, event: number) {
+    const origins = (this.#origins ??= new WeakMap())
+    origins.set(result, origins.has(result) ? undefined : event)
   }
 
   #origin(result?: object) {
@@ -452,6 +525,7 @@ class Operation implements TraceNode {
     // A retry can sit between an aborted parent and the active attempt.
     let ancestor = this.#parent
     while (ancestor && !ancestor.#cancellation) ancestor = ancestor.#parent
+    this.#normalClose = result === undefined
     this.#cancellation = this.#emit(
       'cancel',
       from ??
@@ -459,14 +533,18 @@ class Operation implements TraceNode {
         (ancestor && ancestor.#cancellation) ??
         this.#closing,
       result ? tagOf(result) : 'ScopeClosed',
+      result,
     )
   }
 
   close(result?: object) {
+    // Keep a primary body failure ahead of any later release defect.
+    this.#bodyFailed = field(result, '_tag') === 'Left'
     this.#closing = this.#emit(
       'closing',
       this.#cancellation ?? this.#origin(result),
       tagOf(result),
+      result,
     )
   }
 
@@ -481,18 +559,18 @@ class Operation implements TraceNode {
     this.ended = this.#emit(
       phase,
       from ??
-        this.#cancellation ??
+        (this.#normalClose ? undefined : this.#cancellation) ??
         this.#origin(result) ??
-        this.#releaseFailure ??
+        (this.#bodyFailed ? this.#closing : this.#releaseFailure) ??
         this.#closing,
       phase === 'failure' ? tagOf(result) : undefined,
+      result,
     )
     const parent = this.#parent
     if (parent && parent.#id && result && typeof result === 'object') {
       // Reusing an outcome makes its source ambiguous unless a winner
       // was identified explicitly by spawn or a group.
-      const origins = (parent.#origins ??= new WeakMap())
-      origins.set(result, origins.has(result) ? undefined : this.ended)
+      parent.link(result, this.ended)
     }
   }
 
@@ -501,8 +579,20 @@ class Operation implements TraceNode {
     resource: unknown,
     release?: (resource: any) => void | PromiseLike<void>,
   ) {
-    registerLease(stack, resource, release, () =>
-      this.#parent!.child('release', undefined, this.ended),
+    registerLease(
+      stack,
+      resource,
+      release,
+      () =>
+        new Operation(
+          this.#recording,
+          this.#parent,
+          'release',
+          undefined,
+          this.ended,
+          undefined,
+          taskLabel(release) ?? this.#label,
+        ),
     )
   }
 
@@ -516,7 +606,7 @@ class Operation implements TraceNode {
 /** Render a chronological terminal timeline with ownership, causes and open work. */
 export function formatTrace(snapshot: TraceSnapshot): string {
   const label = (e: TraceEvent) =>
-    `#${e.operation} ${e.kind}${e.name === undefined ? '' : `[${JSON.stringify(e.name)}]`}${e.index === undefined ? '' : `[${e.index}]`}`
+    `#${e.operation} ${e.label === undefined ? '' : `${JSON.stringify(e.label)} `}${e.kind}${e.name === undefined ? '' : `[${JSON.stringify(e.name)}]`}${e.index === undefined ? '' : `[${e.index}]`}`
   const lines = snapshot.events.map((e) => {
     const parent = e.phase === 'start' && e.parent ? ` under #${e.parent}` : ''
     const cause = e.cause ? ` ← #${e.cause}` : ''

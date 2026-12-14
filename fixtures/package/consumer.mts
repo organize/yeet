@@ -7,7 +7,12 @@ import {
   type Rejected,
   type Timeout,
 } from '@big-time/yeet'
-import { createTrace, formatTrace } from '@big-time/yeet/diagnostics'
+import {
+  createTrace,
+  formatTrace,
+  named,
+  explain,
+} from '@big-time/yeet/diagnostics'
 import {
   capture,
   either,
@@ -35,10 +40,14 @@ const assert = (ok: boolean) => {
 
 const trace = createTrace({ capacity: 4 })
 const traced = await scoped(trace.signal, async function* (owner) {
-  return yield* await owner.fork(() => right(42))
+  return yield* await owner.fork(
+    named('lookup', (child) => right(child.aborted ? 0 : 42)),
+  )
 })
 assert(isRight(traced) && traced.value === 42)
 assert(formatTrace(trace.snapshot()).includes('fork success'))
+assert(explain(trace.snapshot()).roots[0]?.outcome === 'success')
+assert(trace.snapshot().events.some((event) => event.label === 'lookup'))
 assert(trace.snapshot().dropped === 2 && trace.pending().length === 0)
 for (const operation of trace.pending()) {
   if (operation.kind === 'broadcast.consumer') {

@@ -2,9 +2,6 @@ import {
   type Aborted,
   type ScopeDomainError,
   type Exit,
-  type ForkEachCompletion,
-  type ForkEachIterator,
-  type ForkEachOptions,
   type ForkEachTask,
   type OutcomeValue,
   type Rejected,
@@ -12,14 +9,11 @@ import {
   type ScopeTask,
   type SpawnedTask,
   aborted,
-  forkEachStopped,
   rejected,
-  siblingSettled,
   toRejectedLeft,
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
-import { type Either, type InferE, Left, Right, left, right } from './either.ts'
-import { domainTag, type DomainTag } from './recover.ts'
+import { type Either, type InferE, type Left, left } from './either.ts'
 import {
   NO_CLEANUP_FAILURES,
   cleanupFailuresFromDispose,
@@ -28,160 +22,15 @@ import {
   leftFromCleanupFailures,
   withSuppressed,
 } from './scope-cleanup.ts'
-import {
-  runScoped,
-  runScopedTask,
-  type ScopeBody,
-  type ScopeRuntime,
-} from './scope-task.ts'
+import { forkGroup } from './scope-group.ts'
+import { acquireResource, type ResourceRelease } from './scope-resource.ts'
+import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
+import { forkEach } from './scope-workers.ts'
 import { selectSources, type SelectSource } from './select.ts'
-import { StreamCloseFailure } from './stream-close.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
 const CLOSED = /* @__PURE__ */ Promise.resolve(undefined)
-type ResourceRelease = (resource: any) => void | PromiseLike<void>
-
-class AcquisitionIterator implements AsyncIterableIterator<
-  Left<any>,
-  any,
-  unknown
-> {
-  #pending: Promise<IteratorResult<Left<any>, any>> | undefined
-  // A failed acquisition yields once and then completes.
-  #finished = false
-  #stopRequested = false
-  readonly #done = { done: true, value: undefined } as const
-  readonly #owner: ScopeRuntime
-  readonly #factory: (signal: ScopeSignal) => unknown
-  readonly #release: ResourceRelease | undefined
-
-  constructor(
-    owner: ScopeRuntime,
-    factory: (signal: ScopeSignal) => unknown,
-    release?: ResourceRelease,
-  ) {
-    this.#owner = owner
-    this.#factory = factory
-    this.#release = release
-  }
-
-  [Symbol.asyncIterator](): this {
-    return this
-  }
-
-  // oxlint-disable-next-line typescript/promise-function-async
-  next(): Promise<IteratorResult<Left<any>, any>> {
-    if (this.#finished) {
-      return Promise.resolve(this.#done)
-    }
-    if (this.#pending === undefined) {
-      this.#pending = this.#run()
-      return this.#pending
-    }
-    return this.#pending.then(() => this.#done)
-  }
-
-  async return(value?: any): Promise<IteratorReturnResult<any>> {
-    this.#stopRequested = true
-    if (this.#pending !== undefined) await this.#pending
-    this.#finished = true
-    return { done: true, value }
-  }
-
-  async throw(cause?: unknown): Promise<IteratorResult<Left<any>, any>> {
-    this.#stopRequested = true
-    if (this.#pending !== undefined) await this.#pending
-    this.#finished = true
-    throw cause
-  }
-
-  async #run(): Promise<IteratorResult<Left<any>, any>> {
-    const before = dominantFailure(this.#owner)
-    if (before !== undefined) return this.#fail(before)
-
-    if (!this.#owner.beginAcquisition()) {
-      return this.#fail(left(aborted(this.#owner.signal.reason)))
-    }
-    const acquisition = this.#owner.trace?.child('acquire')
-    try {
-      let result: unknown
-      try {
-        // Await a native promise directly. A synchronous throw still crosses
-        // the same microtask boundary as a rejection before we check abort.
-        const factory = this.#factory
-        let pending: unknown
-        try {
-          pending = factory(this.#owner.signal)
-        } catch (cause) {
-          pending = Promise.reject(cause)
-        }
-        result = await pending
-      } catch (cause) {
-        const failure = toRejectedLeft(cause)
-        acquisition?.end(failure)
-        const dominant = dominantFailure(this.#owner)
-        if (dominant !== undefined) {
-          this.#owner.appendCleanupFailures([failure.error])
-          return this.#fail(dominant)
-        }
-        this.#owner.fail(failure)
-        return this.#fail(failure)
-      }
-
-      const dominant = dominantFailure(this.#owner)
-      if (result instanceof Left) {
-        acquisition?.end(result)
-        if (dominant !== undefined) return this.#fail(dominant)
-        this.#owner.fail(result)
-        return this.#fail(result)
-      }
-
-      const resource = result instanceof Right ? result.value : result
-      try {
-        this.#owner.registerResource(resource, this.#release, acquisition)
-        acquisition?.end()
-      } catch (cause) {
-        const registrationFailure = toRejectedLeft(cause)
-        acquisition?.end(registrationFailure)
-        const current = dominantFailure(this.#owner)
-        if (current !== undefined) {
-          this.#owner.appendCleanupFailures([registrationFailure.error])
-          return this.#fail(current)
-        }
-        this.#owner.fail(registrationFailure)
-        return this.#fail(registrationFailure)
-      }
-
-      const after = dominantFailure(this.#owner)
-      if (after !== undefined) return this.#fail(after)
-
-      this.#finished = true
-      return this.#stopRequested ? this.#done : { done: true, value: resource }
-    } finally {
-      // A revoked proxy can fail during outcome inspection, before registration.
-      if (acquisition && !acquisition.ended) acquisition.reject()
-      this.#owner.endAcquisition()
-    }
-  }
-
-  #fail(failure: Left<any>): IteratorYieldResult<Left<any>> {
-    this.#finished = true
-    return { done: false, value: failure }
-  }
-}
-
-function dominantFailure(owner: ScopeRuntime): Left<any> | undefined {
-  const existing = owner.currentFailure()
-  if (existing !== undefined) return existing
-  const signal = owner.signal
-  if (!signal.aborted) return undefined
-
-  const cancellation = left(aborted(signal.reason))
-  owner.fail(cancellation, signal.reason)
-  return owner.currentFailure() ?? cancellation
-}
-
-type ScopedTaskHandle<E, A> = {
+export type ScopedTaskHandle<E, A> = {
   readonly promise: Promise<Exit<E, A>>
   readonly abort: (reason?: unknown, cause?: number) => void
   readonly trace?: TraceNode
@@ -197,7 +46,7 @@ type OwnedSignal = AbortSignal & { [operation]?: (key: Operation) => unknown }
 
 // Use one hidden resolver per native signal. The shared getters bind only
 // the methods the caller reads and keep detached calls tied to their owner.
-class Scope implements ScopeRuntime {
+export class Scope {
   static #signalPrototype: object | undefined
   #operations: BoundOperations | undefined
   readonly #controller = new AbortController()
@@ -211,7 +60,7 @@ class Scope implements ScopeRuntime {
   #lateFailures: Rejected[] | undefined
   #resources: AsyncDisposableStack | undefined
   #failure: Left<any> | undefined
-  #closing = false
+  closing = false
   #closePromise: Promise<Left<any> | undefined> | undefined
   #parentCleanup: (() => void) | undefined
 
@@ -247,15 +96,15 @@ class Scope implements ScopeRuntime {
   }
 
   static readonly #bind = {
-    acquire: (scope: Scope) => scope.#acquireScopedResource.bind(scope),
+    acquire: (scope: Scope) => acquireResource.bind(null, scope),
     spawn: (scope: Scope) => scope.#spawnScopedTask.bind(scope),
     fork: (scope: Scope) => scope.#forkScopedTask.bind(scope),
-    forkAll: (scope: Scope) => scope.#forkGroup.bind(scope, 'forkAll'),
-    forkFirst: (scope: Scope) => scope.#forkGroup.bind(scope, 'forkFirst'),
-    forkRace: (scope: Scope) => scope.#forkGroup.bind(scope, 'forkRace'),
+    forkAll: (scope: Scope) => forkGroup.bind(null, scope, 'forkAll'),
+    forkFirst: (scope: Scope) => forkGroup.bind(null, scope, 'forkFirst'),
+    forkRace: (scope: Scope) => forkGroup.bind(null, scope, 'forkRace'),
     broadcast: (scope: Scope) => scope.#broadcast.bind(scope),
     select: (scope: Scope) => scope.#select.bind(scope),
-    forkEach: (scope: Scope) => scope.#forkEachScopedTasks.bind(scope),
+    forkEach: (scope: Scope) => forkEach.bind(null, scope),
   } satisfies Record<Operation, (scope: Scope) => unknown>
 
   #operation(key: Operation) {
@@ -282,7 +131,7 @@ class Scope implements ScopeRuntime {
     consumers: Parameters<typeof broadcast>[2],
     options: Parameters<typeof broadcast>[3],
   ) {
-    return this.#startScopedTask(
+    return this.startScopedTask(
       // oxlint-disable-next-line typescript/promise-function-async
       (child: ScopeSignal) => broadcast(child, source, consumers, options),
       this.trace?.child('broadcast'),
@@ -291,11 +140,11 @@ class Scope implements ScopeRuntime {
 
   fail(
     nextFailure: Left<any>,
-    reason = nextFailure.error,
+    reason: unknown = nextFailure.error,
     cleanupFailures: readonly Rejected[] = NO_CLEANUP_FAILURES,
     cause?: number,
   ): void {
-    if (this.#failure !== undefined || this.#closing) return
+    if (this.#failure !== undefined || this.closing) return
     this.#failure = nextFailure
     this.trace?.cancel(nextFailure, cause)
     if (cleanupFailures.length > 0)
@@ -315,40 +164,19 @@ class Scope implements ScopeRuntime {
     return this.#stepFailure ?? value
   }
 
-  #acquireScopedResource(
-    factory: (signal: ScopeSignal) => unknown,
-    release?: ResourceRelease,
-  ): AcquisitionIterator {
-    if (typeof factory !== 'function') {
-      return new AcquisitionIterator(this, () =>
-        toRejectedLeft(
-          new TypeError('signal.acquire() requires a resource factory'),
-        ),
-      )
-    }
-    if (release !== undefined && typeof release !== 'function') {
-      return new AcquisitionIterator(this, () =>
-        toRejectedLeft(
-          new TypeError('signal.acquire() release must be a function'),
-        ),
-      )
-    }
-    return new AcquisitionIterator(this, factory, release)
-  }
-
   #stopReaders = (): void => {
     for (const stop of this.#readers ?? []) void stop(this.signal.reason)
   }
 
-  #trackReader(stop: StopReader): boolean {
-    if (this.#closing || this.signal.aborted) return false
+  trackReader(stop: StopReader): boolean {
+    if (this.closing || this.signal.aborted) return false
     if (!this.#readers?.size)
       this.signal.addEventListener('abort', this.#stopReaders, { once: true })
     ;(this.#readers ??= new Set()).add(stop)
     return true
   }
 
-  #untrackReader(stop: StopReader, errors?: Rejected[]): void {
+  untrackReader(stop: StopReader, errors?: Rejected[]): void {
     this.#readers?.delete(stop)
     if (!this.#readers?.size)
       this.signal.removeEventListener('abort', this.#stopReaders)
@@ -358,8 +186,8 @@ class Scope implements ScopeRuntime {
   #select<const S extends { [K in keyof S]: SelectSource }>(sources: S) {
     return selectSources(sources, {
       trace: this.trace,
-      start: this.#trackReader.bind(this),
-      finish: this.#untrackReader.bind(this),
+      start: this.trackReader.bind(this),
+      finish: this.untrackReader.bind(this),
       fail: (cause) => {
         this.fail(toRejectedLeft(cause))
       },
@@ -377,10 +205,10 @@ class Scope implements ScopeRuntime {
     return step
   }
 
-  abort = (reason?: unknown, cause?: number) => {
+  abort = (reason?: unknown, cause?: number): void => {
     // A group loser or stopped worker has no separate parent signal.
     // Interrupt its generator step as well as notifying pending I/O.
-    if (!this.#closing)
+    if (!this.closing)
       this.fail(left(aborted(reason)), reason, undefined, cause)
     else if (!this.signal.aborted) {
       this.trace?.cancel(left(aborted(reason)), cause)
@@ -389,9 +217,9 @@ class Scope implements ScopeRuntime {
   }
 
   // oxlint-disable-next-line typescript/promise-function-async
-  close() {
+  close(): Promise<Left<any> | undefined> {
     if (this.#closePromise) return this.#closePromise
-    this.#closing = true
+    this.closing = true
     try {
       this.#parentCleanup?.()
     } catch (cause) {
@@ -413,13 +241,13 @@ class Scope implements ScopeRuntime {
     return this.#closePromise
   }
 
-  beginAcquisition() {
-    if (this.#closing) return false
+  beginAcquisition(): boolean {
+    if (this.closing) return false
     this.#opening++
     return true
   }
 
-  endAcquisition() {
+  endAcquisition(): void {
     if (--this.#opening === 0) this.#drained?.resolve()
   }
 
@@ -427,16 +255,16 @@ class Scope implements ScopeRuntime {
     resource: unknown,
     release?: ResourceRelease,
     acquisition?: TraceNode,
-  ) {
+  ): void {
     this.#resources ??= new AsyncDisposableStack()
     if (acquisition) acquisition.register(this.#resources, resource, release)
     else if (release === undefined) this.#resources.use(resource as Disposable)
     else this.#resources.adopt(resource, release)
   }
 
-  appendCleanupFailures(cleanupFailures: readonly Rejected[]) {
+  appendCleanupFailures(cleanupFailures: readonly Rejected[]): void {
     if (cleanupFailures.length === 0) return
-    if (this.#closing) {
+    if (this.closing) {
       ;(this.#lateFailures ??= []).push(...cleanupFailures)
       return
     }
@@ -451,11 +279,11 @@ class Scope implements ScopeRuntime {
     this.#recordedCleanupFailures.push(...cleanupFailures)
   }
 
-  currentFailure() {
+  currentFailure(): Left<any> | undefined {
     return this.#failure
   }
 
-  currentCleanupFailures() {
+  currentCleanupFailures(): readonly Rejected[] {
     return this.#recordedCleanupFailures ?? NO_CLEANUP_FAILURES
   }
 
@@ -514,421 +342,37 @@ class Scope implements ScopeRuntime {
   async *#spawnScopedTask<E, A>(
     task: ScopeTask<E, A>,
   ): AsyncGenerator<Left<Aborted>, SpawnedTask<E, A>> {
-    if (this.#closing || this.signal.aborted)
+    if (this.closing || this.signal.aborted)
       return yield* left(aborted(this.signal.reason))
-    const trace = this.trace?.child('spawn')
-    const outcome = this.#startScopedTask(task, trace).promise.then(
-      (result) => {
-        try {
-          if (result._tag === 'Left')
-            this.fail(result, undefined, undefined, trace?.ended)
-          return result
-        } catch (cause) {
-          const failure = toRejectedLeft(cause)
-          this.fail(failure)
-          return failure
-        }
-      },
-    )
+    const trace = this.trace?.task('spawn', task)
+    const outcome = this.startScopedTask(task, trace).promise.then((result) => {
+      try {
+        if (result._tag === 'Left')
+          this.fail(result, undefined, undefined, trace?.ended)
+        return result
+      } catch (cause) {
+        const failure = toRejectedLeft(cause)
+        this.fail(failure)
+        return failure
+      }
+    })
     // oxlint-disable-next-line typescript/promise-function-async
     return { join: () => outcome }
   }
 
   // oxlint-disable-next-line typescript/promise-function-async
   #forkScopedTask<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>> {
-    return this.#startScopedTask(task, this.trace?.child('fork')).promise
+    return this.startScopedTask(task, this.trace?.task('fork', task)).promise
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
-  #forkGroup(
-    mode: 'forkAll' | 'forkFirst' | 'forkRace',
-    tasks: readonly ScopeTask<any, any>[],
-  ): Promise<Exit<any, any>> {
-    if (this.#failure !== undefined)
-      return Promise.resolve(left(aborted(this.signal.reason)))
-    let length: number
-    try {
-      length = tasks.length
-    } catch (cause) {
-      return Promise.resolve(toRejectedLeft(cause))
-    }
-    if (length === 0) {
-      if (mode === 'forkAll') return Promise.resolve(right([]))
-      const empty =
-        mode === 'forkFirst'
-          ? left([])
-          : toRejectedLeft(
-              new TypeError('signal.forkRace() requires at least one task'),
-            )
-      return Promise.resolve(empty)
-    }
-
-    const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
-    let collected: unknown[] | undefined
-    let remaining = length
-    let settled = false
-    return new Promise((resolve) => {
-      for (let index = 0; index < length; index++) {
-        let handle: ScopedTaskHandle<any, any>
-        try {
-          handle = this.#startScopedTask(
-            tasks[index]!,
-            this.trace?.child(mode, index),
-          )
-        } catch (cause) {
-          // A getter can fail after earlier siblings have started. Join
-          // those siblings before reporting the launch failure.
-          settled = true
-          void abortAndCollectScopedTasks(handles, cause).then((cleanup) =>
-            resolve(withSuppressed(toRejectedLeft(cause), cleanup)),
-          )
-          return
-        }
-        handles[index] = handle
-        void handle.promise.then((result) => {
-          if (settled) return
-          const winner = handles[index]?.trace?.ended
-          handles[index] = undefined
-          // A task can return a proxied outcome. A getter failure here
-          // must settle the group rather than reject an unobserved callback.
-          let failure: Left<unknown> | undefined
-          let payload: unknown
-          try {
-            if (result._tag === 'Left') {
-              failure = result
-              payload = result.error
-            } else {
-              payload = result.value
-            }
-          } catch (cause) {
-            failure = toRejectedLeft(cause)
-            payload = failure.error
-          }
-          if (
-            (mode === 'forkAll' && !failure) ||
-            (mode === 'forkFirst' && failure)
-          ) {
-            collected ??= []
-            collected[index] = payload
-            if (--remaining > 0) return
-            settled = true
-            if (mode === 'forkAll') resolve(right(collected))
-            else resolve(left(collected))
-            return
-          }
-
-          settled = true
-          void abortAndCollectScopedTasks(
-            handles,
-            failure ? payload : siblingSettled(),
-            winner,
-          ).then((cleanup) => {
-            // A parent abort already owns the outcome. The task handles have
-            // reported their late cleanup failures to this scope as they settled.
-            const interrupted = this.currentFailure()
-            if (interrupted) {
-              resolve(left(aborted(this.signal.reason)))
-              return
-            }
-            const final = failure
-              ? withSuppressed(failure, cleanup)
-              : (leftFromCleanupFailures(cleanup) ?? result)
-            resolve(final)
-          })
-        })
-      }
-    })
-  }
-
-  #forkEachScopedTasks<Input, E, A>(
-    items: Iterable<Input> | AsyncIterable<Input>,
-    options: ForkEachOptions,
-    task: ForkEachTask<Input, E, A>,
-  ): ForkEachIterator<Input, E, A> {
-    let concurrency: number
-
-    type Completion = ForkEachCompletion<Input, E, A>
-    type SourceIterator =
-      | Iterator<Input, unknown, unknown>
-      | AsyncIterator<Input, unknown, unknown>
-    type Waiter = ReturnType<
-      typeof Promise.withResolvers<IteratorResult<Completion, undefined>>
-    >
-
-    const active = new Map<number, ScopedTaskHandle<E, A>>()
-    const completions: Completion[] = []
-    const waiters: Waiter[] = []
-    let source: SourceIterator | undefined
-    let sourcePull: Promise<IteratorResult<Input, unknown>> | undefined
-    let nextIndex = 0
-    let started = false
-    let sourceDone = false
-    let closed = false
-    let finished = false
-    let pumping = false
-    let closePromise: Promise<void> | undefined
-
-    const done: IteratorResult<Completion, undefined> = {
-      done: true,
-      value: undefined,
-    }
-
-    const resolveDone = (): void => {
-      let waiter: Waiter | undefined
-      while ((waiter = waiters.shift()) !== undefined) waiter.resolve(done)
-    }
-
-    const finish = (): void => {
-      if (finished) return
-      finished = true
-      this.#untrackReader(close)
-      resolveDone()
-    }
-
-    const maybeFinish = (): void => {
-      if (sourceDone && active.size === 0 && completions.length === 0) {
-        finish()
-      }
-    }
-
-    const acquireSource = (): SourceIterator => {
-      const asyncIterator = (items as AsyncIterable<Input>)[
-        Symbol.asyncIterator
-      ]
-      if (typeof asyncIterator === 'function') return asyncIterator.call(items)
-      return (items as Iterable<Input>)[Symbol.iterator]()
-    }
-
-    const deliver = (completion: Completion): void => {
-      const waiter = waiters.shift()
-      if (waiter === undefined) {
-        completions.push(completion)
-        return
-      }
-
-      waiter.resolve({ done: false, value: completion })
-      pump()
-    }
-
-    const startTask = (item: Input, index: number): void => {
-      const handle = this.#startScopedTask(
-        task,
-        this.trace?.child('forkEach', index),
-        false,
-        item,
-        index,
-      )
-      active.set(index, handle)
-
-      void handle.promise.then(
-        (result) => {
-          if (closed) return
-          active.delete(index)
-          deliver({ item, index, result })
-          maybeFinish()
-        },
-        (cause) => {
-          if (closed) return
-          active.delete(index)
-          deliver({
-            item,
-            index,
-            result: toRejectedLeft(cause),
-          })
-          maybeFinish()
-        },
-      )
-    }
-
-    const failFromSource = (cause: unknown): void => {
-      const failure = toRejectedLeft(cause)
-      void close(failure.error, failure)
-    }
-
-    const pump = (): void => {
-      if (
-        !pumping &&
-        !closed &&
-        !sourceDone &&
-        active.size + completions.length < concurrency
-      )
-        void fill()
-    }
-
-    const fill = async (): Promise<void> => {
-      pumping = true
-
-      try {
-        while (
-          // oxlint-disable-next-line typescript/no-unnecessary-condition
-          !closed &&
-          !sourceDone &&
-          active.size + completions.length < concurrency
-        ) {
-          source ??= acquireSource()
-          sourcePull = Promise.resolve(source.next())
-          const next = await sourcePull
-          sourcePull = undefined
-
-          // oxlint-disable-next-line typescript/no-unnecessary-condition
-          if (closed) return
-          if (next.done) {
-            sourceDone = true
-            maybeFinish()
-            return
-          }
-
-          const index = nextIndex++
-          startTask(next.value, index)
-        }
-      } catch (cause) {
-        sourcePull = undefined
-        // oxlint-disable-next-line typescript/no-unnecessary-condition
-        if (!closed) failFromSource(cause)
-      } finally {
-        pumping = false
-      }
-    }
-
-    const start = (): void => {
-      if (started || finished) return
-      started = true
-
-      if (!this.#trackReader(close)) {
-        closed = true
-        finish()
-        return
-      }
-
-      pump()
-    }
-
-    // oxlint-disable-next-line typescript/promise-function-async
-    const close = (
-      reason: unknown = forkEachStopped(),
-      primary?: Left<Rejected>,
-    ): Promise<void> => {
-      if (closePromise !== undefined) return closePromise
-      if (finished) return Promise.resolve()
-
-      closed = true
-      completions.length = 0
-
-      // Abort listeners can call iterator.return() synchronously.
-      const closingIterator = Promise.withResolvers<void>()
-      closePromise = closingIterator.promise
-      closingIterator.resolve(teardown(reason, primary))
-      return closePromise
-    }
-
-    const teardown = async (
-      reason: unknown,
-      primary?: Left<Rejected>,
-    ): Promise<void> => {
-      // Claim the source failure before abort handlers or async teardown can race it.
-      if (primary !== undefined) this.fail(primary, reason)
-
-      // Map insertion order is input order. Once closed, completion
-      // callbacks no longer remove handles while teardown joins them.
-      const pending: Promise<Exit<E, A>>[] = []
-      for (const handle of active.values()) {
-        handle.abort(reason)
-        pending.push(handle.promise)
-      }
-
-      const cleanupFailures: Rejected[] = []
-      let sourcePullFailure: Rejected | undefined
-
-      if (sourcePull !== undefined) {
-        try {
-          await sourcePull
-        } catch (cause) {
-          sourcePullFailure = rejected(cause)
-        }
-      }
-
-      const sourceClose =
-        !sourceDone && source !== undefined
-          ? closeForkEachSource(source, reason)
-          : undefined
-      const settled = await Promise.allSettled(pending)
-      cleanupFailures.push(...cleanupFailuresFromSettledChildren(settled))
-      if (sourcePullFailure !== undefined)
-        cleanupFailures.push(sourcePullFailure)
-      const sourceCloseFailure = await sourceClose
-      if (sourceCloseFailure !== undefined)
-        cleanupFailures.push(sourceCloseFailure)
-
-      active.clear()
-      finish()
-
-      if (this.#closing || this.currentFailure() !== undefined) {
-        this.appendCleanupFailures(cleanupFailures)
-      } else {
-        const cleanupFailure = leftFromCleanupFailures(cleanupFailures)
-        if (cleanupFailure !== undefined)
-          this.fail(cleanupFailure, reason, cleanupFailures)
-      }
-    }
-    const iterator: ForkEachIterator<Input, E, A> = {
-      [Symbol.asyncIterator]() {
-        return this
-      },
-      // oxlint-disable-next-line typescript/promise-function-async
-      next() {
-        start()
-
-        const completion = completions.shift()
-        if (completion !== undefined) {
-          maybeFinish()
-          pump()
-          return Promise.resolve({ done: false as const, value: completion })
-        }
-        if (finished || closed) return Promise.resolve(done)
-
-        const waiter =
-          Promise.withResolvers<IteratorResult<Completion, undefined>>()
-        waiters.push(waiter)
-        pump()
-        return waiter.promise
-      },
-      async return() {
-        await close()
-        return done
-      },
-      async [Symbol.asyncDispose]() {
-        await close()
-      },
-    }
-
-    try {
-      concurrency = options.concurrency
-    } catch (cause) {
-      finished = true
-      this.fail(toRejectedLeft(cause))
-      return iterator
-    }
-    if (!Number.isSafeInteger(concurrency) || concurrency <= 0) {
-      finished = true
-      this.fail(
-        toRejectedLeft(
-          new TypeError(
-            'signal.forkEach() concurrency must be a positive safe integer',
-          ),
-        ),
-      )
-    }
-    return iterator
-  }
-
-  #startScopedTask<E, A>(
+  startScopedTask<E, A>(
     task: ScopeTask<E, A> | ForkEachTask<any, E, A>,
     trace: TraceNode | undefined,
     trackChild = true,
     item?: unknown,
     index = -1,
   ): ScopedTaskHandle<E, A> {
-    if (this.#closing) {
+    if (this.closing) {
       const result = left(aborted(this.signal.reason)) as Exit<E, A>
       trace?.end(result)
       return {
@@ -972,7 +416,7 @@ class Scope implements ScopeRuntime {
   }
 
   #recordLateCleanupFailures(result: Either<any, any>): void {
-    if (this.#closing) return
+    if (this.closing) return
 
     const currentFailure = this.#failure
     if (currentFailure === undefined) return
@@ -991,40 +435,9 @@ class Scope implements ScopeRuntime {
   }
 }
 
-async function closeForkEachSource(
-  source: Iterator<unknown, unknown> | AsyncIterator<unknown, unknown>,
-  reason: unknown,
-): Promise<Rejected | undefined> {
-  try {
-    const closed = await source.return?.(reason)
-    if (closed?.value instanceof StreamCloseFailure)
-      return rejected(closed.value.error.cause)
-  } catch (cause) {
-    return rejected(cause)
-  }
-  return undefined
-}
-
-async function abortAndCollectScopedTasks(
-  handles: readonly (ScopedTaskHandle<any, any> | undefined)[],
-  reason: unknown,
-  cause?: number,
-): Promise<readonly Rejected[]> {
-  const promises: Promise<Exit<any, any>>[] = []
-  for (const handle of handles) {
-    if (handle === undefined) continue
-
-    handle.abort(reason, cause)
-    promises.push(handle.promise)
-  }
-
-  if (promises.length === 0) return []
-  return cleanupFailuresFromSettledChildren(await Promise.allSettled(promises))
-}
-
 // Combine domain errors before adding ExitError. A failed cleanup can suppress
 // any primary from the body, including a spawned failure or returned Left.
-type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Ret>
+export type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Ret>
 
 /** Run an async generator with child ownership, cancellation and joined cleanup.
  * Even a body with no yields can fail during selection or scope teardown.
@@ -1048,123 +461,9 @@ export function scoped<Eff extends Either<any, any>, Ret>(
     )
   try {
     const parent = typeof parentOrBody === 'function' ? undefined : parentOrBody
-    const scope = new Scope(parent, traceOf(parent)?.child('scoped'))
+    const scope = new Scope(parent, traceOf(parent)?.task('scoped', run))
     return runScoped(run, scope)
   } catch (cause) {
     return Promise.resolve(toRejectedLeft(cause))
-  }
-}
-
-/** The scope's own time budget expired. */
-export type Timeout = { readonly _tag: 'Timeout'; readonly ms: number }
-
-function checkDelay(ms: number): Left<Rejected> | undefined {
-  if (!Number.isInteger(ms) || ms < 0 || ms > 2_147_483_647)
-    return toRejectedLeft(
-      new RangeError('Expected an integer delay between 0 and 2147483647 ms'),
-    )
-  return undefined
-}
-
-/** Abort on expiry and wait for the scope to finish unwinding. */
-// oxlint-disable-next-line typescript/promise-function-async
-export function deadline<Eff extends Either<any, any>, Ret>(
-  options: { readonly ms: number; readonly signal?: AbortSignal },
-  body: ScopeBody<Eff, Ret>,
-): Promise<
-  Exit<Timeout | ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
-> {
-  try {
-    const { ms, signal } = options
-    const invalid = checkDelay(ms)
-    if (invalid) return Promise.resolve(invalid)
-    const trace = traceOf(signal)?.child('deadline')
-    const cancelled = signal?.aborted
-    if (cancelled || ms === 0) {
-      const failure = cancelled
-        ? left(aborted(signal.reason))
-        : left({ _tag: 'Timeout', ms })
-      trace?.cancel(failure)
-      trace?.end(failure)
-      return Promise.resolve(failure)
-    }
-    return runScoped(body, new Scope(signal, trace), ms)
-  } catch (cause) {
-    return Promise.resolve(toRejectedLeft(cause))
-  }
-}
-
-// oxlint-disable-next-line typescript/promise-function-async
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    function finish() {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', finish)
-      resolve()
-    }
-    const timer = setTimeout(finish, ms)
-    signal?.addEventListener('abort', finish, { once: true })
-  })
-}
-
-// Contextual typing checks options before it infers an inline generator's
-// yields. Allow strings during that pass, then check the inferred tags.
-type RetryTag<Eff, Ret> =
-  Either<any, any> extends Eff ? string : DomainTag<GeneratorErrors<Eff, Ret>>
-
-/** Retry selected primary domain failures after each scope closes. */
-export async function retry<Eff extends Either<any, any>, Ret>(
-  options: {
-    readonly attempts: number
-    readonly on: readonly RetryTag<Eff, Ret>[]
-    readonly backoffMs?: number
-    readonly signal?: AbortSignal
-  },
-  body: ScopeBody<Eff, Ret>,
-): Promise<
-  Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
-> {
-  let trace: TraceNode | undefined
-  let cause: number | undefined
-  try {
-    const { attempts, on, backoffMs = 0, signal } = options
-    if (!Number.isSafeInteger(attempts) || attempts < 1)
-      return toRejectedLeft(
-        new RangeError('Expected a positive safe integer number of attempts'),
-      )
-    const invalid = checkDelay(backoffMs)
-    if (invalid) return invalid
-    const tags: readonly string[] = on
-    trace = traceOf(signal)?.child('retry')
-    for (let n = 1; ; n++) {
-      if (signal?.aborted) break
-      const attempt = trace?.child('attempt', n, cause)
-      const result = await runScoped(body, new Scope(signal, attempt))
-      cause = attempt?.ended
-      if (result._tag === 'Right' || n === attempts) {
-        trace?.end(result, cause)
-        return result
-      }
-      const tag = domainTag(result.error)
-      if (tag === undefined || !tags.includes(tag)) {
-        trace?.end(result, cause)
-        return result
-      }
-      if (signal?.aborted) break
-      if (backoffMs) {
-        const wait = trace?.child('backoff', undefined, cause)
-        await pause(backoffMs, signal)
-        wait?.end(signal?.aborted ? left(aborted(signal.reason)) : undefined)
-        cause = wait?.ended
-      }
-    }
-    const failure = left(aborted(signal.reason))
-    trace?.cancel(failure)
-    trace?.end(failure)
-    return failure
-  } catch (cause) {
-    const failure = toRejectedLeft(cause)
-    trace?.end(failure)
-    return failure
   }
 }

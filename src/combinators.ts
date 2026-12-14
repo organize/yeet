@@ -9,7 +9,8 @@ import {
 } from './either.ts'
 
 export { either } from './flow.ts'
-export { scoped, deadline, retry, type Timeout } from './scope.ts'
+export { scoped } from './scope.ts'
+export { deadline, retry, type Timeout } from './scope-bounds.ts'
 export { validate, type Check } from './validation.ts'
 
 /**
