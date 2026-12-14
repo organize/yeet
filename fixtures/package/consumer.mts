@@ -1,0 +1,102 @@
+import {
+  all,
+  deadline,
+  scoped,
+  type Either,
+  type Exit,
+  type Rejected,
+  type Timeout,
+} from '@big-time/yeet'
+import {
+  capture,
+  either,
+  isLeft,
+  isRight,
+  left,
+  right,
+  type InferA,
+  type InferE,
+} from '@big-time/yeet/flow'
+import { Left, Right, fromJSON } from '@big-time/yeet/result'
+import { parse, eitherSchema } from '@big-time/yeet/schema'
+import { consume, type StreamError } from '@big-time/yeet/stream'
+import plugin, { type YeetBailout } from '@big-time/yeet/unplugin'
+import bun from '@big-time/yeet/unplugin/bun'
+import esbuild from '@big-time/yeet/unplugin/esbuild'
+import rollup from '@big-time/yeet/unplugin/rollup'
+import rspack from '@big-time/yeet/unplugin/rspack'
+import vite from '@big-time/yeet/unplugin/vite'
+import webpack from '@big-time/yeet/unplugin/webpack'
+
+const assert = (ok: boolean) => {
+  if (!ok) throw new Error('Packed consumer assertion failed')
+}
+
+const miss = capture(left('Missing'))
+const hit = capture(right(42))
+assert(isLeft(miss) && miss instanceof Left)
+assert(isRight(hit) && hit instanceof Right && hit.value === 42)
+assert(fromJSON(hit.toJSON()) instanceof Right)
+const read = (ok = true) => (ok ? hit : miss)
+const flow = either(function* () {
+  return yield* read()
+})
+const group = await scoped(async function* (signal) {
+  return yield* await signal.forkAll([() => read(), () => right(true)])
+})
+const batch = all([read, () => right(true)])
+const limited = deadline({ ms: 5000 }, async function* () {
+  return yield* read()
+})
+assert(
+  isRight(flow) && isRight(group) && isRight(batch) && isRight(await limited),
+)
+
+const parsed = await parse(eitherSchema(), miss.toJSON())
+assert(isRight(parsed) && parsed.value instanceof Left)
+const drain = await consume(
+  (async function* () {
+    yield 'chunk'
+  })(),
+  {
+    each(chunk) {
+      assert(chunk === 'chunk')
+    },
+  },
+)
+assert(isRight(drain))
+
+for (const adapter of [vite, rollup, esbuild, webpack, rspack, bun]) {
+  assert(typeof adapter === 'function')
+}
+const skipped: YeetBailout[] = []
+const optimizer = plugin.vite({
+  onBailout(event) {
+    skipped.push(event)
+  },
+})
+const output = optimizer.transform.handler(
+  "import { either } from '@big-time/yeet/flow'; either(saved); either(function* () { return 1 })",
+  'sample.ts',
+)
+assert(skipped.length === 1 && skipped[0]?.reason === 'generator')
+assert(typeof output?.code === 'string' && !output.code.includes('function*'))
+
+type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
+type Check<T extends true> = T
+export type Contracts = [
+  Check<Same<typeof miss, Left<'Missing'>>>,
+  Check<Same<typeof hit, Right<number>>>,
+  Check<Same<typeof flow, Either<'Missing' | Rejected, number>>>,
+  Check<Same<InferA<typeof flow>, number>>,
+  Check<Same<InferE<typeof flow>, 'Missing' | Rejected>>,
+  Check<Same<typeof group, Exit<'Missing', [number, boolean]>>>,
+  Check<Same<typeof batch, Either<'Missing' | Rejected, [number, boolean]>>>,
+  Check<Same<typeof limited, Promise<Exit<'Missing' | Timeout, number>>>>,
+  Check<
+    Same<
+      typeof drain,
+      Either<import('@big-time/yeet').Aborted | StreamError, void>
+    >
+  >,
+]

@@ -51,6 +51,12 @@ jobs:
             bun "$example"
           done
 
+      - name: Smoke test the packed package on Node and Bun
+        run: bun run test:package
+
+      - name: Compile and run documentation examples against the build
+        run: node scripts/test-docs.ts
+
       - name: Measure consumer type checking
         run: bun run bench:types
 

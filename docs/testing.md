@@ -7,6 +7,30 @@ and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
 Tests and test helpers are excluded. [CI workflow](../.github/workflows/ci.yml)
 
+## Executable documentation
+
+Run `bun run test:docs` to build the package, type-check the examples and
+run them on Node and Bun. The [harness](../scripts/test-docs.ts) extracts
+the actual TypeScript blocks from the README and composition guide, plus
+selected deadline, stream, serialization and release examples. It supplies
+local fixtures for the ledger, network and bank.
+
+For examples registered with `checked`, the result type in the code comment
+is itself compiled as the expected type. A stale union, a widened tuple or
+a missing type comment fails the check. Negative cases must still be rejected
+by TypeScript. Other snippets, including bundler configuration and partial
+generator bodies, are illustrative.
+
+## Packed consumers
+
+Run `bun run test:package` to build and pack the library once, then install
+the tarball offline in two temporary projects outside the repository. The
+[consumer](../fixtures/package/consumer.mts) checks the published declarations
+under NodeNext and bundler resolution with no ambient type packages. It runs
+on Node and Bun, checks constructor identity across imports, hydrates a failure,
+drains a stream and exercises a Vite transform with a skipped call. All six
+adapters are imported. The test does not run six separate bundlers.
+
 ## Concurrency
 
 [Nightmare VII](nightmare-vii.md) runs 108 shutdowns and replays the
@@ -45,6 +69,20 @@ including failing disposers. Their report names are `select-fairness` and
 The [broadcast properties](../src/broadcast-fuzzer.test.ts) schedule source pulls and up to six consumers with independent stopping points. They check ordered delivery, the lag bound, and source retirement. Shutdown cases vary parent cancellation, a domain rejection, and defects in the pending read, rollback, and iterator close. They check the primary failure, defect multiplicity, and exactly-once teardown. The duplicate-rollback counterexample also runs as a pinned regression.
 
 For a longer run, set `FC_RUNS=2500` and `FC_SEED=123` when running the property file on either runtime. A replay path or pinned regression runs one case.
+
+## Defect boundaries
+
+The [boundary tests](../src/boundaries.test.ts) exercise throwing getters,
+revoked proxies, interrupted launches, unreadable outcomes and failing
+iterator cleanup. A property generates foreign thenables that resolve,
+reject or throw in different orders. The first settlement wins and the
+getter runs once. A second property compares `firstOf` with its lowered
+form on empty searches, early returns, failed reads and broken finalizers.
+
+The [nested iterator model](../src/iterator-fuzzer.test.ts) checks that all
+enclosing generators unwind exactly once. A reader still pulling at exhaustion
+observes a failed close as a final item. An early return completes the chain
+without suspending another `yield*`. [Stream cleanup](streams.md#closing-a-stream)
 
 ## Recovery and schema checks
 
@@ -89,6 +127,8 @@ Target the single property named in the report when supplying a path. Omit
 | invalid-budgets              | src/bounds-fuzzer.test.ts      | rejects invalid budgets                 |
 | fork-each                    | src/fork-each-schedule.test.ts | preserves primary and suppressed errors |
 | fork-each-regression         | src/fork-each-schedule.test.ts | replays the minimized                   |
+| thenable-boundaries          | src/boundaries.test.ts         | reads a foreign then                    |
+| first-of-boundaries          | src/unplugin/transform.test.ts | preserves empty searches                |
 | nested-iterators             | src/iterator-fuzzer.test.ts    | unwinds nested iterators                |
 | ndjson                       | src/stream-fuzzer.test.ts      | matches a whole-buffer                  |
 | select-fairness              | src/select.test.ts             | gives every ready source                |

@@ -115,6 +115,8 @@
     "quality": "bun run lint && oxfmt --check && knip",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:docs": "bun run build && node scripts/test-docs.ts",
+    "test:package": "bun run build && node scripts/test-package.ts",
     "test:watch": "vitest"
   },
   "devDependencies": {
