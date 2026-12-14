@@ -156,3 +156,63 @@ it('keeps the runtime entry points focused and shares constructor identities', (
   expect(yeet.left).toBe(result.left)
   expect(flow.right).toBe(result.right)
 })
+
+it('keeps detached signal methods bound to their original scope', async () => {
+  const events: string[] = []
+  const result = await scoped(async function* (owner) {
+    // oxlint-disable-next-line typescript/unbound-method
+    const { acquire, forkAll, select } = owner
+    expect(Object.keys(owner)).toEqual([])
+    // oxlint-disable-next-line typescript/unbound-method
+    expect(forkAll).toBe(owner.forkAll)
+    const resource = yield* acquire(
+      async function (this: void, signal) {
+        expect(this).toBeUndefined()
+        expect(signal).toBe(owner)
+        return right(20)
+      },
+      () => {
+        events.push('released')
+      },
+    )
+    const [n] = yield* await forkAll([() => right(21)])
+    for await (const [, value] of select({
+      extra: async function* () {
+        yield 1
+      },
+    })) {
+      return resource + n + value
+    }
+    return 0
+  })
+  expect(result).toEqual(right(42))
+  expect(events).toEqual(['released'])
+})
+
+it('preserves native abort propagation and isolates lazily bound operations', async () => {
+  const parent = new AbortController()
+  const reason = { closed: true }
+  const signals: AbortSignal[] = []
+  const outcome = await scoped(parent.signal, async function* (signal) {
+    const request = new Request('https://example.invalid/', { signal })
+    signals.push(signal, AbortSignal.any([signal]), request.signal)
+    // Exercise detached methods with no receiver on both signals.
+    /* oxlint-disable typescript/unbound-method */
+    const fork = signal.fork
+    const saved = await fork((child) => {
+      expect(child.fork).not.toBe(fork)
+      expect(child.fork).toBe(child.fork)
+      return right(1)
+    })
+    /* oxlint-enable typescript/unbound-method */
+    yield* saved
+    parent.abort(reason)
+    return 2
+  })
+  expect(outcome).toEqual(left(yeet.aborted(reason)))
+  expect(signals).toHaveLength(3)
+  for (const signal of signals) {
+    expect(signal.aborted).toBe(true)
+    expect(signal.reason).toBe(reason)
+  }
+})

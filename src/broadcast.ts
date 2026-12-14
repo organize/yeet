@@ -47,10 +47,17 @@ export async function broadcast<T>(
     queue: [] as (T | undefined)[],
   }))
   const stopped = new AbortController()
-  let changed: PromiseWithResolvers<void> | undefined
+  let active = branches.length
+  let full = 0
+  let changed: Promise<void> | undefined
+  let wake: (() => void) | undefined
+  const wait = (resolve: () => void) => {
+    wake = resolve
+  }
   let ended = false
   function notify() {
-    changed?.resolve()
+    wake?.()
+    wake = undefined
     changed = undefined
   }
 
@@ -60,8 +67,9 @@ export async function broadcast<T>(
       function retire() {
         if (!branch.active) return
         branch.active = false
+        if (branch.queue.length - branch.head === maxLag) full--
         branch.queue.length = 0
-        if (branches.every((other) => !other.active))
+        if (--active === 0)
           stopped.abort(scope.aborted ? scope.reason : child.reason)
         notify()
       }
@@ -69,6 +77,7 @@ export async function broadcast<T>(
         try {
           while (branch.active) {
             if (branch.queue.length) {
+              if (branch.queue.length - branch.head === maxLag) full--
               const item = branch.queue[branch.head] as T
               if (++branch.head === branch.queue.length) {
                 if (branch.head === 1) branch.queue.pop()
@@ -87,7 +96,7 @@ export async function broadcast<T>(
               notify()
               yield item
             } else if (ended) return
-            else await (changed ??= Promise.withResolvers<void>()).promise
+            else await (changed ??= new Promise<void>(wait))
           }
         } finally {
           retire()
@@ -123,14 +132,9 @@ export async function broadcast<T>(
     signal.addEventListener('abort', notify, { once: true })
     try {
       while (!signal.aborted) {
-        if (branches.every((branch) => !branch.active)) break
-        if (
-          branches.some(
-            (branch) =>
-              branch.active && branch.queue.length - branch.head >= maxLag,
-          )
-        ) {
-          await (changed ??= Promise.withResolvers<void>()).promise
+        if (!active) break
+        if (full) {
+          await (changed ??= new Promise<void>(wait))
           continue
         }
         iterator ??= source(signal)[Symbol.asyncIterator]()
@@ -140,8 +144,11 @@ export async function broadcast<T>(
           notify()
           break
         }
-        for (const branch of branches)
-          if (branch.active) branch.queue.push(step.value)
+        for (const branch of branches) {
+          if (!branch.active) continue
+          branch.queue.push(step.value)
+          if (branch.queue.length - branch.head === maxLag) full++
+        }
         notify()
       }
       return right(undefined)

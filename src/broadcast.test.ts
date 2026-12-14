@@ -143,3 +143,32 @@ it('drains a compacted backlog in order, including undefined items', async () =>
   })
   expect(outcome._tag === 'Right' && outcome.value.slow).toBe(size)
 })
+
+it('resumes a full broadcast when a stalled reader retires without pulling', async () => {
+  const retire = Promise.withResolvers<void>()
+  const outcome = await scoped(async function* ({ broadcast }) {
+    return yield* await broadcast(
+      async function* () {
+        yield 1
+        yield 2
+        yield 3
+      },
+      {
+        async stalled() {
+          await retire.promise
+          return 'closed'
+        },
+        async draining(items) {
+          const seen = []
+          for await (const item of items) {
+            seen.push(item)
+            if (item === 1) retire.resolve()
+          }
+          return seen
+        },
+      },
+      { maxLag: 1 },
+    )
+  })
+  expect(outcome).toEqual(right({ stalled: 'closed', draining: [1, 2, 3] }))
+})

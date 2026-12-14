@@ -196,3 +196,22 @@ it('reports release failures in the same order as an explicit inner scope', asyn
     left(suppressed('primary', [rejected(1), rejected(2)])),
   )
 })
+
+it('keeps immediate outcomes and synchronous defects in launch order', async () => {
+  const decline = () => left('declined')
+  const defect = () => {
+    throw 'broken'
+  }
+  const outcome = await scoped(async function* (scope) {
+    const first = await scope.forkRace([decline, defect])
+    const second = await scope.forkRace([defect, decline])
+    yield* right(undefined)
+    return [first, second]
+  })
+  expect(outcome).toEqual(
+    right([
+      left(suppressed('declined', [rejected('broken')])),
+      left(rejected('broken')),
+    ]),
+  )
+})
