@@ -2,7 +2,7 @@ import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { checkProperty } from '../property.test-helper.ts'
-import { transformYeet } from './transform.ts'
+import { transformYeet, type YeetBailout } from './transform.ts'
 
 const YEET_SOURCE = new URL('../index.ts', import.meta.url).href
 const STREAM_SOURCE = new URL('../stream.ts', import.meta.url).href
@@ -688,6 +688,57 @@ describe('yeet unplugin transform', () => {
         'fixture.ts',
       ),
     ).toBeNull()
+  })
+
+  it('explains skipped calls even when the entire file stays on the runtime', () => {
+    const events: YeetBailout[] = []
+    const result = transformYeet(
+      `import { either as run, collect, recover, validate } from '@big-time/yeet'
+  run(function* () { return 1 + (yield* read()) })
+run(function* () { return yield* saved })
+run(function* () { return this.value })
+run(function* () { try { yield* read() } finally { return 1 } })
+collect(function* () { yield* read() })
+validate(function* (check) { return check })
+recover(result, handlers)
+function shadow(run) { run(other) }`,
+      'claims.ts',
+      { onBailout: (event) => events.push(event) },
+    )
+    expect(result).toBeNull()
+    expect(events[0]).toMatchObject({
+      id: 'claims.ts',
+      line: 2,
+      column: 3,
+      combinator: 'either',
+      message: expect.stringContaining('initializer'),
+    })
+    expect(events.map((e) => e.reason)).toEqual([
+      'position',
+      'operand',
+      'frame',
+      'finally',
+      'statement',
+      'check',
+      'handlers',
+    ])
+  })
+
+  it('keeps output and counters stable when the diagnostic sink fails', () => {
+    const code = `import { either } from '@big-time/yeet/flow'
+either(saved)
+either(function* () { return 1 })`
+    const original = transformYeet(code, 'mixed.ts')
+    expect(original).toMatchObject({ optimized: 1, bailed: 1 })
+    let calls = 0
+    const observed = transformYeet(code, 'mixed.ts', {
+      onBailout() {
+        calls++
+        throw new Error('offline')
+      },
+    })
+    expect(calls).toBe(1)
+    expect(observed).toEqual(original)
   })
 
   it('bails on shapes that would make the optimization load-bearing', () => {

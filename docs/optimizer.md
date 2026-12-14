@@ -91,6 +91,45 @@ return types. Keep custom iterator delegation in a named generator outside
 the inline transform.
 [Two-step measurements](benchmarks.md#optimizing-two-attempts)
 
+### Why a call stayed on the runtime
+
+Pass `onBailout` to any adapter to see which recognized calls the optimizer
+skipped. A file can produce diagnostics even if none of its calls change.
+The callback is synchronous and opt-in. A throw from the callback is ignored.
+
+```ts
+import yeet from '@big-time/yeet/unplugin/vite'
+
+const plugin = yeet({
+  onBailout(event) {
+    // event: YeetBailout
+    const { id, line, column, combinator, reason, message } = event
+    console.warn(`${id}:${line}:${column} ${combinator} [${reason}] ${message}`)
+  },
+})
+```
+
+For example, `return 1 + (yield* read())` gives a `position` diagnostic.
+Here it is safe to put `const value = yield* read()` on its own line and
+then `return 1 + value`. Take care with side effects. Moving a step ahead of
+`charge() + (yield* read())` would change which operation runs first.
+
+The line and column start at one and point to the call in the plugin input.
+Aliases report the original combinator name. Filter on `reason` for tooling
+and show `message` to the developer. Import `YeetBailout` from
+`@big-time/yeet/unplugin` for a standalone reporter.
+
+| Reason                              | What to inspect                                                   |
+| ----------------------------------- | ----------------------------------------------------------------- |
+| `generator`, `async`, `parameters`  | Inline generator shape and supported parameters                   |
+| `frame`, `finally`                  | Generator state or control flow that must be preserved            |
+| `delegation`, `operand`, `position` | How and where the step is delegated                               |
+| `check`, `statement`                | Validation checks or standalone yields in `firstOf` and `collect` |
+| `handlers`                          | Recovery map keys and handler expressions                         |
+
+Unrelated functions, shadowed imports and runtime-only APIs such as `scoped`
+do not produce diagnostics. A lowered call can still contain runtime helpers.
+
 ### Configuration
 
 ```ts

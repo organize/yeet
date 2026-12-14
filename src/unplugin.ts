@@ -2,11 +2,12 @@ import { createUnplugin } from 'unplugin'
 
 import {
   transformYeet,
+  type YeetBailout,
   type YeetTransformOptions,
   type YeetTransformResult,
 } from './unplugin/transform.ts'
 
-export type { YeetTransformOptions, YeetTransformResult }
+export type { YeetBailout, YeetTransformOptions, YeetTransformResult }
 export type YeetPluginAdapter = (options?: YeetTransformOptions) => any
 export type YeetUnplugin = {
   readonly vite: YeetPluginAdapter

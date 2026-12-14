@@ -5,7 +5,41 @@ import * as t from '@babel/types'
 
 import { lowerRecovery } from './recovery.ts'
 
+const reasons = {
+  generator: 'Pass one inline anonymous generator.',
+  async: 'Only either can lower an async generator.',
+  parameters:
+    'Use a parameterless generator or a single check identifier for validate.',
+  frame:
+    'The generator observes this, arguments, new.target or a captured or reassigned parameter.',
+  finally: 'Control flow in finally can override a short circuit.',
+  delegation: 'Delegate with yield* in either.',
+  operand:
+    'Cannot prove that the delegated value is an outcome or supported step.',
+  position:
+    'This yield position requires the runtime. Check evaluation order before moving it to a separate initializer.',
+  check: 'Use check only as a direct yield* check(outcome) step.',
+  statement: 'Use a standalone yield outcome statement inside a block.',
+  handlers:
+    'Use an inline object with distinct, non-reserved literal keys and arrow handlers.',
+} as const
+
+type Reason = keyof typeof reasons
+
+/** A recognized Yeet call that will use its runtime implementation. */
+export type YeetBailout = {
+  readonly id: string
+  /** One-based source coordinates of the original call. */
+  readonly line: number
+  readonly column: number
+  readonly combinator: CombinatorName
+  readonly reason: Reason
+  readonly message: string
+}
+
 export type YeetTransformOptions = {
+  /** Called even when no calls in the file can be lowered. */
+  onBailout?: (diagnostic: YeetBailout) => void
   moduleNames?: readonly string[]
   streamModuleNames?: readonly string[]
 }
@@ -110,9 +144,27 @@ export function transformYeet(
       const target = getYeetCombinatorImport(path, state.moduleNames)
       if (target === undefined) return
 
-      const ok = lowerCombinatorCall(path, target, state)
-      if (ok) state.optimized++
-      else state.bailed++
+      const reason = lowerCombinatorCall(path, target, state)
+      if (reason === undefined) {
+        state.optimized++
+        return
+      }
+      state.bailed++
+      const start = path.node.loc?.start
+      if (start && options.onBailout) {
+        try {
+          options.onBailout({
+            id,
+            line: start.line,
+            column: start.column + 1,
+            combinator: target.name,
+            reason,
+            message: reasons[reason],
+          })
+        } catch {
+          // A diagnostic sink must not change the generated program.
+        }
+      }
     },
   })
 
@@ -260,66 +312,93 @@ function lowerCombinatorCall(
   callPath: NodePath<t.CallExpression>,
   target: { readonly name: CombinatorName; readonly source: string },
   state: TransformState,
-): boolean {
-  if (target.name === 'recover') {
-    const program = callPath.scope.getProgramParent().path
-    if (!program.isProgram()) return false
-    return lowerRecovery(
+): Reason | undefined {
+  const program = callPath.scope.getProgramParent().path
+  if (!program.isProgram()) return 'generator'
+  const { name, source } = target
+  if (name === 'recover') {
+    const lowered = lowerRecovery(
       callPath,
-      (callee) => getImportedName(callee, target.source),
-      () =>
-        getHelper(
-          ensureHelpers(program, target.source, state, ['left']),
-          'left',
-        ),
+      (callee) => getImportedName(callee, source),
+      () => getHelper(ensureHelpers(program, source, state, ['left']), 'left'),
     )
+    return lowered ? undefined : 'handlers'
   }
-  const [callback] = callPath.get('arguments')
-  if (callback?.isFunctionExpression() && needsGeneratorFrame(callback))
-    return false
+  const args = callPath.get('arguments')
+  const fn = args[0]
+  if (
+    args.length !== 1 ||
+    !fn?.isFunctionExpression() ||
+    !fn.node.generator ||
+    fn.node.id !== null
+  )
+    return 'generator'
+  if (fn.node.async && name !== 'either') return 'async'
+  const params = fn.get('params')
+  const check = params[0]
+  if (
+    params.length > (name === 'validate' ? 1 : 0) ||
+    (check && !check.isIdentifier())
+  )
+    return 'parameters'
+  const frame = generatorFrameReason(fn)
+  if (frame) return frame
 
-  switch (target.name) {
-    case 'either':
-      return lowerEitherCall(callPath, target.source, state)
-    case 'validate':
-      return lowerValidateCall(callPath, target.source, state)
+  switch (name) {
+    case 'either': {
+      const reason = eitherYieldReason(fn, state.streamModuleNames)
+      if (reason) return reason
+      lowerEitherCall(callPath, fn, program, source, state)
+      break
+    }
+    case 'validate': {
+      const checkName = check?.isIdentifier() ? check.node.name : undefined
+      if (!isSafeValidateGenerator(fn, checkName)) return 'check'
+      lowerValidateCall(callPath, fn, program, source, state, checkName)
+      break
+    }
     case 'firstOf':
-      return lowerFirstOfCall(callPath, target.source, state)
     case 'collect':
-      return lowerCollectCall(callPath)
+      if (!isSafeYieldStatementGenerator(fn, false)) return 'statement'
+      if (name === 'firstOf')
+        lowerFirstOfCall(callPath, fn, program, source, state)
+      else lowerCollectCall(callPath, fn)
   }
+  return undefined
 }
 
 // These callbacks are rewritten as parameterless arrows. Keep the generator
 // when user code observes its frame or can override a short-circuit in finally.
-function needsGeneratorFrame(fn: NodePath<t.FunctionExpression>): boolean {
+function generatorFrameReason(
+  fn: NodePath<t.FunctionExpression>,
+): Reason | undefined {
   for (const binding of Object.values(fn.scope.bindings)) {
     if (binding.kind !== 'param') continue
     if (
       !binding.constant ||
       binding.referencePaths.some((ref) => ref.getFunctionParent() !== fn)
     )
-      return true
+      return 'frame'
   }
 
-  let needed = false
+  let needed: Reason | undefined
   fn.traverse({
     Function(path) {
       if (!path.isArrowFunctionExpression()) path.skip()
     },
     MetaProperty(path) {
       if (path.node.meta.name === 'new') {
-        needed = true
+        needed = 'frame'
         path.stop()
       }
     },
     ThisExpression(path) {
-      needed = true
+      needed = 'frame'
       path.stop()
     },
     ReferencedIdentifier(path) {
       if (path.node.name === 'arguments') {
-        needed = true
+        needed = 'frame'
         path.stop()
       }
     },
@@ -333,7 +412,7 @@ function needsGeneratorFrame(fn: NodePath<t.FunctionExpression>): boolean {
         'ReturnStatement|YieldExpression|BreakStatement|ContinueStatement'(
           inner,
         ) {
-          needed = true
+          needed = 'finally'
           inner.stop()
         },
       })
@@ -394,24 +473,11 @@ function captureDefects(
 
 function lowerEitherCall(
   callPath: NodePath<t.CallExpression>,
+  fnPath: NodePath<t.FunctionExpression>,
+  programPath: NodePath<t.Program>,
   source: string,
   state: TransformState,
-): boolean {
-  const args = callPath.get('arguments')
-  if (args.length !== 1) return false
-
-  const fnPath = args[0]
-  if (!fnPath?.isFunctionExpression()) return false
-  if (!fnPath.node.generator) return false
-  if (fnPath.node.id !== null) return false
-  if (fnPath.node.params.length !== 0) return false
-  if (!isSafeEitherGenerator(fnPath, state.streamModuleNames)) {
-    return false
-  }
-
-  const programPath = callPath.scope.getProgramParent().path
-  if (!programPath.isProgram()) return false
-
+): void {
   const helper = (key: HelperKey) =>
     getHelper(ensureHelpers(programPath, source, state, [key]), key)
   const rightHelper = helper('right')
@@ -426,33 +492,16 @@ function lowerEitherCall(
     [],
   )
   callPath.replaceWith(iife)
-  return true
 }
 
 function lowerValidateCall(
   callPath: NodePath<t.CallExpression>,
+  fnPath: NodePath<t.FunctionExpression>,
+  programPath: NodePath<t.Program>,
   source: string,
   state: TransformState,
-): boolean {
-  const args = callPath.get('arguments')
-  if (args.length !== 1) return false
-
-  const fnPath = args[0]
-  if (!fnPath?.isFunctionExpression()) return false
-  if (!fnPath.node.generator || fnPath.node.async) return false
-  if (fnPath.node.id !== null) return false
-  if (fnPath.node.params.length > 1) return false
-
-  const checkParam = fnPath.get('params')[0]
-  if (checkParam !== undefined && !checkParam.isIdentifier()) return false
-  const checkName = checkParam?.isIdentifier()
-    ? checkParam.node.name
-    : undefined
-  if (!isSafeValidateGenerator(fnPath, checkName)) return false
-
-  const programPath = callPath.scope.getProgramParent().path
-  if (!programPath.isProgram()) return false
-
+  checkName: string | undefined,
+): void {
   const helpers = ensureHelpers(programPath, source, state, ['left', 'right'])
   const leftHelper = getHelper(helpers, 'left')
   const rightHelper = getHelper(helpers, 'right')
@@ -480,27 +529,15 @@ function lowerValidateCall(
   callPath.replaceWith(
     t.callExpression(t.arrowFunctionExpression([], fnPath.node.body), []),
   )
-  return true
 }
 
 function lowerFirstOfCall(
   callPath: NodePath<t.CallExpression>,
+  fnPath: NodePath<t.FunctionExpression>,
+  programPath: NodePath<t.Program>,
   source: string,
   state: TransformState,
-): boolean {
-  const args = callPath.get('arguments')
-  if (args.length !== 1) return false
-
-  const fnPath = args[0]
-  if (!fnPath?.isFunctionExpression()) return false
-  if (!fnPath.node.generator || fnPath.node.async) return false
-  if (fnPath.node.id !== null) return false
-  if (fnPath.node.params.length !== 0) return false
-  if (!isSafeYieldStatementGenerator(fnPath, false)) return false
-
-  const programPath = callPath.scope.getProgramParent().path
-  if (!programPath.isProgram()) return false
-
+): void {
   const helpers = ensureHelpers(programPath, source, state, ['left', 'right'])
   const leftHelper = getHelper(helpers, 'left')
   const rightHelper = getHelper(helpers, 'right')
@@ -523,20 +560,12 @@ function lowerFirstOfCall(
   callPath.replaceWith(
     t.callExpression(t.arrowFunctionExpression([], fnPath.node.body), []),
   )
-  return true
 }
 
-function lowerCollectCall(callPath: NodePath<t.CallExpression>): boolean {
-  const args = callPath.get('arguments')
-  if (args.length !== 1) return false
-
-  const fnPath = args[0]
-  if (!fnPath?.isFunctionExpression()) return false
-  if (!fnPath.node.generator || fnPath.node.async) return false
-  if (fnPath.node.id !== null) return false
-  if (fnPath.node.params.length !== 0) return false
-  if (!isSafeYieldStatementGenerator(fnPath, false)) return false
-
+function lowerCollectCall(
+  callPath: NodePath<t.CallExpression>,
+  fnPath: NodePath<t.FunctionExpression>,
+): void {
   const errors = fnPath.scope.generateUidIdentifier('yeetErrors')
   const values = fnPath.scope.generateUidIdentifier('yeetValues')
 
@@ -556,28 +585,25 @@ function lowerCollectCall(callPath: NodePath<t.CallExpression>): boolean {
   callPath.replaceWith(
     t.callExpression(t.arrowFunctionExpression([], fnPath.node.body), []),
   )
-  return true
 }
 
-function isSafeEitherGenerator(
+function eitherYieldReason(
   fnPath: NodePath<t.FunctionExpression>,
   streamModuleNames: readonly string[],
-): boolean {
-  let safe = true
+): Reason | undefined {
+  let reason: Reason | undefined
 
   fnPath.traverse({
     Function(path: NodePath<t.Function>) {
       if (path !== fnPath) path.skip()
     },
     YieldExpression(path: NodePath<t.YieldExpression>) {
-      if (!isLowerableYield(path, streamModuleNames)) {
-        safe = false
-        path.stop()
-      }
+      reason = yieldReason(path, streamModuleNames)
+      if (reason) path.stop()
     },
   })
 
-  return safe
+  return reason
 }
 
 function isSafeValidateGenerator(
@@ -698,13 +724,13 @@ function isDirectYieldExpressionStatement(
   return statement.get('expression') === path
 }
 
-function isLowerableYield(
+function yieldReason(
   path: NodePath<t.YieldExpression>,
   streamModuleNames: readonly string[],
-): boolean {
+): Reason | undefined {
   const argument = path.node.argument
   if (!path.node.delegate || argument === null || argument === undefined) {
-    return false
+    return 'delegation'
   }
   const argumentPath = path.get('argument')
   if (
@@ -712,11 +738,13 @@ function isLowerableYield(
       !isPlausibleEitherExpressionPath(argumentPath)) &&
     !isProvenStreamItemYield(path, argument, streamModuleNames)
   ) {
-    return false
+    return 'operand'
   }
 
   const statement = path.getStatementParent()
   return isDirectLowerableYieldPosition(path, statement)
+    ? undefined
+    : 'position'
 }
 
 function isPlausibleEitherExpression(node: t.Expression): boolean {
