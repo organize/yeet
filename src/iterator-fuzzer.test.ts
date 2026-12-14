@@ -44,24 +44,19 @@ it('unwinds nested iterators exactly once on break, read failure, or exhaustion'
             events.push(level)
           }
         }
-        let failure: unknown
-        try {
-          for await (const item of nested(depth)) {
-            values.push(item._tag === 'Left' ? item.error._tag : item.value[0])
-            if (values.length === stopAfter) break
-          }
-        } catch (error) {
-          failure = error
+        for await (const item of nested(depth)) {
+          values.push(item._tag === 'Left' ? item.error._tag : item.value[0])
+          if (values.length === stopAfter) break
         }
         const count = Math.min(length, stopAfter, failAt ?? Infinity)
         const expected: unknown[] = Array.from({ length: count }, (_, i) => i)
         if (count < stopAfter && count === failAt)
           expected.push('StreamReadError')
+        if (closeFails && expected.length < stopAfter)
+          expected.push('StreamReadError')
         expect(values).toEqual(expected)
         expect(reads).toBe(count + Number(count < stopAfter))
         expect(events).toEqual(Array.from({ length: depth + 1 }, (_, i) => i))
-        if (closeFails) expect(failure).toEqual(new Error('close'))
-        else expect(failure).toBeUndefined()
       },
     ),
   )

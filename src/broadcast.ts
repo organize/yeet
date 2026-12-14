@@ -12,6 +12,8 @@ import {
   Right,
   right,
 } from './either.ts'
+import { isCancellation } from './scope-cleanup.ts'
+import { StreamCloseFailure } from './stream-close.ts'
 
 type Consumer<T> = (items: AsyncIterable<T>, child: ScopeSignal) => unknown
 type Value<R> = R extends Either<any, any> ? InferA<R> : R
@@ -121,7 +123,10 @@ export async function broadcast<T>(
     () => stopped,
     async () => {
       stopped.abort()
-      if (!ended) await iterator?.return?.()
+      if (ended) return
+      const closed = await iterator?.return?.()
+      if (closed?.value instanceof StreamCloseFailure)
+        return Promise.reject(closed.value.error.cause)
     },
   )
   const acquired = await ownership.next()
@@ -153,15 +158,9 @@ export async function broadcast<T>(
       }
       return right(undefined)
     } catch (cause) {
-      if (
-        signal.aborted &&
-        (cause === signal.reason ||
-          (cause instanceof Error &&
-            cause.name === 'AbortError' &&
-            cause.cause === signal.reason))
-      )
+      if (signal.aborted && isCancellation(cause, signal.reason))
         return right(undefined)
-      throw cause
+      return toRejectedLeft(cause)
     } finally {
       signal.removeEventListener('abort', notify)
     }

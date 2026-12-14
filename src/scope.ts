@@ -35,6 +35,7 @@ import {
   type ScopeRuntime,
 } from './scope-task.ts'
 import { selectSources, type SelectSource } from './select.ts'
+import { StreamCloseFailure } from './stream-close.ts'
 
 const CLOSED = /* @__PURE__ */ Promise.resolve(undefined)
 type ResourceRelease = (resource: any) => void | PromiseLike<void>
@@ -209,8 +210,14 @@ class Scope implements ScopeRuntime {
 
   constructor(parent?: AbortSignal) {
     if (parent) {
-      const onAbort = () =>
-        this.fail(left(aborted(parent.reason)), parent.reason)
+      const onAbort = () => {
+        try {
+          const reason = parent.reason
+          this.fail(left(aborted(reason)), reason)
+        } catch (cause) {
+          this.fail(toRejectedLeft(cause))
+        }
+      }
       if (parent.aborted) onAbort()
       else {
         parent.addEventListener('abort', onAbort, { once: true })
@@ -364,7 +371,11 @@ class Scope implements ScopeRuntime {
   close() {
     if (this.#closePromise) return this.#closePromise
     this.#closing = true
-    this.#parentCleanup?.()
+    try {
+      this.#parentCleanup?.()
+    } catch (cause) {
+      this.appendCleanupFailures([rejected(cause)])
+    }
     this.#parentCleanup = undefined
     // Keep the await boundary without allocating a fresh close promise
     // when no child, acquisition, reader or resource needs to unwind.
@@ -479,8 +490,14 @@ class Scope implements ScopeRuntime {
     if (this.#closing || this.signal.aborted)
       return yield* left(aborted(this.signal.reason))
     const outcome = this.#forkScopedTask(task).then((result) => {
-      if (result._tag === 'Left') this.fail(result)
-      return result
+      try {
+        if (result._tag === 'Left') this.fail(result)
+        return result
+      } catch (cause) {
+        const failure = toRejectedLeft(cause)
+        this.fail(failure)
+        return failure
+      }
     })
     // oxlint-disable-next-line typescript/promise-function-async
     return { join: () => outcome }
@@ -498,7 +515,13 @@ class Scope implements ScopeRuntime {
   ): Promise<Exit<any, any>> {
     if (this.#failure !== undefined)
       return Promise.resolve(left(aborted(this.signal.reason)))
-    if (tasks.length === 0) {
+    let length: number
+    try {
+      length = tasks.length
+    } catch (cause) {
+      return Promise.resolve(toRejectedLeft(cause))
+    }
+    if (length === 0) {
       if (mode === 'forkAll') return Promise.resolve(right([]))
       const empty =
         mode === 'forkFirst'
@@ -511,24 +534,47 @@ class Scope implements ScopeRuntime {
 
     const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
     let collected: unknown[] | undefined
-    let remaining = tasks.length
+    let remaining = length
     let settled = false
     return new Promise((resolve) => {
-      for (let index = 0; index < tasks.length; index++) {
-        const handle = this.#startScopedTask(
-          tasks[index] as ScopeTask<any, any>,
-        )
+      for (let index = 0; index < length; index++) {
+        let handle: ScopedTaskHandle<any, any>
+        try {
+          handle = this.#startScopedTask(tasks[index]!)
+        } catch (cause) {
+          // A getter can fail after earlier siblings have started. Join
+          // those siblings before reporting the launch failure.
+          settled = true
+          void abortAndCollectScopedTasks(handles, cause).then((cleanup) =>
+            resolve(withSuppressed(toRejectedLeft(cause), cleanup)),
+          )
+          return
+        }
         handles[index] = handle
         void handle.promise.then((result) => {
           if (settled) return
           handles[index] = undefined
+          // A task can return a proxied outcome. A getter failure here
+          // must settle the group rather than reject an unobserved callback.
+          let failure: Left<unknown> | undefined
+          let payload: unknown
+          try {
+            if (result._tag === 'Left') {
+              failure = result
+              payload = result.error
+            } else {
+              payload = result.value
+            }
+          } catch (cause) {
+            failure = toRejectedLeft(cause)
+            payload = failure.error
+          }
           if (
-            (mode === 'forkAll' && result._tag === 'Right') ||
-            (mode === 'forkFirst' && result._tag === 'Left')
+            (mode === 'forkAll' && !failure) ||
+            (mode === 'forkFirst' && failure)
           ) {
             collected ??= []
-            collected[index] =
-              result._tag === 'Right' ? result.value : result.error
+            collected[index] = payload
             if (--remaining > 0) return
             settled = true
             if (mode === 'forkAll') resolve(right(collected))
@@ -539,7 +585,7 @@ class Scope implements ScopeRuntime {
           settled = true
           void abortAndCollectScopedTasks(
             handles,
-            result._tag === 'Left' ? result.error : siblingSettled(),
+            failure ? payload : siblingSettled(),
           ).then((cleanup) => {
             // A parent abort already owns the outcome. The task handles have
             // reported their late cleanup failures to this scope as they settled.
@@ -548,10 +594,9 @@ class Scope implements ScopeRuntime {
               resolve(left(aborted(this.signal.reason)))
               return
             }
-            const final =
-              result._tag === 'Left'
-                ? withSuppressed(result, cleanup)
-                : (leftFromCleanupFailures(cleanup) ?? result)
+            const final = failure
+              ? withSuppressed(failure, cleanup)
+              : (leftFromCleanupFailures(cleanup) ?? result)
             resolve(final)
           })
         })
@@ -564,7 +609,7 @@ class Scope implements ScopeRuntime {
     options: ForkEachOptions,
     task: ForkEachTask<Input, E, A>,
   ): ForkEachIterator<Input, E, A> {
-    const concurrency = options.concurrency
+    let concurrency: number
 
     type Completion = ForkEachCompletion<Input, E, A>
     type SourceIterator =
@@ -761,7 +806,7 @@ class Scope implements ScopeRuntime {
       }
 
       const sourceClose =
-        !sourceDone && source?.return !== undefined
+        !sourceDone && source !== undefined
           ? closeForkEachSource(source, reason)
           : undefined
       const settled = await Promise.allSettled(pending)
@@ -814,6 +859,13 @@ class Scope implements ScopeRuntime {
       },
     }
 
+    try {
+      concurrency = options.concurrency
+    } catch (cause) {
+      finished = true
+      this.fail(toRejectedLeft(cause))
+      return iterator
+    }
     if (!Number.isSafeInteger(concurrency) || concurrency <= 0) {
       finished = true
       this.fail(
@@ -879,14 +931,11 @@ class Scope implements ScopeRuntime {
     const currentFailure = this.#failure
     if (currentFailure === undefined) return
 
-    const cleanupFailures =
-      result._tag === 'Left'
-        ? cleanupFailuresFromError(result.error)
-        : NO_CLEANUP_FAILURES
-    if (cleanupFailures.length > 0) {
-      this.#failure = withSuppressed(currentFailure, cleanupFailures)
-      this.#recordedCleanupFailures ??= []
-      this.#recordedCleanupFailures.push(...cleanupFailures)
+    try {
+      if (result._tag === 'Left')
+        this.appendCleanupFailures(cleanupFailuresFromError(result.error))
+    } catch (cause) {
+      this.appendCleanupFailures([rejected(cause)])
     }
   }
 
@@ -901,7 +950,9 @@ async function closeForkEachSource(
   reason: unknown,
 ): Promise<Rejected | undefined> {
   try {
-    await source.return?.(reason)
+    const closed = await source.return?.(reason)
+    if (closed?.value instanceof StreamCloseFailure)
+      return rejected(closed.value.error.cause)
   } catch (cause) {
     return rejected(cause)
   }
@@ -927,20 +978,17 @@ async function abortAndCollectScopedTasks(
 // Combine domain errors before adding ExitError. A failed cleanup can suppress
 // any primary from the body, including a spawned failure or returned Left.
 type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Ret>
-type ScopedOutcome<Eff, Ret> = Promise<
-  Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
->
 
 /** Run an async generator with child ownership, cancellation and joined cleanup.
  * Even a body with no yields can fail during selection or scope teardown.
  */
 export function scoped<Eff extends Either<any, any>, Ret>(
   body: ScopeBody<Eff, Ret>,
-): ScopedOutcome<Eff, Ret>
+): Promise<Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>>
 export function scoped<Eff extends Either<any, any>, Ret>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret>,
-): ScopedOutcome<Eff, Ret>
+): Promise<Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>>
 // oxlint-disable-next-line typescript/promise-function-async
 export function scoped<Eff extends Either<any, any>, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
@@ -951,10 +999,14 @@ export function scoped<Eff extends Either<any, any>, Ret>(
     return Promise.resolve(
       toRejectedLeft(new TypeError('scoped requires an async generator')),
     )
-  const scope = new Scope(
-    typeof parentOrBody === 'function' ? undefined : parentOrBody,
-  )
-  return runScoped(run, scope)
+  try {
+    const scope = new Scope(
+      typeof parentOrBody === 'function' ? undefined : parentOrBody,
+    )
+    return runScoped(run, scope)
+  } catch (cause) {
+    return Promise.resolve(toRejectedLeft(cause))
+  }
 }
 
 /** The scope's own time budget expired. */
@@ -973,7 +1025,9 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
 export function deadline<Eff extends Either<any, any>, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
   body: ScopeBody<Eff, Ret>,
-): ScopedOutcome<Eff | Left<Timeout>, Ret> {
+): Promise<
+  Exit<Timeout | ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
+> {
   try {
     const { ms, signal } = options
     const invalid = checkDelay(ms)
@@ -1013,26 +1067,28 @@ export async function retry<Eff extends Either<any, any>, Ret>(
     readonly signal?: AbortSignal
   },
   body: ScopeBody<Eff, Ret>,
-): ScopedOutcome<Eff, Ret> {
-  const { attempts, on, backoffMs = 0, signal } = options
-  if (!Number.isSafeInteger(attempts) || attempts < 1)
-    return toRejectedLeft(
-      new RangeError('Expected a positive safe integer number of attempts'),
-    )
-  const invalid = checkDelay(backoffMs)
-  if (invalid) return invalid
-  const tags: readonly string[] = on
-  for (let n = 1; ; n++) {
-    if (signal?.aborted) return left(aborted(signal.reason))
-    const result = await runScoped(body, new Scope(signal))
-    if (result._tag === 'Right' || n === attempts) return result
-    try {
+): Promise<
+  Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
+> {
+  try {
+    const { attempts, on, backoffMs = 0, signal } = options
+    if (!Number.isSafeInteger(attempts) || attempts < 1)
+      return toRejectedLeft(
+        new RangeError('Expected a positive safe integer number of attempts'),
+      )
+    const invalid = checkDelay(backoffMs)
+    if (invalid) return invalid
+    const tags: readonly string[] = on
+    for (let n = 1; ; n++) {
+      if (signal?.aborted) return left(aborted(signal.reason))
+      const result = await runScoped(body, new Scope(signal))
+      if (result._tag === 'Right' || n === attempts) return result
       const tag = domainTag(result.error)
       if (tag === undefined || !tags.includes(tag)) return result
-    } catch (cause) {
-      return toRejectedLeft(cause)
+      if (signal?.aborted) return left(aborted(signal.reason))
+      if (backoffMs) await pause(backoffMs, signal)
     }
-    if (signal?.aborted) return left(aborted(signal.reason))
-    if (backoffMs) await pause(backoffMs, signal)
+  } catch (cause) {
+    return toRejectedLeft(cause)
   }
 }

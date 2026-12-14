@@ -1,4 +1,6 @@
 import { rejected, type Rejected } from './async.ts'
+import { isCancellation } from './scope-cleanup.ts'
+import { StreamCloseFailure } from './stream-close.ts'
 
 /** Opens one named input on first demand. */
 export type SelectSource = (signal: AbortSignal) => AsyncIterable<unknown>
@@ -73,13 +75,8 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
       if (!isClosing()) owner.fail(cause)
       else {
         const reason: unknown = reader.controller.signal.reason
-        // Node timers wrap the supplied reason in an AbortError.
-        const cancelled =
-          Object.is(cause, reason) ||
-          (cause instanceof Error &&
-            cause.name === 'AbortError' &&
-            Object.is(cause.cause, reason))
-        if (!cancelled) (reader.errors ??= []).push(rejected(cause))
+        if (!isCancellation(cause, reason))
+          (reader.errors ??= []).push(rejected(cause))
       }
     }
   }
@@ -95,7 +92,10 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
           if (reader.retired) return
           await reader.pending
           try {
-            await reader.iterator?.return?.()
+            const closed = await reader.iterator?.return?.()
+            if (closed?.value instanceof StreamCloseFailure) {
+              ;(reader.errors ??= []).push(rejected(closed.value.error.cause))
+            }
           } catch (cause) {
             ;(reader.errors ??= []).push(rejected(cause))
           }

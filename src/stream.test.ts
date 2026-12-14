@@ -1,9 +1,12 @@
 import { getEventListeners } from 'node:events'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
+
+import type { Aborted } from './async.ts'
 
 import { either, scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
 import {
+  type StreamError,
   bytes,
   chunks,
   collectText,
@@ -325,6 +328,7 @@ describe('consume', () => {
       },
     })
 
+    expectTypeOf(result).toEqualTypeOf<Either<Aborted | StreamError, void>>()
     expectRight(result, undefined)
     expect(seen).toEqual(['a', 'b'])
   })
@@ -349,6 +353,9 @@ describe('consume', () => {
       },
     })
 
+    expectTypeOf(result).toEqualTypeOf<
+      Either<Aborted | StreamError | 'bad', void>
+    >()
     expect(result._tag).toBe('Left')
     if (result._tag === 'Left') expect(result.error).toBe('bad')
     expect(seen).toEqual(['ok'])
@@ -373,6 +380,9 @@ describe('consume', () => {
       },
     })
 
+    expectTypeOf(result).toEqualTypeOf<
+      Either<Aborted | StreamError | 'Stop', void>
+    >()
     expect(result._tag).toBe('Left')
     if (result._tag === 'Left') expect(result.error).toBe('Stop')
     expect(closed).toBe(true)

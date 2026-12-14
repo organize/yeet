@@ -3,6 +3,21 @@ import { type Either, type Left, left } from './either.ts'
 
 export const NO_CLEANUP_FAILURES: readonly Rejected[] = []
 
+// Node timers wrap the supplied reason in an AbortError. Arbitrary
+// rejection values may be revoked proxies or have throwing getters.
+export function isCancellation(cause: unknown, reason: unknown): boolean {
+  if (Object.is(cause, reason)) return true
+  try {
+    return (
+      cause instanceof Error &&
+      cause.name === 'AbortError' &&
+      Object.is(cause.cause, reason)
+    )
+  } catch {
+    return false
+  }
+}
+
 export function cleanupFailuresFromSettledChildren(
   settled: readonly PromiseSettledResult<Either<any, any>>[],
 ): Rejected[] {
@@ -14,8 +29,12 @@ export function cleanupFailuresFromSettledChildren(
       continue
     }
 
-    if (result.value._tag === 'Left') {
-      appendCleanupFailures(result.value.error, failures)
+    try {
+      if (result.value._tag === 'Left') {
+        appendCleanupFailures(result.value.error, failures)
+      }
+    } catch (cause) {
+      failures.push(rejected(cause))
     }
   }
 
@@ -24,9 +43,17 @@ export function cleanupFailuresFromSettledChildren(
 
 export function cleanupFailuresFromDispose(cause: unknown): Rejected[] {
   const failures: Rejected[] = []
-  while (cause instanceof SuppressedError) {
-    failures.push(rejected(cause.error))
-    cause = cause.suppressed
+  // A disposer can throw any value, including a revoked proxy or a
+  // cyclic SuppressedError. Preserve an opaque cause instead of probing it.
+  try {
+    const seen = new Set<unknown>()
+    while (cause instanceof SuppressedError && !seen.has(cause)) {
+      seen.add(cause)
+      failures.push(rejected(cause.error))
+      cause = cause.suppressed
+    }
+  } catch {
+    // The original thrown value is still available below.
   }
   failures.push(rejected(cause))
   return failures
@@ -39,14 +66,19 @@ export function cleanupFailuresFromError(error: unknown): readonly Rejected[] {
 }
 
 function appendCleanupFailures(error: unknown, failures: Rejected[]): void {
-  if (isRejectedError(error)) {
-    failures.push(error)
-    return
-  }
-  if (!isSuppressedError(error)) return
-
-  for (const suppressedError of error.suppressed) {
-    appendCleanupFailures(suppressedError, failures)
+  try {
+    if (isRejectedError(error)) {
+      failures.push(error)
+      return
+    }
+    if (!isSuppressedError(error)) return
+    // Suppressed.suppressed contains only Rejected entries. Never follow
+    // arbitrary nested graphs supplied by a domain error.
+    for (const defect of error.suppressed) {
+      if (isRejectedError(defect)) failures.push(defect)
+    }
+  } catch (cause) {
+    failures.push(rejected(cause))
   }
 }
 
@@ -69,12 +101,16 @@ export function withSuppressed(
 ): Left<any> {
   if (cleanupFailures.length === 0) return primary
 
-  const error = primary.error
-  return left(
-    isSuppressedError(error)
-      ? suppressed(error.error, [...error.suppressed, ...cleanupFailures])
-      : suppressed(error, cleanupFailures),
-  )
+  try {
+    const error = primary.error
+    return left(
+      isSuppressedError(error)
+        ? suppressed(error.error, [...error.suppressed, ...cleanupFailures])
+        : suppressed(error, cleanupFailures),
+    )
+  } catch (cause) {
+    return left(suppressed(rejected(cause), cleanupFailures))
+  }
 }
 
 function isRejectedError(error: unknown): error is Rejected {
