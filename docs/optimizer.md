@@ -226,7 +226,11 @@ An exception while constructing the mapper reaches any local catch first.
 A mapper that throws yields `Rejected`. A wrapper or local variable can hide
 an operation from static analysis, so generated code also checks for an
 attempt step at runtime. Other suspension points, including generator
-unwinding, can still differ in experimental builds.
+unwinding, can still differ in experimental builds. For example, queue
+an abort before starting a generator that delegates to `left(error)`
+inside `try`. The runtime sees the abort in `finally`, while the lowered
+branch can reach `finally` before that microtask runs. A caller awaiting
+the result can also resume earlier.
 
 For `ensure(value, guard, onFail)`, generated code evaluates all three
 arguments once in order. It calls the guard and only invokes the factory

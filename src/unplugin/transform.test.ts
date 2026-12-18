@@ -1261,6 +1261,47 @@ either(function* () { return 1 })`
     }
   })
 
+  it('keeps queued cancellation visible during async unwinding and settlement by default', async () => {
+    for (const step of [
+      "yield* left('missing')",
+      "yield* attempt(() => left('missing'))",
+      'yield* right(1); return 1',
+      'return 1',
+      'return await Promise.resolve(1)',
+      "throw new Error('test')",
+    ]) {
+      const source = `
+        import {attempt,either,left,right} from ${JSON.stringify(YEET_SOURCE)}
+        either(function* () { return 1 })
+        export async function run(delay) {
+          const controller = new AbortController()
+          function cancel() {
+            if (delay-- > 0) queueMicrotask(cancel)
+            else controller.abort()
+          }
+          queueMicrotask(cancel)
+          let closing
+          const result = await either(async function* () {
+            try { ${step} }
+            finally { closing = controller.signal.aborted }
+          })
+          return [result._tag, closing, controller.signal.aborted]
+        }
+      `
+      const mixed = transformYeet(source, 'unwind.ts', {
+        moduleNames: [YEET_SOURCE],
+      })
+      expect(mixed).toMatchObject({ optimized: 1, bailed: 1 })
+      const runtime = await importCode(source)
+      const built = await importCode(mixed!.code)
+      for (let delay = 0; delay < 12; delay++) {
+        expect(await built.run(delay), `${step} at ${delay}`).toEqual(
+          await runtime.run(delay),
+        )
+      }
+    }
+  })
+
   it('delegates direct attempts, preserving argument order, catch boundaries and finally', async () => {
     const body = `
       import { attempt as tryRead } from ${JSON.stringify(YEET_SOURCE)}
