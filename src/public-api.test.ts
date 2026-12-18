@@ -19,6 +19,7 @@ import {
 } from './index.ts'
 import * as schema from './schema.ts'
 import * as stream from './stream.ts'
+import * as testing from './testing.ts'
 
 it('passes the actual child signal to every scoped body', async () => {
   const parent = new AbortController()
@@ -139,7 +140,7 @@ it('preserves explicitly typed tasks and ordinary outcome values', async () => {
 it('keeps the runtime entry points focused and shares constructor identities', () => {
   const names = (entry: object) => Object.keys(entry).sort().join(' ')
   expect(names(yeet)).toBe(
-    'Left Right aborted all attempt capture collect collectAll deadline either ensure ensureNotNull firstOf forkEachStopped fromJSON isEither isLeft isRight isSerializedEither left outcomeTag recover rejected retry right scoped siblingSettled suppressed validate',
+    'Left Right aborted all attempt capture collect collectAll deadline either ensure ensureNotNull firstOf forkEachStopped fromJSON isEither isLeft isRight isSerializedEither left outcomeTag recover rejected resource retry right scoped siblingSettled suppressed validate',
   )
   expect(names(flow)).toBe(
     'attempt capture either ensure ensureNotNull isEither isLeft isRight left recover right',
@@ -150,6 +151,7 @@ it('keeps the runtime entry points focused and shares constructor identities', (
   expect(names(schema)).toBe(
     'eitherSchema exitErrorSchema exitSchema parse serializedEitherSchema serializedExitSchema',
   )
+  expect(names(testing)).toBe('checkSchedules schedule')
   expect(names(stream)).toBe(
     'bytes chunks collectText consume json lines ndjson sse text',
   )

@@ -324,6 +324,54 @@ every secondary entry. An acquisition or body failure can be primary
 without becoming a possible release failure. See [decoding an exit](serialization.md#scoped-results)
 for validating typed cleanup across a process boundary.
 
+### Compose reusable resources
+
+For one-off work, use `yield* signal.acquire(open, close)` directly.
+An ordinary async generator taking a `ScopeSignal` can share several such
+steps. Use `resource` when you want to pass around a lazy description,
+combine it with another one and let the caller choose its lifetime.
+
+```ts
+import { left, resource, right, scoped } from '@big-time/yeet'
+
+const events: string[] = []
+const database = resource(
+  async () => ({ name: 'ledger' }),
+  () => {
+    events.push('disconnect')
+  },
+)
+
+const transaction = resource(function* () {
+  const db = yield* database
+  return yield* resource(() => right({ name: db.name, committed: false }), {
+    release: (tx) => {
+      events.push('rollback')
+      return tx.committed ? right(undefined) : left({ _tag: 'RollbackFailed' })
+    },
+  })
+})
+
+const posted = await scoped(async function* (owner) {
+  const tx = yield* owner.acquire(transaction)
+  events.push(tx.name)
+  return 42
+})
+// posted: Exit<never, number, unknown, unknown, { readonly _tag: 'RollbackFailed' }>
+// events: ['ledger', 'rollback', 'disconnect']
+```
+
+The example simulates a failed rollback. The caller receives
+`Left(RollbackFailed)` after disconnect. If opening the transaction fails,
+the database still closes. If the body fails too, the release follows the
+[same suppression rules](#return-a-failure-from-release) as a direct acquisition.
+
+The description uses a synchronous generator. Its open and release callbacks
+can be async. Delegate descriptions or synchronous `Either` checks with
+`yield*`. Each use opens fresh resources. The owning scope registers each
+successful acquisition immediately and releases them in reverse order
+after children finish. No nested scope or shared cache is involved.
+
 ## Run a group
 
 ### Require every result

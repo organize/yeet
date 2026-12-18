@@ -423,14 +423,14 @@ type ScopeTaskErrors<T extends readonly ScopeTask<any, any, any>[]> = {
   >
 }
 
-type AcquiredValue<T> =
+export type AcquiredValue<T> =
   Awaited<T> extends infer Result
     ? Result extends Either<any, any>
       ? InferA<Result>
       : Result
     : never
 
-type AcquisitionError<T> =
+export type AcquisitionError<T> =
   Awaited<T> extends infer Result
     ? Result extends Either<any, any>
       ? InferE<Result>
@@ -463,6 +463,15 @@ export interface ScopeSignal extends AbortSignal {
    * consumers. Success returns their results keyed by name.
    */
   readonly broadcast: import('./broadcast.ts').Broadcast
+
+  /** Delegate a reusable resource description to this scope. */
+  acquire<E, A, R>(
+    description: import('./resource.ts').Resource<E, A, R>,
+  ): AsyncIterableIterator<
+    Left<ExitError<E, unknown, unknown, R>>,
+    Awaited<A>,
+    unknown
+  >
 
   /**
    * Open a disposable resource on `yield*`. The scope calls its async

@@ -8,6 +8,7 @@ import {
   retry,
   right,
   scoped,
+  resource,
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
@@ -87,6 +88,33 @@ async function* leased(signal: ScopeSignal) {
     () => {},
   )
 }
+const database = resource(
+  () => ready,
+  () => {},
+)
+const transaction = resource(function* () {
+  const id = yield* database
+  return yield* resource(
+    () => id,
+    () => {},
+  )
+})
+async function* composed(signal: ScopeSignal) {
+  return yield* signal.acquire(transaction)
+}
+async function* direct(signal: ScopeSignal) {
+  const id = yield* signal.acquire(
+    () => ready,
+    () => {},
+  )
+  return yield* signal.acquire(
+    () => id,
+    () => {},
+  )
+}
+async function* delegated(signal: ScopeSignal) {
+  return yield* direct(signal)
+}
 async function* leasedAsync(signal: ScopeSignal) {
   return yield* signal.acquire(
     () => ready,
@@ -97,6 +125,9 @@ for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
   ['retry', () => retry(policy, blocked), -1],
   ['lease', () => scoped(leased), 1],
+  ['resource-direct', () => scoped(direct), 1],
+  ['resource-delegated', () => scoped(delegated), 1],
+  ['resource-composed', () => scoped(composed), 1],
   ['lease-async', () => scoped(leasedAsync), 1],
   ['group', () => scoped(group), 1],
   [

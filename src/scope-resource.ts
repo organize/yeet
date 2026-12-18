@@ -3,6 +3,7 @@ import type { TraceNode } from './trace-context.ts'
 
 import { aborted, type ScopeSignal, toRejectedLeft } from './async.ts'
 import { type Either, Left, Right, left } from './either.ts'
+import { Resource } from './resource.ts'
 
 type ReleaseResult = Either<unknown, void>
 type TypedRelease = (
@@ -185,10 +186,12 @@ function dominantFailure(owner: Scope): Left<any> | undefined {
 
 export function acquireResource(
   owner: Scope,
-  factory: (signal: ScopeSignal) => unknown,
+  factory: ((signal: ScopeSignal) => unknown) | Resource<any, any, any>,
   release?: ResourceRelease,
-): AcquisitionIterator {
+): AsyncIterableIterator<Left<any>, any> {
   if (typeof factory !== 'function') {
+    if (factory instanceof Resource && release === undefined)
+      return Resource.acquire(owner, factory)
     return new AcquisitionIterator(owner, () =>
       toRejectedLeft(
         new TypeError('signal.acquire() requires a resource factory'),
