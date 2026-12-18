@@ -2,8 +2,8 @@ import * as fc from 'fast-check'
 import { getEventListeners } from 'node:events'
 import { describe, expect, it } from 'vitest'
 
-import { mulberry32 } from './fuzz-random.test-helper.ts'
 import { checkProperty } from './property.test-helper.ts'
+import { mulberry32 } from './random.ts'
 import {
   bytes,
   chunks,

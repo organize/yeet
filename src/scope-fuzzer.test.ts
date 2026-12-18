@@ -4,7 +4,7 @@ import { type Rejected, type ScopeSignal, type ScopeTask } from './async.ts'
 import { scoped } from './combinators.ts'
 import { createTrace } from './diagnostics.ts'
 import { type Either, left, right } from './either.ts'
-import { mulberry32 } from './fuzz-random.test-helper.ts'
+import { mulberry32 } from './random.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 type Mode = 'spawn' | 'forkAll' | 'forkFirst' | 'forkRace'

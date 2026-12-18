@@ -89,6 +89,65 @@ Only explicit gates are controlled. Use deterministic test doubles and
 await all work. Real I/O, timers and arbitrary microtask interleavings
 fall outside the model. Each run repeats the scenario's side effects.
 
+## Shrink a failing schedule
+
+Add `shrink: true` to minimize a violation. Yeet retries the scenario with
+fewer choices that differ from the default order. Give it a `seed` to
+sample schedules reproducibly instead of exhausting the tree. For varying
+inputs, add `generate` and optionally `smaller` with that seed.
+
+```ts
+import { ensure } from '@big-time/yeet'
+import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
+
+async function batch({ gate }: Controls, size: number) {
+  const order: number[] = []
+  await Promise.all(
+    Array.from({ length: size }, async (_, i) => {
+      await gate('post')
+      order.push(i)
+    }),
+  )
+  return order
+}
+
+const checked = await checkSchedules(
+  batch,
+  (order) => ensure(order[0] === 0, () => ({ _tag: 'OutOfOrder', order })),
+  {
+    seed: 41,
+    maxRuns: 100,
+    shrink: true,
+    generate: (random) => 3 + Math.floor(random() * 3),
+    smaller: (size) => (size > 1 ? [size - 1] : []),
+  },
+)
+
+if (checked._tag === 'Left' && checked.error._tag === 'Violation') {
+  const { input, replay, original } = checked.error
+  console.log(original?.input, input)
+  const rerun = await schedule((c) => batch(c, input), { replay, trace: true })
+  if (rerun._tag === 'Right') console.log(rerun.value.timeline)
+}
+```
+
+`generate` receives a seeded random function. The scenario receives the
+input after its controls. The check can also read it as its third argument,
+after the outcome and schedule. Treat input values as immutable. Save
+`{ input, replay }` to replay the same case against a repair.
+
+`smaller` supplies simpler inputs, in preference order. The search retries
+inputs and schedule edits until none preserves the failure or it reaches
+`maxShrinks` (default 256 extra runs). Candidates must have the same string
+`_tag` or, for untagged errors, the same value by `Object.is`. Give different
+invariants different tags. This finds a local minimum.
+
+The violation carries the best case in `input`, `outcome`, `error` and
+`replay`. The unmodified case is in `original`. Inspect `shrinkRuns` and
+`shrinkLimitReached` for the extra work. A successful seeded search returns
+`Right({ seed, runs })` after the requested sample. Only the unseeded
+`Right({ runs })` proves that every controlled order was checked.
+
 ## Repository checks
 
 From the repository root, install dependencies with `bun install`. Pick the
@@ -258,9 +317,9 @@ finish before cancellation, the first failure stays primary.
 
 ## Replay a worker schedule
 
-The repository also uses an [internal seeded search and shrinker](../src/schedule.test-helper.ts).
-It saves the worker plan alongside the decisions for public `schedule` replay.
-Shrinking stays internal.
+The worker experiment uses [public shrinking](#shrink-a-failing-schedule).
+Its saved incident keeps the original fixture format with the input under
+`plan` and the replay decisions under `decisions`.
 
 Run the [saved example](../fixtures/fork-each-schedule.json) to see decisions
 interleaved with trace events. This schedule exposed simulated early settlement

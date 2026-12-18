@@ -1,7 +1,10 @@
 import { toRejectedLeft } from './async.ts'
 import { isEither, left, right, type Either, type InferE } from './either.ts'
+import { mulberry32 } from './random.ts'
 import {
   runSchedule,
+  type Controls,
+  type Choose,
   type Decision,
   type Run,
   type Scenario,
@@ -29,12 +32,21 @@ export async function schedule<T>(
   return runSchedule(scenario, options)
 }
 
-export type Violation<E, T> = {
-  readonly _tag: 'Violation'
+export type Counterexample<E, T, P = undefined> = {
+  readonly input: P
   readonly error: E
   readonly outcome: T
   readonly replay: Schedule
+}
+
+export type Violation<E, T, P = undefined> = Counterexample<E, T, P> & {
+  readonly _tag: 'Violation'
   readonly runs: number
+  readonly seed?: number
+  /** Present when shrinking was requested. */
+  readonly original?: Counterexample<E, T, P>
+  readonly shrinkRuns?: number
+  readonly shrinkLimitReached?: boolean
 }
 
 export type CheckOptions = {
@@ -42,11 +54,23 @@ export type CheckOptions = {
   readonly maxRuns?: number
   /** Maximum gate decisions per run. Defaults to 256. */
   readonly limit?: number
+  /** Sample choices reproducibly instead of exhausting the schedule tree. */
+  readonly seed?: number
+  /** Minimize non-default choices after the first violation. */
+  readonly shrink?: boolean
+  /** Bound additional shrink trials, including cyclic inputs. Defaults to 256. */
+  readonly maxShrinks?: number
 }
 
-export type CheckError<E, T> =
+export type GeneratedOptions<P> = CheckOptions & {
+  readonly seed: number
+  readonly generate: (random: () => number) => P
+  readonly smaller?: (input: P) => Iterable<P>
+}
+
+export type CheckError<E, T, P = undefined> =
   | ScheduleError
-  | Violation<E, T>
+  | Violation<E, T, P>
   | { readonly _tag: 'Limit'; readonly runs: number }
 
 // Depth-first search needs only the last path. Revalidate the whole prefix
@@ -61,43 +85,182 @@ function nextPrefix(decisions: readonly Decision[]) {
   return undefined
 }
 
-/** Check every explicit gate order. Only an exhausted search succeeds.
+function sameInvariant(first: unknown, next: unknown) {
+  if (Object.is(first, next)) return true
+  return (
+    typeof first === 'object' &&
+    first !== null &&
+    '_tag' in first &&
+    typeof first._tag === 'string' &&
+    typeof next === 'object' &&
+    next !== null &&
+    '_tag' in next &&
+    first._tag === next._tag
+  )
+}
+
+type Trial<E, T, P> = Either<ScheduleError, Counterexample<E, T, P> | undefined>
+type Execute<E, T, P> = (
+  input: P,
+  choose?: Choose,
+  prefix?: readonly Decision[],
+) => Promise<Trial<E, T, P>>
+
+// Delete preferences, never decisions. Each candidate rediscovers the gates
+// enabled by that input, so it remains replayable even after a branch vanishes.
+async function minimize<E, T, P>(
+  failure: Violation<E, T, P>,
+  execute: Execute<E, T, P>,
+  budget: number,
+  smaller?: (input: P) => Iterable<P>,
+): Promise<Violation<E, T, P> | ScheduleError> {
+  const { input, error, outcome, replay } = failure
+  const original = { input, error, outcome, replay }
+  let current = original
+  let shrinkRuns = 0
+  function* candidates() {
+    const choices = current.replay.decisions
+      .filter((d) => d.selected !== d.enabled[0])
+      .map((d) => d.selected)
+    if (smaller)
+      for (const value of smaller(current.input)) yield { value, choices }
+    for (let i = 0; i < choices.length; i++)
+      yield { value: current.input, choices: choices.toSpliced(i, 1) }
+  }
+  search: for (;;) {
+    for (const candidate of candidates()) {
+      if (shrinkRuns === budget)
+        return {
+          ...failure,
+          ...current,
+          original,
+          shrinkRuns,
+          shrinkLimitReached: true,
+        }
+      shrinkRuns++
+      let i = 0
+      const trial = await execute(candidate.value, (enabled) => {
+        const preferred = candidate.choices[i]
+        if (preferred && enabled.includes(preferred)) {
+          i++
+          return preferred
+        }
+        return enabled[0]!
+      })
+      if (trial._tag === 'Left') {
+        // Only a completed run can replace the known counterexample.
+        if (trial.error._tag === 'Blocked' || trial.error._tag === 'Limit')
+          continue
+        return trial.error
+      }
+      if (trial.value && sameInvariant(error, trial.value.error)) {
+        current = trial.value
+        continue search
+      }
+    }
+    return {
+      ...failure,
+      ...current,
+      original,
+      shrinkRuns,
+      shrinkLimitReached: false,
+    }
+  }
+}
+
+type Verdict<C> = C | PromiseLike<C>
+type Report<E, T, P = undefined> = Promise<
+  Either<CheckError<E, T, P>, { readonly runs: number; readonly seed?: number }>
+>
+
+/** Generate a fresh input per seeded trial. The input is also available
+ * to the invariant and retained alongside each replay. */
+export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
+  scenario: (controls: Controls, input: P) => Promise<T>,
+  check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
+  options: GeneratedOptions<P>,
+): Report<InferE<C>, T, P>
+/** Exhaust the gate tree by default. With a seed, sample maxRuns schedules.
  * A scenario's Left is data. A check's Left reports a replayable violation. */
-export async function checkSchedules<T, C extends Either<unknown, unknown>>(
+export function checkSchedules<T, C extends Either<unknown, unknown>>(
   scenario: Scenario<T>,
-  check: (outcome: T, schedule: Schedule) => C | PromiseLike<C>,
-  { maxRuns = 1000, limit = 256 }: CheckOptions = {},
-): Promise<Either<CheckError<InferE<C>, T>, { readonly runs: number }>> {
-  if (!Number.isSafeInteger(maxRuns) || maxRuns < 1)
-    return toRejectedLeft(
-      new RangeError('maxRuns must be a positive safe integer'),
-    )
+  check: (outcome: T, schedule: Schedule) => Verdict<C>,
+  options?: CheckOptions,
+): Report<InferE<C>, T>
+export async function checkSchedules<P, T, C extends Either<unknown, unknown>>(
+  scenario: (controls: Controls, input: P) => Promise<T>,
+  check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
+  options: CheckOptions & Partial<GeneratedOptions<P>> = {},
+): Report<InferE<C>, T, P> {
+  const {
+    maxRuns = 1000,
+    limit = 256,
+    seed,
+    shrink = false,
+    maxShrinks = 256,
+    generate,
+    smaller,
+  } = options
+  for (const [name, n] of Object.entries({ maxRuns, limit, maxShrinks }))
+    if (!Number.isSafeInteger(n) || n < 1)
+      return toRejectedLeft(
+        new RangeError(`${name} must be a positive safe integer`),
+      )
+  if (
+    (seed !== undefined && !Number.isSafeInteger(seed)) ||
+    (generate && seed === undefined)
+  )
+    return toRejectedLeft(new RangeError('Expected an integer seed'))
+  const random = seed === undefined ? undefined : mulberry32(seed)
+  const pick: Choose | undefined = random
+    ? (enabled) => enabled[Math.floor(random() * enabled.length)]!
+    : undefined
   let runs = 0
   let prefix: readonly Decision[] | undefined
+  const execute: Execute<InferE<C>, T, P> = async (input, choose, path) => {
+    const run = await runSchedule(
+      async (c) => scenario(c, input),
+      { limit },
+      choose,
+      path,
+    )
+    if (run._tag === 'Left') return run
+    const { outcome, decisions } = run.value
+    if (!choose) prefix = nextPrefix(decisions)
+    const replay = { decisions }
+    const verdict = await check(outcome, replay, input)
+    if (!isEither(verdict))
+      return toRejectedLeft(
+        new TypeError('Expected the invariant to return an Either'),
+      )
+    return right(
+      verdict._tag === 'Left'
+        ? { input, error: verdict.error as InferE<C>, outcome, replay }
+        : undefined,
+    )
+  }
   try {
     do {
       if (runs === maxRuns) return left({ _tag: 'Limit', runs })
-      const run = await runSchedule(scenario, { limit }, undefined, prefix)
-      if (run._tag === 'Left') return run
+      const input = generate && random ? generate(random) : (undefined as P)
+      const trial = await execute(input, pick, prefix)
+      if (trial._tag === 'Left') return trial
       runs++
-      const { outcome, decisions } = run.value
-      prefix = nextPrefix(decisions)
-      const replay = { decisions }
-      const verdict = await check(outcome, replay)
-      if (!isEither(verdict))
-        return toRejectedLeft(
-          new TypeError('Expected the invariant to return an Either'),
-        )
-      if (verdict._tag === 'Left')
-        return left({
+      if (trial.value) {
+        const failure: Violation<InferE<C>, T, P> = {
           _tag: 'Violation',
-          error: verdict.error as InferE<C>,
-          outcome,
-          replay,
+          ...trial.value,
           runs,
-        })
-    } while (prefix)
-    return right({ runs })
+          ...(seed === undefined ? {} : { seed }),
+        }
+        return left(
+          shrink
+            ? await minimize(failure, execute, maxShrinks, smaller)
+            : failure,
+        )
+      }
+    } while (random ? runs < maxRuns : prefix)
+    return right(seed === undefined ? { runs } : { runs, seed })
   } catch (cause) {
     return toRejectedLeft(cause)
   }

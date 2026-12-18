@@ -181,3 +181,119 @@ it('rejects malformed replay input and checks that forget to return an Either', 
     error: { _tag: 'Rejected', cause: expect.any(TypeError) },
   })
 })
+
+it('shrinks inputs and decisions without crossing invariant tags', async () => {
+  const report = await checkSchedules(
+    async ({ gate }, size) => {
+      expectTypeOf(size).toEqualTypeOf<number>()
+      await Promise.all([gate('a'), gate('b')])
+      return size + 1
+    },
+    (count, _, size) => {
+      expectTypeOf(count).toEqualTypeOf<number>()
+      expect(count).toBe(size + 1)
+      return count === 1
+        ? left({ _tag: 'Empty' })
+        : left({ _tag: 'Leak', count })
+    },
+    {
+      seed: 41,
+      generate: () => 3,
+      smaller: (n) => (n > 0 ? [n - 1] : []),
+      shrink: true,
+    },
+  )
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+    throw new Error('Expected leak')
+  const incident = report.error
+  expect(incident.original).toMatchObject({
+    input: 3,
+    outcome: 4,
+    error: { _tag: 'Leak', count: 4 },
+  })
+  expect(incident.original?.replay.decisions[0]?.selected).toBe('b#1')
+  expect(incident).toMatchObject({
+    input: 1,
+    outcome: 2,
+    error: { _tag: 'Leak', count: 2 },
+    shrinkLimitReached: false,
+  })
+  expect(incident.replay.decisions[0]?.selected).toBe('a#1')
+})
+
+it('bounds a cyclic shrinker and distinguishes sampling from exhaustion', async () => {
+  const result = await checkSchedules(
+    async (_, n) => n,
+    (n) => left(n),
+    {
+      seed: 1,
+      generate: () => 5,
+      smaller: (n) => [n],
+      maxShrinks: 3,
+      shrink: true,
+    },
+  )
+  expect(result).toMatchObject({
+    error: {
+      _tag: 'Violation',
+      error: 5,
+      shrinkLimitReached: true,
+      shrinkRuns: 3,
+    },
+  })
+  expect(
+    await checkSchedules(repeated, () => right(undefined), {
+      seed: 0,
+      maxRuns: 1,
+    }),
+  ).toEqual(right({ seed: 0, runs: 1 }))
+  for (const options of [{ seed: Number.NaN }, { maxShrinks: 0 }])
+    expect(
+      await checkSchedules(repeated, () => right(undefined), options),
+    ).toMatchObject({ error: { _tag: 'Rejected' } })
+})
+
+it('can shrink decisions alone and retains the original error payload', async () => {
+  const report = await checkSchedules(
+    repeated,
+    (_, s) => left(s.decisions[0]!.selected),
+    { seed: 41, shrink: true },
+  )
+  expect(report).toMatchObject({
+    error: {
+      _tag: 'Violation',
+      error: 'read#2',
+      shrinkRuns: 1,
+      original: { error: 'read#2' },
+    },
+  })
+  const reduced = await checkSchedules(repeated, () => left('same'), {
+    seed: 41,
+    shrink: true,
+  })
+  expect(reduced).toMatchObject({
+    error: { _tag: 'Violation', error: 'same', shrinkRuns: 1 },
+  })
+  if (reduced._tag === 'Left' && reduced.error._tag === 'Violation')
+    expect(reduced.error.replay.decisions[0]?.selected).toBe('read#1')
+})
+
+it('retains the violation when a smaller input exceeds the decision limit', async () => {
+  const report = await checkSchedules(
+    async ({ gate }, input) => {
+      if (!input) await gate('extra')
+      await gate('finish')
+    },
+    () => left('leak'),
+    {
+      seed: 1,
+      generate: () => 1,
+      smaller: () => [0],
+      limit: 1,
+      shrink: true,
+    },
+  )
+  expect(report).toMatchObject({
+    error: { _tag: 'Violation', input: 1, error: 'leak', shrinkRuns: 1 },
+  })
+})

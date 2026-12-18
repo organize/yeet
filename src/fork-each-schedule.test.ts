@@ -8,12 +8,12 @@ import { aborted, rejected, type Rejected, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
 import { left, right } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
-import { explore, type Incident } from './schedule.test-helper.ts'
 import {
   checkSchedules,
   schedule,
   type Gate,
   type Controls,
+  type Schedule,
 } from './testing.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
@@ -221,9 +221,9 @@ async function race(plan: Plan, c: Controls, premature = false) {
 
 const search = {
   seed: 42,
-  runs: 100,
+  maxRuns: 100,
+  shrink: true,
   smaller,
-  check,
   generate(random: () => number) {
     return {
       releaseFails: Array.from(
@@ -236,11 +236,39 @@ const search = {
   },
 }
 
+// Keep the incident format used by the original worker regression.
+type Incident<P> = Schedule & {
+  seed: number
+  trial: number
+  plan: P
+  invariant: string
+}
+async function findIncident(premature = false) {
+  const result = await checkSchedules(
+    async (c, plan) => race(plan, c, premature),
+    (outcome, _, plan) => {
+      const failure = check(plan, outcome)
+      return failure === undefined ? right(undefined) : left(failure)
+    },
+    search,
+  )
+  if (result._tag === 'Right') return undefined
+  const failure = result.error
+  if (failure._tag !== 'Violation') throw new Error(JSON.stringify(failure))
+  return {
+    seed: search.seed,
+    trial: failure.runs - 1,
+    plan: failure.input,
+    decisions: failure.replay.decisions,
+    invariant: failure.error,
+  }
+}
+
 it('explores seeded worker races and reports a minimized timeline on failure', async () => {
   const file = process.env['YEET_REPLAY']
   const incident: Incident<Plan> | undefined = file
     ? JSON.parse(await readFile(file, 'utf8'))
-    : await explore({ ...search, run: race })
+    : await findIncident()
   if (!incident) return
   const report = JSON.stringify(incident, null, 2)
   if (!file) {
@@ -272,7 +300,7 @@ it('explores seeded worker races and reports a minimized timeline on failure', a
 
 it('shrinks a premature settlement and replays its decisions with and without tracing', async () => {
   const mutant = async (plan: Plan, c: Controls) => race(plan, c, true)
-  const incident = await explore({ ...search, run: mutant })
+  const incident = await findIncident(true)
   expect(incident).toMatchObject({
     invariant: 'joined cleanup',
     plan: { releaseFails: [false], closeFails: false, reenterClose: false },

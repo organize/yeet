@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { rejected, suppressed } from './async.ts'
 import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
-import { mulberry32 } from './fuzz-random.test-helper.ts'
+import { mulberry32 } from './random.ts'
 
 type Terminal = 'none' | 'left' | 'reject' | 'abort'
 type Body = 'right' | 'left' | 'throw'

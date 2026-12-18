@@ -37,6 +37,7 @@ TypeScript control flow between steps.
 
 ## Investigate a problem
 
+- **A race is hard to reproduce.** [Shrink the input and schedule](testing.md#shrink-a-failing-schedule), then replay the failure.
 - **The request won’t finish.** [Inspect pending work](diagnostics.md) and find the child, reader or disposer still holding the door.
 - **Cleanup failed too.** [Read the primary failure and release errors](diagnostics.md#which-failure-escaped).
 - **The build left a generator in place.** [Ask the optimizer why](optimizer.md#why-a-call-stayed-on-the-runtime).

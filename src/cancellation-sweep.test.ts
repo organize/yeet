@@ -15,7 +15,6 @@ import {
   type Either,
   type InferE,
 } from './index.ts'
-import { explore } from './schedule.test-helper.ts'
 import { checkSchedules, schedule, type Controls } from './testing.ts'
 
 // The application knows about its dependencies, not gates or replay.
@@ -144,34 +143,37 @@ it('cancels at every pending receipt dependency across a retry', async () => {
 })
 
 it('shrinks a skipped close and replays the same decisions against the repair', async () => {
-  let original: string[] | undefined
-  const incident = await explore({
-    seed: 41,
-    runs: 1,
-    generate: () => 1,
-    smaller: (busy) => (busy ? [0] : []),
-    async run(busy, c) {
-      const outcome = await run(c, { busy, broken: true })
-      original ??= outcome.events
-      return outcome
+  const report = await checkSchedules(
+    async (c, busy) => run(c, { busy, broken: true }),
+    ({ balanced }) => balanced,
+    {
+      seed: 41,
+      maxRuns: 1,
+      shrink: true,
+      generate: () => 1,
+      smaller: (busy) => (busy ? [0] : []),
     },
-    check: (_, { balanced }) =>
-      balanced._tag === 'Left' ? balanced.error._tag : undefined,
-  })
-  if (!incident) throw new Error('Expected the skipped close to leak')
-  expect(original).toEqual(['open 1', 'close 1', 'open 2'])
-  expect(incident.invariant).toBe('LeakedConnection')
-  expect(incident.plan).toBe(0)
-  expect(incident.decisions.map((d) => d.selected)).toEqual([
+  )
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+    throw new Error('Expected the skipped close to leak')
+  const incident = report.error
+  expect(incident.original?.outcome.events).toEqual([
+    'open 1',
+    'close 1',
+    'open 2',
+  ])
+  expect(incident.error._tag).toBe('LeakedConnection')
+  expect(incident.input).toBe(0)
+  expect(incident.replay.decisions.map((d) => d.selected)).toEqual([
     'abort#1',
     'open#1',
     'close#1',
   ])
   for (const broken of [true, false]) {
     const replay = await schedule(
-      async (c) => run(c, { busy: incident.plan, broken }),
+      async (c) => run(c, { busy: incident.input, broken }),
       {
-        replay: incident,
+        replay: incident.replay,
         trace: true,
       },
     )
