@@ -9,6 +9,7 @@ const runtimeConfig = {
     result: 'src/either.ts',
     schema: 'src/schema.ts',
     stream: 'src/stream.ts',
+    testing: 'src/testing.ts',
   },
   format: ['esm'],
   clean: true,

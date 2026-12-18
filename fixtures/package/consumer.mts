@@ -26,6 +26,7 @@ import {
 import { Left, Right, fromJSON } from '@big-time/yeet/result'
 import { parse, eitherSchema } from '@big-time/yeet/schema'
 import { consume, type StreamError } from '@big-time/yeet/stream'
+import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
 import plugin, { type YeetBailout } from '@big-time/yeet/unplugin'
 import bun from '@big-time/yeet/unplugin/bun'
 import esbuild from '@big-time/yeet/unplugin/esbuild'
@@ -159,3 +160,26 @@ export type Contracts = [
     >
   >,
 ]
+
+async function race({ gate }: Controls) {
+  const order: string[] = []
+  await Promise.all(
+    ['a', 'b'].map(async (name) => {
+      await gate(name)
+      order.push(name)
+    }),
+  )
+  return order
+}
+const checked = await checkSchedules(race, (order) =>
+  order[0] === 'a' ? right(undefined) : left({ _tag: 'OutOfOrder', order }),
+)
+if (checked._tag !== 'Left' || checked.error._tag !== 'Violation')
+  throw new Error('Expected the second schedule to fail')
+checked.error.error._tag satisfies 'OutOfOrder'
+assert(checked instanceof Left && checked.error.runs === 2)
+const replayed = await schedule(race, {
+  replay: checked.error.replay,
+  trace: true,
+})
+assert(replayed instanceof Right && replayed.value.outcome.join() === 'b,a')
