@@ -91,7 +91,7 @@ it('only opens on demand and retires exhausted inputs without returning twice', 
 it('gives every ready source a bounded turn under generated arrival patterns', async () => {
   await checkProperty(
     'select-fairness',
-    fc.asyncProperty(
+    fc.property(
       fc.array(fc.integer({ min: 0, max: 12 }), { minLength: 2, maxLength: 7 }),
       async (arrivals) => {
         // The first reader keeps the consumer moving while the others arrive.
@@ -142,7 +142,7 @@ it('gives every ready source a bounded turn under generated arrival patterns', a
 it('joins interrupted pulls and preserves cleanup failures across schedules', async () => {
   await checkProperty(
     'select-cleanup',
-    fc.asyncProperty(
+    fc.property(
       fc.scheduler(),
       fc.array(fc.record({ read: fc.boolean(), close: fc.boolean() }), {
         minLength: 1,

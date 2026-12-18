@@ -72,7 +72,7 @@ function withoutTime(event: TraceEvent) {
 it('preserves effects, settlement and the retained suffix through races and cleanup', async () => {
   await checkProperty(
     'trace-ownership',
-    fc.asyncProperty(
+    fc.property(
       fc.constantFrom<Mode>('forkAll', 'forkFirst', 'forkRace'),
       fc.array(job, { minLength: 1, maxLength: 4 }),
       fc.integer({ min: 0, max: 48 }),

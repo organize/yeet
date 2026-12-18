@@ -15,7 +15,7 @@ import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 it('delivers ordered prefixes and bounds lag across consumer schedules', async () => {
   await checkProperty(
     'broadcast-delivery',
-    fc.asyncProperty(
+    fc.property(
       fc.scheduler(),
       fc.integer({ min: 1, max: 6 }),
       fc.integer({ min: 0, max: 24 }),
@@ -180,7 +180,7 @@ it.each([false, true])(
   },
 )
 
-const cleanup = fc.asyncProperty(
+const cleanup = fc.property(
   fc.scheduler(),
   fc.boolean(),
   fc.boolean(),

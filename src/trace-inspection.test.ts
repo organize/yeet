@@ -14,7 +14,7 @@ import { checkProperty } from './property.test-helper.ts'
 it('retains the chronological suffix across repeated wraps and streams every transition', async () => {
   await checkProperty(
     'trace-ring',
-    fc.asyncProperty(
+    fc.property(
       fc.integer({ min: 0, max: 20 }),
       fc.array(fc.boolean(), { minLength: 1, maxLength: 12 }),
       async (capacity, failures) => {

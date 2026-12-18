@@ -306,7 +306,7 @@ it('shrinks a premature settlement and replays its decisions with and without tr
   expect(check(replay.plan, fixed.value.outcome)).toBeUndefined()
 })
 
-const scheduledTeardown = fc.asyncProperty(
+const scheduledTeardown = fc.property(
   fc.scheduler(),
   fc.array(fc.boolean(), { minLength: 2, maxLength: 5 }),
   fc.boolean(),

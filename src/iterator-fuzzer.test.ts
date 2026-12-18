@@ -7,7 +7,7 @@ import { chunks } from './stream.ts'
 it('unwinds nested iterators exactly once on break, read failure, or exhaustion', async () => {
   await checkProperty(
     'nested-iterators',
-    fc.asyncProperty(
+    fc.property(
       fc.record({
         length: fc.nat(8),
         stopAfter: fc.integer({ min: 1, max: 10 }),

@@ -100,7 +100,9 @@ including failing disposers. Their report names are `select-fairness` and
 
 The [broadcast properties](../src/broadcast-fuzzer.test.ts) schedule source pulls and up to six consumers with independent stopping points. They check ordered delivery, the lag bound, and source retirement. Shutdown cases vary parent cancellation, a domain rejection, and defects in the pending read, rollback, and iterator close. They check the primary failure, defect multiplicity, and exactly-once teardown. The duplicate-rollback counterexample also runs as a pinned regression.
 
-For a longer run, set `FC_RUNS=2500` and `FC_SEED=123` when running the property file on either runtime. A replay path or pinned regression runs one case.
+For a longer run, set `FC_RUNS=2500` and `FC_SEED=123` when running the property file on either runtime. A replay starts at the saved case and stops at the first failure. If the
+case now passes, fast-check can try additional candidates from the same
+shrink path. The report records the actual run count.
 
 ## Replay a worker schedule
 
@@ -167,6 +169,11 @@ The [allocation benchmark](benchmarks.md#scope-and-schema-allocation-costs)
 measures decoding and signal retention outside the correctness suite.
 
 ## Reproduce a fast-check run
+
+The [property helper](../src/property.test-helper.ts) uses fast-check 5.
+Use `fc.property` for both synchronous and asynchronous predicates and
+await `checkProperty`. The helper collects the completed run through a
+plugin and preserves the default reporter's error and cause.
 
 CI chooses one fresh signed 32-bit seed for Node and Bun. Each property runs
 100 generated cases by default. Each pinned regression runs from its saved

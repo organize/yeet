@@ -33,7 +33,7 @@ describe('stream fuzzing', () => {
   it('matches a whole-buffer NDJSON parser across byte cuts and consumer stops', async () => {
     await checkProperty(
       'ndjson',
-      fc.asyncProperty(
+      fc.property(
         fc.array(fc.constantFrom('{"word":"🐙"}', '42', '{', '', 'false'), {
           minLength: 1,
           maxLength: 10,

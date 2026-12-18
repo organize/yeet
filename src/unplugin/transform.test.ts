@@ -364,7 +364,7 @@ describe('yeet unplugin transform', () => {
     const optimized = await importCode(lowered!.code)
     await checkProperty(
       'recovery-ferry',
-      fc.asyncProperty(
+      fc.property(
         fc.array(
           fc.record({
             id: fc.integer({ min: 0, max: 3 }),
@@ -472,7 +472,7 @@ describe('yeet unplugin transform', () => {
     )
     await checkProperty(
       'optimizer',
-      fc.asyncProperty(
+      fc.property(
         fc.boolean(),
         fc.array(statement, { maxLength: 10 }),
         async (asyncMode, statements) => {
@@ -1115,7 +1115,7 @@ either(function* () { return 1 })`
       eager: fc.boolean(),
       broken: fc.boolean(),
     })
-    const property = fc.asyncProperty(
+    const property = fc.property(
       fc.array(operation, { minLength: 1, maxLength: 4 }),
       fc.integer({ min: 0, max: 10 }),
       async (steps, delay) => {
@@ -1768,7 +1768,7 @@ either(function* () { return 1 })`
     const lowered = await importCode(transformed!.code)
     await checkProperty(
       'first-of-boundaries',
-      fc.asyncProperty(
+      fc.property(
         fc.array(fc.constantFrom('stop', 'throw', 'miss', 'hit'), {
           maxLength: 8,
         }),

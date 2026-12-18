@@ -37,7 +37,7 @@ const attempt = fc.record({
 it('matches a retry state machine including failed releases and cancellation', async () => {
   await checkProperty(
     'retry-lifecycle',
-    fc.asyncProperty(
+    fc.property(
       fc.array(attempt, { minLength: 1, maxLength: 12 }),
       fc.integer({ min: 1, max: 12 }),
       async (steps, attempts) => {
@@ -103,7 +103,7 @@ it('matches a retry state machine including failed releases and cancellation', a
 it('dispatches once even for prototype names and throwing recovery handlers', async () => {
   await checkProperty(
     'recover-dispatch',
-    fc.asyncProperty(
+    fc.property(
       fc.constantFrom(
         'Missing',
         'toString',
@@ -249,7 +249,7 @@ it('rejects invalid budgets as data without starting work', async () => {
   )
   await checkProperty(
     'invalid-budgets',
-    fc.asyncProperty(invalid, async (value) => {
+    fc.property(invalid, async (value) => {
       let calls = 0
       const body = async function* () {
         calls++

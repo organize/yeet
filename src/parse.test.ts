@@ -142,7 +142,7 @@ it('matches the vendor across valid and invalid inputs, including undefined outp
     .transform(({ cents }) => (cents === 1 ? undefined : cents))
   await checkProperty(
     'parse-schema',
-    fc.asyncProperty(
+    fc.property(
       fc.oneof(
         fc.jsonValue(),
         fc.record({ cents: fc.oneof(fc.integer(), fc.constant(1)) }),

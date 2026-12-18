@@ -120,7 +120,7 @@ it('retains the input position of a failed getter and still observes remaining p
 it('reads a foreign then exactly once and accepts only its first settlement', async () => {
   await checkProperty(
     'thenable-boundaries',
-    fc.asyncProperty(
+    fc.property(
       fc.array(fc.constantFrom('resolve', 'reject', 'throw'), {
         minLength: 1,
         maxLength: 6,
