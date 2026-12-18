@@ -138,6 +138,9 @@ streaming, scheduling, cancellation and cleanup.
 | How does a stalled reader affect delivery?    | `node bench/broadcast.mts`                |
 | How do named sources share turns?             | `node bench/select.mts`                   |
 
+The paired optimizer fixtures explicitly enable `experimentalAsync` to
+measure async lowering. Default builds keep async generators on the runtime.
+
 Substitute `bun` for `node` to compare engines. On Node, append `--promises`
 to a core or worker run to count promise initializations separately from timing.
 

@@ -98,7 +98,13 @@ construction, including evaluating a guard's callback expression on success but
 only calling it on failure. Tiny details, yes. Tiny details are where compilers
 hide the knives.
 
-The following patterns qualify for lowering.
+Async generators use the runtime by default. Removing a suspension can
+change whether a queued cancellation is visible to the next statement.
+For experiments on isolated workloads, pass `yeet({ experimentalAsync: true })`.
+This applies to all eligible async generators in the build. Avoid it when
+ordering with other promises, timers or shared state affects the result.
+
+The following patterns qualify for lowering, with async cases requiring the opt-in.
 
 - direct `yield* someEither()` steps in `either`
 - immutable `const` aliases initialized from a proven Either-producing call
@@ -156,6 +162,7 @@ and show `message` to the developer. Import `YeetBailout` from
 | Reason                              | What to inspect                                                   |
 | ----------------------------------- | ----------------------------------------------------------------- |
 | `generator`, `async`, `parameters`  | Inline generator shape and supported parameters                   |
+| `scheduling`                        | Async generator kept on the runtime to preserve microtask order   |
 | `frame`, `finally`                  | Generator state or control flow that must be preserved            |
 | `delegation`, `operand`, `position` | How and where the step is delegated                               |
 | `check`, `statement`                | Validation checks or standalone yields in `firstOf` and `collect` |
@@ -211,14 +218,15 @@ call. Static dispatch can still apply. [Benchmark and method](benchmarks.md#ferr
 
 ## Async steps
 
-In an async `either`, the optimizer recognizes direct imports of `attempt`
-from the root and `/flow`, including aliases. It evaluates both arguments in
-order, then awaits the existing promise or calls and awaits the thunk inside a `try` block. On failure,
-it returns a `Left` containing the mapped error or a `Rejected` value.
-A mapper that throws yields `Rejected`. An exception while constructing
-the mapper reaches any local catch first. The generated runner captures
-uncaught exceptions just like the interpreter. A wrapper or local variable can hide an operation from
-static analysis, so the generated code checks for an attempt step at runtime.
+With `experimentalAsync`, the optimizer recognizes direct imports of
+`attempt` from the root and `/flow`, including aliases. It evaluates the
+original call and awaits the same step as the runtime iterator. This keeps
+the suspension between completing the operation and resuming user code.
+An exception while constructing the mapper reaches any local catch first.
+A mapper that throws yields `Rejected`. A wrapper or local variable can hide
+an operation from static analysis, so generated code also checks for an
+attempt step at runtime. Other suspension points, including generator
+unwinding, can still differ in experimental builds.
 
 For `ensure(value, guard, onFail)`, generated code evaluates all three
 arguments once in order. It calls the guard and only invokes the factory

@@ -107,6 +107,17 @@ const output = optimizer.transform.handler(
 assert(skipped.length === 1 && skipped[0]?.reason === 'generator')
 assert(typeof output?.code === 'string' && !output.code.includes('function*'))
 
+const asyncSource =
+  "import { either, attempt } from '@big-time/yeet/flow'; either(async function* () { return yield* attempt(() => 1) })"
+assert(optimizer.transform.handler(asyncSource, 'async.ts') === null)
+assert(skipped.at(-1)?.reason === 'scheduling')
+const experimental = plugin.vite({ experimentalAsync: true })
+assert(
+  experimental.transform
+    .handler(asyncSource, 'async.ts')
+    ?.code.includes('.step()'),
+)
+
 type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Check<T extends true> = T
 export type Contracts = [

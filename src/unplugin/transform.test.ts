@@ -41,6 +41,7 @@ async function runBoth(
     ${body}
   `
   const transformed = transformYeet(source, 'fixture.ts', {
+    experimentalAsync: true,
     moduleNames: [YEET_SOURCE],
     streamModuleNames: [STREAM_SOURCE],
   })
@@ -1099,7 +1100,41 @@ either(function* () { return 1 })`
     })
   })
 
-  it('fuses direct attempts, preserving argument order, catch boundaries and finally', async () => {
+  it('keeps async generators on the runtime by default, even in mixed files', async () => {
+    const events: YeetBailout[] = []
+    const body = `
+      import {attempt} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(promise) {
+        const c = new AbortController()
+        const pending = either(async function* () {
+          const n = yield* attempt(() => promise ? Promise.resolve(1) : 1)
+          return c.signal.aborted ? left({_tag:'Stopped'}) : right(n)
+        })
+        queueMicrotask(() => c.abort())
+        return pending
+      }`
+    const source = `import {either,left,right} from ${JSON.stringify(YEET_SOURCE)}
+      either(function* () { return 1 })
+      ${body}`
+    const mixed = transformYeet(source, 'mixed.ts', {
+      moduleNames: [YEET_SOURCE],
+      onBailout: (event) => events.push(event),
+    })
+    expect(mixed).toMatchObject({ optimized: 1, bailed: 1 })
+    expect(events.map((e) => e.reason)).toEqual(['scheduling'])
+    const normal = await importCode(mixed!.code)
+    for (const promise of [true, false]) {
+      const { runtime, optimized } = await runBoth(body, [promise])
+      expect(runtime).toMatchObject({
+        _tag: 'Left',
+        error: { _tag: 'Stopped' },
+      })
+      expect(await normal.run(promise)).toEqual(runtime)
+      expect(optimized).toEqual(runtime)
+    }
+  })
+
+  it('delegates direct attempts, preserving argument order, catch boundaries and finally', async () => {
     const body = `
       import { attempt as tryRead } from ${JSON.stringify(YEET_SOURCE)}
       export async function run(mode) {
@@ -1139,12 +1174,12 @@ either(function* () { return 1 })`
     for (const mode of ['success', 'throw', 'reject', 'create', 'broken']) {
       const { runtime, optimized, code } = await runBoth(body, [mode])
       expect(simplify(optimized)).toEqual(simplify(runtime))
-      expect(code).not.toContain('tryRead(')
+      expect(code).toContain('.step()')
       expect(code).not.toContain('.run()')
     }
   })
 
-  it('fuses default rejection and aliased attempt thunks without rewriting shadowed bindings', async () => {
+  it('preserves default rejection and aliased attempt thunks without rewriting shadowed bindings', async () => {
     const body = `
       import { attempt, attempt as fail } from ${JSON.stringify(YEET_SOURCE)}
       export async function run(mode) {
@@ -1168,11 +1203,11 @@ either(function* () { return 1 })`
     for (const mode of ['success', 'attempt', 'alias']) {
       const { runtime, optimized, code } = await runBoth(body, [mode])
       expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
-      expect(code).not.toContain('attempt(')
+      expect(code).toContain('.step()')
     }
   })
 
-  it('fuses a root attempt in a /flow generator', () => {
+  it('delegates a root attempt in a /flow generator', () => {
     const result = transformYeet(
       `
       import { either, left } from '@big-time/yeet/flow'
@@ -1184,9 +1219,10 @@ either(function* () { return 1 })`
       })
     `,
       'job.ts',
+      { experimentalAsync: true },
     )
     expect(result?.optimized).toBe(1)
-    expect(result?.code).not.toContain('read(load)')
+    expect(result?.code).toContain('read(load).step()')
     expect(result?.code).toContain('catch')
   })
 

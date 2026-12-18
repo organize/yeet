@@ -22,6 +22,7 @@ export async function importBenchPair<T extends Fixture>(
   name: string,
 ): Promise<{ runtime: T; lowered: T }> {
   const plugin = yeet.raw({
+    experimentalAsync: true,
     moduleNames: [moduleName],
     streamModuleNames: [streamModuleName],
   })

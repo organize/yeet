@@ -7,6 +7,7 @@ import { lowerRecovery } from './recovery.ts'
 
 const reasons = {
   generator: 'Pass one inline anonymous generator.',
+  scheduling: 'Async lowering can change observable microtask order.',
   async: 'Only either can lower an async generator.',
   parameters:
     'Use a parameterless generator or a single check identifier for validate.',
@@ -38,6 +39,8 @@ export type YeetBailout = {
 }
 
 export type YeetTransformOptions = {
+  /** Opt into experimental async lowering. May change microtask ordering. */
+  experimentalAsync?: boolean
   /** Called even when no calls in the file can be lowered. */
   onBailout?: (diagnostic: YeetBailout) => void
   moduleNames?: readonly string[]
@@ -67,6 +70,7 @@ type HelperIds = {
 }
 
 type TransformState = {
+  readonly experimentalAsync: boolean
   readonly moduleNames: readonly string[]
   readonly streamModuleNames: readonly string[]
   readonly helpers: Map<string, HelperIds>
@@ -132,6 +136,7 @@ export function transformYeet(
   })
 
   const state: TransformState = {
+    experimentalAsync: options.experimentalAsync === true,
     moduleNames: options.moduleNames ?? DEFAULT_MODULE_NAMES,
     streamModuleNames: options.streamModuleNames ?? DEFAULT_STREAM_MODULE_NAMES,
     helpers: new Map(),
@@ -334,6 +339,7 @@ function lowerCombinatorCall(
   )
     return 'generator'
   if (fn.node.async && name !== 'either') return 'async'
+  if (fn.node.async && !state.experimentalAsync) return 'scheduling'
   const params = fn.get('params')
   const check = params[0]
   if (
@@ -1136,92 +1142,6 @@ function mappedFailure(
   )
 }
 
-// Capture both arguments before entering the try. Only invoking a thunk
-// and awaiting the operation belong to the rejection boundary.
-function buildAttemptRewrite(
-  path: NodePath<t.YieldExpression>,
-  statement: NodePath<t.Statement>,
-  work: t.Expression,
-  mapper: t.Expression | undefined,
-  left: t.Identifier,
-  isEither: t.Identifier,
-): YieldRewrite {
-  const thunk = path.scope.generateUidIdentifier('work')
-  const cause = path.scope.generateUidIdentifier('cause')
-  const value = path.scope.generateUidIdentifier('value')
-  const prelude: t.Statement[] = [constDeclaration(thunk, work)]
-  let failure: t.Expression = t.objectExpression([
-    t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
-    t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
-  ])
-  if (mapper) {
-    const onReject = path.scope.generateUidIdentifier('onReject')
-    prelude.push(constDeclaration(onReject, mapper))
-    failure = t.conditionalExpression(
-      t.binaryExpression(
-        '===',
-        t.cloneNode(onReject),
-        t.unaryExpression('void', t.numericLiteral(0)),
-      ),
-      failure,
-      t.callExpression(t.cloneNode(onReject), [t.cloneNode(cause)]),
-    )
-  }
-  const discard = isDirectYieldExpressionStatement(path)
-  const invoke = t.callExpression(t.cloneNode(thunk), [])
-  const call = t.awaitExpression(
-    t.isArrowFunctionExpression(work) || t.isFunctionExpression(work)
-      ? invoke
-      : t.conditionalExpression(
-          t.binaryExpression(
-            '===',
-            t.unaryExpression('typeof', t.cloneNode(thunk)),
-            t.stringLiteral('function'),
-          ),
-          invoke,
-          t.cloneNode(thunk),
-        ),
-  )
-  prelude.push(
-    t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(value))]),
-    t.tryStatement(
-      t.blockStatement([
-        t.expressionStatement(
-          t.assignmentExpression('=', t.cloneNode(value), call),
-        ),
-        t.ifStatement(
-          t.callExpression(t.cloneNode(isEither), [t.cloneNode(value)]),
-          t.blockStatement([
-            generatedLeftReturn(t.cloneNode(value)),
-            t.expressionStatement(
-              t.assignmentExpression(
-                '=',
-                t.cloneNode(value),
-                member(value, 'value'),
-              ),
-            ),
-          ]),
-        ),
-      ]),
-      t.catchClause(
-        cause,
-        t.blockStatement([
-          mapper
-            ? mappedFailure(path, left, failure)
-            : generatedReturn(t.callExpression(t.cloneNode(left), [failure])),
-        ]),
-      ),
-    ),
-  )
-  return {
-    path,
-    statement,
-    replacement: value,
-    removeStatement: discard,
-    prelude,
-  }
-}
-
 function buildEitherYieldRewrite(
   path: NodePath<t.YieldExpression>,
   statement: NodePath<t.Statement>,
@@ -1287,14 +1207,31 @@ function buildEitherYieldRewrite(
   if (first === undefined) throw new Error('Missing yeet intrinsic argument')
 
   if (intrinsic.name === 'attempt') {
-    return buildAttemptRewrite(
+    // Await the same step as AttemptCursor.next(). Inlining the work
+    // resumes the body before an already queued cancellation can run.
+    const step = path.scope.generateUidIdentifier('step')
+    const call = t.cloneNode(intrinsic.call.node, true)
+    return {
       path,
       statement,
-      first,
-      intrinsic.arguments[1],
-      helper('left'),
-      helper('isEither'),
-    )
+      replacement: member(step, 'value'),
+      removeStatement: isDirectYieldExpressionStatement(path),
+      prelude: [
+        constDeclaration(
+          step,
+          t.awaitExpression(
+            t.callExpression(
+              t.memberExpression(call, t.identifier('step')),
+              [],
+            ),
+          ),
+        ),
+        t.ifStatement(
+          t.unaryExpression('!', member(step, 'done')),
+          generatedReturn(member(step, 'value')),
+        ),
+      ],
+    }
   }
 
   if (intrinsic.name === 'left') {
