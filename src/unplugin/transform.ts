@@ -767,7 +767,11 @@ function isPlausibleEitherExpression(node: t.Expression): boolean {
 
 // A nested sequential flow can close over a parent scope. Its lazy
 // operations must be delegated to, never read as an already settled Either.
-function isScopeOperation(callee: NodePath, seen: Set<t.Identifier>): boolean {
+function isScopeOperation(path: NodePath, seen: Set<t.Identifier>): boolean {
+  // A TypeScript assertion can wrap the callee itself, not just its result.
+  const callee = path.isExpression()
+    ? skipTransparentExpressionPath(path)
+    : path
   if (callee.isMemberExpression()) {
     const { computed, property } = callee.node
     if (computed && !t.isStringLiteral(property)) return true
@@ -790,10 +794,7 @@ function isScopeOperation(callee: NodePath, seen: Set<t.Identifier>): boolean {
   if (t.isObjectPattern(declaration.node.id)) return true
   seen.add(binding.identifier)
   const init = getConstBindingInitializer(declaration)
-  return (
-    init !== undefined &&
-    isScopeOperation(skipTransparentExpressionPath(init), seen)
-  )
+  return init !== undefined && isScopeOperation(init, seen)
 }
 
 function isPlausibleEitherExpressionPath(
@@ -938,17 +939,19 @@ function isStreamItemSource(
   )
 }
 
-function skipTransparentExpressionNode(node: t.Expression): t.Expression {
-  if (
+function isTransparentExpression(node: t.Node) {
+  return (
     t.isTSAsExpression(node) ||
     t.isTSSatisfiesExpression(node) ||
-    t.isTSNonNullExpression(node)
-  ) {
-    return skipTransparentExpressionNode(node.expression)
-  }
-  if (t.isParenthesizedExpression(node)) {
-    return skipTransparentExpressionNode(node.expression)
-  }
+    t.isTSNonNullExpression(node) ||
+    t.isTSTypeAssertion(node) ||
+    t.isTSInstantiationExpression(node) ||
+    t.isParenthesizedExpression(node)
+  )
+}
+
+function skipTransparentExpressionNode(node: t.Expression): t.Expression {
+  while (isTransparentExpression(node)) node = node.expression
   return node
 }
 
@@ -956,12 +959,7 @@ function skipTransparentExpressionPath(
   path: NodePath<t.Expression>,
 ): NodePath<t.Expression> {
   let current: NodePath<any> = path
-  while (
-    current.isTSAsExpression() ||
-    current.isTSSatisfiesExpression() ||
-    current.isTSNonNullExpression() ||
-    current.isParenthesizedExpression()
-  ) {
+  while (isTransparentExpression(current.node)) {
     current = current.get('expression') as NodePath<any>
   }
   return current as NodePath<t.Expression>
@@ -1005,12 +1003,7 @@ function isDirectLowerableYieldPosition(
 
 function skipTransparentParents(path: NodePath<any>): NodePath<any> {
   let current = path
-  while (
-    current.parentPath.isTSAsExpression() ||
-    current.parentPath.isTSSatisfiesExpression() ||
-    current.parentPath.isTSNonNullExpression() ||
-    current.parentPath.isParenthesizedExpression()
-  ) {
+  while (isTransparentExpression(current.parentPath.node)) {
     current = current.parentPath
   }
   return current

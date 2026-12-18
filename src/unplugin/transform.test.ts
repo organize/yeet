@@ -987,10 +987,36 @@ either(function* () { return 1 })`
     }
   })
 
+  it('keeps a validation callback reassigned through a TypeScript assertion', () => {
+    const reasons: string[] = []
+    const result = transformYeet(
+      `
+      import {validate} from '@big-time/yeet'
+      validate(function* (check) {
+        (check as any) = replace
+        return yield* check(input)
+      })
+    `,
+      'check.ts',
+      {
+        onBailout(event) {
+          reasons.push(event.reason)
+        },
+      },
+    )
+    expect(result).toBeNull()
+    expect(reasons).toEqual(['frame'])
+  })
+
   it('retains delegation to an enclosing scope from a nested sequential flow', () => {
     for (const step of [
       'signal.acquire(open, close)',
       'signal.spawn(load)',
+      '(signal.acquire as typeof signal.acquire)(open, close)',
+      '(signal.spawn!)(load)',
+      '(signal.spawn satisfies Start)(load)',
+      '(<Acquire>signal.acquire)(open, close)',
+      '(signal.acquire<number>)(open, close)',
       'signal["acquire"](open, close)',
       'spawn(load)',
       'start(load)',
@@ -1007,7 +1033,17 @@ either(function* () { return 1 })`
           })
         })
       `
-      expect(transformYeet(source, 'fixture.ts')).toBeNull()
+      const reasons: string[] = []
+      expect(
+        transformYeet(source, 'fixture.ts', {
+          experimentalAsync: true,
+          onBailout(event) {
+            reasons.push(event.reason)
+          },
+        }),
+        step,
+      ).toBeNull()
+      expect(reasons, step).toEqual(['operand'])
     }
   })
 
