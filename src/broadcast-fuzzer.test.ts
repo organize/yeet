@@ -4,6 +4,13 @@ import { expect, it } from 'vitest'
 import { scoped } from './combinators.ts'
 import { left } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
+import {
+  enumerate,
+  schedule,
+  type Gate,
+  type Controls,
+} from './schedule.test-helper.ts'
+import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 it('delivers ordered prefixes and bounds lag across consumer schedules', async () => {
   await checkProperty(
@@ -68,6 +75,111 @@ it('delivers ordered prefixes and bounds lag across consumer schedules', async (
   )
 }, 60_000)
 
+async function shutdown(
+  gate: Gate,
+  parent: Pick<Controls, 'signal' | 'abort'>,
+  parentStops: boolean,
+  pullFails: boolean,
+  rollbackFails: boolean,
+  closeFails: boolean,
+) {
+  const entered = Promise.withResolvers<void>()
+  let joined = false
+  let released = 0
+  let rolledBack = 0
+  const job = scoped(parent.signal, async function* (signal) {
+    return yield* await signal.broadcast(
+      (child) => ({
+        [Symbol.asyncIterator]() {
+          return {
+            async next(): Promise<IteratorResult<number>> {
+              entered.resolve()
+              await new Promise<void>((resolve) =>
+                child.addEventListener('abort', () => resolve(), {
+                  once: true,
+                }),
+              )
+              await gate('join pull')
+              joined = true
+              if (pullFails) throw new Error('pull')
+              throw child.reason
+            },
+            async return(): Promise<IteratorResult<number>> {
+              expect(joined).toBe(true)
+              await gate('release input')
+              released++
+              if (closeFails) throw new Error('close')
+              return { done: true, value: undefined }
+            },
+          }
+        },
+      }),
+      {
+        async header() {
+          await entered.promise
+          await gate('decision')
+          if (parentStops) parent.abort('stop')
+          return left('invalid' as const)
+        },
+        async storage(_, child) {
+          await new Promise<void>((resolve) =>
+            child.addEventListener('abort', () => resolve(), {
+              once: true,
+            }),
+          )
+          await gate('rollback')
+          rolledBack++
+          if (rollbackFails) throw new Error('rollback')
+        },
+      },
+      { maxLag: 1 },
+    )
+  })
+  const outcome = await job
+  const primary = parentStops ? { _tag: 'Aborted', reason: 'stop' } : 'invalid'
+  const defects = [
+    pullFails && 'pull',
+    rollbackFails && 'rollback',
+    closeFails && 'close',
+  ]
+    .filter((name): name is string => typeof name === 'string')
+    .sort((a, b) => a.localeCompare(b))
+  const error = outcome._tag === 'Left' && outcome.error
+  if (defects.length) {
+    expect(
+      error &&
+        typeof error === 'object' &&
+        error._tag === 'Suppressed' &&
+        error.error,
+    ).toEqual(primary)
+    if (error && typeof error === 'object' && error._tag === 'Suppressed')
+      expect(
+        error.suppressed
+          .map((e) => (e.cause as Error).message)
+          .sort((a, b) => a.localeCompare(b)),
+      ).toEqual(defects)
+  } else expect(error).toEqual(primary)
+  expect([released, rolledBack]).toEqual([1, 1])
+  return { outcome, released, rolledBack }
+}
+
+it.each([false, true])(
+  'replays every broadcast shutdown order with tracing (parent stops: %s)',
+  async (parentStops) => {
+    const run = async (c: Controls) =>
+      shutdown(c.gate, c, parentStops, true, true, true)
+    const orders: string[][] = []
+    for await (const plain of enumerate(run)) {
+      orders.push(plain.decisions.map((d) => d.selected))
+      const traced = await schedule(run, { replay: plain, trace: true })
+      if (traced._tag === 'Left') throw new Error(JSON.stringify(traced.error))
+      expect(traced.value.outcome).toEqual(plain.outcome)
+      assertTraceLifetimes(traced.value.snapshot!)
+    }
+    expect(orders.length).toBeGreaterThan(1)
+  },
+)
+
 const cleanup = fc.asyncProperty(
   fc.scheduler(),
   fc.boolean(),
@@ -75,88 +187,16 @@ const cleanup = fc.asyncProperty(
   fc.boolean(),
   fc.boolean(),
   async (scheduler, parentStops, pullFails, rollbackFails, closeFails) => {
-    const parent = new AbortController()
-    const entered = Promise.withResolvers<void>()
-    let joined = false
-    let released = 0
-    let rolledBack = 0
-    const gate = async (label: string) =>
-      await scheduler.schedule(Promise.resolve(), label)
-    const job = scoped(parent.signal, async function* (signal) {
-      return yield* await signal.broadcast(
-        (child) => ({
-          [Symbol.asyncIterator]() {
-            return {
-              async next(): Promise<IteratorResult<number>> {
-                entered.resolve()
-                await new Promise<void>((resolve) =>
-                  child.addEventListener('abort', () => resolve(), {
-                    once: true,
-                  }),
-                )
-                await gate('join pull')
-                joined = true
-                if (pullFails) throw new Error('pull')
-                throw child.reason
-              },
-              async return(): Promise<IteratorResult<number>> {
-                expect(joined).toBe(true)
-                await gate('release input')
-                released++
-                if (closeFails) throw new Error('close')
-                return { done: true, value: undefined }
-              },
-            }
-          },
-        }),
-        {
-          async header() {
-            await entered.promise
-            await gate('decision')
-            if (parentStops) parent.abort('stop')
-            return left('invalid' as const)
-          },
-          async storage(_, child) {
-            await new Promise<void>((resolve) =>
-              child.addEventListener('abort', () => resolve(), {
-                once: true,
-              }),
-            )
-            await gate('rollback')
-            rolledBack++
-            if (rollbackFails) throw new Error('rollback')
-          },
-        },
-        { maxLag: 1 },
-      )
-    })
-    const outcome = await scheduler.waitFor(job)
-    const primary = parentStops
-      ? { _tag: 'Aborted', reason: 'stop' }
-      : 'invalid'
-    const defects = [
-      pullFails && 'pull',
-      rollbackFails && 'rollback',
-      closeFails && 'close',
-    ]
-      .filter((name): name is string => typeof name === 'string')
-      .sort((a, b) => a.localeCompare(b))
-    const error = outcome._tag === 'Left' && outcome.error
-    if (defects.length) {
-      expect(
-        error &&
-          typeof error === 'object' &&
-          error._tag === 'Suppressed' &&
-          error.error,
-      ).toEqual(primary)
-      if (error && typeof error === 'object' && error._tag === 'Suppressed')
-        expect(
-          error.suppressed
-            .map((e) => (e.cause as Error).message)
-            .sort((a, b) => a.localeCompare(b)),
-        ).toEqual(defects)
-    } else expect(error).toEqual(primary)
-    expect([released, rolledBack]).toEqual([1, 1])
+    await scheduler.waitFor(
+      shutdown(
+        async (label) => await scheduler.schedule(Promise.resolve(), label),
+        new AbortController(),
+        parentStops,
+        pullFails,
+        rollbackFails,
+        closeFails,
+      ),
+    )
   },
 )
 

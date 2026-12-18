@@ -23,9 +23,17 @@ of the failure path. For shipped changes see the [release notes](https://github.
       and disabled. Check cancellation, side effects and a blocked release
       in [Nightmare VIII](nightmare-viii.md).
 
+## 0.12 — Reproduce a race
+
+### P0
+
+- [x] Keep async generators on the runtime by default. Test queued
+      cancellation against the interpreter and [experimental lowering](optimizer.md#async-steps).
+- [x] Enumerate enabled gates in worker and broadcast shutdowns. Shrink
+      failing worker plans and choices while retaining the same invariant.
+- [x] [Replay a saved schedule](testing.md#replay-a-worker-schedule) with
+      timeline decisions and report the first divergent enabled set.
+
 ## Research
 
 - [ ] Extend async lowering only with differential tests against the runtime.
-
-- [ ] Build on schedule replay to explore interleavings deterministically,
-      shrink a failing schedule and replay it in the timeline.

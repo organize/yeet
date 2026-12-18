@@ -1,13 +1,22 @@
 import * as fc from 'fast-check'
-import { setImmediate } from 'node:timers/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { expect, it } from 'vitest'
 
 import { aborted, rejected, type Rejected, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
 import { right } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
-
-type Gate = (label: string) => Promise<void>
+import {
+  enumerate,
+  explore,
+  schedule,
+  type Gate,
+  type Controls,
+  type Incident,
+} from './schedule.test-helper.ts'
+import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 // Begin the race only once the final pull is pending and every worker owns its resource.
 async function exerciseRace(
@@ -16,8 +25,9 @@ async function exerciseRace(
   closeFails: boolean,
   reenterClose = false,
   nested = false,
+  parent: Pick<Controls, 'signal' | 'abort'> = new AbortController(),
+  premature = false,
 ) {
-  const parent = new AbortController()
   const held = releaseFails.map(() => Promise.withResolvers<void>())
   const pulling = Promise.withResolvers<void>()
   const ready = Promise.all([
@@ -98,11 +108,29 @@ async function exerciseRace(
   await gate('parent abort')
   trace.push('parent abort')
   parent.abort('parent')
+  // Test mutant: expose completion at cancellation while close is pending.
+  if (
+    premature &&
+    trace.includes('pull failure') &&
+    !trace.includes('finish close')
+  )
+    trace.push('settled')
   const result = await outcome
   if (reenterClose) {
     expect(reclosed).toBeDefined()
     await reclosed
   }
+  return { result, trace }
+}
+
+type Plan = {
+  releaseFails: boolean[]
+  closeFails: boolean
+  reenterClose: boolean
+}
+type Outcome = Awaited<ReturnType<typeof exerciseRace>>
+
+function check({ releaseFails, closeFails }: Plan, { result, trace }: Outcome) {
   const sourceFirst =
     trace.indexOf('pull failure') < trace.indexOf('parent abort')
   const primary = sourceFirst ? rejected('source') : aborted('parent')
@@ -111,12 +139,11 @@ async function exerciseRace(
   )
   if (!sourceFirst) cleanup.push(rejected('source'))
   if (closeFails) cleanup.push(rejected('close'))
-  expect(result, trace.join(', ')).toMatchObject({
-    _tag: 'Left',
-    error: cleanup.length
-      ? { _tag: 'Suppressed', error: primary, suppressed: cleanup }
-      : primary,
-  })
+  const expected = cleanup.length
+    ? { _tag: 'Suppressed', error: primary, suppressed: cleanup }
+    : primary
+  if (result._tag !== 'Left' || !isDeepStrictEqual(result.error, expected))
+    return 'failure order'
   const completed = trace.slice(0, trace.indexOf('settled'))
   const cleanupEvents = [
     'start close',
@@ -126,9 +153,14 @@ async function exerciseRace(
       `finish release ${id}`,
     ]),
   ]
-  expect(
-    completed.filter((event) => cleanupEvents.includes(event)).sort(),
-  ).toEqual(cleanupEvents.sort())
+  if (
+    !isDeepStrictEqual(
+      completed.filter((event) => cleanupEvents.includes(event)).sort(),
+      cleanupEvents.sort(),
+    )
+  )
+    return 'joined cleanup'
+  return undefined
 }
 
 // Enumerate only enabled events: cancellation can release a worker while the pull is pending.
@@ -149,35 +181,130 @@ function* smallSchedules(prefix: string[] = []): Generator<string[]> {
 it.each([false, true])(
   'joins cleanup in every one-worker schedule (nested scope: %s)',
   async (nested) => {
-    for (const schedule of smallSchedules()) {
-      const pending = new Map<string, () => void>()
-      await Promise.all([
-        exerciseRace(
-          async (label) => {
-            expect(pending.has(label)).toBe(false)
-            await new Promise<void>((resolve) => pending.set(label, resolve))
-          },
-          [true],
-          true,
-          true,
-          nested,
-        ),
-        driveSchedule(),
-      ])
-
-      async function driveSchedule() {
-        for (const label of schedule) {
-          // Drain promise continuations before checking the next enabled operation.
-          await setImmediate()
-          const release = pending.get(label)
-          expect(release, schedule.join(', ')).toBeDefined()
-          pending.delete(label)
-          release!()
-        }
-      }
+    const plan = { releaseFails: [true], closeFails: true, reenterClose: true }
+    const actual: string[][] = []
+    for await (const run of enumerate(async (c) =>
+      exerciseRace(c.gate, [true], true, true, nested, c),
+    )) {
+      expect(check(plan, run.outcome)).toBeUndefined()
+      actual.push(run.decisions.map((d) => d.selected.replace(/#1$/, '')))
     }
+    const compare = (a: string[], b: string[]) =>
+      a.join().localeCompare(b.join())
+    expect(actual.sort(compare)).toEqual([...smallSchedules()].sort(compare))
   },
 )
+
+function* smaller(plan: Plan) {
+  if (plan.releaseFails.length > 1)
+    yield { ...plan, releaseFails: plan.releaseFails.slice(0, -1) }
+  for (const [i, fails] of plan.releaseFails.entries()) {
+    if (fails) yield { ...plan, releaseFails: plan.releaseFails.with(i, false) }
+  }
+  if (plan.closeFails) yield { ...plan, closeFails: false }
+  if (plan.reenterClose) yield { ...plan, reenterClose: false }
+}
+
+async function race(plan: Plan, c: Controls, premature = false) {
+  return exerciseRace(
+    c.gate,
+    plan.releaseFails,
+    plan.closeFails,
+    plan.reenterClose,
+    false,
+    c,
+    premature,
+  )
+}
+
+const search = {
+  seed: 42,
+  runs: 100,
+  smaller,
+  check,
+  generate(random: () => number) {
+    return {
+      releaseFails: Array.from(
+        { length: 2 + Math.floor(random() * 4) },
+        () => random() < 0.5,
+      ),
+      closeFails: random() < 0.5,
+      reenterClose: random() < 0.5,
+    }
+  },
+}
+
+it('explores seeded worker races and reports a minimized timeline on failure', async () => {
+  const file = process.env['YEET_REPLAY']
+  const incident: Incident<Plan> | undefined = file
+    ? JSON.parse(await readFile(file, 'utf8'))
+    : await explore({ ...search, run: race })
+  if (!incident) return
+  const report = JSON.stringify(incident, null, 2)
+  if (!file) {
+    const dir = process.env['FUZZ_REPORT_DIR'] ?? 'fuzz-results'
+    await mkdir(dir, { recursive: true })
+    const runtime = Object.hasOwn(process.versions, 'bun') ? 'bun' : 'node'
+    await writeFile(
+      join(dir, `${runtime}-fork-each-schedule.json`),
+      `${report}\n`,
+    )
+  }
+  const run = async (c: Controls) => race(incident.plan, c)
+  const plain = await schedule(run, { replay: incident })
+  if (plain._tag === 'Left') throw new Error(JSON.stringify(plain.error))
+  const replay = await schedule(run, { replay: incident, trace: true })
+  if (replay._tag === 'Left') throw new Error(JSON.stringify(replay.error))
+  const { timeline, outcome, snapshot } = replay.value
+  expect(outcome, timeline).toEqual(plain.value.outcome)
+  assertTraceLifetimes(snapshot!)
+  const failure = check(incident.plan, outcome)
+  if (file && !failure) {
+    console.info(timeline)
+    return
+  }
+  throw new Error(
+    `${report}\nReplay: ${failure ?? 'passed on replay'}\n${timeline}`,
+  )
+})
+
+it('shrinks a premature settlement and replays its decisions with and without tracing', async () => {
+  const mutant = async (plan: Plan, c: Controls) => race(plan, c, true)
+  const incident = await explore({ ...search, run: mutant })
+  expect(incident).toMatchObject({
+    invariant: 'joined cleanup',
+    plan: { releaseFails: [false], closeFails: false, reenterClose: false },
+  })
+  const replay: Incident<Plan> = JSON.parse(
+    await readFile(
+      new URL('../fixtures/fork-each-schedule.json', import.meta.url),
+      'utf8',
+    ),
+  )
+  expect(incident).toEqual(replay)
+  expect(
+    replay.decisions
+      .filter((d) => d.selected !== d.enabled[0])
+      .map((d) => d.selected),
+  ).toEqual(['pull failure#1'])
+  const plain = await schedule(async (c) => mutant(replay.plan, c), { replay })
+  if (plain._tag === 'Left') throw new Error(JSON.stringify(plain.error))
+  expect(check(replay.plan, plain.value.outcome)).toBe(replay.invariant)
+  for (let i = 0; i < 100; i++) {
+    const traced = await schedule(async (c) => mutant(replay.plan, c), {
+      replay,
+      trace: true,
+    })
+    if (traced._tag === 'Left') throw new Error(JSON.stringify(traced.error))
+    expect(traced.value.outcome).toEqual(plain.value.outcome)
+    assertTraceLifetimes(traced.value.snapshot!)
+    expect(traced.value.timeline).toContain('choose parent abort#1')
+    expect(traced.value.timeline).toContain('release start')
+  }
+  const fixed = await schedule(async (c) => race(replay.plan, c), { replay })
+  if (fixed._tag === 'Left') throw new Error(JSON.stringify(fixed.error))
+  expect(check(replay.plan, fixed.value.outcome)).toBeUndefined()
+})
 
 const scheduledTeardown = fc.asyncProperty(
   fc.scheduler(),
@@ -185,7 +312,7 @@ const scheduledTeardown = fc.asyncProperty(
   fc.boolean(),
   fc.boolean(),
   async (scheduler, releaseFails, closeFails, reenterClose) => {
-    await scheduler.waitFor(
+    const outcome = await scheduler.waitFor(
       exerciseRace(
         async (label) => await scheduler.schedule(Promise.resolve(), label),
         releaseFails,
@@ -193,6 +320,10 @@ const scheduledTeardown = fc.asyncProperty(
         reenterClose,
       ),
     )
+    expect(
+      check({ releaseFails, closeFails, reenterClose }, outcome),
+      outcome.trace.join(', '),
+    ).toBeUndefined()
   },
 )
 

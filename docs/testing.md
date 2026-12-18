@@ -102,6 +102,36 @@ The [broadcast properties](../src/broadcast-fuzzer.test.ts) schedule source pull
 
 For a longer run, set `FC_RUNS=2500` and `FC_SEED=123` when running the property file on either runtime. A replay path or pinned regression runs one case.
 
+## Replay a worker schedule
+
+The [test-only explorer](../src/schedule.test-helper.ts) controls labeled
+gates. Each decision records the sorted enabled set and the selected label
+with its occurrence number. It drains promise continuations between gates.
+Use explicit gates for external work. Real I/O and timers are outside this model.
+
+Run the [saved example](../fixtures/fork-each-schedule.json) to see decisions
+interleaved with trace events. This schedule exposed simulated early settlement
+in the test harness. The real worker pool should pass it.
+
+```sh
+YEET_REPLAY=fixtures/fork-each-schedule.json node node_modules/vitest/vitest.mjs run \
+  src/fork-each-schedule.test.ts -t 'explores seeded' --reporter=verbose --silent=false
+YEET_REPLAY=fixtures/fork-each-schedule.json bun test src/fork-each-schedule.test.ts -t 'explores seeded'
+```
+
+Omit `YEET_REPLAY` to search 100 seeded worker plans with two to five workers.
+On a failed invariant, the explorer tries removing workers, failure flags
+and non-default choices until no single tested reduction preserves the same
+failure. It writes the reduced plan and full decisions to
+`fuzz-results/{node,bun}-fork-each-schedule.json` or `FUZZ_REPORT_DIR`.
+Pass that file to either command. Replay compares effects and outcomes with
+and without tracing. A changed enabled set reports the first divergent
+zero-based index, expected decision and available gates.
+
+The one-worker test compares enumeration against an independent finite model.
+Broadcast shutdown also replays each enumerated order with tracing. Seeds
+and paths for the separate fast-check properties are described below.
+
 ## Defect boundaries
 
 The [boundary tests](../src/boundaries.test.ts) exercise throwing getters,

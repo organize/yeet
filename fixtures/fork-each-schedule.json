@@ -1,0 +1,36 @@
+{
+  "seed": 42,
+  "trial": 2,
+  "plan": {
+    "releaseFails": [false],
+    "closeFails": false,
+    "reenterClose": false
+  },
+  "decisions": [
+    {
+      "enabled": ["parent abort#1", "pull failure#1"],
+      "selected": "pull failure#1"
+    },
+    {
+      "enabled": ["parent abort#1", "start close#1", "start release 0#1"],
+      "selected": "parent abort#1"
+    },
+    {
+      "enabled": ["start close#1", "start release 0#1"],
+      "selected": "start close#1"
+    },
+    {
+      "enabled": ["finish close#1", "start release 0#1"],
+      "selected": "finish close#1"
+    },
+    {
+      "enabled": ["start release 0#1"],
+      "selected": "start release 0#1"
+    },
+    {
+      "enabled": ["finish release 0#1"],
+      "selected": "finish release 0#1"
+    }
+  ],
+  "invariant": "joined cleanup"
+}
