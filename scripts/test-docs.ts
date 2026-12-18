@@ -49,6 +49,17 @@ type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
 `
 
 const examples = {
+  scheduling: `
+${snippets('docs/testing.md')('async function counter')}
+assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')
+assert.equal(report.error.runs,2)
+assert.deepEqual(report.error.error,{_tag:'LostUpdate',total:1})
+const repeated = await schedule(counter,{replay: report.error.replay,trace:true})
+assert.ok(repeated._tag === 'Right')
+assert.deepEqual(repeated.value.outcome,y.right(1))
+assert.match(repeated.value.timeline,/choose B read#1/)
+assert.match(repeated.value.timeline,/forkAll/)
+`,
   diagnostics: `
 ${checked(snippets('docs/diagnostics.md')('const trace = createTrace()'), 'Traced', 'typeof outcome')}
 assert.deepEqual(live.pending.map(event => event.kind), ['scoped','release'])

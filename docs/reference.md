@@ -7,7 +7,7 @@ Import from `@big-time/yeet` unless a section names a subpath.
 
 [Results](#core) · [Runners](#generator-runners) · [Concurrency](#concurrency) ·
 [Guards and async helpers](#guards-and-async-helpers) · [Schemas](#serialization-and-schemas) ·
-[Streams](#streams-and-bytes) · [Diagnostics](#diagnostics) · [Build plugin](optimizer.md#configuration)
+[Streams](#streams-and-bytes) · [Diagnostics](#diagnostics) · [Testing](#testing) · [Build plugin](optimizer.md#configuration)
 
 ## Read an inferred type
 
@@ -188,6 +188,16 @@ Import these helpers from `@big-time/yeet/diagnostics`.
 | `trace.snapshot()`                            | Copy retained events, pending work and the dropped event count.   |
 | `formatTrace(snapshot)`                       | Render a chronological timeline.                                  |
 | `explain(snapshot)`                           | Get a summary and per-root causes, cancellations and releases.    |
+
+## Testing
+
+Import from `@big-time/yeet/testing` on Node or Bun. Both functions return
+promises of `Either`. [Find and replay a race](testing.md#find-and-replay-a-race).
+
+| API                                                      | Description                                                                                                    |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `schedule(scenario, { replay?, trace?, limit? }?)`       | Run once and return the outcome, decisions and timeline. Enable tracing for a snapshot and populated timeline. |
+| `checkSchedules(scenario, check, { maxRuns?, limit? }?)` | Explore explicit gate orders until the first violation, scheduler failure or exhaustive success.               |
 
 ## Bundle size
 

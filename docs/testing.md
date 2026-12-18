@@ -2,6 +2,95 @@
 
 # Testing and replay
 
+## Find and replay a race
+
+Two workers each add one to a counter. If they both read zero before
+either writes, the final count is one. Put a gate at each read and write
+so Yeet can try the different orders. Save this example as `counter.mts`
+and run `node counter.mts` or `bun counter.mts`.
+
+```ts
+import { ensure, right, scoped } from '@big-time/yeet'
+import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
+
+async function counter({ gate, signal }: Controls) {
+  let total = 0
+  const increment = (name: string) => async () => {
+    await gate(`${name} read`)
+    const previous = total
+    await gate(`${name} write`)
+    total = previous + 1
+    return right(undefined)
+  }
+
+  return scoped(signal, async function* (owner) {
+    yield* await owner.forkAll([increment('A'), increment('B')])
+    return total
+  })
+}
+
+const report = await checkSchedules(counter, (result) => {
+  if (result._tag === 'Left') return result
+  return ensure(result.value === 2, () => ({
+    _tag: 'LostUpdate',
+    total: result.value,
+  }))
+})
+
+if (report._tag === 'Left' && report.error._tag === 'Violation') {
+  const { error, replay } = report.error
+  console.log(error)
+  const run = await schedule(counter, { replay, trace: true })
+  if (run._tag === 'Right') console.log(run.value.timeline)
+}
+```
+
+The first order runs A then B. The second lets B read before A writes.
+The check reports `LostUpdate` with `total: 1`. Replace the saved read and
+write with `total += 1` after the write gate, keeping both gates. All six
+orders now pass. Replay the old decisions against the repair to check that
+specific order again.
+
+A **scenario** is an async function. Each invocation gets a fresh parent
+signal, a `gate(label)` function and an `abort(reason)` function. Create fresh
+state inside the scenario. Pass the signal to scoped work to include it in
+a trace. To race cancellation against work, start
+`const cancel = gate('cancel').then(() => abort('stop'))` alongside it and
+await both before returning.
+
+A **check** takes the scenario's outcome and optionally its schedule.
+Return an `Either` or a promise of one. A scenario can return a `Left` as
+ordinary data, for example when cancellation is expected. Only the check's
+`Left` reports a violation. Its error retains the inferred payload along
+with the original outcome, run count and a replay object. Save
+`JSON.stringify(report.error.replay)` in the violation branch. Only the
+decisions need to be serializable.
+
+`schedule` picks the lexicographically first enabled gate on each turn.
+Repeated names get occurrence numbers such as `read#1` and `read#2`.
+Replay checks the whole enabled set as well as the selected gate.
+`checkSchedules` starts with the same order and explores alternatives
+depth first. It returns `Right({ runs })` only after exhausting the search.
+
+| Failure     | Meaning                                                                                         |
+| ----------- | ----------------------------------------------------------------------------------------------- |
+| `Violation` | The first failing check, with `error`, `outcome`, `runs` and `replay`                           |
+| `Diverged`  | A replay or repeated prefix changed at `index`. Compare `expected` with `enabled`.              |
+| `Blocked`   | The scenario was still pending with no gate to release after a host turn.                       |
+| `Limit`     | The per-run decision limit was reached (`index`), or more schedules remained after `runs` runs. |
+| `Rejected`  | A scenario or check threw or rejected, or a budget was invalid. Inspect `cause`.                |
+
+Both calls accept `limit` (default 256 decisions). `checkSchedules` also
+accepts `maxRuns` (default 1,000). Use positive safe integers. These bounds
+count choices and runs, not elapsed time. On a stopped run the scheduler
+signals cancellation and allows a bounded drain of cooperative gates.
+
+Only explicit gates are controlled. Use deterministic test doubles and
+await all work. Real I/O, timers and arbitrary microtask interleavings
+fall outside the model. Each run repeats the scenario's side effects.
+
+## Repository checks
+
 From the repository root, install dependencies with `bun install`. Pick the
 smallest check that answers your question.
 
@@ -169,10 +258,9 @@ finish before cancellation, the first failure stays primary.
 
 ## Replay a worker schedule
 
-The [test-only explorer](../src/schedule.test-helper.ts) controls labeled
-gates. Each decision records the sorted enabled set and the selected label
-with its occurrence number. It drains promise continuations between gates.
-Use explicit gates for external work. Real I/O and timers are outside this model.
+The repository also uses an [internal seeded search and shrinker](../src/schedule.test-helper.ts).
+It saves the worker plan alongside the decisions for public `schedule` replay.
+Shrinking stays internal.
 
 Run the [saved example](../fixtures/fork-each-schedule.json) to see decisions
 interleaved with trace events. This schedule exposed simulated early settlement

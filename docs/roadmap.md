@@ -33,6 +33,8 @@ of the failure path. For shipped changes see the [release notes](https://github.
       failing worker plans and choices while retaining the same invariant.
 - [x] [Replay a saved schedule](testing.md#replay-a-worker-schedule) with
       timeline decisions and report the first divergent enabled set.
+- [x] [Check and replay schedules](testing.md#find-and-replay-a-race) through
+      `@big-time/yeet/testing`, with inferred invariant failures and bounded search.
 
 ### P1
 
