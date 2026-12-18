@@ -1100,6 +1100,97 @@ either(function* () { return 1 })`
     })
   })
 
+  it('preserves async attempt outcomes, identity, effects and cancellation at resumption', async () => {
+    const operation = fc.record({
+      form: fc.constantFrom('direct', 'alias', 'saved', 'wrapped'),
+      work: fc.constantFrom(
+        'sync',
+        'promise',
+        'thenable',
+        'throw',
+        'reject',
+        'miss',
+        'payload',
+      ),
+      eager: fc.boolean(),
+      broken: fc.boolean(),
+    })
+    const property = fc.asyncProperty(
+      fc.array(operation, { minLength: 1, maxLength: 4 }),
+      fc.integer({ min: 0, max: 10 }),
+      async (steps, delay) => {
+        const statements = steps
+          .map(({ form, work, eager, broken }, i) => {
+            const fn =
+              form === 'wrapped'
+                ? 'wrap'
+                : form === 'alias'
+                  ? 'alias'
+                  : 'attempt'
+            const invoke = `work('${work}',${i})`
+            const argument =
+              eager && work !== 'throw'
+                ? `Promise.resolve(${invoke})`
+                : `()=>${invoke}`
+            const call = `${fn}(${argument}, mapper(${broken}))`
+            return `{
+            ${form === 'saved' ? `const saved = ${call}` : ''}
+            const value=yield* ${form === 'saved' ? 'saved' : call}
+            events.push(['resume',${i},value===payload?'payload':value,signal.aborted])
+          }`
+          })
+          .join('\n')
+        const { runtime, optimized, code } = await runBoth(
+          `
+          import {attempt, attempt as alias} from ${JSON.stringify(YEET_SOURCE)}
+          const wrap = (fn,map) => attempt(fn,map)
+          export async function run(delay) {
+            const controller=new AbortController()
+            const signal=controller.signal
+            const events=[]
+            const miss=left({_tag:'Missing'})
+            const payload=Promise.resolve(99)
+            function work(mode,i){
+              events.push(['work',i])
+              switch(mode){
+                case 'sync':return i
+                case 'promise':return Promise.resolve(right(i))
+                case 'thenable':return {get then(){events.push('then');return resolve=>resolve(i)}}
+                case 'throw':throw 'throw'
+                case 'reject':return Promise.reject('reject')
+                case 'miss':return miss
+                case 'payload':return right(payload)
+              }
+            }
+            function mapper(broken){
+              events.push('mapper')
+              return cause=>{events.push(['map',cause]);if(broken) throw 'mapper';return {_tag:'Offline',cause}}
+            }
+            const pending=either(async function*(){
+              try {
+                ${statements}
+                return signal.aborted ? left({_tag:'Stopped'}) : right(1)
+              } finally {events.push('closed')}
+            })
+            function cancel(){ if(delay-- > 0) queueMicrotask(cancel); else controller.abort() }
+            queueMicrotask(cancel)
+            const outcome=await pending
+            return {outcome,events,same:outcome===miss}
+          }
+        `,
+          [delay],
+        )
+        expect(code).not.toContain('function*')
+        expect(optimized).toEqual(runtime)
+      },
+    )
+    await checkProperty('async-attempt-regression', property, {
+      seed: 42,
+      path: '14:2:4:4:5:5:5:0:3:3:4:2',
+    })
+    await checkProperty('async-attempt', property)
+  }, 30000)
+
   it('keeps async generators on the runtime by default, even in mixed files', async () => {
     const events: YeetBailout[] = []
     const body = `

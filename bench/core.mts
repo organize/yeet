@@ -176,6 +176,13 @@ if (process.argv.includes('--bounds')) {
       if (!n) throw 'offline'
       return n
     }
+    const saved = (fn, map) => attempt(fn, map)
+    export function wrapped(n) {
+      return either(async function* () {
+        const cents = yield* saved(() => read(n))
+        return yield* saved(() => write(cents), cause => ({ _tag: 'Failed', cause }))
+      })
+    }
     export function post(n) {
       return either(async function* () {
         const cents = yield* attempt(() => read(n))
@@ -184,28 +191,32 @@ if (process.argv.includes('--bounds')) {
     }
   `
   try {
-    const pair = await importBenchPair<{
-      post: (
-        n: number,
-      ) => Promise<import('../src/either.ts').Either<unknown, number>>
-    }>(source, 'attempt')
-    for (const [label, n] of [
-      ['success', 0],
-      ['failure', -1],
-    ] as const) {
-      for (const [name, { post }] of Object.entries(pair)) {
-        await measure(
-          `${name}-${label}`,
-          async () => {
-            let total = 0
-            for (let i = 0; i < iterations; i++) {
-              const result = await post(n)
-              total += result._tag === 'Right' ? result.value : -1
-            }
-            return total
-          },
-          label === 'success' ? 1 : -1,
-        )
+    type Post = (n: number) => Promise<Either<unknown, number>>
+    const pair = await importBenchPair<{ post: Post; wrapped: Post }>(
+      source,
+      'attempt',
+    )
+    for (const variant of ['post', 'wrapped'] as const) {
+      for (const [label, n] of [
+        ['success', 0],
+        ['failure', -1],
+      ] as const) {
+        for (const [name, fixture] of Object.entries(pair)) {
+          const post = fixture[variant]
+          assert.deepStrictEqual(await post(n), await pair.runtime.post(n))
+          await measure(
+            `${variant}-${name}-${label}`,
+            async () => {
+              let total = 0
+              for (let i = 0; i < iterations; i++) {
+                const result = await post(n)
+                total += result._tag === 'Right' ? result.value : -1
+              }
+              return total
+            },
+            label === 'success' ? 1 : -1,
+          )
+        }
       }
     }
   } finally {

@@ -146,6 +146,12 @@ enclosing generators unwind exactly once. A reader still pulling at exhaustion
 observes a failed close as a final item. An early return completes the chain
 without suspending another `yield*`. [Stream cleanup](streams.md#closing-a-stream)
 
+The `async-attempt` property generates direct, aliased, saved and wrapped
+steps with eager promises, thunks, thenables, rejection mappers and nested
+payloads. It compares outcome identity, effects and the cancellation state
+at each successful resumption. A pinned case covers a wrapped step followed
+by a direct step with cancellation queued between turns.
+
 ## Recovery and schema checks
 
 The [recovery fixture](../src/unplugin/transform.test.ts) sends the same
@@ -201,6 +207,8 @@ Target the single property named in the report when supplying a path. Omit
 | broadcast-cleanup-regression | src/broadcast-fuzzer.test.ts   | replays the duplicated rollback         |
 | parse-schema                 | src/parse.test.ts              | matches the vendor                      |
 | recovery-ferry               | src/unplugin/transform.test.ts | replays ferry credits                   |
+| async-attempt                | src/unplugin/transform.test.ts | preserves async attempt                 |
+| async-attempt-regression     | src/unplugin/transform.test.ts | preserves async attempt                 |
 | optimizer                    | src/unplugin/transform.test.ts | preserves outcomes and effect order     |
 
 The hand-written scope, resource, stream, and forkEach seed sweeps replay their

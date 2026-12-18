@@ -47,7 +47,7 @@ class Attempt {
     }
   }
 
-  // Lowered flows expect an Either instead of an iterator result.
+  // Compatibility with previously lowered flows that call run() for aliases.
   async run(): Promise<Either<unknown, unknown>> {
     const step = await this.step()
     return step.done ? right(step.value) : step.value

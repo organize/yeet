@@ -1157,49 +1157,57 @@ function buildEitherYieldRewrite(
     }
 
     const temp = path.scope.generateUidIdentifier('yeet')
-    // A wrapper or const binding can hide an attempt from import analysis.
-    // Evaluate the expression once and run only lazy async steps.
-    const lazy = asyncGenerator && intrinsic !== 'settled'
-    const input = lazy ? path.scope.generateUidIdentifier('step') : temp
-    const prelude: t.Statement[] = [constDeclaration(input, argument)]
-    if (lazy) {
-      prelude.push(
-        constDeclaration(
-          temp,
-          t.conditionalExpression(
+    if (asyncGenerator && intrinsic !== 'settled') {
+      // A wrapper can hide an Attempt. Await its cursor step directly so
+      // resumption does not cross an extra promise or allocate a Right.
+      const input = path.scope.generateUidIdentifier('input')
+      const attempt = path.scope.generateUidIdentifier('attempt')
+      const choose = (yes: t.Expression, no: t.Expression) =>
+        t.conditionalExpression(t.cloneNode(attempt), yes, no)
+      return {
+        path,
+        statement,
+        prelude: [
+          constDeclaration(input, argument),
+          constDeclaration(
+            attempt,
             t.binaryExpression(
               '===',
               member(input, '_tag'),
               t.stringLiteral('Attempt'),
             ),
-            t.awaitExpression(t.callExpression(member(input, 'run'), [])),
-            t.cloneNode(input),
           ),
+          constDeclaration(
+            temp,
+            choose(
+              t.awaitExpression(t.callExpression(member(input, 'step'), [])),
+              t.cloneNode(input),
+            ),
+          ),
+          t.ifStatement(
+            choose(
+              t.unaryExpression('!', member(temp, 'done')),
+              isTag(temp, 'Left'),
+            ),
+            generatedReturn(choose(member(temp, 'value'), t.cloneNode(temp))),
+          ),
+        ],
+        // A Right iterator awaits its payload. An async step returns data.
+        replacement: choose(
+          member(temp, 'value'),
+          t.awaitExpression(member(temp, 'value')),
         ),
-      )
+      }
     }
-    prelude.push(generatedLeftReturn(t.cloneNode(temp)))
-
-    // Async delegation awaits the value of a synchronous Right iterator.
-    // An Attempt already has an async iterator. Its payload is data, even
-    // when the work deliberately returned right(promise).
     const payload = member(temp, 'value')
-    let replacement: t.Expression = payload
-    if (asyncGenerator) {
-      const awaited = t.awaitExpression(payload)
-      replacement = lazy
-        ? t.conditionalExpression(
-            t.binaryExpression('===', t.cloneNode(input), t.cloneNode(temp)),
-            awaited,
-            t.cloneNode(payload),
-          )
-        : awaited
-    }
     return {
       path,
       statement,
-      replacement,
-      prelude,
+      replacement: asyncGenerator ? t.awaitExpression(payload) : payload,
+      prelude: [
+        constDeclaration(temp, argument),
+        generatedLeftReturn(t.cloneNode(temp)),
+      ],
     }
   }
 
