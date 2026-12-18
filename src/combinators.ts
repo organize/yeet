@@ -7,6 +7,12 @@ import {
   left,
   right,
 } from './either.ts'
+import {
+  inputKeys,
+  namedValues,
+  type NamedInputs,
+  type NamedMember,
+} from './named-inputs.ts'
 
 export { either } from './flow.ts'
 export { scoped } from './scope.ts'
@@ -118,8 +124,8 @@ type AllError<T> = InferE<AwaitedAllInput<T>>
 /** Extracts the success type from an {@link AllInput}. */
 type AllValue<T> = InferA<AwaitedAllInput<T>>
 
-/** Tuple of success values produced by {@link all}. */
-type AllValues<T extends readonly unknown[]> = {
+/** Success values retain the tuple positions or object keys of the inputs. */
+type AllValues<T> = {
   -readonly [K in keyof T]: AllValue<T[K]>
 }
 
@@ -131,18 +137,19 @@ type IsAsyncAllInput<T> = T extends () => infer R
     ? true
     : false
 
-type HasAsyncAllInput<T extends readonly unknown[]> = true extends {
-  [K in keyof T]: IsAsyncAllInput<T[K]>
-}[number]
-  ? true
-  : false
+type HasAsyncAllInput<T> =
+  true extends IsAsyncAllInput<
+    T extends readonly unknown[] ? T[number] : T[keyof T]
+  >
+    ? true
+    : false
 
-type Settled<T extends readonly unknown[], Result> =
+type Settled<T, Result> =
   HasAsyncAllInput<T> extends true ? Promise<Result> : Result
 
 /**
  * Runs `Either` values and `Promise<Either>` values together, returning the
- * first `Left` by input order or all success values as a tuple.
+ * first `Left` by input order or all success values as a tuple or record.
  *
  * Async inputs are observed concurrently with `Promise.all`. Promise rejections
  * and defects reading inputs or invoking thunks become `Left<Rejected>`.
@@ -164,8 +171,32 @@ type Settled<T extends readonly unknown[], Result> =
 export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): Settled<T, Either<AllError<T[number]> | Rejected, AllValues<T>>>
-export function all(inputs: readonly AllInput<any, any>[]): unknown {
-  return settleInputs(inputs, finishAll)
+export function all<
+  const T extends object & { [K in keyof T]-?: AllInput<any, any> },
+>(
+  inputs: NamedInputs<T>,
+): Settled<T, Either<AllError<NamedMember<T>> | Rejected, AllValues<T>>>
+export function all(
+  inputs:
+    | readonly AllInput<any, any>[]
+    | Record<PropertyKey, AllInput<any, any>>,
+): unknown {
+  try {
+    if (Array.isArray(inputs)) return settleInputs(inputs, finishAll)
+    const keys = inputKeys(inputs)
+    return settleInputs(
+      inputs,
+      (results) => {
+        const outcome = finishAll(results)
+        return outcome._tag === 'Left'
+          ? outcome
+          : right(namedValues(keys, outcome.value))
+      },
+      keys,
+    )
+  } catch (cause) {
+    return toRejectedLeft(cause)
+  }
 }
 
 /**
@@ -185,21 +216,26 @@ export function collectAll(inputs: readonly AllInput<any, any>[]): unknown {
 }
 
 function settleInputs<T>(
-  inputs: readonly AllInput<any, any>[],
+  inputs:
+    | readonly AllInput<any, any>[]
+    | Record<PropertyKey, AllInput<any, any>>,
   finish: (results: Either<any, any>[]) => T,
+  keys?: readonly PropertyKey[],
 ): T | Promise<T> {
   const results: Either<any, any>[] = []
   let pending: Promise<Either<any, any>>[] | undefined
   let lastPending = -1
   let length: number
   try {
-    length = inputs.length
+    length = keys ? keys.length : (inputs as readonly AllInput[]).length
   } catch (cause) {
     return finish([toRejectedLeft(cause)])
   }
   for (let index = 0; index < length; index++) {
     try {
-      const input = inputs[index]!
+      const input = (inputs as Record<PropertyKey, AllInput<any, any>>)[
+        keys?.[index] ?? index
+      ]!
       const value = typeof input === 'function' ? input() : input
       if (!isEither(value)) {
         // Leave a hole. Only actual promises need to participate in the join.

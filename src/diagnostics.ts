@@ -486,7 +486,7 @@ class Operation implements TraceNode {
     return new Operation(this.#recording, this, kind, index, cause)
   }
 
-  task(kind: TraceKind, task: object, index?: number) {
+  task(kind: TraceKind, task: object, index?: number, key?: PropertyKey) {
     if (kind === 'forkAll' && this.#branches && index !== undefined) {
       const stream = this.#branches(index)
       return new Operation(
@@ -505,7 +505,7 @@ class Operation implements TraceNode {
       index,
       undefined,
       undefined,
-      taskLabel(task),
+      taskLabel(task) ?? (key === undefined ? undefined : String(key)),
     )
   }
 

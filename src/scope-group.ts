@@ -9,6 +9,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { type Left, left, right } from './either.ts'
+import { inputKeys, namedValues } from './named-inputs.ts'
 import {
   cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
@@ -20,18 +21,24 @@ import {
 export function forkGroup(
   owner: Scope,
   mode: 'forkAll' | 'forkFirst' | 'forkRace',
-  tasks: readonly ScopeTask<any, any>[],
+  tasks:
+    | readonly ScopeTask<any, any>[]
+    | Record<PropertyKey, ScopeTask<any, any>>,
 ): Promise<Exit<any, any>> {
   if (owner.currentFailure() !== undefined)
     return Promise.resolve(left(aborted(owner.signal.reason)))
   let length: number
+  let keys: (string | symbol)[] | undefined
   try {
-    length = tasks.length
+    if (mode === 'forkAll' && !Array.isArray(tasks)) {
+      keys = inputKeys(tasks)
+      length = keys.length
+    } else length = (tasks as readonly ScopeTask<any, any>[]).length
   } catch (cause) {
     return Promise.resolve(toRejectedLeft(cause))
   }
   if (length === 0) {
-    if (mode === 'forkAll') return Promise.resolve(right([]))
+    if (mode === 'forkAll') return Promise.resolve(right(keys ? {} : []))
     const empty =
       mode === 'forkFirst'
         ? left([])
@@ -50,8 +57,14 @@ export function forkGroup(
     for (let index = 0; index < length; index++) {
       let handle: ScopedTaskHandle<any, any>
       try {
-        const task = tasks[index]!
-        handle = owner.startScopedTask(task, trace?.task(mode, task, index))
+        const key = keys?.[index]
+        const task = (tasks as Record<PropertyKey, ScopeTask<any, any>>)[
+          key ?? index
+        ]!
+        handle = owner.startScopedTask(
+          task,
+          trace?.task(mode, task, index, key),
+        )
       } catch (cause) {
         // A getter can fail after earlier siblings have started. Join
         // those siblings before reporting the launch failure.
@@ -89,7 +102,8 @@ export function forkGroup(
           collected[index] = payload
           if (--remaining > 0) return
           settled = true
-          if (mode === 'forkAll') resolve(right(collected))
+          if (mode === 'forkAll')
+            resolve(right(keys ? namedValues(keys, collected) : collected))
           else resolve(left(collected))
           return
         }

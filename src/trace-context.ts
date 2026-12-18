@@ -38,7 +38,12 @@ export type TraceNode = {
   bind: (signal: AbortSignal) => void
   ended: number | undefined
   link(result: object, event: number): void
-  task(kind: IndexedKind, task: object, index: number): TraceNode
+  task(
+    kind: IndexedKind,
+    task: object,
+    index: number,
+    key?: PropertyKey,
+  ): TraceNode
   task(kind: PlainKind, task: object): TraceNode
   child(kind: IndexedKind, index: number, cause?: number): TraceNode
   child(kind: PlainKind, index?: undefined, cause?: number): TraceNode

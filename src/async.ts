@@ -1,3 +1,4 @@
+import type { NamedInputs, NamedMember } from './named-inputs.ts'
 import type { Selected, SelectSource } from './select.ts'
 
 import {
@@ -552,6 +553,20 @@ export interface ScopeSignal extends AbortSignal {
   forkAll<const T extends readonly ScopeTask<any, any, any>[]>(
     tasks: T,
   ): Promise<ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
+
+  /** Start named children together. Keys label traced tasks and identify the results. */
+  forkAll<
+    const T extends object & { [K in keyof T]: ScopeTask<any, any, any> },
+  >(
+    tasks: NamedInputs<T>,
+  ): Promise<
+    ScopedExit<
+      ScopeTaskError<NamedMember<T>>,
+      {
+        -readonly [K in keyof T]: ScopeTaskValue<NonNullable<T[K]>>
+      }
+    >
+  >
 
   /**
    * Take the first success and cancel the remaining tasks. If every
