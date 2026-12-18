@@ -70,18 +70,36 @@ assert.deepEqual(result,y.right({archive:3,preview:true}))
 `,
   claims: `
 import type {Either} from '@big-time/yeet'
-${checked(readme('function approve'), 'Policy', 'ReturnType<typeof approve>')}
+import type {InvalidInput} from '@big-time/yeet/schema'
+type AccountNotFound = { readonly _tag: 'AccountNotFound'; readonly id: string }
+type ReviewRequired = { readonly _tag: 'ReviewRequired'; readonly id: string }
+${checked(readme('function reimburse'), 'Reimbursement', 'ReturnType<typeof reimburse>')}
+${readme('function findAccount')}
 ${readme('function receipt')}
+${checked(readme('function approve'), 'Policy', 'ReturnType<typeof approve>')}
 ${checked(readme('function postBatch'), 'Batch', 'ReturnType<typeof postBatch>')}
-type ClaimError =
- | { readonly _tag: 'InvalidAmount'; readonly cents: number }
- | { readonly _tag: 'LiveDemo'; readonly id: string }
- | Rejected
-const claims = [{id:'A', cents:12, liveDemo:false}, {id:'B', cents:3, liveDemo:true}]
+assert.deepEqual(decision, y.right('Paid 1200 cents to Finance'))
+const valid = {id:'A17', cents:1200}
+assert.equal(await receipt(valid), 'Paid 1200 cents to Finance')
+const missing = {id:'B', cents:3}
+let lookups = 0
+const get = accounts.get.bind(accounts)
+accounts.get = id => { lookups++; return get(id) }
+bank.pay = () => { throw 'offline' }
+const invalid = await reimburse({...missing, cents:0})
+assert.ok(invalid._tag === 'Left' && invalid.error._tag === 'InvalidInput')
+assert.deepEqual(invalid.error.issues[0]?.path, ['cents'])
+assert.equal(lookups,0)
+assert.deepEqual(await reimburse(missing), y.left({_tag:'AccountNotFound',id:'B'}))
+assert.equal(await receipt(missing), 'Add an account for claim B')
+assert.equal(await receipt(valid), 'Payment failed unexpectedly')
+bank.pay = async () => { throw 'offline' }
+assert.deepEqual(await reimburse(valid), y.left({_tag:'Rejected',cause:'offline'}))
+const claims = [{id:'A', cents:50_000}, {id:'B', cents:50_001}, valid]
 ${compose('yield approve(claim)')}
-type Errors = Check<Same<typeof errors, ClaimError[]>>
-assert.deepEqual(values, [12])
-assert.equal(receipt(claims[1]!), 'Send claim B to a human')
+type Errors = Check<Same<typeof errors, (ReviewRequired | Rejected)[]>>
+assert.deepEqual(values, [50_000,1200])
+assert.deepEqual(errors, [{_tag:'ReviewRequired',id:'B'}])
 const posted: string[] = []
 const result = await postBatch(new AbortController().signal, (async function*(){yield claims[0]!})(), async () => ({
   async post(id) { posted.push(id) },
@@ -89,19 +107,18 @@ const result = await postBatch(new AbortController().signal, (async function*(){
 }))
 assert.deepEqual(result, y.right(1))
 assert.deepEqual(posted, ['A','closed'])
-${checked(readme('function reimburse'), 'Reimbursement', 'ReturnType<typeof reimburse>')}
-let payments = 0
-const pay = async (cents: number) => { payments++; return String(cents) }
-assert.deepEqual(decision, y.left({_tag:'LiveDemo',id:'A17'}))
-assert.deepEqual(await reimburse(claims[1]!,pay), y.left({_tag:'LiveDemo',id:'B'}))
-assert.equal(payments,0)
-assert.deepEqual(await reimburse(claims[0]!,pay), y.right('12'))
-assert.equal(payments,1)
-assert.equal(y.outcomeTag(await reimburse(claims[0]!,()=>{throw 'offline'})), 'Rejected')
-assert.equal(y.outcomeTag(await reimburse(claims[0]!,()=>Promise.reject('offline'))), 'Rejected')
-if (decision._tag === 'Left') {
+const failed = await postBatch(new AbortController().signal, (async function*(){yield claims[1]!})(), async () => ({
+  async post(id) { posted.push(id) },
+  async close() { throw 'close failed' },
+}))
+assert.deepEqual(failed, y.left({
+  _tag:'Suppressed', error:{_tag:'ReviewRequired',id:'B'},
+  suppressed:[{_tag:'Rejected',cause:'close failed'}],
+}))
+assert.deepEqual(posted, ['A','closed'])
+if (invalid._tag === 'Left') {
   // @ts-expect-error a failure has no success payload
-  decision.value
+  invalid.value
 }
 `,
   recovery: `

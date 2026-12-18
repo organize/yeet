@@ -315,11 +315,11 @@ const { values, errors } = collect(function* () {
   for (const claim of claims) yield approve(claim)
 })
 // values: number[]
-// errors: ClaimError[]
+// errors: (ReviewRequired | Rejected)[]
 ```
 
-Here `approve` is the [README policy](../README.md#quick-start). Every claim
-gets a decision, including the ones after the live demo.
+Here `approve` is the [README policy](../README.md#add-a-business-rule). Every claim
+gets a decision, including the ones after a claim that needs review.
 
 ---
 

@@ -2,8 +2,8 @@
 
 Typed failures and structured concurrency for TypeScript.
 
-A payment can be declined. The connection can drop. And, on a particularly
-fine Tuesday, both can happen while Finance is closing the ledger.
+A claim can need human review. A ledger can fail to close. On a particularly
+fine Tuesday, Finance gets both failures in the same batch.
 Yeet gives the caller a typed result and waits for cleanup before handing it over.
 
 [Guide](docs/README.md) · [API reference](docs/reference.md) · [Executable examples](docs/nightmares.md)
@@ -18,108 +18,130 @@ choose its [matching tag](https://github.com/organize/yeet/tags).
 
 ## Quick start
 
-An expense claim needs a positive amount in whole cents. A live demo
-needs a human signature. Let's write the policy once and let TypeScript
-tell us what can go wrong. Save this block as `claim.mts` and run
-`node claim.mts` or `bun claim.mts`. The next examples build on this file.
+A reimbursement starts with an unknown payload. Check the claim, find the
+account on file for it, then ask the bank to pay. If any step fails, the
+remaining steps never run.
 
 ```ts
-import { either, ensure, left } from '@big-time/yeet/flow'
+import { attempt, either } from '@big-time/yeet'
+import { parse } from '@big-time/yeet/schema'
+import { z } from 'zod'
 
-type Claim = { id: string; cents: number; liveDemo: boolean }
+const claimSchema = z.object({
+  id: z.string(),
+  cents: z.int().positive(),
+})
 
-function approve(claim: Claim) {
-  return either(function* () {
-    yield* ensure(Number.isSafeInteger(claim.cents) && claim.cents > 0, () => ({
-      _tag: 'InvalidAmount',
-      cents: claim.cents,
-    }))
-    if (claim.liveDemo) return left({ _tag: 'LiveDemo', id: claim.id })
-    return claim.cents
+function reimburse(input: unknown) {
+  return either(async function* () {
+    const claim = yield* await parse(claimSchema, input)
+    const account = yield* findAccount(claim.id)
+    const receipt = yield* attempt(() => bank.pay(account, claim.cents))
+    return receipt
   })
 }
-
-const decision = approve({ id: 'A17', cents: 1200, liveDemo: true })
-console.log(JSON.stringify(decision))
-// {"_tag":"Left","error":{"_tag":"LiveDemo","id":"A17"}}
-
-// approve(claim) → Either<ClaimError, number>
-// ClaimError =
-//   | { readonly _tag: 'InvalidAmount'; readonly cents: number }
-//   | { readonly _tag: 'LiveDemo'; readonly id: string }
-//   | Rejected
+// reimburse(input) → Promise<Either<InvalidInput | AccountNotFound | Rejected, string>>
 ```
 
-Read `Either<E, A>` as “a failure of type `E` or a success of type `A`”.
-Inside `either(function* () { … })`, three rules explain the whole policy.
+**Delegate each fallible step with `yield*`. Return the successful value
+normally.** A `Right` gives you its value. A `Left` ends the flow and carries
+its error to the caller. TypeScript infers the full error union.
 
-- **`yield* step`** unwraps a `Right`. A `Left` stops the flow here. Change
-  `cents` to `0` and the live demo never gets a hearing.
-- **`return left(error)`** reports a failure directly. Returning an ordinary
-  value like `claim.cents` gives the caller a `Right`.
-- **`Rejected`** carries an unexpected throw from the generator. The caller
-  can tell a broken policy implementation from a perfectly good refusal.
+- `parse` returns a promise, so `await` it before delegating. Bad input
+  gives you `InvalidInput` with the schema's original issues and field paths.
+- `findAccount` returns an `Either` immediately. A missing account gives
+  you `AccountNotFound` with the claim ID.
+- `attempt` calls the bank and awaits its promise. A throw or a rejected
+  promise becomes `Rejected` with the original cause. Unexpected throws
+  in the generator also become `Rejected`.
+
+### Run it
+
+The example uses Zod 4. Yeet accepts [any Standard Schema v1 validator](docs/composition.md#parse-with-an-existing-schema).
+Install Zod with `npm install zod@4`. Save the block above and this one
+together as `claim.mts`, then run `node claim.mts` or `bun claim.mts`.
+
+```ts
+import { ensureNotNull } from '@big-time/yeet'
+
+const accounts = new Map([['A17', 'Finance']])
+
+function findAccount(id: string) {
+  return ensureNotNull(accounts.get(id), () => ({
+    _tag: 'AccountNotFound',
+    id,
+  }))
+}
+
+const bank = {
+  async pay(account: string, cents: number) {
+    return `Paid ${cents} cents to ${account}`
+  },
+}
+
+const decision = await reimburse({ id: 'A17', cents: 1200 })
+console.log(JSON.stringify(decision))
+// {"_tag":"Right","value":"Paid 1200 cents to Finance"}
+```
+
+Change `id` to `'B'` to see the lookup fail. Now set `cents` to `0` too.
+You'll get `InvalidInput` because the flow stops before the lookup.
 
 ### Handle the result
 
-The receipt printer needs a message for each refusal. Switch on the result
-first, then on the error. Add a policy error and TypeScript flags the
-`satisfies never` check until you give the printer a new message.
+Read `Either<E, A>` as “a failure of type `E` or a success of type `A`”.
+The caller can handle each failure by name. Add a new failure to the
+flow and TypeScript flags `satisfies never` until you handle it here.
 
 ```ts
-function receipt(claim: Claim): string {
-  const result = approve(claim)
-  switch (result._tag) {
-    case 'Right':
-      // result.value: number
-      return `Approved: ${result.value} cents`
-    case 'Left': {
-      const error = result.error
-      switch (error._tag) {
-        case 'InvalidAmount':
-          return `Check the amount: ${error.cents} cents`
-        case 'Rejected':
-          return 'Approval failed unexpectedly'
-        case 'LiveDemo':
-          // error: { readonly _tag: 'LiveDemo'; readonly id: string }
-          return `Send claim ${error.id} to a human`
-        default:
-          return error satisfies never
-      }
-    }
+async function receipt(input: unknown): Promise<string> {
+  const result = await reimburse(input)
+  if (result._tag === 'Right') return result.value
+
+  const error = result.error
+  switch (error._tag) {
+    case 'InvalidInput':
+      return error.issues.map((issue) => issue.message).join(', ')
+    case 'AccountNotFound':
+      return `Add an account for claim ${error.id}`
+    case 'Rejected':
+      return 'Payment failed unexpectedly'
+    default:
+      return error satisfies never
   }
 }
 ```
 
-For logging, [`outcomeTag(result)`](docs/reference.md#core) from
-`@big-time/yeet/result` gives you just the label, such as `'LiveDemo'`.
+## Add a business rule
 
-## Add an async step
-
-The bank accepts approved claims. Its client returns a promise and can
-also throw before it starts a request. Pass a function to `attempt` so
-Yeet can observe both kinds of failure.
+Finance reviews claims above 50,000 cents before posting them to the
+ledger. The schema already checked the amount. Use `ensure` to apply
+the posting policy to a parsed claim.
 
 ```ts
-import { attempt } from '@big-time/yeet/flow'
+import { ensure } from '@big-time/yeet'
 
-function reimburse(claim: Claim, pay: (cents: number) => Promise<string>) {
-  return either(async function* () {
-    const cents = yield* approve(claim)
-    return yield* attempt(() => pay(cents))
-  })
+type Claim = z.output<typeof claimSchema>
+
+function approve(claim: Claim) {
+  return ensure(
+    claim.cents,
+    (cents) => cents <= 50_000,
+    () => ({ _tag: 'ReviewRequired', id: claim.id }),
+  )
 }
-// reimburse(…) → Promise<Either<ClaimError, string>>
+// approve(claim) → Either<ReviewRequired | Rejected, number>
 ```
 
-An invalid claim never reaches `pay`. A successful payment gives you the
-receipt ID. A broken connection contributes `Rejected`, which is already
-in `ClaimError`. To distinguish an offline bank, [map the rejection](docs/composition.md#map-a-rejection-with-attempt).
+On success, `ensure` returns the amount in a `Right`. Only a failed check
+builds the `ReviewRequired` error. To apply the same policy before payment,
+add `const cents = yield* approve(claim)` after parsing and pass `cents` to
+the bank. The caller now has one more case to handle.
 
 ## Four workers, one ledger
 
-At night, Finance posts a feed of claims. Open the ledger once, let up to
-four workers use it and close it after the last worker finishes. Pass each
+At night, Finance posts a feed of parsed claims. Open the ledger once, let
+up to four workers use it and close it after the last worker finishes. Pass each
 worker's own signal to its write so cancellation reaches the database.
 
 ```ts
@@ -148,19 +170,24 @@ function postBatch(
       },
     )
     for await (const { result } of workers) {
-      // result: Exit<ClaimError, void>
+      // result: Exit<ReviewRequired | Rejected, void>
       yield* result
       posted++
     }
     return posted
   })
 }
-// postBatch(…) → Promise<Exit<ClaimError, number>>
+// postBatch(…) → Promise<Exit<ReviewRequired | Rejected, number>>
 ```
 
 `Exit<E, A>` is an `Either` that also accounts for cancellation and cleanup.
-If the request is cancelled, the caller can see `Aborted`. If a claim fails
-and the ledger refuses to close, `Suppressed` carries both failures.
+If the request is cancelled, the caller can see `Aborted`.
+
+### When two things fail
+
+Suppose claim B needs review and the ledger also fails to close. The
+caller gets `Suppressed`. Its `error` is the original `ReviewRequired` for B,
+and `suppressed[0]` is the `Rejected` carrying the close failure.
 
 Here `yield* result` stops the batch on the first failed completion. The
 scope waits for the workers before closing the ledger. Completed writes

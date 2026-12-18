@@ -2,8 +2,8 @@
 
 [Yeet](../README.md) represents success and failure as values. Start with
 [one expense claim](../README.md#quick-start). You'll see the inferred error
-union, write a caller that handles every case, then reuse the policy in an
-[async payment](../README.md#add-an-async-step) and a [batch job](../README.md#four-workers-one-ledger).
+union, write a caller that handles every case, then apply a
+[posting policy](../README.md#add-a-business-rule) in a [batch job](../README.md#four-workers-one-ledger).
 
 ## How do I read a flow?
 
