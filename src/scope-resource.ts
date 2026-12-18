@@ -1,9 +1,48 @@
 import type { Scope } from './scope.ts'
+import type { TraceNode } from './trace-context.ts'
 
 import { aborted, type ScopeSignal, toRejectedLeft } from './async.ts'
-import { Left, Right, left } from './either.ts'
+import { type Either, Left, Right, left } from './either.ts'
 
-export type ResourceRelease = (resource: any) => void | PromiseLike<void>
+type ReleaseResult = Either<unknown, void>
+type TypedRelease = (
+  resource: any,
+) => ReleaseResult | PromiseLike<ReleaseResult>
+export type ResourceRelease =
+  | ((resource: any) => void | PromiseLike<void>)
+  | { readonly release: TypedRelease }
+export type ResourceStack = AsyncDisposableStack & {
+  returnedFailures?: unknown[]
+}
+
+// Keep the wrapper off the ordinary adopt() path. A returned Left is
+// data. Throws and rejections still follow native stack disposal rules.
+export function registerTypedRelease(
+  stack: ResourceStack,
+  resource: unknown,
+  release: TypedRelease,
+  acquisition?: TraceNode,
+): void {
+  stack.adopt(resource, async (value) => {
+    const operation = acquisition?.release(release)
+    try {
+      const result = await release(value)
+      if (result instanceof Left) {
+        ;(stack.returnedFailures ??= []).push(result.error)
+        operation?.end(result)
+      } else operation?.end()
+    } catch (cause) {
+      operation?.reject()
+      throw cause
+    }
+  })
+}
+
+// A normal yield* completes on the first next(). Only manual readers
+// asking again or interrupting acquisition need an empty terminal result.
+function done(): IteratorReturnResult<undefined> {
+  return { done: true, value: undefined }
+}
 
 class AcquisitionIterator implements AsyncIterableIterator<
   Left<any>,
@@ -14,7 +53,6 @@ class AcquisitionIterator implements AsyncIterableIterator<
   // A failed acquisition yields once and then completes.
   #finished = false
   #stopRequested = false
-  readonly #done = { done: true, value: undefined } as const
   readonly #owner: Scope
   readonly #factory: (signal: ScopeSignal) => unknown
   readonly #release: ResourceRelease | undefined
@@ -36,13 +74,13 @@ class AcquisitionIterator implements AsyncIterableIterator<
   // oxlint-disable-next-line typescript/promise-function-async
   next(): Promise<IteratorResult<Left<any>, any>> {
     if (this.#finished) {
-      return Promise.resolve(this.#done)
+      return Promise.resolve(done())
     }
     if (this.#pending === undefined) {
       this.#pending = this.#run()
       return this.#pending
     }
-    return this.#pending.then(() => this.#done)
+    return this.#pending.then(done)
   }
 
   async return(value?: any): Promise<IteratorReturnResult<any>> {
@@ -120,7 +158,7 @@ class AcquisitionIterator implements AsyncIterableIterator<
       if (after !== undefined) return this.#fail(after)
 
       this.#finished = true
-      return this.#stopRequested ? this.#done : { done: true, value: resource }
+      return this.#stopRequested ? done() : { done: true, value: resource }
     } finally {
       // A revoked proxy can fail during outcome inspection, before registration.
       if (acquisition && !acquisition.ended) acquisition.reject()
@@ -158,11 +196,15 @@ export function acquireResource(
     )
   }
   if (release !== undefined && typeof release !== 'function') {
-    return new AcquisitionIterator(owner, () =>
-      toRejectedLeft(
-        new TypeError('signal.acquire() release must be a function'),
-      ),
-    )
+    // Capture once, before the resource can be opened.
+    try {
+      const callback = release.release
+      if (typeof callback !== 'function')
+        throw new TypeError('signal.acquire() release must be a function')
+      release = { release: callback }
+    } catch (cause) {
+      return new AcquisitionIterator(owner, () => toRejectedLeft(cause))
+    }
   }
   return new AcquisitionIterator(owner, factory, release)
 }

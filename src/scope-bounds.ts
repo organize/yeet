@@ -1,7 +1,6 @@
 import {
-  type Exit,
   type OutcomeValue,
-  type ScopeDomainError,
+  type ScopedExit,
   type Rejected,
   aborted,
   toRejectedLeft,
@@ -28,9 +27,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
 export function deadline<Eff extends Either<any, any>, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
   body: ScopeBody<Eff, Ret>,
-): Promise<
-  Exit<Timeout | ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
-> {
+): Promise<ScopedExit<Timeout | GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>> {
   try {
     const { ms, signal } = options
     const invalid = checkDelay(ms)
@@ -78,9 +75,7 @@ export async function retry<Eff extends Either<any, any>, Ret>(
     readonly signal?: AbortSignal
   },
   body: ScopeBody<Eff, Ret>,
-): Promise<
-  Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>
-> {
+): Promise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>> {
   let trace: TraceNode | undefined
   let cause: number | undefined
   try {

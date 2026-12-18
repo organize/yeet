@@ -10,11 +10,7 @@ import {
 } from './async.ts'
 import { type Either, Left, left } from './either.ts'
 import { finishEither } from './generator.ts'
-import {
-  cleanupFailuresFromError,
-  isSuppressedError,
-  withSuppressed,
-} from './scope-cleanup.ts'
+import { cleanupFailuresFromOutcome, withSuppressed } from './scope-cleanup.ts'
 
 export type ScopeBody<Eff extends Either<any, any>, Ret> = (
   signal: ScopeSignal,
@@ -56,12 +52,11 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
         if (
           late instanceof Left &&
           late !== next &&
-          late !== scope.currentFailure() &&
-          isSuppressedError(late.error)
+          late !== scope.currentFailure()
         ) {
           const recorded = scope.currentCleanupFailures()
           scope.appendCleanupFailures(
-            cleanupFailuresFromError(late.error).filter(
+            cleanupFailuresFromOutcome(late, true).filter(
               (error) => !recorded.includes(error),
             ),
           )
@@ -170,7 +165,7 @@ function finishScope<E, A>(
   const cleanup = scope.currentCleanupFailures()
   return withSuppressed(
     result,
-    cleanup.length ? cleanup : cleanupFailuresFromError(closeFailure.error),
+    cleanup.length ? cleanup : cleanupFailuresFromOutcome(closeFailure),
   )
 }
 
@@ -183,7 +178,7 @@ function finishScopedTaskResult<E, A>(
   if (failure === result) return result
   if (result._tag === 'Right') return failure as Exit<E, A>
 
-  const cleanupFailures = cleanupFailuresFromError(result.error)
+  const cleanupFailures = cleanupFailuresFromOutcome(result)
   return cleanupFailures.length === 0
     ? (failure as Exit<E, A>)
     : (withSuppressed(failure, cleanupFailures) as Exit<E, A>)

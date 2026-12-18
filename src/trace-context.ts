@@ -50,5 +50,6 @@ export type TraceNode = {
     resource: unknown,
     release?: (resource: any) => void | PromiseLike<void>,
   ) => void
+  release: (callback: object) => TraceNode
   reject: () => void
 }

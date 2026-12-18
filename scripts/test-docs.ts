@@ -176,6 +176,10 @@ assert.deepEqual(packet,y.right([{id}, {allowed:true}]))
 assert.deepEqual(values, [{id}])
 assert.deepEqual(errors, [])
 `,
+  releaseFailure: `
+${checked(concurrency('const saved = await scoped'), 'Saved', 'typeof saved')}
+assert.deepEqual(saved,y.left({_tag:'FlushFailed',id:7}))
+`,
   deadline: `
 const request = new Request('https://example.invalid')
 const claimId = 'c'

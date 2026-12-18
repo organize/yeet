@@ -1,6 +1,6 @@
 import {
   type Aborted,
-  type ScopeDomainError,
+  type ScopedExit,
   type Exit,
   type ForkEachTask,
   type OutcomeValue,
@@ -16,14 +16,20 @@ import { broadcast } from './broadcast.ts'
 import { type Either, type InferE, type Left, left } from './either.ts'
 import {
   NO_CLEANUP_FAILURES,
+  recordReleaseOutcome,
   cleanupFailuresFromDispose,
-  cleanupFailuresFromError,
+  cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
   leftFromCleanupFailures,
   withSuppressed,
 } from './scope-cleanup.ts'
 import { forkGroup } from './scope-group.ts'
-import { acquireResource, type ResourceRelease } from './scope-resource.ts'
+import {
+  acquireResource,
+  registerTypedRelease,
+  type ResourceStack,
+  type ResourceRelease,
+} from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
@@ -54,12 +60,12 @@ export class Scope {
   #observingStep = false
   #stepFailure: Left<any> | undefined
   #children: Set<Promise<Either<any, any>>> | undefined
-  #recordedCleanupFailures: Rejected[] | undefined
+  #recordedCleanupFailures: unknown[] | undefined
   #readers: Set<StopReader> | undefined
   #opening = 0
   #drained: ReturnType<typeof Promise.withResolvers<void>> | undefined
   #lateFailures: Rejected[] | undefined
-  #resources: AsyncDisposableStack | undefined
+  #resources: ResourceStack | undefined
   #failure: Left<any> | undefined
   closing = false
   #closePromise: Promise<Left<any> | undefined> | undefined
@@ -258,7 +264,15 @@ export class Scope {
     acquisition?: TraceNode,
   ): void {
     this.#resources ??= new AsyncDisposableStack()
-    if (acquisition) acquisition.register(this.#resources, resource, release)
+    if (release && typeof release !== 'function')
+      registerTypedRelease(
+        this.#resources,
+        resource,
+        release.release,
+        acquisition,
+      )
+    else if (acquisition)
+      acquisition.register(this.#resources, resource, release)
     else if (release === undefined) this.#resources.use(resource as Disposable)
     else this.#resources.adopt(resource, release)
   }
@@ -284,7 +298,7 @@ export class Scope {
     return this.#failure
   }
 
-  currentCleanupFailures(): readonly Rejected[] {
+  currentCleanupFailures(): readonly unknown[] {
     return this.#recordedCleanupFailures ?? NO_CLEANUP_FAILURES
   }
 
@@ -314,7 +328,7 @@ export class Scope {
         ),
       )
     }
-    let cleanupFailures: Rejected[] | undefined
+    let cleanupFailures: unknown[] | undefined
     if (pending) {
       const childFailures = cleanupFailuresFromSettledChildren(await pending)
       if (childFailures.length > 0) cleanupFailures = childFailures
@@ -334,10 +348,24 @@ export class Scope {
       }
     }
 
-    if (cleanupFailures === undefined) return this.#failure
+    if (!cleanupFailures && !this.#resources?.returnedFailures)
+      return this.#failure
+    return this.#finishCleanup(cleanupFailures ?? [])
+  }
+
+  #finishCleanup(cleanupFailures: unknown[]): Left<any> | undefined {
+    // Native stack defects take precedence. Within each set, report
+    // failures in acquisition order, matching SuppressedError unwinding.
+    const returned = this.#resources?.returnedFailures
+    if (returned) {
+      cleanupFailures.push(...returned.reverse())
+    }
     this.#recordedCleanupFailures ??= []
     this.#recordedCleanupFailures.push(...cleanupFailures)
-    return leftFromCleanupFailures(cleanupFailures, this.#failure)
+    const failure = leftFromCleanupFailures(cleanupFailures, this.#failure)
+    if (failure && !this.#failure && returned)
+      recordReleaseOutcome(failure, cleanupFailures)
+    return failure
   }
 
   async *#spawnScopedTask<E, A>(
@@ -420,7 +448,7 @@ export class Scope {
 
     try {
       if (result._tag === 'Left')
-        this.appendCleanupFailures(cleanupFailuresFromError(result.error))
+        this.appendCleanupFailures(cleanupFailuresFromOutcome(result))
     } catch (cause) {
       this.appendCleanupFailures([rejected(cause)])
     }
@@ -441,11 +469,11 @@ export type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Ret>
  */
 export function scoped<Eff extends Either<any, any>, Ret>(
   body: ScopeBody<Eff, Ret>,
-): Promise<Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>>
+): Promise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
 export function scoped<Eff extends Either<any, any>, Ret>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret>,
-): Promise<Exit<ScopeDomainError<GeneratorErrors<Eff, Ret>>, OutcomeValue<Ret>>>
+): Promise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
 // oxlint-disable-next-line typescript/promise-function-async
 export function scoped<Eff extends Either<any, any>, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,

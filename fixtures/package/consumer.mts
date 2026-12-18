@@ -38,6 +38,17 @@ const assert = (ok: boolean) => {
   if (!ok) throw new Error('Packed consumer assertion failed')
 }
 
+const flushed = await scoped(async function* (owner) {
+  return yield* owner.acquire(() => right(7), {
+    release: async (id) => left({ _tag: 'FlushFailed', id }),
+  })
+})
+assert(
+  flushed._tag === 'Left' &&
+    flushed.error._tag === 'FlushFailed' &&
+    flushed.error.id === 7,
+)
+
 const trace = createTrace({ capacity: 4 })
 const traced = await scoped(trace.signal, async function* (owner) {
   return yield* await owner.fork(
@@ -121,6 +132,18 @@ assert(
 type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Check<T extends true> = T
 export type Contracts = [
+  Check<
+    Same<
+      typeof flushed,
+      Exit<
+        never,
+        number,
+        unknown,
+        unknown,
+        { readonly _tag: 'FlushFailed'; readonly id: number }
+      >
+    >
+  >,
   Check<Same<typeof miss, Left<'Missing'>>>,
   Check<Same<typeof hit, Right<number>>>,
   Check<Same<typeof flow, Either<'Missing' | Rejected, number>>>,

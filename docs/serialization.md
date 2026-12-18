@@ -189,6 +189,12 @@ const HydratedUserExit = exitSchema({
 // validates Left<ApiError | Aborted | Rejected | Suppressed> | Right<User>
 ```
 
+For typed releases, include the release errors in the primary `error`
+schema and supply `suppressed` for the release errors allowed in secondary
+positions. For example, use `{ error: z.union([InvalidData, FlushFailed]), suppressed: FlushFailed }`.
+Without `suppressed`, secondary entries must be `Rejected`. Those entries
+always use the `cause` schema.
+
 If no domain `error` schema is provided, the Exit schemas accept only yeet's
 built-in `Aborted`, `Rejected`, and `Suppressed` error payloads. Add `reason` or
 `cause` schemas when those payloads need tighter validation too.

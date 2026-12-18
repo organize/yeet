@@ -18,6 +18,30 @@ export function isCancellation(cause: unknown, reason: unknown): boolean {
   }
 }
 
+// A child can outlive the caller's last yield. Its domain union is then
+// absent from the parent's type. Keep the payload as a Rejected cause
+// across that boundary, and keep the original Left for explicit joins.
+type ChildCleanup = {
+  failures: readonly unknown[]
+  transferred?: readonly Rejected[]
+}
+let cleanup: WeakMap<Left<unknown>, ChildCleanup> | undefined
+
+function transfer(error: unknown): Rejected {
+  try {
+    return isRejectedError(error) ? error : rejected(error)
+  } catch (cause) {
+    return rejected(cause)
+  }
+}
+
+export function recordReleaseOutcome(
+  result: Left<unknown>,
+  failures: readonly unknown[],
+): void {
+  ;(cleanup ??= new WeakMap()).set(result, { failures })
+}
+
 export function cleanupFailuresFromSettledChildren(
   settled: readonly PromiseSettledResult<Either<any, any>>[],
 ): Rejected[] {
@@ -31,7 +55,7 @@ export function cleanupFailuresFromSettledChildren(
 
     try {
       if (result.value._tag === 'Left') {
-        appendCleanupFailures(result.value.error, failures)
+        failures.push(...cleanupFailuresFromOutcome(result.value))
       }
     } catch (cause) {
       failures.push(rejected(cause))
@@ -59,37 +83,35 @@ export function cleanupFailuresFromDispose(cause: unknown): Rejected[] {
   return failures
 }
 
-export function cleanupFailuresFromError(error: unknown): readonly Rejected[] {
-  const failures: Rejected[] = []
-  appendCleanupFailures(error, failures)
-  return failures.length === 0 ? NO_CLEANUP_FAILURES : failures
-}
-
-function appendCleanupFailures(error: unknown, failures: Rejected[]): void {
+export function cleanupFailuresFromOutcome(
+  outcome: Left<unknown>,
+  onlyCleanup = false,
+): readonly Rejected[] {
   try {
-    if (isRejectedError(error)) {
-      failures.push(error)
-      return
+    let entry = cleanup?.get(outcome)
+    if (!entry) {
+      const error = outcome.error
+      if (!onlyCleanup && isRejectedError(error)) return [error]
+      if (!isSuppressedError(error)) return NO_CLEANUP_FAILURES
+      entry = { failures: error.suppressed }
+      ;(cleanup ??= new WeakMap()).set(outcome, entry)
     }
-    if (!isSuppressedError(error)) return
-    // Suppressed.suppressed contains only Rejected entries. Never follow
-    // arbitrary nested graphs supplied by a domain error.
-    for (const defect of error.suppressed) {
-      if (isRejectedError(defect)) failures.push(defect)
-    }
+    // A cancelled generator step and the child observer may both see
+    // this outcome. Keep identity stable for deduplication.
+    return (entry.transferred ??= Array.from(entry.failures, transfer))
   } catch (cause) {
-    failures.push(rejected(cause))
+    return [rejected(cause)]
   }
 }
 
 export function leftFromCleanupFailures(
-  cleanupFailures: readonly Rejected[],
+  cleanupFailures: readonly unknown[],
   primary?: Left<any>,
 ): Left<any> | undefined {
   if (cleanupFailures.length === 0) return primary
   if (primary !== undefined) return withSuppressed(primary, cleanupFailures)
 
-  const first = cleanupFailures[0] as Rejected
+  const first = cleanupFailures[0]
   return cleanupFailures.length === 1
     ? left(first)
     : left(suppressed(first, cleanupFailures.slice(1)))
@@ -97,7 +119,7 @@ export function leftFromCleanupFailures(
 
 export function withSuppressed(
   primary: Left<any>,
-  cleanupFailures: readonly Rejected[],
+  cleanupFailures: readonly unknown[],
 ): Left<any> {
   if (cleanupFailures.length === 0) return primary
 
@@ -121,7 +143,7 @@ function isRejectedError(error: unknown): error is Rejected {
   )
 }
 
-export function isSuppressedError(error: unknown): error is {
+function isSuppressedError(error: unknown): error is {
   readonly _tag: 'Suppressed'
   readonly error: unknown
   readonly suppressed: readonly unknown[]

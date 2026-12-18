@@ -148,13 +148,13 @@ On normal return, short-circuit, throw, or parent abort, the scope cancels
 and joins outstanding children before settling.
 
 If cleanup fails while the scope is unwinding, Yeet keeps the original cause.
-The resulting `Suppressed<E, Rejected>` has this shape.
+Secondary entries are `Rejected` unless a typed release contributes a failure.
 
 ```ts
-type CleanupFailure<E> = {
+type CleanupFailure<Primary, Release = never> = {
   readonly _tag: 'Suppressed'
-  readonly error: E
-  readonly suppressed: readonly Rejected[]
+  readonly error: Primary
+  readonly suppressed: readonly (Release | Rejected)[]
 }
 ```
 
@@ -285,6 +285,44 @@ tagged defect in the final memo.
 
 Cancellation remains cooperative. A factory that ignores its signal and never
 settles can keep the scope waiting forever.
+
+### Return a failure from release
+
+Use `acquire(open, close)` for a callback returning `void` or a promise of
+`void`. The scope passes the callback directly to the disposal stack when
+tracing is off. For a callback returning `Either<Release, void>` directly
+or in a promise, use `acquire(open, { release: close })`. Here a writer
+accepts a record but fails to flush it.
+
+```ts
+import { left, right, scoped } from '@big-time/yeet'
+
+const saved = await scoped(async function* (scope) {
+  const writer = yield* scope.acquire(() => right({ id: 7 }), {
+    release: async ({ id }) => left({ _tag: 'FlushFailed', id }),
+  })
+  return writer.id
+})
+// inferred: Exit<never, number, unknown, unknown, { readonly _tag: 'FlushFailed'; readonly id: number }>
+```
+
+The caller receives `Left(FlushFailed)` and can use `recover`. If the body
+already failed, that failure stays primary and `FlushFailed` appears in
+`suppressed`. A successful typed release returns `right(undefined)`.
+Native disposers follow JavaScript disposal rules and ignore returned outcomes.
+
+Releases run in reverse acquisition order. The report lists native disposal
+defects first, then returned failures, each in acquisition order. A joined
+child's exit retains its domain errors. When the parent collects cleanup from
+a cancelled sibling or an outstanding child during shutdown, the child's
+error type can be absent from the parent's union. The parent preserves those
+release errors as `Rejected` causes.
+
+The final `Exit` type parameter is inferred from typed releases. It defaults
+to `never` so existing `Exit<E, A>` callers can still read `.cause` on
+every secondary entry. An acquisition or body failure can be primary
+without becoming a possible release failure. See [decoding an exit](serialization.md#scoped-results)
+for validating typed cleanup across a process boundary.
 
 ## Run a group
 

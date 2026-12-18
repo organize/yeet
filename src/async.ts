@@ -145,21 +145,30 @@ export const aborted = <const Reason>(reason: Reason): Aborted<Reason> => ({
  * A domain error appears directly in the union. An uncaught defect becomes
  * {@link Rejected} and cancellation becomes {@link Aborted}. If teardown
  * also fails, {@link Suppressed} retains the primary failure in `error`.
+ * Its secondary entries can be returned domain errors or rejected defects.
  *
  * @typeParam E - Domain failures returned or propagated by the operation.
  * @typeParam Reason - The value supplied when cancelling the operation.
  * @typeParam Cause - The value captured from a throw or rejection.
+ * @typeParam Release - Additional errors returned by typed release callbacks.
  */
-export type ExitError<E = never, Reason = unknown, Cause = unknown> =
+export type ExitError<
+  E = never,
+  Reason = unknown,
+  Cause = unknown,
+  Release = never,
+> =
   | E
+  | Release
   | Aborted<Reason>
   | Rejected<Cause>
   | Suppressed<
       | E
+      | Release
       | Aborted<Reason>
       | Rejected<Cause>
-      | Suppressed<unknown, Rejected<Cause>>,
-      Rejected<Cause>
+      | Suppressed<unknown, Release | Rejected<Cause>>,
+      Release | Rejected<Cause>
     >
 
 /**
@@ -172,13 +181,15 @@ export type ExitError<E = never, Reason = unknown, Cause = unknown> =
  * @typeParam A - Success value.
  * @typeParam Reason - Cancellation reason.
  * @typeParam Cause - Captured exception or rejection.
+ * @typeParam Release - Additional errors returned by typed release callbacks.
  */
 export type Exit<
   E = never,
   A = void,
   Reason = unknown,
   Cause = unknown,
-> = Either<ExitError<E, Reason, Cause>, A>
+  Release = never,
+> = Either<ExitError<E, Reason, Cause, Release>, A>
 
 /** Unwrap one outcome layer, leaving ordinary values alone. */
 export type OutcomeValue<T> =
@@ -265,10 +276,14 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
   return isEither(value) ? value : right(value)
 }
 
-type TaskResult<E, A> =
+type TaskResult<E, A, Release = never> =
   | Either<E, A>
   | PromiseLike<Either<E, A>>
-  | AsyncGenerator<Either<ExitError<E>, unknown>, A | Exit<E, A>, unknown>
+  | AsyncGenerator<
+      Either<ExitError<E, unknown, unknown, Release>, unknown>,
+      A | Exit<E, A, unknown, unknown, Release>,
+      unknown
+    >
 
 /**
  * Work run in a child scope. Return an `Either` directly or in a promise,
@@ -278,18 +293,20 @@ type TaskResult<E, A> =
  * @param signal - The child's own signal. Pass it to pending I/O so that
  * cancellation can interrupt the work.
  */
-export type ScopeTask<out E, out A> = (signal: ScopeSignal) => TaskResult<E, A>
+export type ScopeTask<out E, out A, out Release = never> = (
+  signal: ScopeSignal,
+) => TaskResult<E, A, Release>
 
 /**
  * A handle returned by `yield* signal.spawn(task)`. Failure propagates
  * to the owning scope even when nobody calls `join`.
  */
-export type SpawnedTask<out E, out A> = {
+export type SpawnedTask<out E, out A, out Release = never> = {
   /**
    * Wait for the child's outcome, including cleanup. Repeated calls
    * observe the same promise and never restart the child.
    */
-  readonly join: () => Promise<Exit<E, A>>
+  readonly join: () => Promise<Exit<E, A, unknown, unknown, Release>>
 }
 
 /** Limits for a single {@link ScopeSignal.forkEach} iterator. */
@@ -311,14 +328,14 @@ export type ForkEachOptions = {
  * @param signal - The worker's signal, cancelled when the loop closes early.
  * @param index - Zero-based input position, independent of completion order.
  */
-export type ForkEachTask<in Input, out E, out A> = (
+export type ForkEachTask<in Input, out E, out A, out Release = never> = (
   item: Input,
   signal: ScopeSignal,
   index: number,
-) => TaskResult<E, A>
+) => TaskResult<E, A, Release>
 
 /** One worker outcome paired with the input that produced it. */
-export type ForkEachCompletion<out Input, out E, out A> = {
+export type ForkEachCompletion<out Input, out E, out A, out Release = never> = {
   /** The original input given to the worker. */
   readonly item: Input
 
@@ -326,7 +343,7 @@ export type ForkEachCompletion<out Input, out E, out A> = {
   readonly index: number
 
   /** The worker outcome after its scope has closed. */
-  readonly result: Exit<E, A>
+  readonly result: Exit<E, A, unknown, unknown, Release>
 }
 
 /**
@@ -336,23 +353,43 @@ export type ForkEachCompletion<out Input, out E, out A> = {
  * disposing the iterator cancels unfinished work and waits for teardown.
  * Use `await using` when pulling manually.
  */
-export type ForkEachIterator<Input, E, A> = AsyncIterableIterator<
-  ForkEachCompletion<Input, E, A>
-> &
+export type ForkEachIterator<
+  Input,
+  E,
+  A,
+  Release = never,
+> = AsyncIterableIterator<ForkEachCompletion<Input, E, A, Release>> &
   AsyncDisposable
 
 // A joined child can already carry Suppressed<Domain | …>. Recover the
-// primary tag before Exit adds the outer scope's cleanup envelope.
-export type ScopeDomainError<E> = E extends Aborted | Rejected
+// primary and release tags before Exit adds the outer cleanup envelope.
+type ScopeDomainError<E> = E extends Aborted | Rejected
   ? never
-  : E extends Suppressed<infer Primary, Rejected>
-    ? Exclude<Primary, Aborted | Rejected | Suppressed<unknown, Rejected>>
+  : E extends Suppressed<infer Primary, infer Secondary>
+    ? Exclude<
+        Primary | Secondary,
+        Aborted | Rejected | Suppressed<unknown, unknown>
+      >
     : E
 
-type TaskError<R> =
+// A returned release error may also be the primary failure. Only the
+// secondary slot records which errors can occur during cleanup.
+type ReleaseError<E> =
+  E extends Suppressed<unknown, infer S> ? Exclude<S, Rejected> : never
+export type ScopedExit<E, A> = Exit<
+  ScopeDomainError<E>,
+  A,
+  unknown,
+  unknown,
+  ReleaseError<E>
+>
+
+type TaskErrors<R> =
   R extends AsyncGenerator<infer Eff, infer Ret, unknown>
-    ? ScopeDomainError<InferE<Eff> | InferE<Ret>>
-    : ScopeDomainError<InferE<Awaited<R>>>
+    ? InferE<Eff> | InferE<Ret>
+    : InferE<Awaited<R>>
+type TaskError<R> = ScopeDomainError<TaskErrors<R>>
+type TaskRelease<R> = ReleaseError<TaskErrors<R>>
 
 type TaskValue<R> =
   R extends AsyncGenerator<unknown, infer Ret, unknown>
@@ -361,11 +398,15 @@ type TaskValue<R> =
 
 // Groups infer a tuple of callbacks. Reuse the same outcome inference as
 // fork, spawn and forkEach for each callback's return type.
-type ScopeTaskError<T extends ScopeTask<any, any>> = TaskError<ReturnType<T>>
-type ScopeTaskValue<T extends ScopeTask<any, any>> = TaskValue<ReturnType<T>>
+type ScopeTaskError<T extends ScopeTask<any, any, any>> = TaskErrors<
+  ReturnType<T>
+>
+type ScopeTaskValue<T extends ScopeTask<any, any, any>> = TaskValue<
+  ReturnType<T>
+>
 
 /** Success values from `forkAll`, aligned with the input task tuple. */
-type ScopeTaskValues<T extends readonly ScopeTask<any, any>[]> = {
+type ScopeTaskValues<T extends readonly ScopeTask<any, any, any>[]> = {
   -readonly [K in keyof T]: ScopeTaskValue<T[K]>
 }
 
@@ -373,8 +414,13 @@ type ScopeTaskValues<T extends readonly ScopeTask<any, any>[]> = {
  * Failures from an unsuccessful `forkFirst`, aligned with the input
  * task tuple. Each position includes the corresponding scope failures.
  */
-type ScopeTaskErrors<T extends readonly ScopeTask<any, any>[]> = {
-  -readonly [K in keyof T]: ExitError<ScopeTaskError<T[K]>>
+type ScopeTaskErrors<T extends readonly ScopeTask<any, any, any>[]> = {
+  -readonly [K in keyof T]: ExitError<
+    TaskError<ReturnType<T[K]>>,
+    unknown,
+    unknown,
+    TaskRelease<ReturnType<T[K]>>
+  >
 }
 
 type AcquiredValue<T> =
@@ -391,21 +437,13 @@ type AcquisitionError<T> =
       : never
     : never
 
-type AcquisitionEffect<T> = AsyncIterableIterator<
-  Left<ExitError<AcquisitionError<T>>>,
+type AcquisitionEffect<T, R = void> = AsyncIterableIterator<
+  Left<ExitError<AcquisitionError<T>, unknown, unknown, AcquisitionError<R>>>,
   AcquiredValue<T>,
   unknown
 >
 
-type ResourceRelease<T> = (
-  resource: AcquiredValue<T>,
-) => void | PromiseLike<void>
-
-type AcquisitionRelease<T> = [AcquiredValue<T>] extends [
-  Disposable | AsyncDisposable,
-]
-  ? [release?: ResourceRelease<T>]
-  : [release: ResourceRelease<T>]
+type ReleaseResult = Either<unknown, void>
 
 /**
  * An `AbortSignal` that also owns child tasks, readers and resources.
@@ -440,6 +478,7 @@ export interface ScopeSignal extends AbortSignal {
       | Either<unknown, Disposable | AsyncDisposable>,
   >(
     factory: (signal: ScopeSignal) => T | PromiseLike<T>,
+    release?: undefined,
   ): AcquisitionEffect<T>
 
   /**
@@ -449,20 +488,18 @@ export interface ScopeSignal extends AbortSignal {
    *
    * @param factory - Opens the resource using the scope signal.
    * @param release - Called with the unwrapped resource. Required for
-   * resources without a disposal method. The scope awaits async release.
-   *
-   * @example
-   * ```ts
-   * const db = yield* signal.acquire(
-   *   child => connect(child),
-   *   connection => connection.close(),
-   * )
-   * ```
+   * resources without a disposal method. Pass a callback for void cleanup
+   * or a release object when the callback returns a typed outcome.
    */
   acquire<const T>(
     factory: (signal: ScopeSignal) => T,
-    ...release: AcquisitionRelease<T>
+    release: (resource: AcquiredValue<T>) => void | PromiseLike<void>,
   ): AcquisitionEffect<T>
+  /** A returned Left becomes a primary or secondary release failure. */
+  acquire<const T, const R extends ReleaseResult | PromiseLike<ReleaseResult>>(
+    factory: (signal: ScopeSignal) => T,
+    options: { readonly release: (resource: AcquiredValue<T>) => R },
+  ): AcquisitionEffect<T, R>
 
   /**
    * Start an ordinary or async generator task on `yield*`.
@@ -477,11 +514,11 @@ export interface ScopeSignal extends AbortSignal {
    * return receipt
    * ```
    */
-  spawn<R extends TaskResult<unknown, unknown>>(
+  spawn<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
   ): AsyncIterableIterator<
-    Left<TaskError<R>> | Left<Aborted>,
-    SpawnedTask<TaskError<R>, TaskValue<R>>,
+    Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
+    SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
     unknown
   >
 
@@ -491,9 +528,9 @@ export interface ScopeSignal extends AbortSignal {
    * locally or propagate it with `yield* await`. Use `spawn` when a child
    * failure must interrupt the parent without a join.
    */
-  fork<R extends TaskResult<unknown, unknown>>(
+  fork<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
-  ): Promise<Exit<TaskError<R>, TaskValue<R>>>
+  ): Promise<ScopedExit<TaskErrors<R>, TaskValue<R>>>
 
   /** Supply explicit error and success types for a child task. */
   fork<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>>
@@ -503,16 +540,16 @@ export interface ScopeSignal extends AbortSignal {
    * The first failure cancels unfinished siblings and waits for their
    * cleanup. An empty input succeeds with an empty tuple.
    */
-  forkAll<const T extends readonly ScopeTask<any, any>[]>(
+  forkAll<const T extends readonly ScopeTask<any, any, any>[]>(
     tasks: T,
-  ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
+  ): Promise<ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
 
   /**
    * Take the first success and cancel the remaining tasks. If every
    * task fails, return all failures in input order. An empty input
    * fails with an empty tuple. Cleanup failures can override a win.
    */
-  forkFirst<const T extends readonly ScopeTask<any, any>[]>(
+  forkFirst<const T extends readonly ScopeTask<any, any, any>[]>(
     tasks: T,
   ): Promise<Exit<ScopeTaskErrors<T>, ScopeTaskValue<T[number]>>>
 
@@ -521,9 +558,9 @@ export interface ScopeSignal extends AbortSignal {
    * unfinished siblings before returning. Cleanup failures can override
    * a success or accompany a failure. Empty input yields `Rejected`.
    */
-  forkRace<const T extends readonly ScopeTask<any, any>[]>(
+  forkRace<const T extends readonly ScopeTask<any, any, any>[]>(
     tasks: T,
-  ): Promise<Exit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>>
+  ): Promise<ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>>
 
   /**
    * Read named sources fairly as `[name, item]` pairs. Each source
@@ -553,11 +590,11 @@ export interface ScopeSignal extends AbortSignal {
    * }
    * ```
    */
-  forkEach<Input, R extends TaskResult<unknown, unknown>>(
+  forkEach<Input, R extends TaskResult<unknown, unknown, unknown>>(
     items: Iterable<Input> | AsyncIterable<Input>,
     options: ForkEachOptions,
     task: (item: Input, signal: ScopeSignal, index: number) => R,
-  ): ForkEachIterator<Input, TaskError<R>, TaskValue<R>>
+  ): ForkEachIterator<Input, TaskError<R>, TaskValue<R>, TaskRelease<R>>
 
   /** Supply explicit input, error and success types for a worker. */
   forkEach<Input, E, A>(

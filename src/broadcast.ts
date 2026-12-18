@@ -1,5 +1,6 @@
 import {
   type Exit,
+  type ScopedExit,
   type ScopeSignal,
   type ScopeTask,
   toRejectedLeft,
@@ -24,7 +25,7 @@ export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
   consumers: C,
   options: { readonly maxLag: number },
 ) => Promise<
-  Exit<
+  ScopedExit<
     InferE<Awaited<ReturnType<C[keyof C]>>>,
     { -readonly [K in keyof C]: Value<Awaited<ReturnType<C[K]>>> }
   >

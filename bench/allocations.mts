@@ -87,10 +87,17 @@ async function* leased(signal: ScopeSignal) {
     () => {},
   )
 }
+async function* leasedAsync(signal: ScopeSignal) {
+  return yield* signal.acquire(
+    () => ready,
+    async () => {},
+  )
+}
 for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
   ['retry', () => retry(policy, blocked), -1],
   ['lease', () => scoped(leased), 1],
+  ['lease-async', () => scoped(leasedAsync), 1],
   ['group', () => scoped(group), 1],
   [
     'attempt',

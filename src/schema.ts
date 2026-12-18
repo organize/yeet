@@ -123,9 +123,16 @@ export type SerializedEitherSchema<E, A> = StandardSchemaV1<
 export type EitherSchema<E, A> = StandardSchemaV1<unknown, Either<E, A>>
 
 /** Options for {@link exitErrorSchema}. */
-export type ExitErrorSchemaOptions<E, Reason = unknown, Cause = unknown> = {
+export type ExitErrorSchemaOptions<
+  E,
+  Reason = unknown,
+  Cause = unknown,
+  Release = never,
+> = {
   readonly error?: StandardSchemaWithOptionalJSONSchemaV1<unknown, E>
   readonly reason?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Reason>
+  /** Validate returned release errors in the secondary list. */
+  readonly suppressed?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Release>
   readonly cause?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Cause>
 }
 
@@ -135,7 +142,8 @@ export type ExitSchemaOptions<
   A,
   Reason = unknown,
   Cause = unknown,
-> = ExitErrorSchemaOptions<E, Reason, Cause> & {
+  Release = never,
+> = ExitErrorSchemaOptions<E, Reason, Cause, Release> & {
   readonly value?: StandardSchemaWithOptionalJSONSchemaV1<unknown, A>
 }
 
@@ -144,8 +152,9 @@ export type ExitErrorSchema<
   E = never,
   Reason = unknown,
   Cause = unknown,
-> = StandardSchemaV1<unknown, ExitError<E, Reason, Cause>> &
-  StandardJSONSchemaV1<unknown, ExitError<E, Reason, Cause>>
+  Release = never,
+> = StandardSchemaV1<unknown, ExitError<E, Reason, Cause, Release>> &
+  StandardJSONSchemaV1<unknown, ExitError<E, Reason, Cause, Release>>
 
 /** A Standard Schema for serialized `Exit` JSON. */
 export type SerializedExitSchema<
@@ -153,7 +162,8 @@ export type SerializedExitSchema<
   A,
   Reason = unknown,
   Cause = unknown,
-> = SerializedEitherSchema<ExitError<E, Reason, Cause>, A>
+  Release = never,
+> = SerializedEitherSchema<ExitError<E, Reason, Cause, Release>, A>
 
 /** A Standard Schema that validates serialized JSON and rehydrates an `Exit`. */
 export type ExitSchema<
@@ -161,7 +171,8 @@ export type ExitSchema<
   A,
   Reason = unknown,
   Cause = unknown,
-> = StandardSchemaV1<unknown, Exit<E, A, Reason, Cause>>
+  Release = never,
+> = StandardSchemaV1<unknown, Exit<E, A, Reason, Cause, Release>>
 
 type InnerResult<T> =
   | { readonly value: T; readonly issues?: undefined }
@@ -235,9 +246,14 @@ export function eitherSchema<E = unknown, A = unknown>(
  * Creates a Standard Schema for yeet's scoped error surface:
  * domain errors, `Aborted`, and `Rejected`.
  */
-export function exitErrorSchema<E = never, Reason = unknown, Cause = unknown>(
-  options: ExitErrorSchemaOptions<E, Reason, Cause> = {},
-): ExitErrorSchema<E, Reason, Cause> {
+export function exitErrorSchema<
+  E = never,
+  Reason = unknown,
+  Cause = unknown,
+  Release = never,
+>(
+  options: ExitErrorSchemaOptions<E, Reason, Cause, Release> = {},
+): ExitErrorSchema<E, Reason, Cause, Release> {
   return {
     '~standard': {
       version: 1,
@@ -245,8 +261,8 @@ export function exitErrorSchema<E = never, Reason = unknown, Cause = unknown>(
       validate(
         value,
       ):
-        | StandardSchemaResult<ExitError<E, Reason, Cause>>
-        | Promise<StandardSchemaResult<ExitError<E, Reason, Cause>>> {
+        | StandardSchemaResult<ExitError<E, Reason, Cause, Release>>
+        | Promise<StandardSchemaResult<ExitError<E, Reason, Cause, Release>>> {
         return validateExitError(value, options)
       },
       jsonSchema: {
@@ -267,9 +283,10 @@ export function serializedExitSchema<
   A = unknown,
   Reason = unknown,
   Cause = unknown,
+  Release = never,
 >(
-  options: ExitSchemaOptions<E, A, Reason, Cause> = {},
-): SerializedExitSchema<E, A, Reason, Cause> {
+  options: ExitSchemaOptions<E, A, Reason, Cause, Release> = {},
+): SerializedExitSchema<E, A, Reason, Cause, Release> {
   const error = exitErrorSchema(options)
   return serializedEitherSchema(
     options.value === undefined ? { error } : { error, value: options.value },
@@ -285,9 +302,10 @@ export function exitSchema<
   A = unknown,
   Reason = unknown,
   Cause = unknown,
+  Release = never,
 >(
-  options: ExitSchemaOptions<E, A, Reason, Cause> = {},
-): ExitSchema<E, A, Reason, Cause> {
+  options: ExitSchemaOptions<E, A, Reason, Cause, Release> = {},
+): ExitSchema<E, A, Reason, Cause, Release> {
   const error = exitErrorSchema(options)
   return eitherSchema(
     options.value === undefined ? { error } : { error, value: options.value },
@@ -362,12 +380,12 @@ function validateSerialized<E, A>(
   return failure('Expected _tag to be "Left" or "Right"', ['_tag'])
 }
 
-function validateExitError<E, Reason, Cause>(
+function validateExitError<E, Reason, Cause, Release>(
   value: unknown,
-  options: ExitErrorSchemaOptions<E, Reason, Cause>,
+  options: ExitErrorSchemaOptions<E, Reason, Cause, Release>,
 ):
-  | StandardSchemaResult<ExitError<E, Reason, Cause>>
-  | Promise<StandardSchemaResult<ExitError<E, Reason, Cause>>> {
+  | StandardSchemaResult<ExitError<E, Reason, Cause, Release>>
+  | Promise<StandardSchemaResult<ExitError<E, Reason, Cause, Release>>> {
   if (isSerializedCandidate(value) && value._tag === 'Aborted') {
     if (!('reason' in value))
       return failure('Expected Aborted.reason', ['reason'])
@@ -404,7 +422,7 @@ function validateExitError<E, Reason, Cause>(
     }
 
     const primary = validateExitError(value.error, options)
-    const suppressed = validateRejectedList(entries, options)
+    const suppressed = validateCleanupList(entries, options)
     if (isPromiseLike(primary) || isPromiseLike(suppressed)) {
       return Promise.all([primary, suppressed]).then(([error, suppressed]) =>
         finishSuppressed(error, suppressed),
@@ -421,7 +439,7 @@ function validateExitError<E, Reason, Cause>(
 
 function validateRejected<Cause>(
   value: SerializedCandidate,
-  options: ExitErrorSchemaOptions<unknown, unknown, Cause>,
+  options: ExitErrorSchemaOptions<unknown, unknown, Cause, unknown>,
 ):
   | StandardSchemaResult<Rejected<Cause>>
   | Promise<StandardSchemaResult<Rejected<Cause>>> {
@@ -438,23 +456,23 @@ function validateRejected<Cause>(
 }
 
 // oxlint-disable-next-line typescript/promise-function-async
-function validateRejectedList<Cause>(
+function validateCleanupList<E, Cause>(
   values: readonly unknown[],
-  options: ExitErrorSchemaOptions<unknown, unknown, Cause>,
+  options: ExitErrorSchemaOptions<unknown, unknown, Cause, E>,
 ):
-  | InnerResult<readonly Rejected<Cause>[]>
-  | Promise<InnerResult<readonly Rejected<Cause>[]>> {
-  type Entry = InnerResult<Rejected<Cause>>
+  | InnerResult<readonly (E | Rejected<Cause>)[]>
+  | Promise<InnerResult<readonly (E | Rejected<Cause>)[]>> {
+  type Entry = InnerResult<E | Rejected<Cause>>
   const results: (Entry | Promise<Entry>)[] = []
   try {
     for (let index = 0; index < values.length; index++) {
       const value = values[index]
-      if (!isSerializedCandidate(value) || value._tag !== 'Rejected') {
-        results.push(failure('Expected Rejected', [index]))
-        continue
-      }
-
-      const result = validateRejected(value, options)
+      const result: Entry | Promise<Entry> =
+        isSerializedCandidate(value) && value._tag === 'Rejected'
+          ? validateRejected(value, options)
+          : options.suppressed
+            ? options.suppressed['~standard'].validate(value)
+            : failure('Expected Rejected', [])
       results.push(
         isPromiseLike(result)
           ? result.then((inner) => prefixIssues(inner, index))
@@ -470,9 +488,9 @@ function validateRejectedList<Cause>(
   if (results.some(isPromiseLike)) {
     // Promise.all already assimilates the synchronous entries in this mixed list.
     // oxlint-disable-next-line typescript/await-thenable
-    return Promise.all(results).then(finishRejectedList)
+    return Promise.all(results).then(finishCleanupList)
   }
-  return finishRejectedList(results as Entry[])
+  return finishCleanupList(results as Entry[])
 }
 
 function validateInner<T>(
@@ -520,10 +538,10 @@ function finishRejected<Cause>(
   return { value: { _tag: 'Rejected', cause: result.value } }
 }
 
-function finishRejectedList<Cause>(
-  results: readonly InnerResult<Rejected<Cause>>[],
-): InnerResult<readonly Rejected<Cause>[]> {
-  const values: Rejected<Cause>[] = []
+function finishCleanupList<T>(
+  results: readonly InnerResult<T>[],
+): InnerResult<readonly T[]> {
+  const values: T[] = []
   let issues: StandardSchemaIssue[] | undefined
   for (const result of results) {
     if (result.issues !== undefined) {
@@ -534,11 +552,11 @@ function finishRejectedList<Cause>(
   return issues ? { issues } : { value: values }
 }
 
-function finishSuppressed<E, Reason, Cause>(
-  error: StandardSchemaResult<ExitError<E, Reason, Cause>>,
-  suppressed: InnerResult<readonly Rejected<Cause>[]>,
+function finishSuppressed<E, Reason, Cause, Release>(
+  error: StandardSchemaResult<ExitError<E, Reason, Cause, Release>>,
+  suppressed: InnerResult<readonly (Release | Rejected<Cause>)[]>,
 ): StandardSchemaResult<
-  Suppressed<ExitError<E, Reason, Cause>, Rejected<Cause>>
+  Suppressed<ExitError<E, Reason, Cause, Release>, Release | Rejected<Cause>>
 > {
   if (error.issues !== undefined || suppressed.issues !== undefined) {
     return {
@@ -647,11 +665,23 @@ function eitherJsonSchema<E, A>(
   }
 }
 
-function exitErrorJsonSchema<E, Reason, Cause>(
-  options: ExitErrorSchemaOptions<E, Reason, Cause>,
+function exitErrorJsonSchema<E, Reason, Cause, Release>(
+  options: ExitErrorSchemaOptions<E, Reason, Cause, Release>,
   direction: 'input' | 'output',
   jsonSchemaOptions: StandardJSONSchemaOptions,
 ): JsonSchema {
+  const domain = options.error
+    ? jsonSchemaFor(options.error, direction, jsonSchemaOptions)
+    : undefined
+  const defect: JsonSchema = {
+    type: 'object',
+    properties: {
+      _tag: { enum: ['Rejected'] },
+      cause: jsonSchemaFor(options.cause, direction, jsonSchemaOptions),
+    },
+    required: ['_tag', 'cause'],
+    additionalProperties: false,
+  }
   const variants: JsonSchema[] = [
     {
       type: 'object',
@@ -662,41 +692,30 @@ function exitErrorJsonSchema<E, Reason, Cause>(
       required: ['_tag', 'reason'],
       additionalProperties: false,
     },
-    {
-      type: 'object',
-      properties: {
-        _tag: { enum: ['Rejected'] },
-        cause: jsonSchemaFor(options.cause, direction, jsonSchemaOptions),
-      },
-      required: ['_tag', 'cause'],
-      additionalProperties: false,
-    },
-    {
-      type: 'object',
-      properties: {
-        _tag: { enum: ['Suppressed'] },
-        error: {},
-        suppressed: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              _tag: { enum: ['Rejected'] },
-              cause: jsonSchemaFor(options.cause, direction, jsonSchemaOptions),
-            },
-            required: ['_tag', 'cause'],
-            additionalProperties: false,
-          },
-        },
-      },
-      required: ['_tag', 'error', 'suppressed'],
-      additionalProperties: false,
-    },
+    defect,
   ]
+  variants.push({
+    type: 'object',
+    properties: {
+      _tag: { enum: ['Suppressed'] },
+      error: {},
+      suppressed: {
+        type: 'array',
+        items: options.suppressed
+          ? {
+              anyOf: [
+                defect,
+                jsonSchemaFor(options.suppressed, direction, jsonSchemaOptions),
+              ],
+            }
+          : defect,
+      },
+    },
+    required: ['_tag', 'error', 'suppressed'],
+    additionalProperties: false,
+  })
 
-  if (options.error !== undefined) {
-    variants.push(jsonSchemaFor(options.error, direction, jsonSchemaOptions))
-  }
+  if (domain) variants.push(domain)
 
   return { anyOf: variants }
 }

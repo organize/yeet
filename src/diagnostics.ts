@@ -571,6 +571,8 @@ class Operation implements TraceNode {
       result,
     )
     const parent = this.#parent
+    if (phase === 'failure' && this.#kind === 'release' && parent)
+      parent.#releaseFailure ??= this.ended
     if (parent && parent.#id && result && typeof result === 'object') {
       // Reusing an outcome makes its source ambiguous unless a winner
       // was identified explicitly by spawn or a group.
@@ -583,20 +585,18 @@ class Operation implements TraceNode {
     resource: unknown,
     release?: (resource: any) => void | PromiseLike<void>,
   ) {
-    registerLease(
-      stack,
-      resource,
-      release,
-      () =>
-        new Operation(
-          this.#recording,
-          this.#parent,
-          'release',
-          undefined,
-          this.ended,
-          undefined,
-          taskLabel(release) ?? this.#label,
-        ),
+    registerLease(stack, resource, release, () => this.release(release))
+  }
+
+  release(callback?: object): Operation {
+    return new Operation(
+      this.#recording,
+      this.#parent,
+      'release',
+      undefined,
+      this.ended,
+      undefined,
+      (callback && taskLabel(callback)) ?? this.#label,
     )
   }
 

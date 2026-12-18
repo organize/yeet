@@ -661,6 +661,7 @@ describe('serialization schemas', () => {
 
   it('ships a Standard JSON Schema for Exit errors', () => {
     const schema = serializedExitSchema({
+      suppressed: stringSchema,
       error: stringSchema,
       value: numberSchema,
       reason: stringSchema,
@@ -705,13 +706,18 @@ describe('serialization schemas', () => {
                     suppressed: {
                       type: 'array',
                       items: {
-                        type: 'object',
-                        properties: {
-                          _tag: { enum: ['Rejected'] },
-                          cause: { type: 'string' },
-                        },
-                        required: ['_tag', 'cause'],
-                        additionalProperties: false,
+                        anyOf: [
+                          {
+                            type: 'object',
+                            properties: {
+                              _tag: { enum: ['Rejected'] },
+                              cause: { type: 'string' },
+                            },
+                            required: ['_tag', 'cause'],
+                            additionalProperties: false,
+                          },
+                          { type: 'string' },
+                        ],
                       },
                     },
                   },
