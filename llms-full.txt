@@ -33,6 +33,8 @@ its outcome. An optional mapper receives only throws and rejections.
 
 Use `yield* ensure(value, guard, onFail)` to return a narrowed value or fail
 with `onFail(value)`. Use `yield* ensure(condition, onFail)` for a boolean check.
+Use `match(outcome, handlers)` for a closed tagged union. Supply Right and
+every error tag. The selected handler returns its value directly.
 Apply `recover(outcome, { Missing: error => right(cached) })` before delegating
 the outcome. Unmatched errors, Rejected, Aborted and Suppressed pass through.
 A throwing guard, error factory, mapper or recovery handler yields Rejected.
@@ -163,11 +165,11 @@ must still return an Either or a promise of one.
 
 Use `yield* signal.spawn(task)` to start a child and infer its errors in
 the parent even when its value is unused. The returned `SpawnedTask<E, A>`
-supports `yield* await handle.join()` to read the child's value later.
+supports `yield* handle.join()` to read the child's value later.
 
 Use `yield* signal.spawn(task)` for a child whose failure must cancel the
 parent. With `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast`,
-inspect the outcome locally or propagate it with `yield* await`. Groups
+inspect the outcome locally or propagate it with `yield*`. Groups
 still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary
 failure remains primary and cleanup rejections are attached as `Suppressed`
@@ -182,8 +184,8 @@ const result = await scoped(async function* (signal) {
   const user = signal.fork((signal) => fetchUser(id, signal))
   const settings = signal.fork((signal) => fetchSettings(id, signal))
   return {
-    user: yield* await user,
-    settings: yield* await settings,
+    user: yield* user,
+    settings: yield* settings,
   }
 })
 // Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
@@ -194,7 +196,7 @@ about. Runtime failures from detached forks still cancel the scope, but
 TypeScript cannot infer an error type from a promise that is started and never
 referenced.
 
-Use `yield* await signal.broadcast(source, { header, digest }, { maxLag: 2 })` to feed named consumers from one async iterable. Each consumer receives its branch and a child signal and returns a value or Either. A full branch pauses source pulls. An early successful consumer retires independently.
+Use `yield* signal.broadcast(source, { header, digest }, { maxLag: 2 })` to feed named consumers from one async iterable. Each consumer receives its branch and a child signal and returns a value or Either. A full branch pauses source pulls. An early successful consumer retires independently.
 
 Use `for await (const [source, item] of signal.select({ token, review }))`
 to consume named async iterable factories. Switching on `source` narrows
@@ -235,11 +237,11 @@ failures use `Suppressed`. An existing domain failure or `Aborted` remains
 primary. Use native `using` / `await using` for lexical lifetime. Scoped
 acquisition remains on the unplugin runtime path.
 
-Prefer `yield* await signal.forkAll([...])` for batches: it starts all child tasks,
+Prefer `yield* signal.forkAll([...])` for batches: it starts all child tasks,
 preserves tuple order, and cancels siblings on first failure. Prefer
-`yield* await signal.forkFirst([...])` for concurrent first success: candidate
+`yield* signal.forkFirst([...])` for concurrent first success: candidate
 failures do not stop siblings, and all-failed errors retain input order. Prefer
-`yield* await signal.forkRace([...])` when the first child outcome wins; a
+`yield* signal.forkRace([...])` when the first child outcome wins; a
 winning `Right` aborts losers with `SiblingSettled` without poisoning the
 enclosing scope.
 
@@ -272,7 +274,7 @@ failure is infrastructure failure and becomes `Left<Rejected>`. Cancellation is
 cooperative; an uncooperative mapper or source pull can delay close.
 
 ```ts
-const answer = yield* await signal.forkFirst([
+const answer = yield* signal.forkFirst([
   (signal) => askOpenAI(prompt, signal),
   (signal) => askAnthropic(prompt, signal),
   (signal) => askLocalModel(prompt, signal),
@@ -304,7 +306,7 @@ Use `bytes` / `text` / `json` when you want one final bounded value:
 
 ```ts
 const result = await scoped(parent, async function* (signal) {
-  const file = yield* await bytes(request, { maxBytes: 25_000_000, signal })
+  const file = yield* bytes(request, { maxBytes: 25_000_000, signal })
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
 })
@@ -312,7 +314,7 @@ const result = await scoped(parent, async function* (signal) {
 ```
 
 Stream helpers compose with the build-time optimizer in non-abortable flows:
-bounded steps like `yield* await json(body)` and structured item steps like
+bounded steps like `yield* json(body)` and structured item steps like
 `for await (const next of ndjson(body)) { const item = yield* next }` lower to
 plain `await`s, loops, and `Left` checks. Abortable `scoped(signal, ...)` still
 stays on the runtime path today.
@@ -322,7 +324,7 @@ It avoids allocating a `Right` for every successful chunk:
 
 ```ts
 const result = await scoped(parent, async function* (signal) {
-  return yield* await collectText(generation.textStream, {
+  return yield* collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
     signal,
@@ -404,7 +406,7 @@ want to propagate it.
 ## validate — accumulate independent errors
 
 Import `parse` and the `InvalidInput` type from `@big-time/yeet/schema`.
-Use `yield* await parse(schema, input)` in async flows. Standard Schema v1
+Use `yield* parse(schema, input)` in async flows or await it to inspect the outcome. Standard Schema v1
 determines the transformed output. InvalidInput keeps the original issues
 and paths. A validator throw or rejection becomes Rejected. Parsing a valid
 serialized failure with eitherSchema returns Right(Left(error)).
@@ -570,9 +572,9 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 - Use `return left(error)` for typed early exit. `left('X')` alone (without `return`) just builds a `Left`; you usually `return` it.
 - Don't annotate the error type — it is inferred. The constructor preserves literal errors in `return left('Inactive')`.
 - Async: `const x = yield* await fetchThing()` where `fetchThing` returns `Promise<Either>`. Wrap raw promises and throwing starts with `attempt(() => work())` so rejections/throws become `Left<Rejected>`.
-- Scoped resources and child work: inside `scoped`, use `yield* signal.acquire(factory, release?)`, `signal.fork((signal) => task(signal))`, `yield* await signal.forkAll([...])`, `yield* await signal.forkFirst([...])`, `yield* await signal.forkRace([...])`, or `signal.forkEach(items, { concurrency }, task)`. `acquire` owns resources for the scope; the fork helpers own child work.
+- Scoped resources and child work: inside `scoped`, use `yield* signal.acquire(factory, release?)`, `signal.fork((signal) => task(signal))`, `yield* signal.forkAll([...])`, `yield* signal.forkFirst([...])`, `yield* signal.forkRace([...])`, or `signal.forkEach(items, { concurrency }, task)`. `acquire` owns resources for the scope; the fork helpers own child work.
 - Streams: import helpers from `@big-time/yeet/stream`, not the root. Use `collectText` / `consume` for hot text-delta drains, and `for await (const next of ndjson(...) | sse(...)) { const item = yield* next }` for structured streams.
-- Optimizer: stream helpers in non-abortable `either(async function* ...)` compose with the transform (`yield* await json(...)`, `yield* await collectText(...)`, and `yield* next` where `next` is a `const` item from yeet `ndjson` / `sse` / `lines` / `chunks`). Abortable `scoped(signal, ...)` stays on the runtime driver.
+- Optimizer: stream helpers in non-abortable `either(async function* ...)` compose with the transform (`yield* json(...)`, `yield* collectText(...)`, and `yield* next` where `next` is a `const` item from yeet `ndjson` / `sse` / `lines` / `chunks`). Abortable `scoped(signal, ...)` stays on the runtime driver.
 - Check results with `isLeft` / `isRight` or `result._tag === 'Left'`.
 - Choose the runner by intent: `either` (sequential), `scoped` (cancellation and child work), `validate` (collect all errors), `firstOf` (first success), `collect` / `collectAll` (partition), and `all` (concurrent, first error or tuple). Use `capture` for a local outcome boundary.
 - Avoid `this` / `arguments` inside `either` generators (also disables the build-time transform).
@@ -582,10 +584,10 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 
 ```
 root: left right isLeft isRight isEither outcomeTag fromJSON isSerializedEither
-      attempt capture recover either scoped resource deadline retry validate firstOf
+      attempt capture recover match either scoped resource deadline retry validate firstOf
       collect all collectAll ensure ensureNotNull siblingSettled forkEachStopped
       aborted rejected suppressed
-root types: Either Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
+root types: Either OutcomePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
             Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
             SpawnedTask ForkEachOptions ForkEachTask ForkEachCompletion
             ForkEachIterator Selected SelectSource Check Collected AllInput

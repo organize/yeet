@@ -34,21 +34,26 @@ const claimSchema = z.object({
 
 function reimburse(input: unknown) {
   return either(async function* () {
-    const claim = yield* await parse(claimSchema, input)
+    const claim = yield* parse(claimSchema, input)
     const account = yield* findAccount(claim.id)
     const receipt = yield* attempt(() => bank.pay(account, claim.cents))
     return receipt
   })
 }
-// reimburse(input) → Promise<Either<InvalidInput | AccountNotFound | Rejected, string>>
+// reimburse(input) → OutcomePromise<Either<InvalidInput | AccountNotFound | Rejected, string>>
 ```
 
 **Delegate each fallible step with `yield*`. Return the successful value
 normally.** A `Right` gives you its value. A `Left` ends the flow and carries
 its error to the caller. TypeScript infers the full error union.
 
-- `parse` returns a promise, so `await` it before delegating. Bad input
-  gives you `InvalidInput` with the schema's original issues and field paths.
+`reimburse` returns an [outcome promise](docs/composition.md#delegate-or-inspect).
+Use `yield* reimburse(input)` inside another async flow or `await reimburse(input)`
+to inspect the result.
+
+- `yield* parse(...)` checks the input and gives you the transformed claim.
+  Bad input gives you `InvalidInput` with the schema's issues and field paths.
+  Use `await parse(...)` to inspect the outcome yourself.
 - `findAccount` returns an `Either` immediately. A missing account gives
   you `AccountNotFound` with the claim ID.
 - `attempt` calls the bank and awaits its promise. A throw or a rejected
@@ -90,25 +95,21 @@ You'll get `InvalidInput` because the flow stops before the lookup.
 ### Handle the result
 
 Read `Either<E, A>` as “a failure of type `E` or a success of type `A`”.
-The caller can handle each failure by name. Add a new failure to the
-flow and TypeScript flags `satisfies never` until you handle it here.
+Use `match` to turn the result into a message. TypeScript infers each
+handler's argument. Add a new failure to the flow and TypeScript asks
+for its handler here.
 
 ```ts
-async function receipt(input: unknown): Promise<string> {
-  const result = await reimburse(input)
-  if (result._tag === 'Right') return result.value
+import { match } from '@big-time/yeet'
 
-  const error = result.error
-  switch (error._tag) {
-    case 'InvalidInput':
-      return error.issues.map((issue) => issue.message).join(', ')
-    case 'AccountNotFound':
-      return `Add an account for claim ${error.id}`
-    case 'Rejected':
-      return 'Payment failed unexpectedly'
-    default:
-      return error satisfies never
-  }
+async function receipt(input: unknown) {
+  return match(await reimburse(input), {
+    Right: (payment) => payment,
+    InvalidInput: ({ issues }) =>
+      issues.map((issue) => issue.message).join(', '),
+    AccountNotFound: ({ id }) => `Add an account for claim ${id}`,
+    Rejected: () => 'Payment failed unexpectedly',
+  })
 }
 ```
 
@@ -177,7 +178,7 @@ function postBatch(
     return posted
   })
 }
-// postBatch(…) → Promise<Exit<ReviewRequired | Rejected, number>>
+// postBatch(…) → OutcomePromise<Exit<ReviewRequired | Rejected, number>>
 ```
 
 `Exit<E, A>` is an `Either` that also accounts for cancellation and cleanup.

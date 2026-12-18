@@ -26,9 +26,10 @@ function snippets(file: string) {
 // Use the reader-visible comment as the expected type. A stale comment
 // must fail even when the example still compiles and runs.
 function checked(code: string, name: string, actual: string) {
-  const match = /^\/\/ (?:.*? → |\w+: )?((?:Either|Exit|Promise)<.*>)$/m.exec(
-    code,
-  )
+  const match =
+    /^\/\/ (?:.*? → |\w+: )?((?:Either|Exit|Promise|OutcomePromise)<.*>)$/m.exec(
+      code,
+    )
   if (!match) throw new Error(`Missing result type comment for ${name}`)
   return `${code}\ntype ${name} = Check<Same<${actual}, ${match[1]}>>`
 }
@@ -43,12 +44,30 @@ const release = snippets('docs/releases/v0.10.0.md')
 const prelude = `
 import assert from 'node:assert/strict'
 import * as y from '@big-time/yeet'
-import type { Rejected, Exit, Timeout } from '@big-time/yeet'
+import type { Rejected, Exit, Timeout, OutcomePromise } from '@big-time/yeet'
 type Check<T extends true> = T
 type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
 `
 
 const examples = {
+  delegation: `
+${compose('const account = either(')}
+assert.equal(Promise.resolve(account),account)
+assert.deepEqual(observed,y.right({team:'Finance',paid:3}))
+assert.deepEqual(label,y.right('Finance paid 3 claims'))
+`,
+  named: `
+${checked(concurrency('const overview ='), 'Overview', 'typeof overview')}
+assert.deepEqual(overview,y.right({account:'Finance',balance:1200}))
+assert.deepEqual(summary,y.right({team:'Finance',paid:3}))
+`,
+  matching: `
+${compose('function status(')}
+type Status = Check<Same<ReturnType<typeof status>,number|'unavailable'>>
+assert.equal(status(y.left({_tag:'Missing'})),0)
+assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
+assert.equal(status(y.right(9)),9)
+`,
   resources: `
 ${checked(concurrency('const transaction = resource'), 'Posted', 'typeof posted')}
 assert.deepEqual(posted,y.left({_tag:'RollbackFailed'}))
@@ -272,7 +291,7 @@ const claimSchema = z.object({ id:z.string(), cents:z.string().transform(Number)
 type Receipt = {id:string}
 type Declined = {_tag:'Declined'}
 const bank = {async pay(claim:z.output<typeof claimSchema>):Promise<y.Either<Declined,Receipt>> {return y.right({id:claim.id})}}
-${checked(release('function reimburse'), 'Payment', 'ReturnType<typeof reimburse>')}
+${checked(release('function reimburse'), 'Payment', 'Promise<Awaited<ReturnType<typeof reimburse>>>')}
 assert.deepEqual(await reimburse({id:'r',cents:'1201'}),y.right({id:'r'}))
 `,
 }

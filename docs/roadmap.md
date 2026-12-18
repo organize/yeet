@@ -49,3 +49,14 @@ of the failure path. For shipped changes see the [release notes](https://github.
       iterator unwinding, disposal and caller resumption. Keep it opt-in
       given the [promise counts](benchmarks.md#wrapped-async-attempts) and
       the limits of static operand analysis.
+
+### P1
+
+- [x] [Delegate async outcomes](composition.md#delegate-or-inspect)
+      directly or await the same native promise. Check cancellation timing,
+      optimizer parity and [allocation cost](benchmarks.md#delegating-parse).
+- [x] [Join named inputs](concurrency.md#name-the-results) with `all` and
+      `forkAll`. Infer each result and label traced children by key.
+      Keep `collectAll` focused on ordered array partitions.
+- [x] [Match every outcome](composition.md#match-every-outcome) after optional
+      recovery. Infer handler arguments and the union of their results.

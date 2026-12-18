@@ -24,7 +24,7 @@ async function counter({ gate, signal }: Controls) {
   }
 
   return scoped(signal, async function* (owner) {
-    yield* await owner.forkAll([increment('A'), increment('B')])
+    yield* owner.forkAll([increment('A'), increment('B')])
     return total
   })
 }
@@ -298,7 +298,7 @@ task interfaces or explicit error union.
 const ledger = reader('ledger', 42, flush)
 const audit = reader('audit', 'ok', archive)
 const result = await scoped(signal, async function* (owner) {
-  return yield* await owner.forkAll([ledger, audit])
+  return yield* owner.forkAll([ledger, audit])
 })
 ```
 

@@ -19,21 +19,60 @@ failure. Decide what to do **before** delegating a result with `yield*`.
 
 For several checks or independent jobs, choose what should run after a failure.
 
-| Helper                                                      | What starts                                                 | What the caller gets                                                |
-| ----------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| [`parse(schema, input)`](#parse-with-an-existing-schema)    | The schema checks unknown input                             | Its transformed output or the original issues                       |
-| [`validate(generator)`](#accumulate-errors-with-validate)   | Checks run in sequence                                      | The final return value or all errors                                |
-| [`firstOf`](#ordered-fallback-with-firstof)                 | One synchronous alternative at a time                       | First success or all failures                                       |
-| [`collect`](#partition-a-batch-with-collect)                | A synchronous generator runs to completion unless it throws | Separate lists of values and errors                                 |
-| [`all`](#independent-inputs-with-all-and-collectall)        | All inputs, including thunks                                | A tuple or the first failure in input order after all inputs settle |
-| [`collectAll`](#independent-inputs-with-all-and-collectall) | All inputs, including thunks                                | Separate lists after all inputs settle                              |
-| `signal.forkAll`                                            | Concurrent child tasks                                      | A tuple or the first observed failure                               |
-| `signal.forkFirst`                                          | Concurrent child tasks                                      | First success or all failures in input order                        |
-| `signal.forkRace`                                           | Concurrent child tasks                                      | First outcome                                                       |
+| Helper                                                      | What starts                                                 | What the caller gets                                 |
+| ----------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------- |
+| [`parse(schema, input)`](#parse-with-an-existing-schema)    | The schema checks unknown input                             | Its transformed output or the original issues        |
+| [`validate(generator)`](#accumulate-errors-with-validate)   | Checks run in sequence                                      | The final return value or all errors                 |
+| [`firstOf`](#ordered-fallback-with-firstof)                 | One synchronous alternative at a time                       | First success or all failures                        |
+| [`collect`](#partition-a-batch-with-collect)                | A synchronous generator runs to completion unless it throws | Separate lists of values and errors                  |
+| [`all`](#independent-inputs-with-all-and-collectall)        | All inputs, including thunks                                | Tuple or record, or the first failure in input order |
+| [`collectAll`](#independent-inputs-with-all-and-collectall) | All inputs, including thunks                                | Separate lists after all inputs settle               |
+| `signal.forkAll`                                            | Concurrent child tasks                                      | Tuple or record, or the first observed failure       |
+| `signal.forkFirst`                                          | Concurrent child tasks                                      | First success or all failures in input order         |
+| `signal.forkRace`                                           | Concurrent child tasks                                      | First outcome                                        |
 
 [Fork groups](concurrency.md#run-a-group) cancel and join unfinished siblings before returning.
 A cleanup failure can change the outcome. Use `signal.forkEach` to
 limit concurrency and consume one completion at a time.
+
+## Delegate or inspect
+
+Inside an async generator, use `yield*` to propagate failure. Use `await`
+when you need the outcome itself. Both consumers can share one operation.
+
+```ts
+import { all, either, right } from '@big-time/yeet'
+
+const account = either(async function* () {
+  const { team, paid } = yield* all({
+    team: Promise.resolve(right('Finance')),
+    paid: right(3),
+  })
+  return { team, paid }
+})
+
+const observed = await account
+const label = await either(async function* () {
+  const { team, paid } = yield* account
+  return `${team} paid ${paid} claims`
+})
+```
+
+Yeet returns an `OutcomePromise<T>` for async operations producing an
+`Either` or `Exit`. It is a native `Promise<T>` with a shared async iterator
+method. `Promise.resolve(account)` retains identity, and each delegation
+gets its own cursor. Reusing the operation never restarts it.
+
+This works for async `either`, `capture`, `all`, `parse`, `scoped`, `deadline`,
+`retry`, forks, group joins, `handle.join()`, `broadcast`, stream drains
+(`bytes`, `text`, `json`, `consume`, `collectText`), `schedule` and
+`checkSchedules`. Keep using `await` for `collectAll` partitions and
+`for await` for streams of items.
+
+An `async` wrapper or `.then()` creates an ordinary promise. For an
+ordinary `Promise<Either<E, A>>`, use `yield* await`. Return the Yeet
+operation directly from a plain function to preserve delegation. The
+[benchmark](benchmarks.md#delegating-parse) measures the cost of each form.
 
 ## Recover selected tags
 
@@ -70,6 +109,38 @@ A success, an unmatched failure, or a `Rejected`, `Aborted` or `Suppressed`
 passes through unchanged. If a transaction failed to close after reporting
 `Missing`, the caller still needs to see both failures. The cache stays shut.
 
+## Match every outcome
+
+`recover` lets the computation continue. At the boundary, `match` returns
+the selected handler's value directly. Both are available from the root
+and `@big-time/yeet/flow`. Here a missing receipt has already been handled,
+so the remaining handlers cover a success and an unexpected defect.
+
+```ts
+import {
+  match,
+  recover,
+  right,
+  type Either,
+  type Rejected as Defect,
+} from '@big-time/yeet'
+
+function status(result: Either<{ _tag: 'Missing' } | Defect, number>) {
+  const count = recover(result, { Missing: () => right(0) })
+  return match(count, {
+    Right: (n) => n,
+    Rejected: () => 'unavailable' as const,
+  })
+}
+// status(result) → number | 'unavailable'
+```
+
+The error union needs a finite set of literal string tags. `Right` is
+reserved for the success handler. Include infrastructure tags such as
+`Aborted` and `Suppressed` when the result can carry them. For arbitrary
+errors, narrow the outcome yourself. Like a switch, `match` lets defects
+in handler code propagate. Use `capture` for a fallible boundary.
+
 ## Parse with an existing schema
 
 Use the Standard Schema your application already has. The schema owns
@@ -103,17 +174,21 @@ immediately and awaits asynchronous results before inspecting them.
   thrown while evaluating the arguments happen before `parse` runs.
 
 Inside an async generator, delegate when a bad row should stop the job.
+The native promise from `parse` also supports `yield*`. Each delegation
+gets a fresh iterator over the same validation. `yield* await parse(...)`
+still works. A chained `.then(...)` or an `async` wrapper returns an
+ordinary promise, so use `yield* await` there.
 
 ```ts
 import { either } from '@big-time/yeet'
 
 function fare(input: unknown) {
   return either(async function* () {
-    const ticket = yield* await parse(ticketSchema, input)
+    const ticket = yield* parse(ticketSchema, input)
     return ticket.cents
   })
 }
-// fare(input) → Promise<Either<InvalidInput | Rejected, number>>
+// fare(input) → OutcomePromise<Either<InvalidInput | Rejected, number>>
 ```
 
 A schema can itself produce an outcome. Parsing a valid error envelope
@@ -200,7 +275,7 @@ function lookup(id: string, fetchUser: (id: string) => Promise<User>) {
     )
   })
 }
-// Promise<Either<{ readonly _tag: 'UserUnavailable'; readonly id: string;
+// OutcomePromise<Either<{ readonly _tag: 'UserUnavailable'; readonly id: string;
 //                  readonly cause: unknown } | Rejected, User>>
 ```
 

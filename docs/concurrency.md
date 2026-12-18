@@ -58,7 +58,7 @@ import { deadline, retry } from '@big-time/yeet'
 const result = await deadline(
   { ms: 1000, signal: request.signal },
   async function* (signal) {
-    return yield* await retry(
+    return yield* retry(
       { signal, attempts: 3, on: ['Busy'], backoffMs: 50 },
       async function* (child) {
         return yield* await ledger.readReceipt(claimId, child)
@@ -104,8 +104,8 @@ const result = await scoped(async function* (signal) {
   const settings = signal.fork((signal) => fetchSettings(id, signal))
 
   return {
-    user: yield* await user,
-    settings: yield* await settings,
+    user: yield* user,
+    settings: yield* settings,
   }
 })
 
@@ -125,7 +125,7 @@ const result = await scoped(async function* (signal) {
     return user.name
   })
 
-  return yield* await request
+  return yield* request
 })
 // result: Exit<ConnectError | FindUserError, string>
 ```
@@ -138,7 +138,7 @@ the task's error type. The same rules apply to `spawn`, `forkAll`,
 is useful when a resource must close partway through a longer task.
 
 The promise resolves to an outcome you can inspect,
-recover from, or propagate with `yield* await`. The same rule applies to
+recover from, or propagate with `yield*`. The same rule applies to
 `forkAll`, `forkFirst`, `forkRace` and `broadcast`. Each group still cancels
 its own losing tasks. An ignored result can lose a domain error.
 
@@ -163,7 +163,7 @@ not tossed into the tall grass. If a `forkFirst` or `forkRace` winner was a
 `Right` and a loser rejects during abort cleanup, the scoped operation returns
 that cleanup failure as `Left<Rejected>`.
 
-`yield* await` a fork promise to include its failures in the enclosing
+Delegate a fork promise with `yield*` to include its failures in the enclosing
 generator's type. For work whose value you may never read, use `spawn`.
 
 ### Start a child with typed failures
@@ -191,7 +191,7 @@ const quote = await scoped(async function* (signal) {
   )
   // rates: SpawnedTask<RateError, Rates>
   const items = yield* await loadLineItems(invoice.id, signal)
-  return price(items, yield* await rates.join())
+  return price(items, yield* rates.join())
 })
 ```
 
@@ -382,7 +382,7 @@ first `Left` or rejection.
 
 ```ts
 const result = await scoped(async function* (signal) {
-  const [user, settings] = yield* await signal.forkAll([
+  const [user, settings] = yield* signal.forkAll([
     (signal) => fetchUser(id, signal),
     (signal) => fetchSettings(id, signal),
   ] as const)
@@ -394,6 +394,35 @@ const result = await scoped(async function* (signal) {
 // Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
 ```
 
+### Name the results
+
+Use a record when each child has a distinct role. Both `forkAll` and
+`all` keep the keys and infer each value separately.
+
+```ts
+import { all, right, scoped } from '@big-time/yeet'
+
+const overview = await scoped(async function* (signal) {
+  const { account, balance } = yield* signal.forkAll({
+    account: (child) => right(child.aborted ? 'closed' : 'Finance'),
+    balance: async () => right(1200),
+  })
+  return { account, balance }
+})
+// Exit<never, { account: string; balance: number }>
+
+const summary = all({ team: right('Finance'), paid: () => right(3) })
+```
+
+`forkAll` cancels unfinished siblings on the first failure and waits for
+cleanup. Trace labels default to the key. An explicit `named` label takes
+precedence. `all` waits for every input and picks the first failure in
+key order. It stays synchronous for synchronous inputs.
+
+Both read own enumerable string and symbol keys in JavaScript enumeration
+order. Use plain records. An empty record succeeds with `{}`. For separate
+arrays of errors and successes use `collectAll([...])`.
+
 ### Take the first success
 
 Use `signal.forkFirst` when all candidates start together and the first
@@ -404,7 +433,7 @@ position-preserving error tuple in input order.
 
 ```ts
 const result = await scoped(async function* (signal) {
-  const answer = yield* await signal.forkFirst([
+  const answer = yield* signal.forkFirst([
     (signal) => askOpenAI(prompt, signal),
     (signal) => askAnthropic(prompt, signal),
     (signal) => askLocalModel(prompt, signal),
@@ -429,7 +458,7 @@ slightly slower healthy node:
 
 ```ts
 const result = await scoped(async function* (signal) {
-  const user = yield* await signal.forkFirst([
+  const user = yield* signal.forkFirst([
     (signal) => readReplica('eu-west', id, signal),
     (signal) => readReplica('eu-north', id, signal),
     (signal) => readPrimary(id, signal),
@@ -456,7 +485,7 @@ failure. Delegate the outcome to short-circuit the scope.
 
 ```ts
 const result = await scoped(async function* (signal) {
-  const profile = yield* await signal.forkRace([
+  const profile = yield* signal.forkRace([
     (signal) => fetchFromEdgeCache(id, signal),
     (signal) => fetchFromOrigin(id, signal),
   ] as const)
@@ -576,7 +605,7 @@ abort reason adds no second failure.
 
 ```ts
 const upload = await scoped(request.signal, async function* (signal) {
-  const { format, digest, staged } = yield* await signal.broadcast(
+  const { format, digest, staged } = yield* signal.broadcast(
     (child) => readChunks(request.body, child),
     { format: inspectHeader, digest: sha256, staged: stageUpload },
     { maxLag: 2 },

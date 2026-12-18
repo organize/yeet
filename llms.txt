@@ -34,6 +34,8 @@ its outcome. An optional mapper receives only throws and rejections.
 
 Use `yield* ensure(value, guard, onFail)` to return a narrowed value or fail
 with `onFail(value)`. Use `yield* ensure(condition, onFail)` for a boolean check.
+Use `match(outcome, handlers)` for a closed tagged union. Supply Right and
+every error tag. The selected handler returns its value directly.
 Apply `recover(outcome, { Missing: error => right(cached) })` before delegating
 the outcome. Unmatched errors, Rejected, Aborted and Suppressed pass through.
 A throwing guard, error factory, mapper or recovery handler yields Rejected.
@@ -42,7 +44,8 @@ Rules for generated code:
 
 - Use `yield* eitherValue` inside `either(...)`.
 - Use `return left(error)` for typed early exit.
-- For async `Promise<Either<E, A>>`, write `const x = yield* await step()`.
+- For Yeet outcome promises, use `yield* step()` to propagate or `await step()` to inspect.
+- For ordinary `Promise<Either<E, A>>`, write `const x = yield* await step()`.
 - For raw promises or starts that can throw, write `yield* attempt(promise)`
   or `yield* attempt(() => start())`; failures become `Left<Rejected>`.
 - Do not invent method chains. Yeet intentionally has no chain API.
@@ -75,11 +78,11 @@ releases resources before its result becomes visible. Ordinary callbacks
 must still return an Either or a promise of one.
 
 Use `yield* signal.spawn(task)` to start a child and include its failures in
-the parent’s error union. Keep the handle to `yield* await handle.join()` later.
+the parent’s error union. Keep the handle to `yield* handle.join()` later.
 
 Use `yield* signal.spawn(task)` for a child whose failure must cancel the
 parent. With `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast`,
-inspect the outcome locally or propagate it with `yield* await`. Groups
+inspect the outcome locally or propagate it with `yield*`. Groups
 still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary
 failure remains primary and cleanup rejections are attached as `Suppressed`
@@ -94,18 +97,20 @@ const result = await scoped(async function* (signal) {
   const user = signal.fork((signal) => fetchUser(id, signal))
   const settings = signal.fork((signal) => fetchSettings(id, signal))
   return {
-    user: yield* await user,
-    settings: yield* await settings,
+    user: yield* user,
+    settings: yield* settings,
   }
 })
 // Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
 ```
 
-For batches, prefer `yield* await signal.forkAll([...])` over detached forks. It
+Use `signal.forkAll({ user: loadUser, settings: loadSettings })` for named
+results. Trace labels default to the keys. `all` also accepts records.
+For batches, prefer `yield* signal.forkAll([...])` over detached forks. It
 starts all child tasks, preserves tuple order, and cancels siblings on the first
-failure. Use `yield* await signal.forkFirst([...])` when the first `Right` wins;
+failure. Use `yield* signal.forkFirst([...])` when the first `Right` wins;
 candidate failures do not stop siblings, and all-failed errors are returned in
-input order. Use `yield* await signal.forkRace([...])` when the first child
+input order. Use `yield* signal.forkRace([...])` when the first child
 outcome wins; a winning `Right` aborts losers without poisoning the enclosing
 scope.
 
@@ -117,7 +122,7 @@ or async-disposing the iterator closes the source, aborts unfinished tasks with
 `forkEachStopped()`, and awaits teardown. Mapper failures are completion data;
 source-iterator failures fail the owning scope as `Left<Rejected>`.
 
-Use `yield* await signal.broadcast(source, { header, digest }, { maxLag: 2 })` to feed named consumers from one async iterable. Each consumer receives its branch and a child signal and returns a value or Either. A full branch pauses source pulls. An early successful consumer retires independently.
+Use `yield* signal.broadcast(source, { header, digest }, { maxLag: 2 })` to feed named consumers from one async iterable. Each consumer receives its branch and a child signal and returns a value or Either. A full branch pauses source pulls. An early successful consumer retires independently.
 
 Use `for await (const [source, item] of signal.select({ token, review }))`
 to consume named async iterable factories. Switching on `source` narrows
@@ -183,7 +188,7 @@ Use `bytes` / `text` / `json` for one bounded final value:
 
 ```ts
 const result = await scoped(parent, async function* (signal) {
-  const file = yield* await bytes(request, { maxBytes: 25_000_000, signal })
+  const file = yield* bytes(request, { maxBytes: 25_000_000, signal })
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
 })
@@ -191,7 +196,7 @@ const result = await scoped(parent, async function* (signal) {
 ```
 
 Stream helpers also compose with the build-time optimizer in non-abortable
-flows: `yield* await json(body)` and `yield* next` where `next` is a `const`
+flows: `yield* json(body)` and `yield* next` where `next` is a `const`
 item from yeet `ndjson` / `sse` / `lines` / `chunks` lower to plain checks.
 Abortable `scoped(signal, ...)` stays on the runtime path.
 
@@ -200,7 +205,7 @@ Use `collectText` or `consume` for hot AI text-delta drains; these avoid a
 
 ```ts
 const result = await scoped(parent, async function* (signal) {
-  return yield* await collectText(generation.textStream, {
+  return yield* collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
     signal,
@@ -244,7 +249,7 @@ cause, or the fatal stream error.
 ## Schemas and composition
 
 Import `parse` and the `InvalidInput` type from `@big-time/yeet/schema`.
-Use `yield* await parse(schema, input)` in async flows. Standard Schema v1
+Use `yield* parse(schema, input)` in async flows or await it to inspect the outcome. Standard Schema v1
 determines the transformed output. InvalidInput keeps the original issues
 and paths. A validator throw or rejection becomes Rejected. Parsing a valid
 serialized failure with eitherSchema returns Right(Left(error)).

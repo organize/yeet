@@ -26,7 +26,7 @@ import { scoped } from '@big-time/yeet'
 import { bytes } from '@big-time/yeet/stream'
 
 const result = await scoped(parent, async function* (signal) {
-  const file = yield* await bytes(request, {
+  const file = yield* bytes(request, {
     maxBytes: 25_000_000,
     signal,
   })
@@ -83,7 +83,7 @@ import { scoped } from '@big-time/yeet'
 import { collectText } from '@big-time/yeet/stream'
 
 const result = await scoped(parent, async function* (signal) {
-  const text = yield* await collectText(generation.textStream, {
+  const text = yield* collectText(generation.textStream, {
     tee: (delta) => writer.write(delta),
     maxChars: 200_000,
     signal,
@@ -140,7 +140,7 @@ function readClaims(response: Response, parent: AbortSignal) {
     return { records, malformed }
   })
 }
-// readClaims(…) → Promise<Exit<StreamError, { records: unknown[]; malformed: number }>>
+// readClaims(…) → OutcomePromise<Exit<StreamError, { records: unknown[]; malformed: number }>>
 ```
 
 A successful row has type `unknown`: valid JSON could just as easily be

@@ -11,13 +11,14 @@ Import from `@big-time/yeet` unless a section names a subpath.
 
 ## Read an inferred type
 
-| Type             | Meaning                                                   |
-| ---------------- | --------------------------------------------------------- |
-| `Either<E, A>`   | `Left<E>` or `Right<A>`                                   |
-| `Exit<E, A>`     | `Either<ExitError<E>, A>` for scoped work                 |
-| `ExitError<E>`   | Domain errors plus `Aborted`, `Rejected` and `Suppressed` |
-| `InferE<Result>` | All failures a caller can observe                         |
-| `InferA<Result>` | The success payload                                       |
+| Type                | Meaning                                                                  |
+| ------------------- | ------------------------------------------------------------------------ |
+| `OutcomePromise<T>` | [Await or delegate an async outcome](composition.md#delegate-or-inspect) |
+| `Either<E, A>`      | `Left<E>` or `Right<A>`                                                  |
+| `Exit<E, A>`        | `Either<ExitError<E>, A>` for scoped work                                |
+| `ExitError<E>`      | Domain errors plus `Aborted`, `Rejected` and `Suppressed`                |
+| `InferE<Result>`    | All failures a caller can observe                                        |
+| `InferA<Result>`    | The success payload                                                      |
 
 For an async function `load`, use `type Result = Awaited<ReturnType<typeof load>>`
 before applying `InferE` or `InferA`. With a scoped function, `InferE<Result>`
@@ -50,9 +51,10 @@ need to verify the envelope and payloads.
 
 `outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
 `String(error._tag)` when the error is a tagged object and `String(error)`
-otherwise. A throwing label getter or string conversion falls back to `'Left'`. For exhaustive handling, switch on `result._tag`, then on
-`result.error._tag` if the error is a tagged union. TypeScript narrows the
-matching payload in each arm. [Worked example](../README.md#quick-start)
+otherwise. A throwing label getter or string conversion falls back to `'Left'`. For exhaustive handling of tagged errors use
+[`match(result, handlers)`](composition.md#match-every-outcome) from the root
+or `/flow`. Provide `Right` and a handler per error tag. The return type is
+the union of their results. [Worked example](../README.md#handle-the-result)
 
 The constructors, guards, label helper, and JSON envelope functions are also
 available from `@big-time/yeet/result`. The Standard Schema adapters are
@@ -104,6 +106,7 @@ Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
 Tasks passed to `fork`, `spawn`, the fork groups and `forkEach` can return
 an outcome synchronously or asynchronously. They can also be async
 generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
+`all` and `signal.forkAll` accept tuples or [named inputs](concurrency.md#name-the-results).
 
 | API                                                    | Description                                                                                                             |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
@@ -112,7 +115,7 @@ generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
 | `yield* signal.acquire(description)`                   | Acquire fresh resources owned by the current scope                                                                      |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
 | `collectAll(inputs)`                                   | Run independent inputs concurrently and partition all outcomes                                                          |
-| `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield* await`                                       |
+| `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield*`                                             |
 | `yield* signal.spawn(task)`                            | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                                | Run signal-aware child tasks and cancel siblings on first failure                                                       |
 | `signal.forkFirst(tasks)`                              | Return the first child `Right`, or every error in input order                                                           |
@@ -147,8 +150,9 @@ a new read. Use the thunk inside a retry loop.
 
 Import [`parse(schema, input)`](composition.md#parse-with-an-existing-schema)
 and `InvalidInput` from `@big-time/yeet/schema`. The result is a
-`Promise<Either<InvalidInput | Rejected, Output>>` with the schema's
-inferred output. All schema constructors and their types live on `/schema`.
+`OutcomePromise<Either<InvalidInput | Rejected, Output>>` with the schema's
+inferred output. Delegate that same promise with `yield* parse(schema, input)`
+in an async generator. All schema constructors and their types live on `/schema`.
 Import serialized payload types from `/result`. The two JSON helpers
 below are available from the root and `/result`.
 

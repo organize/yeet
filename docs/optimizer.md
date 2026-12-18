@@ -226,6 +226,12 @@ An exception while constructing the mapper reaches any local catch first.
 A mapper that throws yields `Rejected`. A wrapper or local variable can hide
 an operation from static analysis, so generated code also checks for an
 attempt step at runtime.
+
+For a delegated Yeet outcome promise such as `yield* parse(schema, input)`,
+generated code awaits the native promise before handling the outcome.
+Lowered async flows also return a delegable promise. Build them with
+the matching version of the Yeet runtime.
+
 The lowered body awaits an explicit return inside the user's cleanup
 boundary. The caller observes the result after the finalizers finish.
 Synchronous delegates resolve their payload before delivering the step.
@@ -233,7 +239,7 @@ On an early `Left`, the generated code also closes the synchronous iterator.
 The asynchronous attempt cursor has no return method.
 
 The [differential tests](../src/unplugin/transform.test.ts) queue cancellation
-at 16 successive positions across 20 bodies. They compare disposal, `finally`
+at 16 successive positions across 22 bodies. They compare disposal, `finally`
 and caller resumption with the interpreter on Node and Bun. Keep the opt-in
 limited to known Yeet operations. A call to an arbitrary iterable can look
 like a call returning an `Either`, and the transform cannot prove its protocol.

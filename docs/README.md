@@ -12,6 +12,7 @@ Look at the line that receives a result. It tells you who handles the failure.
 | In a generator                             | What happens                                                                     |
 | ------------------------------------------ | -------------------------------------------------------------------------------- |
 | `const result = await read()`              | If `read` returns an `Either`, you can inspect either branch here.               |
+| `const row = yield* parse(schema, input)`  | [Delegate a Yeet outcome promise](composition.md#delegate-or-inspect).           |
 | `const row = yield* await read()`          | Wait for the `Either`. Keep its success value or end the flow with its failure.  |
 | `const row = yield* attempt(() => read())` | Handle a plain value or an `Either`. Capture throws and rejections at this step. |
 | `return left(error)`                       | Send a failure directly to the caller.                                           |

@@ -87,6 +87,33 @@ the change, a single `lease` measured 4,318 and 4,333 bytes per scope.
 For `lease-async` it measured 4,400 and 4,397. Both differences fall
 within run-to-run variation.
 
+## Delegating parse
+
+Run `node bench/delegation.mts observe`, then repeat with `normal` and
+`direct`. These Node 26.14.0 medians use seven fresh processes per case,
+each with three warmups and seven timed batches of 16,384 calls. The
+validator immediately returns a number. The baseline uses the same
+fixture against `acc3e31`.
+
+| Operation                          | ns per call | V8 bytes per call |
+| ---------------------------------- | ----------: | ----------------: |
+| Await parse before P1              |          70 |               383 |
+| Await parse                        |         117 |               384 |
+| Flow with `yield* await` before P1 |         273 |             1,879 |
+| Flow with `yield* await`           |         366 |             1,875 |
+| Flow with `yield*`                 |         327 |             1,900 |
+
+The first prototype installed an iterator method per promise and added
+38 bytes. Sharing the method on a prototype brought observation back
+within the baseline range (382–388 bytes here, 382–390 at baseline).
+A cursor is allocated only on delegation. Changing the prototype costs
+time on each returned promise, including when callers only await it.
+
+The same seven-process comparison with `node bench/allocations.mts scope`
+went from 423 to 478 ns and 1,884 to 1,897 bytes. The four-task `group`
+went from 2,585 to 2,723 ns and 11,921 to 11,930 bytes. The allocation
+ranges overlapped for both fixtures.
+
 ## Diagnostics under load
 
 Run `bun run bench:diagnostics` to compare the same jobs with tracing off
