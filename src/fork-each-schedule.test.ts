@@ -6,16 +6,15 @@ import { expect, it } from 'vitest'
 
 import { aborted, rejected, type Rejected, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
-import { right } from './either.ts'
+import { left, right } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
+import { explore, type Incident } from './schedule.test-helper.ts'
 import {
-  enumerate,
-  explore,
+  checkSchedules,
   schedule,
   type Gate,
   type Controls,
-  type Incident,
-} from './schedule.test-helper.ts'
+} from './testing.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 // Begin the race only once the final pull is pending and every worker owns its resource.
@@ -183,12 +182,15 @@ it.each([false, true])(
   async (nested) => {
     const plan = { releaseFails: [true], closeFails: true, reenterClose: true }
     const actual: string[][] = []
-    for await (const run of enumerate(async (c) =>
-      exerciseRace(c.gate, [true], true, true, nested, c),
-    )) {
-      expect(check(plan, run.outcome)).toBeUndefined()
-      actual.push(run.decisions.map((d) => d.selected.replace(/#1$/, '')))
-    }
+    const report = await checkSchedules(
+      async (c) => exerciseRace(c.gate, [true], true, true, nested, c),
+      (outcome, { decisions }) => {
+        actual.push(decisions.map((d) => d.selected.replace(/#1$/, '')))
+        const failure = check(plan, outcome)
+        return failure === undefined ? right(undefined) : left(failure)
+      },
+    )
+    expect(report).toEqual(right({ runs: actual.length }))
     const compare = (a: string[], b: string[]) =>
       a.join().localeCompare(b.join())
     expect(actual.sort(compare)).toEqual([...smallSchedules()].sort(compare))

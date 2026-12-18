@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
@@ -14,12 +15,8 @@ import {
   type Either,
   type InferE,
 } from './index.ts'
-import {
-  enumerate,
-  explore,
-  schedule,
-  type Controls,
-} from './schedule.test-helper.ts'
+import { explore } from './schedule.test-helper.ts'
+import { checkSchedules, schedule, type Controls } from './testing.ts'
 
 // The application knows about its dependencies, not gates or replay.
 async function receipt(
@@ -109,29 +106,40 @@ it('cancels at every pending receipt dependency across a retry', async () => {
   })
 
   const cuts: number[] = []
-  for await (const { decisions, outcome } of enumerate(async (c) => run(c))) {
-    const cut = decisions.findIndex((d) => d.selected === 'abort#1')
-    cuts.push(cut)
-    const pending = steps[cut]
-    expect(decisions[cut]?.enabled).toEqual(
-      pending ? ['abort#1', pending] : ['abort#1'],
-    )
-    expect(decisions.slice(0, cut).map((d) => d.selected)).toEqual(
-      steps.slice(0, cut),
-    )
-    expect(outcome.balanced).toEqual(right(undefined))
-    expect(outcome.events).toEqual(
-      cut <= steps.indexOf('close#1')
-        ? ['open 1', 'close 1']
-        : ['open 1', 'close 1', 'open 2', 'close 2'],
-    )
-    // The final success is committed once its scope starts closing.
-    expect(outcome.result).toEqual(
-      cut >= steps.indexOf('close#2')
-        ? right('receipt')
-        : left({ _tag: 'Aborted', reason }),
-    )
-  }
+  const report = await checkSchedules(
+    async (c) => run(c),
+    (outcome, { decisions }) => {
+      const cut = decisions.findIndex((d) => d.selected === 'abort#1')
+      cuts.push(cut)
+      const pending = steps[cut]
+      if (
+        !isDeepStrictEqual(
+          decisions[cut]?.enabled,
+          pending ? ['abort#1', pending] : ['abort#1'],
+        ) ||
+        !isDeepStrictEqual(
+          decisions.slice(0, cut).map((d) => d.selected),
+          steps.slice(0, cut),
+        )
+      )
+        return left({ _tag: 'UnexpectedBoundary', cut })
+      const events =
+        cut <= steps.indexOf('close#1')
+          ? ['open 1', 'close 1']
+          : ['open 1', 'close 1', 'open 2', 'close 2']
+      if (!isDeepStrictEqual(outcome.events, events))
+        return left({ _tag: 'ResourceOrder', events })
+      // The final success is committed once its scope starts closing.
+      const expected =
+        cut >= steps.indexOf('close#2')
+          ? right('receipt')
+          : left({ _tag: 'Aborted', reason })
+      if (!isDeepStrictEqual(outcome.result, expected))
+        return left({ _tag: 'WrongResult', expected })
+      return outcome.balanced
+    },
+  )
+  expect(report).toEqual(right({ runs: 7 }))
   expect(cuts).toEqual(steps.map((_, i) => i).concat(steps.length))
 })
 
@@ -234,41 +242,52 @@ it.each([false, true])(
   'keeps both concurrent release failures across cancellation (throw audit: %s)',
   async (throwAudit) => {
     const scenario = reconciliation(throwAudit)
-    let count = 0
-    for await (const { decisions, outcome } of enumerate(scenario)) {
-      const { result, atSettlement } = outcome
-      expectTypeOf(result).toEqualTypeOf<
-        Exit<never, [42, 'ok'], unknown, unknown, typeof flush | typeof archive>
-      >()
-      const order = decisions.map((d) => d.selected)
-      const firstClose = order.findIndex((s) => s.startsWith('close '))
-      const auditFirst = order[firstClose] === 'close audit#1'
-      expect(atSettlement).toEqual(
-        auditFirst ? ['audit', 'ledger'] : ['ledger', 'audit'],
-      )
-      const first = auditFirst ? archive : flush
-      const second = auditFirst ? flush : archive
-      const cancel = order.indexOf('abort#1')
-      if (cancel === order.length - 1) {
-        const primary = auditFirst && throwAudit ? rejected(first) : first
-        expect(result).toEqual(left(suppressed(primary, [rejected(second)])))
-      } else {
+    const report = await checkSchedules(
+      scenario,
+      async (outcome, { decisions }) => {
+        const { result, atSettlement } = outcome
+        expectTypeOf(result).toEqualTypeOf<
+          Exit<
+            never,
+            [42, 'ok'],
+            unknown,
+            unknown,
+            typeof flush | typeof archive
+          >
+        >()
+        const order = decisions.map((d) => d.selected)
+        const firstClose = order.findIndex((s) => s.startsWith('close '))
+        const auditFirst = order[firstClose] === 'close audit#1'
+        const releases = auditFirst ? ['audit', 'ledger'] : ['ledger', 'audit']
+        if (!isDeepStrictEqual(atSettlement, releases))
+          return left({ _tag: 'ReleaseOrder', releases })
+        const first = auditFirst ? archive : flush
+        const second = auditFirst ? flush : archive
+        const cancel = order.indexOf('abort#1')
         // Late children report directly. Earlier cleanup arrives with the
         // interrupted join, after any direct reports.
         const failures = cancel < firstClose ? [first, second] : [second, first]
-        expect(result, order.join(' ')).toEqual(
-          left(suppressed({ _tag: 'Aborted', reason }, failures.map(rejected))),
-        )
-      }
-      const traced = await schedule(scenario, {
-        replay: { decisions },
-        trace: true,
-      })
-      if (traced._tag === 'Left') throw new Error(JSON.stringify(traced.error))
-      expect(traced.value.outcome).toEqual(outcome)
-      count++
-    }
-    expect(count).toBe(30)
+        const primary = auditFirst && throwAudit ? rejected(first) : first
+        const expected =
+          cancel === order.length - 1
+            ? left(suppressed(primary, [rejected(second)]))
+            : left(
+                suppressed({ _tag: 'Aborted', reason }, failures.map(rejected)),
+              )
+        if (!isDeepStrictEqual(result, expected))
+          return left({ _tag: 'WrongFailure', expected })
+        const traced = await schedule(scenario, {
+          replay: { decisions },
+          trace: true,
+        })
+        if (traced._tag === 'Left') return traced
+        return ensure(isDeepStrictEqual(traced.value.outcome, outcome), () => ({
+          _tag: 'TraceChangedOutcome',
+          traced: traced.value.outcome,
+        }))
+      },
+    )
+    expect(report).toEqual(right({ runs: 30 }))
   },
 )
 
@@ -284,22 +303,22 @@ it('retains all three releases even when a losing sibling closed before cancella
     return result
   }
 
-  let count = 0
-  for await (const { outcome, decisions } of enumerate(scenario)) {
+  const report = await checkSchedules(scenario, (outcome, { decisions }) => {
     if (outcome._tag !== 'Left' || outcome.error._tag !== 'Suppressed')
-      throw new Error(JSON.stringify({ decisions, outcome }))
+      return left({ _tag: 'MissingSuppression' })
     const { error, suppressed } = outcome.error
     const interrupted = decisions.at(-1)?.selected !== 'abort#1'
-    expect(error._tag === 'Aborted').toBe(interrupted)
+    if ((error._tag === 'Aborted') !== interrupted)
+      return left({ _tag: 'WrongPrimary', error })
     const failures = suppressed.map((e) =>
       e._tag === 'Rejected' ? e.cause : e,
     )
     if (!interrupted) failures.push(error)
-    expect(failures).toHaveLength(3)
-    expect(failures).toEqual(
-      expect.arrayContaining([flush, archive, indexFailure]),
+    return ensure(
+      failures.length === 3 &&
+        [flush, archive, indexFailure].every((f) => failures.includes(f)),
+      () => ({ _tag: 'LostRelease', failures }),
     )
-    count++
-  }
-  expect(count).toBe(630)
+  })
+  expect(report).toEqual(right({ runs: 630 }))
 })
