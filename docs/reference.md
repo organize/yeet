@@ -105,19 +105,22 @@ Tasks passed to `fork`, `spawn`, the fork groups and `forkEach` can return
 an outcome synchronously or asynchronously. They can also be async
 generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
 
-| API                                               | Description                                                                                                             |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `all(inputs)`                                     | Wait for independent inputs and select the first failure in input order                                                 |
-| `collectAll(inputs)`                              | Run independent inputs concurrently and partition all outcomes                                                          |
-| `signal.fork(task)`                               | Start a child and inspect its outcome locally or propagate it with `yield* await`                                       |
-| `yield* signal.spawn(task)`                       | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
-| `signal.forkAll(tasks)`                           | Run signal-aware child tasks and cancel siblings on first failure                                                       |
-| `signal.forkFirst(tasks)`                         | Return the first child `Right`, or every error in input order                                                           |
-| `signal.forkRace(tasks)`                          | Return the first child outcome and abort losing tasks                                                                   |
-| `signal.forkEach(...)`                            | Lazily map bounded child work and yield outcomes in settlement order                                                    |
-| `signal.broadcast(source, consumers, { maxLag })` | Share one bounded input across named consumers. [Example](concurrency.md#broadcast-one-source-to-named-consumers)       |
-| `signal.select(sources)`                          | Consume a fair async iterable of correlated `[source, item]` tuples. [Example](concurrency.md#the-reviewer-gets-a-turn) |
-| `signal.acquire(...)`                             | Acquire a raw resource owned by the current async scope                                                                 |
+| API                                                    | Description                                                                                                             |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `resource(open, close)`, `resource(open, { release })` | Describe a lazy resource with void or typed cleanup                                                                     |
+| `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
+| `yield* signal.acquire(description)`                   | Acquire fresh resources owned by the current scope                                                                      |
+| `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
+| `collectAll(inputs)`                                   | Run independent inputs concurrently and partition all outcomes                                                          |
+| `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield* await`                                       |
+| `yield* signal.spawn(task)`                            | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
+| `signal.forkAll(tasks)`                                | Run signal-aware child tasks and cancel siblings on first failure                                                       |
+| `signal.forkFirst(tasks)`                              | Return the first child `Right`, or every error in input order                                                           |
+| `signal.forkRace(tasks)`                               | Return the first child outcome and abort losing tasks                                                                   |
+| `signal.forkEach(...)`                                 | Lazily map bounded child work and yield outcomes in settlement order                                                    |
+| `signal.broadcast(source, consumers, { maxLag })`      | Share one bounded input across named consumers. [Example](concurrency.md#broadcast-one-source-to-named-consumers)       |
+| `signal.select(sources)`                               | Consume a fair async iterable of correlated `[source, item]` tuples. [Example](concurrency.md#the-reviewer-gets-a-turn) |
+| `signal.acquire(...)`                                  | Acquire a raw resource owned by the current async scope                                                                 |
 
 ## Guards and async helpers
 
@@ -198,6 +201,10 @@ promises of `Either`. [Find and replay a race](testing.md#find-and-replay-a-race
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `schedule(scenario, { replay?, trace?, limit? }?)`       | Run once and return the outcome, decisions and timeline. Enable tracing for a snapshot and populated timeline. |
 | `checkSchedules(scenario, check, { maxRuns?, limit? }?)` | Explore explicit gate orders until the first violation, scheduler failure or exhaustive success.               |
+
+With `seed`, `checkSchedules` samples reproducible schedules. Add `generate`
+and `smaller` for generated inputs, and `shrink: true` to minimize a violation.
+`maxShrinks` bounds additional attempts. [Shrink and replay](testing.md#shrink-a-failing-schedule).
 
 ## Bundle size
 

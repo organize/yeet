@@ -202,6 +202,10 @@ to consume named async iterable factories. Switching on `source` narrows
 take turns, with one outstanding read or buffered item per input. Leaving
 the loop aborts and joins readers before returning.
 
+Use `resource(open, close)` or `resource(open, { release })` for a lazy
+description. Compose with `resource(function* () { const db = yield* database; return yield* transaction(db) })`.
+Delegate with `yield* signal.acquire(description)`. Each use opens fresh resources.
+
 For a release returning an Either, use `yield* signal.acquire(open, { release: close })`.
 A release failure can be primary or suppressed. In exit schemas, include
 the release tag in `error` and supply a `suppressed` schema for secondary
@@ -531,11 +535,13 @@ state per run. checkSchedules(scenario, check) explores explicit gate
 orders. The check returns an Either or a promise of one. A violation
 carries error, outcome, runs and replay. Use schedule(scenario, { replay,
 trace: true }) for a timeline. Real timers and I/O are outside the model.
+Add seed to sample schedules and shrink: true to minimize the first failure.
+With generate(random) and smaller(input), save both input and replay.
 
 ## Build-time transform
 
-Async generators stay on the runtime by default. The experimentalAsync
-option can change cancellation timing during unwinding and settlement.
+Async generators stay on the runtime by default. Use experimentalAsync
+only with known Yeet operands and verify scheduling in the target workload.
 
 The optional unplugin lowers supported inline generators in `either`,
 `validate`, `firstOf` and `collect`. It can fuse constructors, both forms
@@ -576,17 +582,17 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 
 ```
 root: left right isLeft isRight isEither outcomeTag fromJSON isSerializedEither
-      attempt capture recover either scoped deadline retry validate firstOf
+      attempt capture recover either scoped resource deadline retry validate firstOf
       collect all collectAll ensure ensureNotNull siblingSettled forkEachStopped
       aborted rejected suppressed
 root types: Either Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
-            Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask
+            Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
             SpawnedTask ForkEachOptions ForkEachTask ForkEachCompletion
             ForkEachIterator Selected SelectSource Check Collected AllInput
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
 /schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema
-/testing: schedule checkSchedules Controls Gate Decision Schedule Scenario ScheduleOptions ScheduleError Run CheckOptions CheckError Violation
+/testing: schedule checkSchedules Controls Gate Decision Schedule Scenario ScheduleOptions ScheduleError Run CheckOptions GeneratedOptions CheckError Counterexample Violation
 /diagnostics: createTrace formatTrace named explain RootExplanation TraceExplanation Trace TraceSnapshot TraceEvent TraceKind PendingOperation
 /stream: bytes text json chunks consume collectText lines ndjson sse
 ```

@@ -1,6 +1,7 @@
 import {
   all,
   deadline,
+  resource,
   scoped,
   type Either,
   type Exit,
@@ -183,3 +184,39 @@ const replayed = await schedule(race, {
   trace: true,
 })
 assert(replayed instanceof Right && replayed.value.outcome.join() === 'b,a')
+
+const connection = resource(
+  () => right(42),
+  () => {},
+)
+const session = resource(function* () {
+  const id = yield* connection
+  return yield* resource(() => id, {
+    release: (value) => left({ _tag: 'CloseFailed', value }),
+  })
+})
+const closed = await scoped(async function* (owner) {
+  return yield* owner.acquire(session)
+})
+if (closed._tag !== 'Left' || closed.error._tag !== 'CloseFailed')
+  throw new Error('Expected typed release failure')
+closed.error.value satisfies number
+assert(closed.error.value === 42)
+
+const sampled = await checkSchedules(
+  async ({ gate }, size) => {
+    await gate('step')
+    return size + 1
+  },
+  (value) => left({ _tag: 'Failed', value }),
+  {
+    seed: 42,
+    shrink: true,
+    generate: () => 3,
+    smaller: (size) => (size > 0 ? [size - 1] : []),
+  },
+)
+if (sampled._tag !== 'Left' || sampled.error._tag !== 'Violation')
+  throw new Error('Expected a minimized failure')
+sampled.error.input satisfies number
+assert(sampled.error.error.value === 1 && sampled.error.original?.input === 3)

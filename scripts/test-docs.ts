@@ -49,6 +49,19 @@ type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
 `
 
 const examples = {
+  resources: `
+${checked(concurrency('const transaction = resource'), 'Posted', 'typeof posted')}
+assert.deepEqual(posted,y.left({_tag:'RollbackFailed'}))
+assert.deepEqual(events,['ledger','rollback','disconnect'])
+`,
+  shrinking: `
+${snippets('docs/testing.md')('async function batch(')}
+assert.ok(checked._tag==='Left' && checked.error._tag==='Violation')
+const {input,replay,original}=checked.error
+assert.ok(original && original.input > input)
+assert.deepEqual((await schedule(c=>batch(c,input),{replay}))._tag,'Right')
+assert.deepEqual(checked.error.outcome,checked.error.error._tag==='OutOfOrder' ? checked.error.error.order : [])
+`,
   release011: `
 ${snippets('docs/releases/v0.11.0.md')('async function ledger')}
 assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')

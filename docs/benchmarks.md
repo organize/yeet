@@ -63,6 +63,30 @@ synchronous path. Only explicit `{ release }` callbacks now need a result
 observer. The iterator also creates an empty terminal result only when
 needed. The small differences above are within the observed variation.
 
+## Resource composition
+
+Run `node bench/allocations.mts resource-direct`, then repeat with
+`resource-delegated` and `resource-composed`. Each fixture opens two
+dependent resources with immediate void cleanup. These Node 26.14.0
+figures are medians across seven fresh processes per fixture.
+
+| Two acquisitions               | ns per scope | V8 bytes per scope |
+| ------------------------------ | -----------: | -----------------: |
+| Direct calls                   |        1,225 |              5,639 |
+| Delegate to an async generator |        1,249 |              6,403 |
+| Acquire a reusable description |        1,397 |              6,901 |
+
+The initial implementation allocated 8,103 bytes per scope against 5,636
+for direct calls. Driving the outer builder directly and using a one-step
+iterator for each leaf cut the allocation overhead from 44% to 22%.
+Nested builders still flatten returned outcomes, and each delegation has
+its own state. The async driver handles cancellation and iterator cleanup.
+
+Direct calls still take the existing acquisition path. Before and after
+the change, a single `lease` measured 4,318 and 4,333 bytes per scope.
+For `lease-async` it measured 4,400 and 4,397. Both differences fall
+within run-to-run variation.
+
 ## Diagnostics under load
 
 Run `bun run bench:diagnostics` to compare the same jobs with tracing off
@@ -146,23 +170,28 @@ streaming, scheduling, cancellation and cleanup.
 
 ## Wrapped async attempts
 
-The [two-step fixture](../bench/core.mts) checks success and mapped rejection
-against the interpreter. Run `node bench/core.mts --attempt-optimizer` and
-repeat with `--promises` for promise counts. For Bun omit `--promises`.
+Run `node bench/core.mts --attempt-optimizer` and repeat with
+`--promises` for promise counts. For Bun omit `--promises`.
+The [fixture](../bench/core.mts) compares direct attempts, a wrapper
+that hides both attempts from import analysis, and settled outcomes.
+The failure case maps a rejection or delegates a `Left`.
 
-Local samples on Node 26.14.0 and Bun 1.4.5, in millions of operations per
-second. Each timing is the median of seven batches of 16,384 calls after
-three warmups. The wrapper hides both attempts from import analysis.
+Each cell gives **success / failure** in millions of operations per
+second, except the last column. Local samples on Node 26.14.0 and Bun
+1.4.5 use seven batches of 16,384 calls after three warmups.
 
-| Wrapped path                                     | Node success / failure | Bun success / failure | Node promises success / failure |
-| ------------------------------------------------ | ---------------------: | --------------------: | ------------------------------: |
-| Interpreter                                      |            1.86 / 0.99 |           3.32 / 1.86 |                         14 / 18 |
-| Experimental lowering before the change          |            4.03 / 1.79 |           4.29 / 2.20 |                         16 / 14 |
-| Experimental lowering awaiting the iterator step |            6.04 / 2.01 |           6.23 / 2.86 |                         12 / 10 |
+| Path                          |        Node |         Bun | Node promises per call |
+| ----------------------------- | ----------: | ----------: | ---------------------: |
+| Direct attempts, interpreter  | 1.59 / 0.91 | 3.34 / 1.71 |                14 / 18 |
+| Direct attempts, lowered      | 4.98 / 1.57 | 5.13 / 2.21 |                14 / 18 |
+| Wrapped attempts, interpreter | 1.73 / 0.95 | 3.21 / 1.77 |                14 / 18 |
+| Wrapped attempts, lowered     | 4.89 / 1.59 | 4.89 / 2.11 |                14 / 18 |
+| Settled outcomes, interpreter | 1.80 / 1.32 | 2.74 / 2.17 |                12 / 17 |
+| Settled outcomes, lowered     | 6.07 / 3.26 | 5.99 / 3.22 |                14 / 18 |
 
-Awaiting the step avoids an extra promise boundary and intermediate
-`Right` on success. These immediate operations isolate scheduling costs.
-[Async lowering remains experimental](optimizer.md#async-steps).
+These immediate operations isolate scheduling costs. Preserving the
+iterator and completion boundaries costs extra promises for settled
+outcomes. [Async lowering remains experimental](optimizer.md#async-steps).
 
 ## More workloads
 
