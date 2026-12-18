@@ -45,6 +45,24 @@ To investigate retention, use the separate `retained` run. It holds weak
 references to sampled signals and reports how many remain live after GC.
 Bun does not expose the equivalent V8 allocation counter.
 
+### Void release allocation
+
+The [lease fixtures](../bench/allocations.mts) measure one acquisition with
+a synchronous or async void callback. Run `node bench/allocations.mts lease`
+and `node bench/allocations.mts lease-async`. On Node 26.14.0, nine paired
+fresh-process runs per fixture using the same benchmark on both revisions
+gave these medians of batch medians.
+
+| Release          | P0 (`4c73e20`) bytes | P1 bytes | P0 ns | P1 ns |
+| ---------------- | -------------------: | -------: | ----: | ----: |
+| Synchronous void |                4,357 |    4,329 |   840 |   823 |
+| Async void       |                4,408 |    4,384 |   840 |   826 |
+
+The initial typed release prototype allocated an extra 184 bytes on the
+synchronous path. Only explicit `{ release }` callbacks now need a result
+observer. The iterator also creates an empty terminal result only when
+needed. The small differences above are within the observed variation.
+
 ## Diagnostics under load
 
 Run `bun run bench:diagnostics` to compare the same jobs with tracing off
@@ -125,6 +143,26 @@ warmups. Lower is faster.
 Generator lowering accounts for most of the difference. This fixture isolates
 a synchronous bank operation. [The whole ferry](nightmare-vii.md) also pays for
 streaming, scheduling, cancellation and cleanup.
+
+## Wrapped async attempts
+
+The [two-step fixture](../bench/core.mts) checks success and mapped rejection
+against the interpreter. Run `node bench/core.mts --attempt-optimizer` and
+repeat with `--promises` for promise counts. For Bun omit `--promises`.
+
+Local samples on Node 26.14.0 and Bun 1.4.5, in millions of operations per
+second. Each timing is the median of seven batches of 16,384 calls after
+three warmups. The wrapper hides both attempts from import analysis.
+
+| Wrapped path                                     | Node success / failure | Bun success / failure | Node promises success / failure |
+| ------------------------------------------------ | ---------------------: | --------------------: | ------------------------------: |
+| Interpreter                                      |            1.86 / 0.99 |           3.32 / 1.86 |                         14 / 18 |
+| Experimental lowering before the change          |            4.03 / 1.79 |           4.29 / 2.20 |                         16 / 14 |
+| Experimental lowering awaiting the iterator step |            6.04 / 2.01 |           6.23 / 2.86 |                         12 / 10 |
+
+Awaiting the step avoids an extra promise boundary and intermediate
+`Right` on success. These immediate operations isolate scheduling costs.
+[Async lowering remains experimental](optimizer.md#async-steps).
 
 ## More workloads
 

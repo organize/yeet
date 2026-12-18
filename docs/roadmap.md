@@ -34,6 +34,16 @@ of the failure path. For shipped changes see the [release notes](https://github.
 - [x] [Replay a saved schedule](testing.md#replay-a-worker-schedule) with
       timeline decisions and report the first divergent enabled set.
 
+### P1
+
+- [x] Infer [returned release failures](concurrency.md#return-a-failure-from-release)
+      through acquisition, cleanup, diagnostics and exit decoding.
+- [x] Generate async attempt sequences and compare cancellation, identity,
+      effects and outcomes with the interpreter.
+- [x] [Measure wrapped attempts](benchmarks.md#wrapped-async-attempts) and
+      remove the extra suspension in experimental lowering.
+
 ## Research
 
-- [ ] Extend async lowering only with differential tests against the runtime.
+- [ ] Check remaining async suspension points, including generator unwinding,
+      before enabling async lowering by default.
