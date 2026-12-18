@@ -104,6 +104,41 @@ For a longer run, set `FC_RUNS=2500` and `FC_SEED=123` when running the property
 case now passes, fast-check can try additional candidates from the same
 shrink path. The report records the actual run count.
 
+## Cancel at each dependency boundary
+
+The [receipt experiment](../src/cancellation-sweep.test.ts) passes three
+ordinary functions to a retrying lookup. Only the test doubles for `open`,
+`read` and `close` know about gates. Each run gets a fresh connection log
+and parent signal. The first read reports `Busy` and the second succeeds.
+
+```sh
+bun test src/cancellation-sweep.test.ts
+node node_modules/vitest/vitest.mjs run src/cancellation-sweep.test.ts
+```
+
+A successful run records six gates. Race a single abort against those gates
+and enumerate the enabled choices, including an abort after settlement.
+Check an already cancelled parent separately.
+
+| When the parent cancels                   | Expected result                                  |
+| ----------------------------------------- | ------------------------------------------------ |
+| Before the lookup                         | `Aborted` without opening a connection           |
+| During either open or read                | `Aborted`, with every acquired connection closed |
+| During the first close                    | `Aborted` before the next attempt starts         |
+| During the last close or after settlement | The committed receipt                            |
+
+The second test deliberately skips cleanup when the parent is cancelled.
+The explorer shrinks a leak on the second connection to three decisions.
+Cancel while the first open is pending, let the open finish, then let the
+close finish. Replay against both implementations and both return `Aborted`.
+Only the broken one fails the `LeakedConnection` check. The test checks
+the actual effects at settlement because a release callback can return
+success without closing anything.
+
+This covers the explicit waits in this fixture. It cannot interrupt an
+arbitrary microtask or replay a live database. The lookup uses zero backoff
+so no real timer decides which gate is ready.
+
 ## Replay a worker schedule
 
 The [test-only explorer](../src/schedule.test-helper.ts) controls labeled
