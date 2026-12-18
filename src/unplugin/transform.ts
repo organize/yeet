@@ -74,6 +74,8 @@ type TransformState = {
   readonly moduleNames: readonly string[]
   readonly streamModuleNames: readonly string[]
   readonly helpers: Map<string, HelperIds>
+  asyncStep?: t.Identifier
+  unwind?: t.Identifier
   optimized: number
   bailed: number
 }
@@ -487,9 +489,41 @@ function lowerEitherCall(
   const helper = (key: HelperKey) =>
     getHelper(ensureHelpers(programPath, source, state, [key]), key)
   const rightHelper = helper('right')
-  rewriteYieldExpressions(fnPath, source, helper)
-  rewriteEitherReturns(fnPath, rightHelper, () => helper('isEither'))
-  appendFallthroughReturn(fnPath, rightHelper)
+  if (fnPath.node.async) {
+    const asyncHelper = (kind: 'asyncStep' | 'unwind') => {
+      const existing = state[kind]
+      if (existing) return t.cloneNode(existing)
+      const id = programPath.scope.generateUidIdentifier(kind)
+      // Async-from-sync iterators resolve the payload before the consumer
+      // awaits the step. Box it to avoid assimilating a thenable twice.
+      // On Left, the driver observes the yield and then calls return().
+      // A synchronous delegate also closes its own iterator. An Attempt
+      // already awaited next() and its cursor has no return method.
+      const source =
+        kind === 'asyncStep'
+          ? `async function ${id.name}(value) { return {value: await value} }`
+          : `async function ${id.name}(failure, attempt) {
+            if (attempt) {
+              await failure
+              await void 0
+              return failure
+            }
+            for await (const value of failure) {
+              await value
+              return failure
+            }
+          }`
+      programPath.unshiftContainer('body', parse(source).program.body)
+      state[kind] = id
+      return t.cloneNode(id)
+    }
+    rewriteYieldExpressions(fnPath, source, helper, asyncHelper)
+    lowerAsyncBody(fnPath, helper)
+  } else {
+    rewriteYieldExpressions(fnPath, source, helper)
+    rewriteEitherReturns(fnPath, rightHelper, () => helper('isEither'))
+    appendFallthroughReturn(fnPath, rightHelper)
+  }
   captureDefects(fnPath, helper('left'))
 
   const body = fnPath.node.body
@@ -499,6 +533,57 @@ function lowerEitherCall(
   )
   callPath.replaceWith(iife)
 }
+
+// The driver awaits next() after the generator has run its finalizers.
+// Await each explicit return inside the body (including return await p),
+// but classify its value only after that outer suspension.
+function lowerAsyncBody(
+  fn: NodePath<t.FunctionExpression>,
+  helper: (key: HelperKey) => t.Identifier,
+) {
+  fn.traverse({
+    Function(path) {
+      path.skip()
+    },
+    ReturnStatement(path) {
+      const arg = path.node.argument
+      if (!arg) return
+      const generated = (
+        path.node as t.ReturnStatement & { __yeetGenerated?: boolean }
+      ).__yeetGenerated
+      path.node.argument = t.objectExpression([
+        t.objectProperty(
+          t.identifier('value'),
+          generated ? arg : t.awaitExpression(arg),
+        ),
+      ])
+    },
+  })
+  const step = fn.scope.generateUidIdentifier('completion')
+  const value = fn.scope.generateUidIdentifier('value')
+  const body = t.arrowFunctionExpression([], fn.node.body, true)
+  fn.node.body = t.blockStatement([
+    constDeclaration(step, t.awaitExpression(t.callExpression(body, []))),
+    constDeclaration(
+      value,
+      t.optionalMemberExpression(
+        t.cloneNode(step),
+        t.identifier('value'),
+        false,
+        true,
+      ),
+    ),
+    t.returnStatement(
+      t.conditionalExpression(
+        t.callExpression(t.cloneNode(helper('isEither')), [t.cloneNode(value)]),
+        t.cloneNode(value),
+        t.callExpression(t.cloneNode(helper('right')), [t.cloneNode(value)]),
+      ),
+    ),
+  ])
+}
+
+type AsyncHelper = (kind: 'asyncStep' | 'unwind') => t.Identifier
 
 function lowerValidateCall(
   callPath: NodePath<t.CallExpression>,
@@ -1062,6 +1147,7 @@ function rewriteYieldExpressions(
   fnPath: NodePath<t.FunctionExpression>,
   source: string,
   helper: (key: HelperKey) => t.Identifier,
+  asyncHelper?: AsyncHelper,
 ): void {
   const rewrites: YieldRewrite[] = []
 
@@ -1075,13 +1161,7 @@ function rewriteYieldExpressions(
       // oxlint-disable-next-line typescript/no-unnecessary-condition
       if (statement === null || argument === null) return
       rewrites.push(
-        buildEitherYieldRewrite(
-          path,
-          statement,
-          source,
-          helper,
-          fnPath.node.async,
-        ),
+        buildEitherYieldRewrite(path, statement, source, helper, asyncHelper),
       )
     },
   })
@@ -1112,11 +1192,12 @@ function mappedFailure(
   path: NodePath<t.YieldExpression>,
   left: t.Identifier,
   expression: t.Expression,
-  condition?: t.Expression,
+  condition: t.Expression | undefined,
+  stop: (value: t.Expression) => t.ReturnStatement,
 ): t.TryStatement {
   const cause = path.scope.generateUidIdentifier('defect')
   const fail = (value: t.Expression) =>
-    generatedReturn(t.callExpression(t.cloneNode(left), [value]))
+    stop(t.callExpression(t.cloneNode(left), [value]))
   return t.tryStatement(
     t.blockStatement([
       condition ? t.ifStatement(condition, fail(expression)) : fail(expression),
@@ -1140,8 +1221,29 @@ function buildEitherYieldRewrite(
   statement: NodePath<t.Statement>,
   source: string,
   helper: (key: HelperKey) => t.Identifier,
-  asyncGenerator: boolean,
+  asyncHelper?: AsyncHelper,
 ): YieldRewrite {
+  const receive = (value: t.Expression) =>
+    asyncHelper
+      ? t.memberExpression(
+          t.awaitExpression(
+            t.callExpression(asyncHelper('asyncStep'), [value]),
+          ),
+          t.identifier('value'),
+        )
+      : value
+  const stop = (
+    value: t.Expression,
+    attempt: t.Expression = t.booleanLiteral(false),
+  ) =>
+    generatedReturn(
+      asyncHelper
+        ? t.awaitExpression(
+            t.callExpression(asyncHelper('unwind'), [value, attempt]),
+          )
+        : value,
+    )
+
   const intrinsic = getEitherIntrinsicCall(path, source)
   if (intrinsic === undefined || intrinsic === 'settled') {
     const argument = path.node.argument
@@ -1150,7 +1252,7 @@ function buildEitherYieldRewrite(
     }
 
     const temp = path.scope.generateUidIdentifier('yeet')
-    if (asyncGenerator && intrinsic !== 'settled') {
+    if (asyncHelper && intrinsic !== 'settled') {
       // A wrapper can hide an Attempt. Await its cursor step directly so
       // resumption does not cross an extra promise or allocate a Right.
       const input = path.scope.generateUidIdentifier('input')
@@ -1182,13 +1284,16 @@ function buildEitherYieldRewrite(
               t.unaryExpression('!', member(temp, 'done')),
               isTag(temp, 'Left'),
             ),
-            generatedReturn(choose(member(temp, 'value'), t.cloneNode(temp))),
+            stop(
+              choose(member(temp, 'value'), t.cloneNode(temp)),
+              t.cloneNode(attempt),
+            ),
           ),
         ],
         // A Right iterator awaits its payload. An async step returns data.
         replacement: choose(
           member(temp, 'value'),
-          t.awaitExpression(member(temp, 'value')),
+          receive(member(temp, 'value')),
         ),
       }
     }
@@ -1196,10 +1301,10 @@ function buildEitherYieldRewrite(
     return {
       path,
       statement,
-      replacement: asyncGenerator ? t.awaitExpression(payload) : payload,
+      replacement: receive(payload),
       prelude: [
         constDeclaration(temp, argument),
-        generatedLeftReturn(t.cloneNode(temp)),
+        t.ifStatement(isTag(temp, 'Left'), stop(t.cloneNode(temp))),
       ],
     }
   }
@@ -1229,7 +1334,7 @@ function buildEitherYieldRewrite(
         ),
         t.ifStatement(
           t.unaryExpression('!', member(step, 'done')),
-          generatedReturn(member(step, 'value')),
+          stop(member(step, 'value'), t.booleanLiteral(true)),
         ),
       ],
     }
@@ -1244,7 +1349,7 @@ function buildEitherYieldRewrite(
       removeStatement: isDirectYieldExpressionStatement(path),
       prelude: [
         constDeclaration(result, t.cloneNode(intrinsic.call.node, true)),
-        generatedReturn(t.cloneNode(result)),
+        stop(t.cloneNode(result)),
       ],
     }
   }
@@ -1254,9 +1359,7 @@ function buildEitherYieldRewrite(
     return {
       path,
       statement,
-      replacement: asyncGenerator
-        ? t.awaitExpression(t.cloneNode(value))
-        : t.cloneNode(value),
+      replacement: receive(t.cloneNode(value)),
       prelude: [constDeclaration(value, t.cloneNode(first, true))],
     }
   }
@@ -1288,6 +1391,7 @@ function buildEitherYieldRewrite(
         '!',
         t.callExpression(t.cloneNode(predicate), [t.cloneNode(value)]),
       ),
+      stop,
     )
   } else {
     bindings.push(constDeclaration(onFail, second))
@@ -1300,6 +1404,8 @@ function buildEitherYieldRewrite(
           path,
           helper('left'),
           t.callExpression(t.cloneNode(onFail), []),
+          undefined,
+          stop,
         ),
       ]),
     )
@@ -1307,12 +1413,13 @@ function buildEitherYieldRewrite(
   return {
     path,
     statement,
-    replacement: conditionOnly
-      ? t.unaryExpression('void', t.numericLiteral(0))
-      : asyncGenerator
-        ? t.awaitExpression(t.cloneNode(value))
+    replacement: receive(
+      conditionOnly
+        ? t.unaryExpression('void', t.numericLiteral(0))
         : t.cloneNode(value),
-    removeStatement: conditionOnly && isDirectYieldExpressionStatement(path),
+    ),
+    removeStatement:
+      !asyncHelper && conditionOnly && isDirectYieldExpressionStatement(path),
     prelude: [...bindings, fail],
   }
 }
@@ -1456,17 +1563,6 @@ function getValidateYieldInput(
   return t.isExpression(input) ? input : undefined
 }
 
-function generatedLeftReturn(temp: t.Identifier): t.IfStatement {
-  return t.ifStatement(
-    t.binaryExpression(
-      '===',
-      t.memberExpression(t.cloneNode(temp), t.identifier('_tag')),
-      t.stringLiteral('Left'),
-    ),
-    generatedReturn(t.cloneNode(temp)),
-  )
-}
-
 function generatedReturn(argument: t.Expression): t.ReturnStatement {
   const statement = t.returnStatement(argument)
   ;(
@@ -1591,12 +1687,8 @@ function rewriteEitherReturns(
       }
 
       const ret = path.scope.generateUidIdentifier('yeetReturn')
-      const value =
-        fnPath.node.async && !t.isAwaitExpression(argument)
-          ? t.awaitExpression(argument)
-          : argument
       path.replaceWithMultiple([
-        constDeclaration(ret, value),
+        constDeclaration(ret, argument),
         generatedReturn(
           t.conditionalExpression(
             t.callExpression(t.cloneNode(isEither()), [t.cloneNode(ret)]),

@@ -225,12 +225,19 @@ the suspension between completing the operation and resuming user code.
 An exception while constructing the mapper reaches any local catch first.
 A mapper that throws yields `Rejected`. A wrapper or local variable can hide
 an operation from static analysis, so generated code also checks for an
-attempt step at runtime. Other suspension points, including generator
-unwinding, can still differ in experimental builds. For example, queue
-an abort before starting a generator that delegates to `left(error)`
-inside `try`. The runtime sees the abort in `finally`, while the lowered
-branch can reach `finally` before that microtask runs. A caller awaiting
-the result can also resume earlier.
+attempt step at runtime.
+The lowered body awaits an explicit return inside the user's cleanup
+boundary. The caller observes the result after the finalizers finish.
+Synchronous delegates resolve their payload before delivering the step.
+On an early `Left`, the generated code also closes the synchronous iterator.
+The asynchronous attempt cursor has no return method.
+
+The [differential tests](../src/unplugin/transform.test.ts) queue cancellation
+at 16 successive positions across 20 bodies. They compare disposal, `finally`
+and caller resumption with the interpreter on Node and Bun. Keep the opt-in
+limited to known Yeet operations. A call to an arbitrary iterable can look
+like a call returning an `Either`, and the transform cannot prove its protocol.
+[Throughput and promise counts](benchmarks.md#wrapped-async-attempts) vary by path.
 
 For `ensure(value, guard, onFail)`, generated code evaluates all three
 arguments once in order. It calls the guard and only invokes the factory

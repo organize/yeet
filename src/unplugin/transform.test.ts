@@ -1261,17 +1261,31 @@ either(function* () { return 1 })`
     }
   })
 
-  it('keeps queued cancellation visible during async unwinding and settlement by default', async () => {
+  it('matches cancellation at async unwinding, disposal and settlement with and without lowering', async () => {
     for (const step of [
       "yield* left('missing')",
       "yield* attempt(() => left('missing'))",
       'yield* right(1); return 1',
       'return 1',
       'return await Promise.resolve(1)',
+      'return Promise.resolve(right(3))',
+      'return { then(resolve) { mark(); resolve(3) } }',
+      'return Promise.reject("oops")',
+      'return',
+      '',
       "throw new Error('test')",
+      "const miss = left('missing'); yield* miss",
+      "const saved = attempt(()=>left('missing')); yield* saved",
+      "yield* ensure(false, () => 'no')",
+      "yield* ensure(true, () => 'no'); mark(); return 2",
+      "yield* ensureNotNull(null, () => 'empty')",
+      'yield* right({ then(resolve) { mark(); resolve(3) } }); mark()',
+      'try { yield* right(Promise.reject(42)) } catch { mark() }',
+      "await using lease = {async [Symbol.asyncDispose](){mark(); await 1; mark()}}; yield* left('bad')",
+      'using lease = {[Symbol.dispose](){mark()}}; return 42',
     ]) {
       const source = `
-        import {attempt,either,left,right} from ${JSON.stringify(YEET_SOURCE)}
+        import {attempt,either,left,right,ensure,ensureNotNull} from ${JSON.stringify(YEET_SOURCE)}
         either(function* () { return 1 })
         export async function run(delay) {
           const controller = new AbortController()
@@ -1280,12 +1294,13 @@ either(function* () { return 1 })`
             else controller.abort()
           }
           queueMicrotask(cancel)
-          let closing
+          const marks=[]
+          const mark=()=>marks.push(controller.signal.aborted)
           const result = await either(async function* () {
             try { ${step} }
-            finally { closing = controller.signal.aborted }
+            finally { mark(); await 1; mark() }
           })
-          return [result._tag, closing, controller.signal.aborted]
+          return [result._tag, marks, controller.signal.aborted]
         }
       `
       const mixed = transformYeet(source, 'unwind.ts', {
@@ -1293,11 +1308,18 @@ either(function* () { return 1 })`
       })
       expect(mixed).toMatchObject({ optimized: 1, bailed: 1 })
       const runtime = await importCode(source)
-      const built = await importCode(mixed!.code)
-      for (let delay = 0; delay < 12; delay++) {
-        expect(await built.run(delay), `${step} at ${delay}`).toEqual(
-          await runtime.run(delay),
-        )
+      const lowered = transformYeet(source, 'unwind.ts', {
+        moduleNames: [YEET_SOURCE],
+        experimentalAsync: true,
+      })
+      expect(lowered, `${step}`).toMatchObject({ optimized: 2, bailed: 0 })
+      for (const fixture of [mixed, lowered]) {
+        const built = await importCode(fixture!.code)
+        for (let delay = 0; delay < 16; delay++) {
+          expect(await built.run(delay), `${step} at ${delay}`).toEqual(
+            await runtime.run(delay),
+          )
+        }
       }
     }
   })

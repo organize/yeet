@@ -170,11 +170,18 @@ if (process.argv.includes('--bounds')) {
   const { importBenchPair, cleanupBenchFixtures } =
     await import('./bench-fixture.ts')
   const source = `
-    import { either, attempt } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}
+    import { either, attempt, left, right } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}
     const read = async n => n + 1
     const write = async n => {
       if (!n) throw 'offline'
       return n
+    }
+    export function settled(n) {
+      return either(async function* () {
+        const cents = yield* right(n + 1)
+        if (!cents) { return yield* left({ _tag: 'Failed', cause: 'offline' }) }
+        return yield* right(cents)
+      })
     }
     const saved = (fn, map) => attempt(fn, map)
     export function wrapped(n) {
@@ -192,11 +199,12 @@ if (process.argv.includes('--bounds')) {
   `
   try {
     type Post = (n: number) => Promise<Either<unknown, number>>
-    const pair = await importBenchPair<{ post: Post; wrapped: Post }>(
-      source,
-      'attempt',
-    )
-    for (const variant of ['post', 'wrapped'] as const) {
+    const pair = await importBenchPair<{
+      post: Post
+      wrapped: Post
+      settled: Post
+    }>(source, 'attempt')
+    for (const variant of ['post', 'wrapped', 'settled'] as const) {
       for (const [label, n] of [
         ['success', 0],
         ['failure', -1],
