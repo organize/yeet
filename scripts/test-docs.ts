@@ -49,6 +49,15 @@ type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
 `
 
 const examples = {
+  release011: `
+${snippets('docs/releases/v0.11.0.md')('async function ledger')}
+assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')
+assert.equal(report.error.runs,2)
+assert.deepEqual(report.error.error, {_tag:'LostUpdate',posted:1})
+const repeated = await schedule(ledger,{replay: report.error.replay})
+assert.ok(repeated._tag === 'Right')
+assert.equal(repeated.value.outcome,1)
+`,
   scheduling: `
 ${snippets('docs/testing.md')('async function counter')}
 assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')

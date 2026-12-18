@@ -202,6 +202,11 @@ to consume named async iterable factories. Switching on `source` narrows
 take turns, with one outstanding read or buffered item per input. Leaving
 the loop aborts and joins readers before returning.
 
+For a release returning an Either, use `yield* signal.acquire(open, { release: close })`.
+A release failure can be primary or suppressed. In exit schemas, include
+the release tag in `error` and supply a `suppressed` schema for secondary
+release errors. Keep the two-function form for void cleanup.
+
 Use `yield* signal.acquire(factory, release)` for resources owned by the
 remaining scope. The factory is lazy, receives the owning
 `ScopeSignal`, and may return a raw value, `Either`, promise, or promised
@@ -518,7 +523,19 @@ formatTrace(trace.snapshot()) renders retained history and live work.
 Use named(label, callback) to identify tasks and explain(trace.snapshot())
 to follow primary failures and inspect failed releases per root.
 
+## Testing
+
+Import schedule and checkSchedules from `@big-time/yeet/testing`.
+Pass an async scenario receiving { gate, signal, abort }. Create fresh
+state per run. checkSchedules(scenario, check) explores explicit gate
+orders. The check returns an Either or a promise of one. A violation
+carries error, outcome, runs and replay. Use schedule(scenario, { replay,
+trace: true }) for a timeline. Real timers and I/O are outside the model.
+
 ## Build-time transform
+
+Async generators stay on the runtime by default. The experimentalAsync
+option can change cancellation timing during unwinding and settlement.
 
 The optional unplugin lowers supported inline generators in `either`,
 `validate`, `firstOf` and `collect`. It can fuse constructors, both forms
@@ -569,6 +586,7 @@ root types: Either Left Right InferE InferA Rejected Aborted Timeout Exit ExitEr
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
 /schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema
+/testing: schedule checkSchedules Controls Gate Decision Schedule Scenario ScheduleOptions ScheduleError Run CheckOptions CheckError Violation
 /diagnostics: createTrace formatTrace named explain RootExplanation TraceExplanation Trace TraceSnapshot TraceEvent TraceKind PendingOperation
 /stream: bytes text json chunks consume collectText lines ndjson sse
 ```
