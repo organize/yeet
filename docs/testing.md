@@ -139,6 +139,34 @@ This covers the explicit waits in this fixture. It cannot interrupt an
 arbitrary microtask or replay a live database. The lookup uses zero backoff
 so no real timer decides which gate is ready.
 
+### Race simultaneous releases
+
+The [concurrent fixture](../src/cancellation-sweep.test.ts) gives each
+`forkAll` child a read and a release gate. A local function preserves the
+literal value and release error of each reader. The call site needs no
+task interfaces or explicit error union.
+
+```ts
+const ledger = reader('ledger', 42, flush)
+const audit = reader('audit', 'ok', archive)
+const result = await scoped(signal, async function* (owner) {
+  return yield* await owner.forkAll([ledger, audit])
+})
+```
+
+TypeScript infers the success tuple `[42, 'ok']` and both release tags.
+The test explores all 30 orders of the four gates and one parent abort,
+then replays each with tracing. It repeats the sweep with a throwing audit
+release. A separate sweep covers 630 orders with three readers whose
+releases all return typed failures.
+
+The smallest race needs two releases. Let the ledger fail to flush, cancel
+the parent while it waits for the audit, then let the audit fail to close.
+The parent reports `Aborted`. Both release failures must survive exactly
+once as `Rejected` causes. The audit reports directly after cancellation.
+The interrupted join supplies the earlier ledger failure. If both closes
+finish before cancellation, the first failure stays primary.
+
 ## Replay a worker schedule
 
 The [test-only explorer](../src/schedule.test-helper.ts) controls labeled

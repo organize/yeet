@@ -5,6 +5,11 @@ import {
   ensure,
   left,
   retry,
+  rejected,
+  scoped,
+  suppressed,
+  type Exit,
+  type ScopeSignal,
   right,
   type Either,
   type InferE,
@@ -179,4 +184,122 @@ it('shrinks a skipped close and replays the same decisions against the repair', 
     )
     expect(replay.value.timeline).toContain('choose abort#1')
   }
+})
+
+// Only the dependencies know where the controllable waits are. The task
+// factory preserves each success literal and the error returned by release.
+function readers({ gate, abort }: Controls, throwAudit = false) {
+  const released: string[] = []
+  function reader<const A, const E>(
+    name: string,
+    value: A,
+    failure: E,
+    throws = false,
+  ) {
+    return async function* (child: ScopeSignal) {
+      const connection = yield* child.acquire(() => name, {
+        async release(id) {
+          await gate(`close ${id}`)
+          released.push(id)
+          if (throws) throw failure
+          return left(failure)
+        },
+      })
+      await gate(`read ${connection}`)
+      return value
+    }
+  }
+  const ledger = reader('ledger', 42, flush)
+  const audit = reader('audit', 'ok', archive, throwAudit)
+  const cancel = gate('abort').then(() => abort(reason))
+  return { ledger, audit, reader, released, cancel }
+}
+
+const flush = { _tag: 'FlushFailed' } as const
+const archive = { _tag: 'ArchiveFailed' } as const
+
+function reconciliation(throwAudit: boolean) {
+  return async (controls: Controls) => {
+    const { ledger, audit, released, cancel } = readers(controls, throwAudit)
+    const result = await scoped(controls.signal, async function* (owner) {
+      return yield* await owner.forkAll([ledger, audit])
+    })
+    const atSettlement = [...released]
+    await cancel
+    return { result, atSettlement }
+  }
+}
+
+it.each([false, true])(
+  'keeps both concurrent release failures across cancellation (throw audit: %s)',
+  async (throwAudit) => {
+    const scenario = reconciliation(throwAudit)
+    let count = 0
+    for await (const { decisions, outcome } of enumerate(scenario)) {
+      const { result, atSettlement } = outcome
+      expectTypeOf(result).toEqualTypeOf<
+        Exit<never, [42, 'ok'], unknown, unknown, typeof flush | typeof archive>
+      >()
+      const order = decisions.map((d) => d.selected)
+      const firstClose = order.findIndex((s) => s.startsWith('close '))
+      const auditFirst = order[firstClose] === 'close audit#1'
+      expect(atSettlement).toEqual(
+        auditFirst ? ['audit', 'ledger'] : ['ledger', 'audit'],
+      )
+      const first = auditFirst ? archive : flush
+      const second = auditFirst ? flush : archive
+      const cancel = order.indexOf('abort#1')
+      if (cancel === order.length - 1) {
+        const primary = auditFirst && throwAudit ? rejected(first) : first
+        expect(result).toEqual(left(suppressed(primary, [rejected(second)])))
+      } else {
+        // Late children report directly. Earlier cleanup arrives with the
+        // interrupted join, after any direct reports.
+        const failures = cancel < firstClose ? [first, second] : [second, first]
+        expect(result, order.join(' ')).toEqual(
+          left(suppressed({ _tag: 'Aborted', reason }, failures.map(rejected))),
+        )
+      }
+      const traced = await schedule(scenario, {
+        replay: { decisions },
+        trace: true,
+      })
+      if (traced._tag === 'Left') throw new Error(JSON.stringify(traced.error))
+      expect(traced.value.outcome).toEqual(outcome)
+      count++
+    }
+    expect(count).toBe(30)
+  },
+)
+
+it('retains all three releases even when a losing sibling closed before cancellation', async () => {
+  const indexFailure = { _tag: 'IndexFailed' } as const
+  const scenario = async (controls: Controls) => {
+    const { ledger, audit, reader, cancel } = readers(controls)
+    const index = reader('index', true, indexFailure)
+    const result = await scoped(controls.signal, async function* (owner) {
+      return yield* await owner.forkAll([ledger, audit, index])
+    })
+    await cancel
+    return result
+  }
+
+  let count = 0
+  for await (const { outcome, decisions } of enumerate(scenario)) {
+    if (outcome._tag !== 'Left' || outcome.error._tag !== 'Suppressed')
+      throw new Error(JSON.stringify({ decisions, outcome }))
+    const { error, suppressed } = outcome.error
+    const interrupted = decisions.at(-1)?.selected !== 'abort#1'
+    expect(error._tag === 'Aborted').toBe(interrupted)
+    const failures = suppressed.map((e) =>
+      e._tag === 'Rejected' ? e.cause : e,
+    )
+    if (!interrupted) failures.push(error)
+    expect(failures).toHaveLength(3)
+    expect(failures).toEqual(
+      expect.arrayContaining([flush, archive, indexFailure]),
+    )
+    count++
+  }
+  expect(count).toBe(630)
 })

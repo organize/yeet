@@ -363,7 +363,9 @@ export class Scope {
     this.#recordedCleanupFailures ??= []
     this.#recordedCleanupFailures.push(...cleanupFailures)
     const failure = leftFromCleanupFailures(cleanupFailures, this.#failure)
-    if (failure && !this.#failure && returned)
+    // A thrown disposer and a thrown body can both produce Rejected.
+    // An interrupted join needs to distinguish cleanup from a body error.
+    if (failure && !this.#failure)
       recordReleaseOutcome(failure, cleanupFailures)
     return failure
   }

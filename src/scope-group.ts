@@ -10,6 +10,7 @@ import {
 } from './async.ts'
 import { type Left, left, right } from './either.ts'
 import {
+  cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
   leftFromCleanupFailures,
   withSuppressed,
@@ -99,10 +100,18 @@ export function forkGroup(
           failure ? payload : siblingSettled(),
           winner,
         ).then((cleanup) => {
-          // A parent abort already owns the outcome. The task handles have
-          // reported their late cleanup failures to this scope as they settled.
-          const interrupted = owner.currentFailure()
-          if (interrupted) {
+          if (owner.currentFailure()) {
+            // Closing scopes already snapshot their outstanding children.
+            // For an interrupted join, recover children that released before
+            // cancellation and exclude late reports from the child observers.
+            if (!owner.closing) {
+              const recorded = owner.currentCleanupFailures()
+              const early = failure && cleanupFailuresFromOutcome(failure, true)
+              const failures = early?.length ? [...early, ...cleanup] : cleanup
+              owner.appendCleanupFailures(
+                failures.filter((error) => !recorded.includes(error)),
+              )
+            }
             resolve(left(aborted(owner.signal.reason)))
             return
           }
