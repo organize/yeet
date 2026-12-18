@@ -13,6 +13,7 @@ import {
   Right,
   right,
 } from './either.ts'
+import { type OutcomePromise } from './outcome-promise.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { StreamCloseFailure } from './stream-close.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
@@ -24,7 +25,7 @@ export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
   source: (signal: AbortSignal) => AsyncIterable<T>,
   consumers: C,
   options: { readonly maxLag: number },
-) => Promise<
+) => OutcomePromise<
   ScopedExit<
     InferE<Awaited<ReturnType<C[keyof C]>>>,
     { -readonly [K in keyof C]: Value<Awaited<ReturnType<C[K]>>> }

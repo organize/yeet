@@ -14,6 +14,7 @@ import {
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
 import { type Either, type InferE, type Left, left } from './either.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import {
   NO_CLEANUP_FAILURES,
   recordReleaseOutcome,
@@ -145,12 +146,14 @@ export class Scope {
     options: Parameters<typeof broadcast>[3],
   ) {
     const trace = this.trace?.child('broadcast')
-    return this.startScopedTask(
-      // oxlint-disable-next-line typescript/promise-function-async
-      (child: ScopeSignal) =>
-        broadcast(child, source, consumers, options, trace),
-      trace,
-    ).promise
+    return delegable(
+      this.startScopedTask(
+        // oxlint-disable-next-line typescript/promise-function-async
+        (child: ScopeSignal) =>
+          broadcast(child, source, consumers, options, trace),
+        trace,
+      ).promise,
+    )
   }
 
   fail(
@@ -376,24 +379,28 @@ export class Scope {
     if (this.closing || this.signal.aborted)
       return yield* left(aborted(this.signal.reason))
     const trace = this.trace?.task('spawn', task)
-    const outcome = this.startScopedTask(task, trace).promise.then((result) => {
-      try {
-        if (result._tag === 'Left')
-          this.fail(result, undefined, undefined, trace?.ended)
-        return result
-      } catch (cause) {
-        const failure = toRejectedLeft(cause)
-        this.fail(failure)
-        return failure
-      }
-    })
+    const outcome = delegable(
+      this.startScopedTask(task, trace).promise.then((result) => {
+        try {
+          if (result._tag === 'Left')
+            this.fail(result, undefined, undefined, trace?.ended)
+          return result
+        } catch (cause) {
+          const failure = toRejectedLeft(cause)
+          this.fail(failure)
+          return failure
+        }
+      }),
+    )
     // oxlint-disable-next-line typescript/promise-function-async
     return { join: () => outcome }
   }
 
   // oxlint-disable-next-line typescript/promise-function-async
-  #forkScopedTask<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>> {
-    return this.startScopedTask(task, this.trace?.task('fork', task)).promise
+  #forkScopedTask<E, A>(task: ScopeTask<E, A>): OutcomePromise<Exit<E, A>> {
+    return delegable(
+      this.startScopedTask(task, this.trace?.task('fork', task)).promise,
+    )
   }
 
   startScopedTask<E, A>(
@@ -471,11 +478,11 @@ export type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Ret>
  */
 export function scoped<Eff extends Either<any, any>, Ret>(
   body: ScopeBody<Eff, Ret>,
-): Promise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
+): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
 export function scoped<Eff extends Either<any, any>, Ret>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret>,
-): Promise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
+): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
 // oxlint-disable-next-line typescript/promise-function-async
 export function scoped<Eff extends Either<any, any>, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
@@ -483,14 +490,16 @@ export function scoped<Eff extends Either<any, any>, Ret>(
 ): Promise<Either<any, any>> {
   const run = typeof parentOrBody === 'function' ? parentOrBody : body
   if (!run)
-    return Promise.resolve(
-      toRejectedLeft(new TypeError('scoped requires an async generator')),
+    return delegable(
+      Promise.resolve(
+        toRejectedLeft(new TypeError('scoped requires an async generator')),
+      ),
     )
   try {
     const parent = typeof parentOrBody === 'function' ? undefined : parentOrBody
     const scope = new Scope(parent, traceOf(parent)?.task('scoped', run))
-    return runScoped(run, scope)
+    return delegable(runScoped(run, scope))
   } catch (cause) {
-    return Promise.resolve(toRejectedLeft(cause))
+    return delegable(Promise.resolve(toRejectedLeft(cause)))
   }
 }

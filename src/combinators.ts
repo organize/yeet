@@ -13,6 +13,7 @@ import {
   type NamedInputs,
   type NamedMember,
 } from './named-inputs.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 
 export { either } from './flow.ts'
 export { scoped } from './scope.ts'
@@ -145,7 +146,11 @@ type HasAsyncAllInput<T> =
     : false
 
 type Settled<T, Result> =
-  HasAsyncAllInput<T> extends true ? Promise<Result> : Result
+  HasAsyncAllInput<T> extends true
+    ? [Result] extends [Either<unknown, unknown>]
+      ? OutcomePromise<Result>
+      : Promise<Result>
+    : Result
 
 /**
  * Runs `Either` values and `Promise<Either>` values together, returning the
@@ -159,7 +164,7 @@ type Settled<T, Result> =
  * @example
  * ```ts
  * const result = await either(async function* () {
- *   const [user, settings] = yield* await all([
+ *   const [user, settings] = yield* all([
  *     fetchUser(id),
  *     fetchSettings(id),
  *   ])
@@ -182,17 +187,20 @@ export function all(
     | Record<PropertyKey, AllInput<any, any>>,
 ): unknown {
   try {
-    if (Array.isArray(inputs)) return settleInputs(inputs, finishAll)
+    if (Array.isArray(inputs))
+      return batchResult(settleInputs(inputs, finishAll))
     const keys = inputKeys(inputs)
-    return settleInputs(
-      inputs,
-      (results) => {
-        const outcome = finishAll(results)
-        return outcome._tag === 'Left'
-          ? outcome
-          : right(namedValues(keys, outcome.value))
-      },
-      keys,
+    return batchResult(
+      settleInputs(
+        inputs,
+        (results) => {
+          const outcome = finishAll(results)
+          return outcome._tag === 'Left'
+            ? outcome
+            : right(namedValues(keys, outcome.value))
+        },
+        keys,
+      ),
     )
   } catch (cause) {
     return toRejectedLeft(cause)
@@ -213,6 +221,12 @@ export function collectAll<const T extends readonly AllInput<any, any>[]>(
 ): Settled<T, Collected<AllError<T[number]> | Rejected, AllValue<T[number]>>>
 export function collectAll(inputs: readonly AllInput<any, any>[]): unknown {
   return settleInputs(inputs, finishCollectAll)
+}
+
+function batchResult<T extends Either<unknown, unknown>>(
+  result: T | Promise<T>,
+): T | OutcomePromise<T> {
+  return result instanceof Promise ? delegable(result) : result
 }
 
 function settleInputs<T>(

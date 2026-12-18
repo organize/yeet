@@ -1,5 +1,6 @@
 import { toRejectedLeft } from './async.ts'
 import { isEither, left, right, type Either, type InferE } from './either.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import { mulberry32 } from './random.ts'
 import {
   runSchedule,
@@ -25,9 +26,17 @@ export type {
 } from './schedule.ts'
 
 /** Run once, choosing the first enabled gate unless replaying a saved schedule. */
-export async function schedule<T>(
+export function schedule<T>(
   scenario: Scenario<T>,
   options: ScheduleOptions = {},
+): OutcomePromise<Either<ScheduleError, Run<T>>> {
+  return delegable(observeSchedule(scenario, options))
+}
+
+// Preserve the public async boundary around the internal schedule driver.
+async function observeSchedule<T>(
+  scenario: Scenario<T>,
+  options: ScheduleOptions,
 ): Promise<Either<ScheduleError, Run<T>>> {
   return runSchedule(scenario, options)
 }
@@ -169,7 +178,7 @@ async function minimize<E, T, P>(
 }
 
 type Verdict<C> = C | PromiseLike<C>
-type Report<E, T, P = undefined> = Promise<
+type Report<E, T, P = undefined> = OutcomePromise<
   Either<CheckError<E, T, P>, { readonly runs: number; readonly seed?: number }>
 >
 
@@ -187,11 +196,19 @@ export function checkSchedules<T, C extends Either<unknown, unknown>>(
   check: (outcome: T, schedule: Schedule) => Verdict<C>,
   options?: CheckOptions,
 ): Report<InferE<C>, T>
-export async function checkSchedules<P, T, C extends Either<unknown, unknown>>(
+export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
   scenario: (controls: Controls, input: P) => Promise<T>,
   check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
   options: CheckOptions & Partial<GeneratedOptions<P>> = {},
 ): Report<InferE<C>, T, P> {
+  return delegable(explore(scenario, check, options))
+}
+
+async function explore<P, T, C extends Either<unknown, unknown>>(
+  scenario: (controls: Controls, input: P) => Promise<T>,
+  check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
+  options: CheckOptions & Partial<GeneratedOptions<P>> = {},
+): Promise<Awaited<Report<InferE<C>, T, P>>> {
   const {
     maxRuns = 1000,
     limit = 256,

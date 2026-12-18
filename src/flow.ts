@@ -1,3 +1,5 @@
+export type { OutcomePromise } from './outcome-promise.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 export { match } from './match.ts'
 export { recover } from './recover.ts'
 import type { Either, InferE } from './either.ts'
@@ -33,14 +35,20 @@ export function either<Eff extends Either<any, any>, Ret>(
  */
 export function either<Eff extends Either<any, any>, Ret>(
   fn: () => AsyncGenerator<Eff, Ret>,
-): Promise<Either<Rejected | InferE<Eff> | InferE<Ret>, OutcomeValue<Ret>>>
+): OutcomePromise<
+  Either<Rejected | InferE<Eff> | InferE<Ret>, OutcomeValue<Ret>>
+>
 export function either(
   fn: () => Generator<Either<any, any>> | AsyncGenerator<Either<any, any>>,
 ): Either<unknown, unknown> | Promise<Either<unknown, unknown>> {
   try {
     const gen = fn()
-    return Symbol.asyncIterator in gen ? runAsync(gen) : runSync(gen)
+    return Symbol.asyncIterator in gen ? delegable(runAsync(gen)) : runSync(gen)
   } catch (cause) {
     return toRejectedLeft(cause)
   }
 }
+
+// Lowered async bodies already produce a native promise of a settled outcome.
+// Keep the optimizer hook off the public TypeScript surface.
+Object.defineProperty(either, '_async', { value: delegable })

@@ -61,7 +61,7 @@ type EitherIntrinsicName =
   | 'ensureNotNull'
   | 'left'
   | 'right'
-type HelperKey = 'isEither' | 'left' | 'right'
+type HelperKey = 'either' | 'isEither' | 'left' | 'right'
 type StreamItemHelperName = 'chunks' | 'lines' | 'ndjson' | 'sse'
 
 type HelperIds = {
@@ -118,6 +118,7 @@ const STREAM_ITEM_HELPERS = new Set<StreamItemHelperName>([
   'sse',
 ])
 const HELPER_IMPORTS = {
+  either: 'either',
   isEither: 'isEither',
   left: 'left',
   right: 'right',
@@ -531,7 +532,11 @@ function lowerEitherCall(
     t.arrowFunctionExpression([], body, fnPath.node.async),
     [],
   )
-  callPath.replaceWith(iife)
+  callPath.replaceWith(
+    fnPath.node.async
+      ? t.callExpression(member(helper('either'), '_async'), [iife])
+      : iife,
+  )
 }
 
 // The driver awaits next() after the generator has run its finalizers.
@@ -1256,6 +1261,7 @@ function buildEitherYieldRewrite(
       // A wrapper can hide an Attempt. Await its cursor step directly so
       // resumption does not cross an extra promise or allocate a Right.
       const input = path.scope.generateUidIdentifier('input')
+      const tag = path.scope.generateUidIdentifier('tag')
       const attempt = path.scope.generateUidIdentifier('attempt')
       const choose = (yes: t.Expression, no: t.Expression) =>
         t.conditionalExpression(t.cloneNode(attempt), yes, no)
@@ -1264,11 +1270,12 @@ function buildEitherYieldRewrite(
         statement,
         prelude: [
           constDeclaration(input, argument),
+          constDeclaration(tag, member(input, '_tag')),
           constDeclaration(
             attempt,
             t.binaryExpression(
               '===',
-              member(input, '_tag'),
+              t.cloneNode(tag),
               t.stringLiteral('Attempt'),
             ),
           ),
@@ -1276,7 +1283,17 @@ function buildEitherYieldRewrite(
             temp,
             choose(
               t.awaitExpression(t.callExpression(member(input, 'step'), [])),
-              t.cloneNode(input),
+              // A delegated outcome can be a native promise. Resolve it before
+              // applying the same payload and unwind steps as yield* await.
+              t.conditionalExpression(
+                t.binaryExpression(
+                  '===',
+                  t.cloneNode(tag),
+                  t.unaryExpression('void', t.numericLiteral(0)),
+                ),
+                t.awaitExpression(t.cloneNode(input)),
+                t.cloneNode(input),
+              ),
             ),
           ),
           t.ifStatement(

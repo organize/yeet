@@ -4,6 +4,7 @@ import {
   resource,
   scoped,
   type Either,
+  type OutcomePromise,
   type Exit,
   type Rejected,
   type Timeout,
@@ -19,6 +20,7 @@ import {
   either,
   isLeft,
   isRight,
+  match,
   left,
   right,
   type InferA,
@@ -80,7 +82,7 @@ const flow = either(function* () {
   return yield* read()
 })
 const group = await scoped(async function* (signal) {
-  return yield* await signal.forkAll([() => read(), () => right(true)])
+  return yield* signal.forkAll([() => read(), () => right(true)])
 })
 const batch = all([read, () => right(true)])
 const limited = deadline({ ms: 5000 }, async function* () {
@@ -90,7 +92,33 @@ assert(
   isRight(flow) && isRight(group) && isRight(batch) && isRight(await limited),
 )
 
-const parsed = await parse(eitherSchema(), miss.toJSON())
+const operation = parse(eitherSchema(), miss.toJSON())
+const parsed = await operation
+const delegated = await either(async function* () {
+  return { decoded: yield* operation }
+})
+assert(
+  match(delegated, {
+    Right: ({ decoded }) => decoded instanceof Left,
+    InvalidInput: () => false,
+    Rejected: () => false,
+  }),
+)
+const namedGroup = await scoped(async function* (owner) {
+  return yield* owner.forkAll({
+    value: (child) => right(child.aborted ? 0 : 42),
+    name: async () => right('ok'),
+  })
+})
+assert(
+  isRight(namedGroup) &&
+    namedGroup.value.name === 'ok' &&
+    namedGroup.value.value === 42,
+)
+const namedBatch = all({ id: right(42), valid: () => right(true) })
+assert(
+  isRight(namedBatch) && namedBatch.value.id === 42 && namedBatch.value.valid,
+)
 assert(isRight(parsed) && parsed.value instanceof Left)
 const drain = await consume(
   (async function* () {
@@ -153,7 +181,9 @@ export type Contracts = [
   Check<Same<InferE<typeof flow>, 'Missing' | Rejected>>,
   Check<Same<typeof group, Exit<'Missing', [number, boolean]>>>,
   Check<Same<typeof batch, Either<'Missing' | Rejected, [number, boolean]>>>,
-  Check<Same<typeof limited, Promise<Exit<'Missing' | Timeout, number>>>>,
+  Check<
+    Same<typeof limited, OutcomePromise<Exit<'Missing' | Timeout, number>>>
+  >,
   Check<
     Same<
       typeof drain,

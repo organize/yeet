@@ -7,6 +7,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { type Either, type SerializedEither, left, right } from './either.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 
 const VENDOR = 'yeet'
 
@@ -47,7 +48,7 @@ export type InvalidInput = {
 
 /**
  * Run a Standard Schema against unknown input and return its transformed output.
- * Both synchronous and asynchronous validators produce a promise.
+ * Await the native promise to inspect the outcome, or delegate it with yield*.
  *
  * Invalid data yields `Left<InvalidInput>` with the original issues. A throw
  * or rejection from the validator yields `Left<Rejected>`. A decoded outcome
@@ -55,10 +56,18 @@ export type InvalidInput = {
  *
  * @example
  * ```ts
- * const ticket = yield* await parse(ticketSchema, row)
+ * const ticket = yield* parse(ticketSchema, row)
  * ```
  */
-export async function parse<Output>(
+// oxlint-disable-next-line typescript/promise-function-async
+export function parse<Output>(
+  schema: StandardSchemaV1<unknown, Output>,
+  input: unknown,
+): OutcomePromise<Either<InvalidInput | Rejected, Output>> {
+  return delegable(validate(schema, input))
+}
+
+async function validate<Output>(
   schema: StandardSchemaV1<unknown, Output>,
   input: unknown,
 ): Promise<Either<InvalidInput | Rejected, Output>> {

@@ -1,3 +1,4 @@
+export type { OutcomePromise } from './outcome-promise.ts'
 export { match } from './match.ts'
 export { resource, type Resource } from './resource.ts'
 export { recover } from './recover.ts'

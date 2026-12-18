@@ -1,0 +1,61 @@
+import type { Either, InferA, InferE, Left } from './either.ts'
+
+/** A native promise of an outcome. Await to inspect, delegate to propagate. */
+export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
+  AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
+
+// Match the suspension points of yield* await outcome.
+// Async-from-sync awaits both the yielded Left and the iterator return.
+// A shared promise needs a fresh cursor for every consumer.
+class Cursor<E, A> {
+  #pending: Promise<Either<E, A>> | undefined
+  constructor(pending: Promise<Either<E, A>>) {
+    this.#pending = pending
+  }
+  async return(
+    value?: Awaited<A> | PromiseLike<Awaited<A>>,
+  ): Promise<IteratorReturnResult<Awaited<A>>> {
+    this.#pending = undefined
+    return { done: true, value: (await value) as Awaited<A> }
+  }
+  async next(): Promise<IteratorResult<Left<E>, Awaited<A>>> {
+    const pending = this.#pending
+    if (!pending) return { done: true, value: undefined as never }
+    this.#pending = undefined
+    const outcome = await pending
+    if (outcome._tag === 'Left') {
+      await Promise.resolve()
+      return { done: false, value: outcome }
+    }
+    return { done: true, value: await outcome.value }
+  }
+}
+
+function cursor<E, A>(this: Promise<Either<E, A>>) {
+  return new Cursor(this)
+}
+
+// Inherit the native constructor, species and then. Only promises created
+// by Yeet get this prototype. Chaining produces ordinary native promises.
+const prototype: object = Object.freeze(
+  Object.create(Promise.prototype, {
+    [Symbol.asyncIterator]: { value: cursor },
+  }) as object,
+)
+
+// A subclass or custom species can return a borrowed object from then().
+export function nativePromise(value: object): value is Promise<unknown> {
+  const parent: unknown = Object.getPrototypeOf(value)
+  return (
+    (parent === Promise.prototype || parent === prototype) &&
+    !Object.hasOwn(value, 'constructor')
+  )
+}
+
+// oxlint-disable-next-line typescript/promise-function-async
+export function delegable<T extends Either<unknown, unknown>>(
+  owned: Promise<T>,
+): OutcomePromise<T> {
+  Object.setPrototypeOf(owned, prototype)
+  return owned as OutcomePromise<T>
+}

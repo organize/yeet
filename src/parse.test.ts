@@ -245,3 +245,93 @@ it('preserves a failed cleanup validation with an empty issue list', async () =>
   })
   expect(outcome).toEqual(left({ _tag: 'InvalidInput', issues: [] }))
 })
+
+it('shares a native promise across observation, repeated delegation and concurrent joins', async () => {
+  let calls = 0
+  const parsed = parse(
+    {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        async validate() {
+          calls++
+          return { value: 42 }
+        },
+      },
+    },
+    null,
+  )
+  expect(Promise.resolve(parsed)).toBe(parsed)
+  expect(parsed.constructor).toBe(Promise)
+  const read = async function* () {
+    const a = yield* parsed
+    const b = yield* parsed
+    return a + b
+  }
+  const [observed, first, second] = await Promise.all([
+    parsed,
+    either(read),
+    either(read),
+  ])
+  expectTypeOf(first).toEqualTypeOf<Either<InvalidInput | Rejected, number>>()
+  expect(observed).toBe(await parsed)
+  expect(first).toEqual(right(84))
+  expect(second).toEqual(first)
+  expect(calls).toBe(1)
+})
+
+it('preserves nested outcomes and shares the original Left with every cursor', async () => {
+  const nested = parse(
+    eitherSchema({ error: z.literal('Missing'), value: z.number() }),
+    { _tag: 'Left', error: 'Missing' },
+  )
+  const result = await either(async function* () {
+    return { saved: yield* nested }
+  })
+  expect(result).toEqual(right({ saved: left('Missing') }))
+  const invalid = parse(z.number(), 'no')
+  const fail = async function* () {
+    return yield* invalid
+  }
+  expect(await either(fail)).toBe(await invalid)
+  expect(await either(fail)).toBe(await invalid)
+})
+
+it('matches yield* await across success, failure and cancellation during unwind', async () => {
+  for (const input of [42, null, 'reject', 'thenable']) {
+    const schema: StandardSchemaV1<unknown, number | Promise<number>> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        async validate(value) {
+          if (value === 'reject') throw new Error('offline')
+          if (value === 'thenable') return { value: Promise.resolve(42) }
+          if (typeof value === 'number') return { value }
+          return { issues: [{ message: 'no' }] }
+        },
+      },
+    }
+    async function run(direct: boolean, delay: number) {
+      const controller = new AbortController()
+      const events: string[] = []
+      function cancel() {
+        if (delay-- > 0) queueMicrotask(cancel)
+        else controller.abort('stop')
+      }
+      queueMicrotask(cancel)
+      const result = await either(async function* () {
+        try {
+          const job = parse(schema, input)
+          const value = direct ? yield* job : yield* await job
+          events.push(String(value), String(controller.signal.aborted))
+          return value
+        } finally {
+          events.push('finally', String(controller.signal.aborted))
+        }
+      })
+      return [result._tag, ...events, controller.signal.aborted]
+    }
+    for (let i = 0; i < 16; i++)
+      expect(await run(true, i)).toEqual(await run(false, i))
+  }
+})

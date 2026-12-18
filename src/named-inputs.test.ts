@@ -7,6 +7,7 @@ import {
   right,
   scoped,
   type Either,
+  type OutcomePromise,
   type Exit,
   type Rejected,
   type ScopeSignal,
@@ -27,7 +28,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
     last: Promise.resolve(right(false)),
   })
   expectTypeOf(batch).toEqualTypeOf<
-    Promise<
+    OutcomePromise<
       Either<
         Rejected | 'Missing',
         { first: number; second: string; last: boolean }
@@ -49,9 +50,9 @@ it('preserves independent types, symbols, and key order across named joins', asy
       },
     })
     expectTypeOf(tasks).toEqualTypeOf<
-      Promise<Exit<'Missing', { id: number; [token]: string }>>
+      OutcomePromise<Exit<'Missing', { id: number; [token]: string }>>
     >()
-    return yield* await tasks
+    return yield* tasks
   })
   expect(joined).toEqual(sync)
 })
@@ -88,14 +89,14 @@ it('observes every named input but chooses the first failure in key order', asyn
 it('labels tasks by key, respects explicit labels, and creates safe own properties', async () => {
   const trace = createTrace()
   const observed = await scoped(trace.signal, async function* (s) {
-    const empty = yield* await s.forkAll({})
+    const empty = yield* s.forkAll({})
     expect(empty).toEqual({})
     const tasks = {
       ['__proto__']: () => right('safe'),
       second: named('custom', () => right(2)),
     }
     Object.defineProperty(tasks, 'hidden', { value: () => left('bad') })
-    return yield* await s.forkAll(tasks)
+    return yield* s.forkAll(tasks)
   })
   if (observed._tag === 'Left') throw new Error('expected success')
   expect(Object.keys(observed.value)).toEqual(['__proto__', 'second'])
@@ -113,7 +114,7 @@ it('cancels named siblings and joins typed cleanup before returning the failure'
   const flush = { _tag: 'FlushFailed' } as const
   const events: string[] = []
   const result = await scoped(async function* (s) {
-    return yield* await s.forkAll({
+    return yield* s.forkAll({
       worker: async function* (child) {
         yield* child.acquire(() => 1, {
           release: () => {
@@ -158,7 +159,7 @@ it('joins already launched children if a later task getter fails', async () => {
   const cause = new Error('task unavailable')
   const events: string[] = []
   const result = await scoped(async function* (s) {
-    return yield* await s.forkAll({
+    return yield* s.forkAll({
       async first(child) {
         await new Promise<void>((resolve) =>
           child.addEventListener('abort', () => resolve()),
@@ -188,7 +189,7 @@ it('retains the failure union when alternative task records have no shared key',
     const result = all(tasks)
     expectTypeOf(result).toEqualTypeOf<Either<Failures | Rejected, Values>>()
     const joined = await scoped(async function* (owner) {
-      return yield* await owner.forkAll(tasks)
+      return yield* owner.forkAll(tasks)
     })
     expectTypeOf(joined).toEqualTypeOf<Exit<Failures, Values>>()
     expect(joined).toEqual(result)

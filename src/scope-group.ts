@@ -10,6 +10,7 @@ import {
 } from './async.ts'
 import { type Left, left, right } from './either.ts'
 import { inputKeys, namedValues } from './named-inputs.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import {
   cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
@@ -24,9 +25,9 @@ export function forkGroup(
   tasks:
     | readonly ScopeTask<any, any>[]
     | Record<PropertyKey, ScopeTask<any, any>>,
-): Promise<Exit<any, any>> {
+): OutcomePromise<Exit<any, any>> {
   if (owner.currentFailure() !== undefined)
-    return Promise.resolve(left(aborted(owner.signal.reason)))
+    return delegable(Promise.resolve(left(aborted(owner.signal.reason))))
   let length: number
   let keys: (string | symbol)[] | undefined
   try {
@@ -35,17 +36,18 @@ export function forkGroup(
       length = keys.length
     } else length = (tasks as readonly ScopeTask<any, any>[]).length
   } catch (cause) {
-    return Promise.resolve(toRejectedLeft(cause))
+    return delegable(Promise.resolve(toRejectedLeft(cause)))
   }
   if (length === 0) {
-    if (mode === 'forkAll') return Promise.resolve(right(keys ? {} : []))
+    if (mode === 'forkAll')
+      return delegable(Promise.resolve(right(keys ? {} : [])))
     const empty =
       mode === 'forkFirst'
         ? left([])
         : toRejectedLeft(
             new TypeError('signal.forkRace() requires at least one task'),
           )
-    return Promise.resolve(empty)
+    return delegable(Promise.resolve(empty))
   }
 
   const trace = owner.trace
@@ -53,7 +55,7 @@ export function forkGroup(
   let collected: unknown[] | undefined
   let remaining = length
   let settled = false
-  return new Promise((resolve) => {
+  const pending = new Promise<Exit<any, any>>((resolve) => {
     for (let index = 0; index < length; index++) {
       let handle: ScopedTaskHandle<any, any>
       try {
@@ -139,6 +141,7 @@ export function forkGroup(
       })
     }
   })
+  return delegable(pending)
 }
 
 async function abortAndCollectScopedTasks(

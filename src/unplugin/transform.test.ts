@@ -1261,8 +1261,40 @@ either(function* () { return 1 })`
     }
   })
 
+  it('keeps lowered async flows delegable by optimized and unoptimized callers', async () => {
+    const source = `
+      import {either, left, right, capture} from ${JSON.stringify(YEET_SOURCE)}
+      function load(ok){
+        return either(async function*(){
+          const n = yield* capture(Promise.resolve(42))
+          if(!ok) { return yield* left('missing') }
+          return n
+        })
+      }
+      export async function run(ok){
+        const job=load(ok)
+        const outer=either(async function*(){const n=yield* job;return n+1})
+        const [inner,result]=await Promise.all([job,outer])
+        return [Promise.resolve(outer)===outer,typeof outer[Symbol.asyncIterator],inner===result,result]
+      }
+    `
+    const built = transformYeet(source, 'delegation.ts', {
+      moduleNames: [YEET_SOURCE],
+      experimentalAsync: true,
+    })
+    expect(built?.optimized).toBe(2)
+    const plain = await importCode(source)
+    const optimized = await importCode(built!.code)
+    for (const ok of [true, false]) {
+      const expected = await plain.run(ok)
+      expect(await optimized.run(ok)).toEqual(expected)
+    }
+  })
+
   it('matches cancellation at async unwinding, disposal and settlement with and without lowering', async () => {
     for (const step of [
+      'yield* parse(schema, null)',
+      'const saved = parse(schema, 42); const value = yield* saved; if (value === 42) mark()',
       "yield* left('missing')",
       "yield* attempt(() => left('missing'))",
       'yield* right(1); return 1',
@@ -1286,6 +1318,8 @@ either(function* () { return 1 })`
     ]) {
       const source = `
         import {attempt,either,left,right,ensure,ensureNotNull} from ${JSON.stringify(YEET_SOURCE)}
+        import {parse} from ${JSON.stringify(new URL('../schema.ts', import.meta.url).href)}
+        const schema={'~standard': {validate: value=>value ? {value} : {issues:[]}}}
         either(function* () { return 1 })
         export async function run(delay) {
           const controller = new AbortController()

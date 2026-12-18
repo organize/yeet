@@ -11,6 +11,7 @@ import {
   retry,
   right,
   suppressed,
+  type OutcomePromise,
   type Exit,
   type Timeout,
 } from './index.ts'
@@ -44,7 +45,7 @@ it('expires before same-tick completion and joins asynchronous cleanup', async (
     expect(signal.reason).toEqual({ _tag: 'Timeout', ms: 10 })
     return 42
   })
-  expectTypeOf(job).toEqualTypeOf<Promise<Exit<Timeout, number>>>()
+  expectTypeOf(job).toEqualTypeOf<OutcomePromise<Exit<Timeout, number>>>()
   await advance(10)
   expect(events).toEqual(['closing'])
   await advance(5)
@@ -99,7 +100,7 @@ it('releases each attempt before opening a fresh scope', async () => {
     if (owners.size < 3) return busy
     return 42
   })
-  expectTypeOf(job).toEqualTypeOf<Promise<Exit<typeof busy.error, 42>>>()
+  expectTypeOf(job).toEqualTypeOf<OutcomePromise<Exit<typeof busy.error, 42>>>()
   expect(await job).toEqual(right(42))
   expect(events).toEqual(['open', 'close', 'open', 'close', 'open', 'close'])
 })

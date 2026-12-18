@@ -1,5 +1,6 @@
 import { type Aborted, aborted } from './async.ts'
 import { type Either, Left, Right, left, right } from './either.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import { StreamCloseFailure } from './stream-close.ts'
 
 export type ByteSource =
@@ -154,7 +155,14 @@ const CONTINUE_ON_MAPPED_LEFT: MapLinesBehavior = {
   continueOnMappedLeft: true,
 }
 
-export async function bytes(
+export function bytes(
+  source: ByteSource,
+  options?: ByteOptions,
+): OutcomePromise<Either<Aborted | StreamError, Uint8Array>> {
+  return delegable(readBytes(source, options))
+}
+
+async function readBytes(
   source: ByteSource,
   options: ByteOptions = {},
 ): Promise<Either<Aborted | StreamError, Uint8Array>> {
@@ -223,11 +231,18 @@ export async function bytes(
   }
 }
 
-export async function text(
+export function text(
+  source: ByteSource,
+  options?: TextOptions,
+): OutcomePromise<Either<Aborted | StreamError, string>> {
+  return delegable(readText(source, options))
+}
+
+async function readText(
   source: ByteSource,
   options: TextOptions = {},
 ): Promise<Either<Aborted | StreamError, string>> {
-  const body = await bytes(source, options)
+  const body = await readBytes(source, options)
   if (body._tag === 'Left') return body
   try {
     return decodeUtf8(body.value, options)
@@ -236,11 +251,18 @@ export async function text(
   }
 }
 
-export async function json(
+export function json(
+  source: ByteSource,
+  options?: JsonOptions,
+): OutcomePromise<Either<Aborted | StreamError, unknown>> {
+  return delegable(readJson(source, options))
+}
+
+async function readJson(
   source: ByteSource,
   options: JsonOptions = {},
 ): Promise<Either<Aborted | StreamError, unknown>> {
-  const body = await text(source, options)
+  const body = await readText(source, options)
   if (body._tag === 'Left') return body
   try {
     return parseJson(body.value, 'json', options.reviver)
@@ -359,24 +381,31 @@ async function* chunksGenerator(
 }
 
 /** Drain an outcome stream. A source or callback Left stops consumption. */
-export async function consume<T = never, E = never, E2 = never>(
+export function consume<T = never, E = never, E2 = never>(
   source: AsyncIterable<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
-): Promise<Either<Aborted | StreamError | E | E2, void>>
+): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
 /**
  * Drain raw chunks without collecting them. Returning a Left from `each`
  * adds its error to the result. A side-effect-only callback contributes
  * no domain error. Throws and rejections become StreamConsumerError.
  */
-export async function consume<T, E = never>(
+export function consume<T, E = never>(
   source: StreamSource<T>,
   options: ConsumeOptions<T, E>,
-): Promise<Either<Aborted | StreamError | E, void>>
-export async function consume<T, E, E2 = never>(
+): OutcomePromise<Either<Aborted | StreamError | E, void>>
+export function consume<T, E, E2 = never>(
   source: StreamSource<T> | AsyncIterable<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
-): Promise<Either<Aborted | StreamError | E | E2, void>>
-export async function consume<T, E, E2 = never>(
+): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
+export function consume<T, E, E2 = never>(
+  source: StreamSource<T> | AsyncIterable<Either<E, T>>,
+  options: ConsumeOptions<T, E2>,
+): OutcomePromise<Either<Aborted | StreamError | E | E2, void>> {
+  return delegable(readConsume(source, options))
+}
+
+async function readConsume<T, E, E2 = never>(
   source: StreamSource<T> | AsyncIterable<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): Promise<Either<Aborted | StreamError | E | E2, void>> {
@@ -450,7 +479,14 @@ export async function consume<T, E, E2 = never>(
   }
 }
 
-export async function collectText<E = never>(
+export function collectText<E = never>(
+  source: StreamSource<string> | AsyncIterable<Either<E, string>>,
+  options?: CollectTextOptions,
+): OutcomePromise<Either<Aborted | StreamError | E, string>> {
+  return delegable(readCollectText(source, options))
+}
+
+async function readCollectText<E = never>(
   source: StreamSource<string> | AsyncIterable<Either<E, string>>,
   options: CollectTextOptions = {},
 ): Promise<Either<Aborted | StreamError | E, string>> {

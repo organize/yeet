@@ -232,7 +232,7 @@ function reconciliation(throwAudit: boolean) {
   return async (controls: Controls) => {
     const { ledger, audit, released, cancel } = readers(controls, throwAudit)
     const result = await scoped(controls.signal, async function* (owner) {
-      return yield* await owner.forkAll([ledger, audit])
+      return yield* owner.forkAll([ledger, audit])
     })
     const atSettlement = [...released]
     await cancel
@@ -299,7 +299,7 @@ it('retains all three releases even when a losing sibling closed before cancella
     const { ledger, audit, reader, cancel } = readers(controls)
     const index = reader('index', true, indexFailure)
     const result = await scoped(controls.signal, async function* (owner) {
-      return yield* await owner.forkAll([ledger, audit, index])
+      return yield* owner.forkAll([ledger, audit, index])
     })
     await cancel
     return result

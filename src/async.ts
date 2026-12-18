@@ -11,6 +11,11 @@ import {
   left,
   right,
 } from './either.ts'
+import {
+  delegable,
+  nativePromise,
+  type OutcomePromise,
+} from './outcome-promise.ts'
 
 /**
  * A thrown value or rejected promise captured by yeet.
@@ -214,13 +219,17 @@ type Capture = {
   ): [Extract<T, PromiseLike<unknown>>] extends [never]
     ? Either<InferE<T> | Rejected, OutcomeValue<T>>
     : T extends PromiseLike<infer A>
-      ? Promise<Either<InferE<Awaited<A>> | Rejected, OutcomeValue<Awaited<A>>>>
+      ? OutcomePromise<
+          Either<InferE<Awaited<A>> | Rejected, OutcomeValue<Awaited<A>>>
+        >
       : Either<InferE<T> | Rejected, OutcomeValue<T>>
 
   /** Await the promise and preserve an existing `Either` on fulfillment. */
   <T>(
     promise: PromiseLike<T>,
-  ): Promise<Either<InferE<Awaited<T>> | Rejected, OutcomeValue<Awaited<T>>>>
+  ): OutcomePromise<
+    Either<InferE<Awaited<T>> | Rejected, OutcomeValue<Awaited<T>>>
+  >
 
   /** Wrap a plain value in `Right`. */
   <const A>(value: A): Right<A>
@@ -251,8 +260,8 @@ export const capture: Capture = ((input: unknown) => {
     ) {
       const then = (value as { readonly then?: unknown }).then
       if (typeof then === 'function') {
-        if (then === Promise.prototype.then && value instanceof Promise)
-          return value.then(finishCaptured, toRejectedLeft)
+        if (then === Promise.prototype.then && nativePromise(value))
+          return delegable(value.then(finishCaptured, toRejectedLeft))
         // Assimilate a foreign thenable once, preserving its receiver and
         // the microtask boundary even when its getter is stateful.
         const { promise, resolve, reject } = Promise.withResolvers<unknown>()
@@ -263,7 +272,7 @@ export const capture: Capture = ((input: unknown) => {
             reject(cause)
           }
         })
-        return promise.then(finishCaptured, toRejectedLeft)
+        return delegable(promise.then(finishCaptured, toRejectedLeft))
       }
     }
 
@@ -307,7 +316,7 @@ export type SpawnedTask<out E, out A, out Release = never> = {
    * Wait for the child's outcome, including cleanup. Repeated calls
    * observe the same promise and never restart the child.
    */
-  readonly join: () => Promise<Exit<E, A, unknown, unknown, Release>>
+  readonly join: () => OutcomePromise<Exit<E, A, unknown, unknown, Release>>
 }
 
 /** Limits for a single {@link ScopeSignal.forkEach} iterator. */
@@ -535,15 +544,15 @@ export interface ScopeSignal extends AbortSignal {
   /**
    * Start a child immediately and wait for cleanup. A generator can
    * delegate steps directly to its child signal. Inspect the result
-   * locally or propagate it with `yield* await`. Use `spawn` when a child
+   * locally or propagate it with `yield*`. Use `spawn` when a child
    * failure must interrupt the parent without a join.
    */
   fork<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
-  ): Promise<ScopedExit<TaskErrors<R>, TaskValue<R>>>
+  ): OutcomePromise<ScopedExit<TaskErrors<R>, TaskValue<R>>>
 
   /** Supply explicit error and success types for a child task. */
-  fork<E, A>(task: ScopeTask<E, A>): Promise<Exit<E, A>>
+  fork<E, A>(task: ScopeTask<E, A>): OutcomePromise<Exit<E, A>>
 
   /**
    * Start all tasks together and return their values in input order.
@@ -552,14 +561,14 @@ export interface ScopeSignal extends AbortSignal {
    */
   forkAll<const T extends readonly ScopeTask<any, any, any>[]>(
     tasks: T,
-  ): Promise<ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
+  ): OutcomePromise<ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
 
   /** Start named children together. Keys label traced tasks and identify the results. */
   forkAll<
     const T extends object & { [K in keyof T]: ScopeTask<any, any, any> },
   >(
     tasks: NamedInputs<T>,
-  ): Promise<
+  ): OutcomePromise<
     ScopedExit<
       ScopeTaskError<NamedMember<T>>,
       {
@@ -575,7 +584,7 @@ export interface ScopeSignal extends AbortSignal {
    */
   forkFirst<const T extends readonly ScopeTask<any, any, any>[]>(
     tasks: T,
-  ): Promise<Exit<ScopeTaskErrors<T>, ScopeTaskValue<T[number]>>>
+  ): OutcomePromise<Exit<ScopeTaskErrors<T>, ScopeTaskValue<T[number]>>>
 
   /**
    * Take the first outcome, success or failure. Cancel and join
@@ -584,7 +593,9 @@ export interface ScopeSignal extends AbortSignal {
    */
   forkRace<const T extends readonly ScopeTask<any, any, any>[]>(
     tasks: T,
-  ): Promise<ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>>
+  ): OutcomePromise<
+    ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>
+  >
 
   /**
    * Read named sources fairly as `[name, item]` pairs. Each source
