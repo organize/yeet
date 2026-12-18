@@ -1,3 +1,4 @@
+export { match } from './match.ts'
 export { recover } from './recover.ts'
 import type { Either, InferE } from './either.ts'
 

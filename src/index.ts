@@ -1,3 +1,4 @@
+export { match } from './match.ts'
 export { resource, type Resource } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
