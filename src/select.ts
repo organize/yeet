@@ -5,7 +5,7 @@ import type { TraceNode } from './trace-context.ts'
 
 import { rejected, type Rejected, toRejectedLeft } from './async.ts'
 import { isCancellation } from './scope-cleanup.ts'
-import { StreamCloseFailure } from './stream-close.ts'
+import { drainSource, StreamCloseFailure } from './stream-close.ts'
 
 /** Opens one named input on first demand. */
 export type SelectSource = (signal: AbortSignal) => AsyncSequence<unknown>
@@ -91,20 +91,7 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
     if (reason === undefined)
       reason = new DOMException('Selection closed', 'AbortError')
     closing = nextTurn.then(async () => {
-      await Promise.all(
-        readers.map(async (reader) => {
-          if (reader.retired) return
-          await reader.pending
-          try {
-            const closed = await reader.iterator?.return?.()
-            if (closed?.value instanceof StreamCloseFailure) {
-              ;(reader.errors ??= []).push(rejected(closed.value.error.cause))
-            }
-          } catch (cause) {
-            ;(reader.errors ??= []).push(rejected(cause))
-          }
-        }),
-      )
+      await Promise.all(readers.map(closeReader))
       let failures: Rejected[] | undefined
       for (const reader of readers) {
         if (reader.errors) (failures ??= []).push(...reader.errors)
@@ -211,5 +198,19 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
     async [Symbol.asyncDispose]() {
       await this.return!()
     },
+  }
+}
+
+async function closeReader(reader: Reader): Promise<void> {
+  if (reader.retired) return
+  await reader.pending
+  try {
+    let closed = await reader.iterator?.return?.()
+    if (closed && !closed.done) closed = await drainSource(reader.iterator!)
+    if (closed?.value instanceof StreamCloseFailure) {
+      ;(reader.errors ??= []).push(rejected(closed.value.error.cause))
+    }
+  } catch (cause) {
+    ;(reader.errors ??= []).push(rejected(cause))
   }
 }

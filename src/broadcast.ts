@@ -13,7 +13,7 @@ import { type Either, type InferA, Left, Right, right } from './either.ts'
 import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
 import { type OutcomePromise } from './outcome-promise.ts'
 import { isCancellation } from './scope-cleanup.ts'
-import { StreamCloseFailure } from './stream-close.ts'
+import { drainSource, StreamCloseFailure } from './stream-close.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
 type Consumer<T> = (items: AsyncIterable<T>, child: ScopeSignal) => unknown
@@ -77,9 +77,13 @@ export async function broadcast<T>(
     changed = undefined
   }
 
-  const tasks: ScopeTask<any, unknown>[] = keys.map(
-    (key, index) => async (child) => {
-      const branch = branches[index]!
+  // Reserve the last slot for the producer alongside its consumers.
+  // oxlint-disable-next-line unicorn/no-new-array -- allocate the final length once.
+  const tasks = new Array<ScopeTask<any, unknown>>(keys.length + 1)
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index]!
+    const branch = branches[index]!
+    tasks[index] = async (child) => {
       function retire() {
         if (!branch.active) return
         branch.active = false
@@ -151,8 +155,8 @@ export async function broadcast<T>(
           retire()
         }
       }
-    },
-  )
+    }
+  }
 
   let iterator: AsyncIterator<T> | undefined
   // The broadcast scope releases the input after the producer and consumers join.
@@ -161,7 +165,8 @@ export async function broadcast<T>(
     async () => {
       stopped.abort()
       if (ended) return
-      const closed = await iterator?.return?.()
+      let closed = await iterator?.return?.()
+      if (closed && !closed.done) closed = await drainSource(iterator!)
       if (closed?.value instanceof StreamCloseFailure)
         return Promise.reject(closed.value.error.cause)
     },
@@ -169,7 +174,7 @@ export async function broadcast<T>(
   const acquired = await ownership.next()
   if (!acquired.done) return acquired.value
 
-  tasks.push(async (child) => {
+  tasks[keys.length] = async (child) => {
     const signal = AbortSignal.any([child, stopped.signal])
     if (trace) traceOf(child)?.bind(signal)
     signal.addEventListener('abort', notify, { once: true })
@@ -202,7 +207,7 @@ export async function broadcast<T>(
     } finally {
       signal.removeEventListener('abort', notify)
     }
-  })
+  }
 
   trace?.broadcast(keys, branches, maxLag, () => full > 0)
   const outcome = await scope.forkAll(tasks)

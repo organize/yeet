@@ -51,22 +51,28 @@ export function cleanupFailuresFromSettledChildren(
 ): Rejected[] {
   const failures: Rejected[] = []
 
-  for (const result of settled) {
-    if (result.status === 'rejected') {
-      failures.push(rejected(result.reason))
-      continue
-    }
-
-    try {
-      if (result.value._tag === 'Left') {
-        failures.push(...cleanupFailuresFromOutcome(result.value))
-      }
-    } catch (cause) {
-      failures.push(rejected(cause))
-    }
-  }
-
+  for (const result of settled) appendSettledCleanup(failures, result)
   return failures
+}
+
+export function appendSettledCleanup(
+  failures: Rejected[],
+  result: PromiseSettledResult<Either<any, any>>,
+): void {
+  if (result.status === 'rejected') failures.push(rejected(result.reason))
+  else appendChildCleanup(failures, result.value)
+}
+
+export function appendChildCleanup(
+  failures: Rejected[],
+  outcome: Either<any, any>,
+): void {
+  try {
+    if (outcome._tag === 'Left')
+      failures.push(...cleanupFailuresFromOutcome(outcome))
+  } catch (cause) {
+    failures.push(rejected(cause))
+  }
 }
 
 export function cleanupFailuresFromDispose(cause: unknown): Rejected[] {

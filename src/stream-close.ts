@@ -6,3 +6,17 @@ import { Left } from './either.ts'
 // explicitly join a reader can still account for its release failure.
 // Distinguish this from a user generator returning a Left as ordinary data.
 export class StreamCloseFailure extends Left<StreamReadError> {}
+
+// A source can yield inside finally. Keep returning through enclosing
+// finalizers without pulling another item. Only a suspended close needs
+// this extra async frame. Preserve the receiver and the original arguments.
+export async function drainSource<T>(
+  source: Iterator<T, unknown> | AsyncIterator<T, unknown>,
+  ...args: [] | [unknown]
+): Promise<IteratorResult<T> | undefined> {
+  let step
+  do {
+    step = await source.return?.(...args)
+  } while (step && !step.done)
+  return step
+}

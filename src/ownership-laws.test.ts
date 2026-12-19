@@ -1,0 +1,299 @@
+import { isDeepStrictEqual } from 'node:util'
+import { expect, expectTypeOf, it } from 'vitest'
+
+import { createTrace } from './diagnostics.ts'
+import {
+  aborted,
+  type Exit,
+  type ScopeSignal,
+  left,
+  rejected,
+  retry,
+  right,
+  scoped,
+  suppressed,
+} from './index.ts'
+import { consume, lines, type StreamError } from './stream.ts'
+import { checkSchedules } from './testing.ts'
+import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
+
+const busy = { _tag: 'Busy' } as const
+const flush = (id: number) => ({ _tag: 'Flush', id }) as const
+
+it.each([false, true])(
+  'keeps undelivered cleanup in input order across every release and break order (tracing %s)',
+  async (tracing) => {
+    const report = await checkSchedules(
+      async ({ gate, signal }) => {
+        let calls = 0
+        const trace = tracing ? createTrace({ signal }) : undefined
+        const result = await retry(
+          { attempts: 2, on: ['Busy'], signal: trace?.signal ?? signal },
+          async function* (s) {
+            if (++calls > 1) return yield* left(busy)
+            const ready = Promise.withResolvers<void>()
+            let started = 0
+            for await (const _ of s.forkEach(
+              [0, 1, 2],
+              { concurrency: 3 },
+              async function* (id, child) {
+                if (id === 0) return id
+                yield* child.acquire(() => id, {
+                  async release() {
+                    if (++started === 2) ready.resolve()
+                    await gate(`flush ${id}`)
+                    return left(flush(id))
+                  },
+                })
+                return id
+              },
+            )) {
+              await ready.promise
+              await gate('break')
+              break
+            }
+            return yield* left(busy)
+          },
+        )
+        expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, never>>()
+        if (trace) assertTraceLifetimes(trace.snapshot())
+        return { calls, result }
+      },
+      ({ calls, result }) =>
+        calls === 1 &&
+        isDeepStrictEqual(
+          result,
+          left(suppressed(rejected(flush(1)), [rejected(flush(2))])),
+        )
+          ? right(undefined)
+          : left({ calls, result }),
+    )
+    expect(report).toEqual(right({ runs: 6 }))
+  },
+)
+
+it('leaves delivered cleanup and discarded domain refusals to the consumer', async () => {
+  const result = await scoped(async function* (s) {
+    for await (const item of s.forkEach(
+      [1, 2],
+      { concurrency: 1 },
+      async function* (id, w) {
+        if (id === 2) return yield* left(busy)
+        yield* w.acquire(() => id, { release: () => left(flush(id)) })
+        return id
+      },
+    )) {
+      expect(item.result).toEqual(left(flush(1)))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      break
+    }
+    return yield* right(1)
+  })
+  expect(result).toEqual(right(1))
+})
+
+it.each(['consume', 'select', 'forkEach', 'broadcast', 'lines'] as const)(
+  '%s closes a suspended source before disposing its owner',
+  async (path) => {
+    const events: string[] = []
+    async function* rows() {
+      try {
+        try {
+          try {
+            yield Uint8Array.of(65, 10)
+            throw new Error('unexpected pull')
+          } finally {
+            events.push('inner')
+            yield Uint8Array.of(66, 10)
+            events.push('resumed')
+          }
+        } finally {
+          events.push('outer')
+          yield Uint8Array.of(67, 10)
+        }
+      } finally {
+        events.push('closed')
+      }
+    }
+    const result = await scoped(async function* (s) {
+      yield* s.acquire(
+        () => 1,
+        () => {
+          events.push('disposed')
+        },
+      )
+      if (path === 'consume')
+        return yield* consume(rows(), { each: () => left(busy) })
+      if (path === 'lines')
+        return yield* consume(lines(rows()), { each: () => left(busy) })
+      if (path === 'broadcast') {
+        yield* s.broadcast(
+          rows,
+          {
+            one: async (items) => {
+              for await (const _ of items) break
+            },
+          },
+          { maxLag: 1 },
+        )
+      } else if (path === 'select') {
+        for await (const _ of s.select({ rows })) break
+      } else {
+        for await (const _ of s.forkEach(rows(), { concurrency: 1 }, () =>
+          right(1),
+        ))
+          break
+      }
+    })
+    expect(events).toEqual(['inner', 'outer', 'closed', 'disposed'])
+    expect(result).toEqual(
+      path === 'consume' || path === 'lines' ? left(busy) : right(undefined),
+    )
+  },
+)
+
+it.each(['direct', 'layered', 'child', 'nested'] as const)(
+  'preserves the close defect when cancellation interrupts %s consumption',
+  async (path) => {
+    const controller = new AbortController()
+    async function* source() {
+      try {
+        yield Uint8Array.of(65, 10)
+      } finally {
+        // oxlint-disable-next-line no-unsafe-finally
+        throw 'jam'
+      }
+    }
+    async function* read(s: ScopeSignal) {
+      const each = () => controller.abort('stop')
+      const options = { signal: s, each }
+      if (path === 'direct') return yield* consume(source(), options)
+      return yield* consume(lines(source(), { signal: s }), options)
+    }
+    const outcome = await scoped(controller.signal, async function* (s) {
+      if (path === 'child') return yield* s.fork(read)
+      if (path === 'nested') return yield* scoped(s, read)
+      return yield* read(s)
+    })
+    expectTypeOf(outcome).toEqualTypeOf<Exit<StreamError, void>>()
+    expect(outcome).toEqual(
+      left(suppressed(aborted('stop'), [rejected('jam')])),
+    )
+  },
+)
+
+it('preserves the source receiver and reason through every suspended return', async () => {
+  const reasons: unknown[] = []
+  const iterator: AsyncIterator<number> = {
+    async next() {
+      return { done: false, value: 1 }
+    },
+    async return(reason) {
+      expect(this).toBe(iterator)
+      reasons.push(reason)
+      if (reasons.length === 1) return { value: 2 }
+      if (reasons.length === 2) return { done: false, value: 3 }
+      throw 'jam'
+    },
+  }
+  const source = { [Symbol.asyncIterator]: () => iterator }
+  const result = await consume(source, { each: () => left(busy) })
+  expect(reasons).toEqual([busy, busy, busy])
+  expect(result).toMatchObject({
+    error: {
+      _tag: 'StreamReadError',
+      cause: { error: 'jam', suppressed: busy },
+    },
+  })
+})
+
+it('does not turn a late refusal or echoed abort into a second defect', async () => {
+  for (const mode of ['refusal', 'echo'] as const) {
+    const parent = new AbortController()
+    const result = await scoped(parent.signal, async function* (s) {
+      async function* rows() {
+        try {
+          yield 1
+        } finally {
+          // oxlint-disable-next-line no-unsafe-finally
+          if (mode === 'echo') throw s.reason
+        }
+      }
+      return yield* consume(rows(), {
+        signal: s,
+        each() {
+          parent.abort('stop')
+          return mode === 'refusal' ? left(busy) : undefined
+        },
+      })
+    })
+    expect(result).toEqual(left(aborted('stop')))
+  }
+})
+
+it.each(['return', 'dispose', 'scope', 'abort'] as const)(
+  'retains a buffered failed release on %s and never delivers after close',
+  async (mode) => {
+    const parent = new AbortController()
+    const result = await scoped(parent.signal, async function* (s) {
+      const worker = s.forkEach(
+        [0, 1],
+        { concurrency: 1 },
+        async function* (id, w) {
+          if (id === 1)
+            yield* w.acquire(() => id, { release: () => left(flush(id)) })
+          return id
+        },
+      )
+      await worker.next()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (mode === 'abort') parent.abort('stop')
+      if (mode === 'return' || mode === 'dispose') {
+        const end =
+          mode === 'return' ? worker.return!() : worker[Symbol.asyncDispose]()
+        expect((await worker.next()).done).toBe(true)
+        await end
+      }
+      return yield* right(1)
+    })
+    expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
+    const defect = rejected(flush(1))
+    expect(result).toEqual(
+      left(mode === 'abort' ? suppressed(aborted('stop'), [defect]) : defect),
+    )
+  },
+)
+
+it('keeps a delegated refusal primary when buffered release and source close both fail', async () => {
+  function* rows() {
+    try {
+      try {
+        yield 0
+        yield 1
+        yield 2
+      } finally {
+        yield 3
+      }
+    } finally {
+      // oxlint-disable-next-line no-unsafe-finally
+      throw 'reader'
+    }
+  }
+  const result = await scoped(async function* (s) {
+    for await (const _ of s.forkEach(
+      rows(),
+      { concurrency: 1 },
+      async function* (id, w) {
+        if (id === 1)
+          yield* w.acquire(() => id, { release: () => left(flush(id)) })
+        return id
+      },
+    )) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      return yield* left(busy)
+    }
+  })
+  expect(result).toEqual(
+    left(suppressed(busy, [rejected(flush(1)), rejected('reader')])),
+  )
+})

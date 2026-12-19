@@ -13,10 +13,11 @@ import {
   rejected,
 } from './async.ts'
 import {
-  cleanupFailuresFromSettledChildren,
+  appendChildCleanup,
+  appendSettledCleanup,
   leftFromCleanupFailures,
 } from './scope-cleanup.ts'
-import { StreamCloseFailure } from './stream-close.ts'
+import { drainSource, StreamCloseFailure } from './stream-close.ts'
 
 export function forkEach<Input, E, A>(
   owner: Scope,
@@ -30,9 +31,7 @@ export function forkEach<Input, E, A>(
   type SourceIterator =
     | Iterator<Input, unknown, unknown>
     | AsyncIterator<Input, unknown, unknown>
-  type Waiter = ReturnType<
-    typeof Promise.withResolvers<IteratorResult<Completion, undefined>>
-  >
+  type Waiter = (result: IteratorResult<Completion, undefined>) => void
 
   const trace = owner.trace
   const active = new Map<number, ScopedTaskHandle<E, A>>()
@@ -55,7 +54,7 @@ export function forkEach<Input, E, A>(
 
   const resolveDone = (): void => {
     let waiter: Waiter | undefined
-    while ((waiter = waiters.shift()) !== undefined) waiter.resolve(done)
+    while ((waiter = waiters.shift()) !== undefined) waiter(done)
   }
 
   const finish = (): void => {
@@ -84,7 +83,7 @@ export function forkEach<Input, E, A>(
       return
     }
 
-    waiter.resolve({ done: false, value: completion })
+    waiter({ done: false, value: completion })
     pump()
   }
 
@@ -190,7 +189,6 @@ export function forkEach<Input, E, A>(
     if (finished) return Promise.resolve()
 
     closed = true
-    completions.length = 0
 
     // Abort listeners can call iterator.return() synchronously.
     const closingIterator = Promise.withResolvers<void>()
@@ -230,7 +228,7 @@ export function forkEach<Input, E, A>(
         ? closeForkEachSource(source, reason)
         : undefined
     const settled = await Promise.allSettled(pending)
-    cleanupFailures.push(...cleanupFailuresFromSettledChildren(settled))
+    appendWorkerCleanup(cleanupFailures, active, settled, completions)
     if (sourcePullFailure !== undefined) cleanupFailures.push(sourcePullFailure)
     const sourceCloseFailure = await sourceClose
     if (sourceCloseFailure !== undefined)
@@ -255,17 +253,17 @@ export function forkEach<Input, E, A>(
     next() {
       start()
 
+      if (finished || closed) return Promise.resolve(done)
       const completion = completions.shift()
       if (completion !== undefined) {
         maybeFinish()
         pump()
         return Promise.resolve({ done: false as const, value: completion })
       }
-      if (finished || closed) return Promise.resolve(done)
 
       const waiter =
         Promise.withResolvers<IteratorResult<Completion, undefined>>()
-      waiters.push(waiter)
+      waiters.push(waiter.resolve)
       pump()
       return waiter.promise
     },
@@ -298,12 +296,41 @@ export function forkEach<Input, E, A>(
   return iterator
 }
 
+function appendWorkerCleanup(
+  cleanupFailures: Rejected[],
+  active: ReadonlyMap<number, unknown>,
+  settled: readonly PromiseSettledResult<Exit<unknown, unknown>>[],
+  completions: ForkEachCompletion<unknown, unknown, unknown>[],
+): void {
+  // Delivery transfers responsibility. Until then a finished worker
+  // still owes the same cleanup as one that settles during close.
+  if (completions.length) {
+    completions.sort((a, b) => a.index - b.index)
+    let buffered = 0
+    let joined = 0
+    for (const index of active.keys()) {
+      while (
+        buffered < completions.length &&
+        completions[buffered]!.index < index
+      )
+        appendChildCleanup(cleanupFailures, completions[buffered++]!.result)
+      appendSettledCleanup(cleanupFailures, settled[joined++]!)
+    }
+    while (buffered < completions.length)
+      appendChildCleanup(cleanupFailures, completions[buffered++]!.result)
+    completions.length = 0
+  } else {
+    for (const child of settled) appendSettledCleanup(cleanupFailures, child)
+  }
+}
+
 async function closeForkEachSource(
   source: Iterator<unknown, unknown> | AsyncIterator<unknown, unknown>,
   reason: unknown,
 ): Promise<Rejected | undefined> {
   try {
-    const closed = await source.return?.(reason)
+    let closed = await source.return?.(reason)
+    if (closed && !closed.done) closed = await drainSource(source, reason)
     if (closed?.value instanceof StreamCloseFailure)
       return rejected(closed.value.error.cause)
   } catch (cause) {

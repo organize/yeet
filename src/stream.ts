@@ -1,6 +1,6 @@
 import type { AsyncSequence } from './iteration.ts'
 
-import { type Aborted, aborted } from './async.ts'
+import { type Aborted, aborted, rejected } from './async.ts'
 import { type Either, Left, Right, left, right } from './either.ts'
 import { runAsync, runSync } from './generator.ts'
 import {
@@ -8,7 +8,8 @@ import {
   withObserver,
   type OutcomePromise,
 } from './outcome-promise.ts'
-import { StreamCloseFailure } from './stream-close.ts'
+import { isCancellation, recordReleaseOutcome } from './scope-cleanup.ts'
+import { drainSource, StreamCloseFailure } from './stream-close.ts'
 
 export type ByteSource =
   | Request
@@ -386,7 +387,7 @@ async function* chunksGenerator(
     if (failure) {
       // A pending return must finish every enclosing yield* and finally.
       // oxlint-disable-next-line no-unsafe-finally
-      if (returnReason.requested) return new StreamCloseFailure(failure.error)
+      if (returnReason.requested) return failure
       yield failure
     }
   }
@@ -906,7 +907,7 @@ async function* mapLinesGenerator<A>(
     if (failure) {
       // A pending return must finish every enclosing yield* and finally.
       // oxlint-disable-next-line no-unsafe-finally
-      if (returnReason.requested) return new StreamCloseFailure(failure.error)
+      if (returnReason.requested) return failure
       yield failure
     }
   }
@@ -1172,7 +1173,7 @@ function createStopState(options: StreamOptions): StopState {
       try {
         signal?.removeEventListener('abort', onAbort)
       } catch (cause) {
-        return left(streamReadError(cause))
+        return closeDefect(cause)
       }
       return undefined
     }
@@ -1225,20 +1226,36 @@ async function closeIterator<T>(
   try {
     if (mode === 'release' && isReadableIterator(iterator)) iterator.release()
     else {
-      const end = await iterator.return?.(reason)
+      let end = await iterator.return?.(reason)
+      if (end && !end.done) end = await drainSource(iterator, reason)
       // A layered Yeet iterator may report a failed close as its last item.
       if (end?.value instanceof StreamCloseFailure) return end.value
     }
     return detached
   } catch (cause) {
-    return left(
-      streamReadError(
-        mode === 'cancel' && reason !== undefined
-          ? new SuppressedError(cause, reason)
-          : cause,
-      ),
+    return closeDefect(
+      cause,
+      mode === 'cancel' ? reason : undefined,
+      stop.current,
     )
   }
+}
+
+function closeDefect(
+  cause: unknown,
+  reason?: unknown,
+  stop?: Aborted | StreamError,
+): StreamCloseFailure {
+  const failure = new StreamCloseFailure(
+    streamReadError(
+      reason !== undefined ? new SuppressedError(cause, reason) : cause,
+    ),
+  )
+  // A cancelled scope already owns the stop reason. Transfer only
+  // the distinct close defect, even through layered stream adapters.
+  if (stop?._tag !== 'Aborted' || !isCancellation(cause, stop.reason))
+    recordReleaseOutcome(failure, [rejected(cause)])
+  return failure
 }
 
 function isReadableIterator<T>(
