@@ -68,6 +68,12 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  firstResource: `
+${checked(concurrency('const database = resource.first'), 'Report', 'typeof report')}
+assert.ok(y.isRight(report))
+assert.match(report.value,/^(east|west) [(]1 open[)]$/)
+assert.equal(live.size,0)
+`,
   sharedResources: `
 ${checked(concurrency('const entrances = resource'), 'Tickets', 'typeof tickets')}
 assert.deepEqual(tickets,y.right([1,2]))

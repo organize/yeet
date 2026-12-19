@@ -15,6 +15,7 @@ The caller gets the result after that cleanup.
 | Decide locally what to do with one child's failure                      | [`fork`](#scoped-forks)                                 |
 | Stop the job if a background task fails                                 | [`spawn`](#start-a-child-with-typed-failures)           |
 | Release a resource after its last user finishes                         | [`acquire`](#scoped-resources)                          |
+| Keep the first working connection open                                  | [`resource.first`](#keep-the-first-working-connection)  |
 | Require every result, take the first success or accept the first answer | [`forkAll`, `forkFirst` and `forkRace`](#run-a-group)   |
 | Limit concurrent work on a feed                                         | [`forkEach`](#bounded-workers)                          |
 | Give several readers the same input                                     | [`broadcast`](#broadcast-one-source-to-named-consumers) |
@@ -442,6 +443,61 @@ const tickets = await scoped(async function* (s) {
 
 [Replay the duplicate tickets](nightmare-museum.md) and see what happens if the
 paper jams after both sales.
+
+### Keep the first working connection
+
+Use `forkFirst` for a result you can take away from a child scope. A live
+connection still needs its scope. With `resource.first`, the winning connection,
+its dependencies and any background tasks stay together until release.
+
+```ts
+import {
+  resource,
+  scoped,
+  type AllFailed,
+  type ExitError,
+} from '@big-time/yeet'
+
+const live = new Set<string>()
+function replica(site: string) {
+  return resource(
+    async () => {
+      live.add(site)
+      return { read: () => (live.has(site) ? site : 'closed'), site }
+    },
+    ({ site }) => {
+      live.delete(site)
+    },
+  )
+}
+
+const database = resource.first([replica('east'), replica('west')]).shared()
+const report = await scoped(async function* (s) {
+  const db = yield* s.acquire(database)
+  return `${db.read()} (${live.size} open)`
+})
+// report: Exit<AllFailed<[ExitError, ExitError]>, string>
+```
+
+Both opens start together. Before the caller reads, Yeet cancels and joins
+the losers, including late opens, and releases their resources. The report
+says `east (1 open)` or `west (1 open)`. Once the scope finishes, `live` is
+empty. Pass the factory signal to cancellable I/O. An open that ignores
+cancellation can delay delivery.
+
+- Each candidate gets a separate cache, even when two candidates depend
+  on the same `.shared()` description. Sharing the search itself lets callers
+  in one scope reuse a single selection.
+- If every candidate fails, `AllFailed.errors` holds each failure in input
+  order. An empty list gives `AllFailed` with an empty tuple. Each slot
+  includes that candidate's own open and release errors.
+- If a loser fails to release, the caller gets the cleanup failure and the
+  scope releases the winner too. Typed release errors from any candidate
+  remain visible to the caller.
+- A background task spawned inside a factory can fail outside the factory's
+  declared return type. Its failure travels as a `Rejected` cause. Before
+  selection it rules out that candidate. After selection it interrupts the
+  owning scope.
 
 ## Run a group
 

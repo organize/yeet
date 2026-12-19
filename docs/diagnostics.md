@@ -130,6 +130,11 @@ The caller receives `Suppressed`. The report follows the primary cause
 back to the charge. The ledger appears separately under `failedReleases`.
 A release inherits its acquisition label unless the disposer has its own.
 
+For `resource.first`, follow the input index across two operations.
+A `resource.first` success marks selection and causes sibling cancellation.
+The winning `resource.candidate` remains open through use and release.
+If delivery stalls, look for a closing sibling and its pending releases.
+
 Use `named(label, callback)` with scopes, deadline and retry bodies, fork
 groups, individual forks, spawned tasks, workers and acquisitions. It returns
 a new callable and leaves the original alone. A label adds no await boundary.

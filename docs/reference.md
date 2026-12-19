@@ -140,6 +140,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `resource(open)`                                       | Describe a disposable factory with automatic cleanup                                                                    |
 | `resource(open, close)`, `resource(open, { release })` | Describe a lazy resource with void or typed cleanup                                                                     |
 | `resource({ east, west })`, `resource([a, b])`         | [Open independent resources concurrently](concurrency.md#share-dependencies-across-parallel-acquisitions) in one scope  |
+| `resource.first([a, b])`                               | [Keep the first successful resource](concurrency.md#keep-the-first-working-connection) and release the others           |
 | `description.shared()`                                 | Share one in-flight acquisition, value and release per owning scope                                                     |
 | `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
 | `yield* signal.acquire(description)`                   | Acquire fresh resources owned by the current scope                                                                      |
