@@ -2602,7 +2602,7 @@ describe('either cleanup and thrown errors', () => {
     expect(events).toEqual(['enter', 'finally'])
   })
 
-  it('lets finally errors override a sync short-circuit', () => {
+  it('keeps a sync short-circuit when finally throws', () => {
     const cause = new Error('finally exploded')
     const events: string[] = []
 
@@ -2617,7 +2617,14 @@ describe('either cleanup and thrown errors', () => {
       }
     })
 
-    expectLeft(failure, { _tag: 'Rejected', cause })
+    expectLeft(failure, {
+      _tag: 'Rejected',
+      cause: {
+        _tag: 'Suppressed',
+        error: 'Stop',
+        suppressed: [{ _tag: 'Rejected', cause }],
+      },
+    })
     expect(events).toEqual(['enter', 'finally'])
   })
 
@@ -2711,8 +2718,16 @@ describe('either cleanup and thrown errors', () => {
     })
 
     expect(failure._tag).toBe('Left')
-    if (failure._tag === 'Left' && typeof failure.error === 'object')
-      expectSuppressedError(failure.error.cause, outerError, innerError)
+    if (failure._tag === 'Left' && typeof failure.error === 'object') {
+      expect(failure.error.cause).toMatchObject({
+        _tag: 'Suppressed',
+        error: 'Stop',
+      })
+      const cleanup = failure.error.cause as {
+        suppressed: [{ cause: unknown }]
+      }
+      expectSuppressedError(cleanup.suppressed[0].cause, outerError, innerError)
+    }
     expect(events).toEqual(['outer', 'inner', 'dispose inner', 'dispose outer'])
   })
 })

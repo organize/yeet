@@ -21,7 +21,12 @@ export function runSync<Eff extends Either<any, any>, Ret>(
   while (!next.done) {
     const eff = next.value
     if (eff._tag === 'Left') {
-      const closed = gen.return(undefined as Ret)
+      let closed
+      try {
+        closed = gen.return(undefined as Ret)
+      } catch (cause) {
+        return completion.defect(suppressed(eff.error, [rejected(cause)]))
+      }
       if (closed.done && !(closed.value instanceof Left)) return eff
       const failures = drainSync(gen, closed)
       return failures.length
@@ -42,7 +47,12 @@ export async function runAsync<Eff extends Either<any, any>, Ret>(
     while (!next.done) {
       const eff = next.value
       if (eff._tag === 'Left') {
-        const closed = await gen.return(undefined as Ret)
+        let closed
+        try {
+          closed = await gen.return(undefined as Ret)
+        } catch (cause) {
+          return completion.defect(suppressed(eff.error, [rejected(cause)]))
+        }
         if (closed.done && !(closed.value instanceof Left)) return eff
         const failures = await drainAsync(gen, closed)
         return failures.length

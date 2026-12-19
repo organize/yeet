@@ -15,6 +15,42 @@ import {
   type Rejected,
 } from './index.ts'
 
+it('extracts a refusal without changing identity, inference or cleanup', async () => {
+  const refusal = left('missing')
+  function* read() {
+    return yield* refusal
+  }
+  async function* load() {
+    return yield* read()
+  }
+  const sequential = either(read)
+  const nested = await either(async function* () {
+    yield* load()
+    throw new Error('continued after failure')
+  })
+  expectTypeOf(nested).toEqualTypeOf<Either<'missing' | Rejected, never>>()
+  expect(sequential).toBe(refusal)
+  expect(nested).toBe(refusal)
+  for (const suspend of [true, false]) {
+    async function* fetch() {
+      try {
+        return yield* load()
+      } finally {
+        if (suspend) yield* left('second')
+        else await Promise.reject('jam')
+      }
+    }
+    const result = await either(async function* () {
+      return yield* fetch()
+    })
+    expect(result).toEqual(
+      left(
+        rejected(suppressed('missing', [suspend ? 'second' : rejected('jam')])),
+      ),
+    )
+  }
+})
+
 it('unwinds every sync and async finally without resuming a failed delegation', async () => {
   const events: string[] = []
   const sync = either(function* () {

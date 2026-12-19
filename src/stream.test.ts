@@ -388,6 +388,29 @@ describe('consume', () => {
     expect(closed).toBe(true)
   })
 
+  it('preserves a row refusal when its first close rejects', async () => {
+    const result = await consume(stringChunks(['ok']), {
+      async *each() {
+        await using _handle = {
+          async [Symbol.asyncDispose]() {
+            throw 'jam'
+          },
+        }
+        return yield* left('primary')
+      },
+    })
+    expect(result).toEqual(
+      left({
+        _tag: 'StreamConsumerError',
+        cause: {
+          _tag: 'Suppressed',
+          error: 'primary',
+          suppressed: [{ _tag: 'Rejected', cause: 'jam' }],
+        },
+      }),
+    )
+  })
+
   it('converts consumer throws to Left<StreamConsumerError>', async () => {
     const error = new Error('boom')
 
