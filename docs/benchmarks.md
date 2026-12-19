@@ -66,8 +66,8 @@ needed. The small differences above are within the observed variation.
 ## Resource composition
 
 Run `node bench/allocations.mts resource-direct`, substituting any fixture
-below, and repeat with Bun. Each column compares 0.12.0 (`be495d9`) with
-the current driver. Figures are medians across seven fresh processes per
+in the first table, and repeat with Bun. Each column compares 0.12.0
+(`be495d9`) with the original 0.13 driver. Figures are medians across seven fresh processes per
 fixture and version, alternating run order on Node 26.14.0 and Bun 1.4.5.
 Allocation figures come from V8 only.
 
@@ -87,6 +87,41 @@ driver opens leaves in its own loop and registers each release before
 resuming the builder. A single disposable description still costs 62 extra
 bytes. Direct acquisition was slightly slower on Bun and faster on Node. These small
 fixtures isolate protocol costs and omit application I/O.
+
+### Shared acquisition rules
+
+The [acquisition driver](../src/scope-resource.ts) checks cancellation,
+joins in-flight factories and registers releases the same way for one-off
+opens and builders. An experiment put both loops in one async function.
+That added about 265 bytes to a two-open direct scope in the initial sample.
+Keeping the awaits in their original frames avoided that cost. Parallel
+branches also stopped allocating a public acquisition iterator per leaf.
+
+Run `node bench/allocations.mts resource-direct --long`, replacing the
+fixture name for each row. This comparison used the same updated harness
+on `779e7e2` and the refactor, alternating order across seven process
+pairs per row on Node 26.14.0. Each process measured seven batches of
+16,384 scopes after three warmups. The longer samples reduce the influence
+of startup costs. Compare within this table.
+
+| Fixture                  | V8 bytes per scope | Node ns per scope |
+| ------------------------ | -----------------: | ----------------: |
+| `lease`                  |      4,215 → 4,199 |         957 → 961 |
+| `lease-async`            |      4,216 → 4,200 |         921 → 914 |
+| `lease-typed`            |      4,732 → 4,719 |         944 → 945 |
+| `disposable-direct`      |      4,402 → 4,389 |     1,096 → 1,127 |
+| `disposable-description` |      4,442 → 4,427 |     1,136 → 1,148 |
+| `resource-direct`        |      5,496 → 5,467 |     1,171 → 1,178 |
+| `resource-composed`      |      5,243 → 5,216 |     1,198 → 1,193 |
+| `resource-typed`         |      5,158 → 5,125 |       999 → 1,048 |
+| `resource-pair`          |      7,801 → 7,610 |     1,430 → 1,431 |
+| `resource-shared`        |      8,221 → 8,106 |     1,278 → 1,289 |
+
+The typed fixtures open one handle and return a successful outcome from
+release. The largest allocation savings came from parallel pairs. Timing
+was mixed, with the largest increase in the single-leaf typed builder.
+The [packed consumer](../fixtures/package/consumer.mts) checks that direct
+and composed forms infer the same iterator types for both release styles.
 
 ### Speculative acquisition
 

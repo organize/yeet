@@ -23,8 +23,8 @@ would erase distinctions the caller needs.
 
 Yeet **has a runtime**. [Generator drivers](../src/generator.ts) decide
 whether to resume or unwind. [Scopes](../src/scope.ts) track children,
-readers, acquisitions and disposal. A [resource builder](../src/resource.ts)
-even interprets its own small set of steps. In that limited sense Yeet
+readers, acquisitions and disposal. The [acquisition driver](../src/scope-resource.ts)
+also interprets a resource builder's small set of steps. In that limited sense Yeet
 handles effects. Its types track selected failures and results. An
 arbitrary call to `fetch`, a clock read or a write inside a generator has
 no entry in a general effect signature. Dependencies stay in parameters
@@ -187,14 +187,15 @@ returned outcomes even when there is no visible cleanup in the body.
    The yielded type carries every possible failure across that extraction.
    A partition would lose the link between the budget and its use.
    [Standard Schema](composition.md#parse-with-an-existing-schema) owns parsing.
-4. **Reduce ownership machinery where the language suffices.** Use block
-   ownership, then direct scope acquisition, then a reusable description
-   only where composition needs it. Compare the same job with all three
-   forms. Keep one registration and failure policy across
-   [direct acquisition](../src/scope-resource.ts) and
-   [composed acquisition](../src/resource.ts). Share invariants first.
-   Recheck [allocations](benchmarks.md#resource-composition) before merging
-   the two hot loops.
+4. **Share the rules for opening and closing.** Use block ownership when
+   the handle stays local. A direct acquisition and a [description](../src/resource.ts)
+   both register cleanup with the owning scope before delivering a handle.
+   Both join work already started, even if opening it triggered cancellation.
+   The [driver](../src/scope-resource.ts) keeps each await in its caller's
+   frame. A single async loop for builders and one-off factories increased
+   allocation for ordinary calls. Parallel branches now skip the public
+   cursor entirely. Compare the [ownership tests](../src/acquisition.test.ts)
+   and [measurements](benchmarks.md#shared-acquisition-rules).
 5. **Teach by execution boundary.** A reader should be able to follow a
    refusal from a helper through a stream, scope and trace. Put the
    lifetime choice before the catalogue of methods. Keep the compiler

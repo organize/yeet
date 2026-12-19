@@ -20,7 +20,7 @@ function allocated() {
   const stats = getHeapStatistics() as { total_allocated_bytes?: number }
   return stats.total_allocated_bytes
 }
-const iterations = 4096
+const iterations = process.argv.includes('--long') ? 16_384 : 4096
 
 async function measure(
   name: string,
@@ -88,6 +88,18 @@ async function* leased(signal: ScopeSignal) {
     () => {},
   )
 }
+const openTyped = () => ready
+const typed = { release: () => right(undefined) }
+const typedLeaf = resource(openTyped, typed)
+const typedBuilder = resource(function* () {
+  return yield* typedLeaf
+})
+async function* leasedTyped(signal: ScopeSignal) {
+  return yield* signal.acquire(openTyped, typed)
+}
+async function* composedTyped(signal: ScopeSignal) {
+  return yield* signal.acquire(typedBuilder)
+}
 const openFile = () => ({ value: 1, [Symbol.dispose]() {} })
 const file = resource(openFile)
 async function* openDirect(signal: ScopeSignal) {
@@ -151,6 +163,8 @@ for (const [name, run, expected] of [
   ['resource-direct', () => scoped(direct), 1],
   ['resource-delegated', () => scoped(delegated), 1],
   ['resource-composed', () => scoped(composed), 1],
+  ['lease-typed', () => scoped(leasedTyped), 1],
+  ['resource-typed', () => scoped(composedTyped), 1],
   ['lease-async', () => scoped(leasedAsync), 1],
   ['group', () => scoped(group), 1],
   [

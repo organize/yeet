@@ -108,5 +108,5 @@ using a language feature or improving inference before adding an operation.
       extracted helpers in the examples, packed consumer and optimizer.
 - [x] [Consume iterable outcomes](composition.md#ordered-fallback-with-firstof)
       and keep resumable checks for dependent domain decisions.
-- [ ] Reconcile direct and composed acquisition against the same ownership
-      tests and allocation benchmarks.
+- [x] Check direct and composed acquisition against the same [ownership tests](../src/acquisition.test.ts)
+      and [allocation benchmarks](benchmarks.md#shared-acquisition-rules).
