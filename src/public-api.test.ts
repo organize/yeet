@@ -141,7 +141,7 @@ it('preserves explicitly typed tasks and ordinary outcome values', async () => {
 it('keeps the runtime entry points focused and shares constructor identities', () => {
   const names = (entry: object) => Object.keys(entry).sort().join(' ')
   expect(names(yeet)).toBe(
-    'Left Right aborted all attempt capture collect collectAll deadline either ensure firstOf forkEachStopped fromJSON isEither isLeft isRight isSerializedEither left match outcomeTag recover rejected resource retry right scoped siblingSettled suppressed validate',
+    'Left Right aborted all attempt capture collect deadline either ensure firstOf forkEachStopped fromJSON isEither isLeft isRight isSerializedEither left match outcomeTag recover rejected resource retry right scoped siblingSettled suppressed validate',
   )
   expect(names(flow)).toBe(
     'attempt capture either ensure isEither isLeft isRight left match recover right',

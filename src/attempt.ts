@@ -1,3 +1,5 @@
+import type { Delegation } from './iteration.ts'
+
 import {
   failureFrom,
   rejected,
@@ -88,17 +90,19 @@ class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
  */
 export function attempt<T>(
   work: (() => T) | PromiseLike<T>,
-): AsyncIterable<Left<Rejected | InferE<Awaited<T>>>, OutcomeValue<Awaited<T>>>
+): Delegation &
+  AsyncIterable<Left<Rejected | InferE<Awaited<T>>>, OutcomeValue<Awaited<T>>>
 export function attempt<T, const E>(
   work: (() => T) | PromiseLike<T>,
   onReject: (cause: unknown) => E,
-): AsyncIterable<
-  Left<E | Rejected | InferE<Awaited<T>>>,
-  OutcomeValue<Awaited<T>>
->
+): Delegation &
+  AsyncIterable<
+    Left<E | Rejected | InferE<Awaited<T>>>,
+    OutcomeValue<Awaited<T>>
+  >
 export function attempt(
   work: Work,
   onReject: (cause: unknown) => unknown = rejected,
-): AsyncIterable<Left<unknown>, unknown> {
+): Delegation & AsyncIterable<Left<unknown>, unknown> {
   return new Attempt(work, onReject)
 }

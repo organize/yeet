@@ -51,7 +51,7 @@ function hasTag(error: t.Identifier) {
 export function lowerRecovery(
   path: NodePath<t.CallExpression>,
   constructorName: (callee: NodePath<t.Identifier>) => string | undefined,
-  left: () => t.Identifier,
+  helper: (key: 'left' | 'capture') => t.Identifier,
 ): boolean {
   const [input, object] = path.node.arguments
   if (
@@ -63,6 +63,26 @@ export function lowerRecovery(
   const handlers = staticHandlers(object)
   if (!handlers) return false
 
+  // A handler may return a pending outcome even without an async keyword.
+  const observe = (value: t.Expression) => {
+    const result = path.scope.generateUidIdentifier('result')
+    return t.blockStatement([
+      t.variableDeclaration('const', [t.variableDeclarator(result, value)]),
+      t.returnStatement(
+        t.conditionalExpression(
+          t.binaryExpression(
+            'in',
+            t.stringLiteral('then'),
+            t.cloneNode(result),
+          ),
+          t.callExpression(t.cloneNode(helper('capture')), [
+            t.cloneNode(result),
+          ]),
+          t.cloneNode(result),
+        ),
+      ),
+    ])
+  }
   const outcome = path.scope.generateUidIdentifier('outcome')
   const error = path.scope.generateUidIdentifier('error')
   const cause = path.scope.generateUidIdentifier('cause')
@@ -70,7 +90,7 @@ export function lowerRecovery(
     cause,
     t.blockStatement([
       t.returnStatement(
-        t.callExpression(t.cloneNode(left()), [
+        t.callExpression(t.cloneNode(helper('left')), [
           t.objectExpression([
             t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
             t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
@@ -91,11 +111,13 @@ export function lowerRecovery(
           ...statements,
           t.tryStatement(
             t.blockStatement([
-              t.returnStatement(
+              observe(
                 t.logicalExpression(
                   '??',
                   t.callExpression(handler, [t.cloneNode(error)]),
-                  t.callExpression(t.cloneNode(left()), [t.cloneNode(error)]),
+                  t.callExpression(t.cloneNode(helper('left')), [
+                    t.cloneNode(error),
+                  ]),
                 ),
               ),
             ]),
@@ -113,7 +135,7 @@ export function lowerRecovery(
   const cases = handlers.map(([tag, handler]) =>
     t.switchCase(t.stringLiteral(tag), [
       // Re-read the error for the call, as the runtime does after dispatch.
-      t.returnStatement(
+      observe(
         t.logicalExpression(
           '??',
           t.callExpression(handler, [field('error')]),
@@ -125,6 +147,24 @@ export function lowerRecovery(
   const dispatch = [
     t.tryStatement(
       t.blockStatement([
+        // Pending inputs use runtime dispatch after settlement. Indirect
+        // invocation prevents the generated fallback being lowered again.
+        t.ifStatement(
+          t.binaryExpression(
+            'in',
+            t.stringLiteral('then'),
+            t.cloneNode(outcome),
+          ),
+          t.returnStatement(
+            t.callExpression(
+              t.sequenceExpression([
+                t.numericLiteral(0),
+                t.cloneNode(path.node.callee as t.Identifier),
+              ]),
+              [t.cloneNode(outcome), t.cloneNode(object, true)],
+            ),
+          ),
+        ),
         t.ifStatement(
           t.binaryExpression('===', field('_tag'), t.stringLiteral('Right')),
           pass(),

@@ -278,3 +278,108 @@ it('keeps a standalone leaf lazy and preserves its typed release failure', async
   expect(result).toEqual(left(flush))
   expect(opened).toBe(1)
 })
+
+it('opens disposable factories lazily in the owning scope, including shared and nested leaves', async () => {
+  const events: string[] = []
+  const file = resource((signal) => {
+    expectTypeOf(signal).toEqualTypeOf<ScopeSignal>()
+    events.push('open')
+    return {
+      id: 7,
+      [Symbol.dispose]() {
+        events.push('close')
+      },
+    }
+  }).shared()
+  const db = resource(async (signal) => {
+    if (signal.aborted) return left(busy)
+    events.push('connect')
+    return right({
+      db: 'west',
+      async [Symbol.asyncDispose]() {
+        events.push('disconnect')
+      },
+    })
+  })
+  const pair = resource(function* () {
+    const first = yield* file
+    const second = yield* db
+    return [first.id, second.db] as const
+  })
+  expect(events).toEqual([])
+  const result = await scoped(async function* (s) {
+    const pairResult = yield* s.acquire(pair)
+    expect((yield* s.acquire(file)).id).toBe(7)
+    return pairResult
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Exit<typeof busy, readonly [number, string]>
+  >()
+  expect(result).toEqual(right([7, 'west']))
+  expect(events).toEqual(['open', 'connect', 'disconnect', 'close'])
+})
+
+it('disposes late results even when the factory itself requests cancellation', async () => {
+  for (const nested of [true, false]) {
+    const controller = new AbortController()
+    const events: string[] = []
+    const file = resource(() => {
+      controller.abort('stop')
+      return {
+        [Symbol.dispose]() {
+          events.push('released')
+        },
+      }
+    })
+    const description = nested
+      ? resource(function* () {
+          return yield* file
+        })
+      : file
+    const result = await scoped(controller.signal, async function* (s) {
+      yield* s.acquire(description)
+      events.push('used')
+    })
+    expect(result).toEqual(left({ _tag: 'Aborted', reason: 'stop' }))
+    expect(events).toEqual(['released'])
+  }
+})
+
+it('retains the failure from an unopened disposable and cleans up successful peers', async () => {
+  const events: string[] = []
+  const opened = resource(() => ({
+    [Symbol.dispose]() {
+      events.push('sync')
+    },
+    async [Symbol.asyncDispose]() {
+      events.push('async')
+    },
+  }))
+  const deniedFile = resource(async () => left(denied))
+  const result = await scoped(async function* (s) {
+    return yield* s.acquire(resource([opened, deniedFile]))
+  })
+  expect(result).toEqual(left(denied))
+  expect(events).toEqual(['async'])
+})
+
+it('turns a throwing disposable factory into a failed acquisition and closes earlier leaves', async () => {
+  let closed = false
+  const handle = resource(() => ({
+    [Symbol.dispose]() {
+      closed = true
+    },
+  }))
+  const broken = resource((): Disposable => {
+    throw 'broken'
+  })
+  const pair = resource(function* () {
+    yield* handle
+    return yield* broken
+  })
+  const result = await scoped(async function* (s) {
+    return yield* s.acquire(pair)
+  })
+  expect(result).toEqual(left({ _tag: 'Rejected', cause: 'broken' }))
+  expect(closed).toBe(true)
+})

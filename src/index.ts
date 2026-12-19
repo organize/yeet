@@ -55,6 +55,5 @@ export {
   firstOf,
   collect,
   all,
-  collectAll,
   ensure,
 } from './combinators.ts'

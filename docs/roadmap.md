@@ -61,6 +61,18 @@ of the failure path. For shipped changes see the [release notes](https://github.
       optimizer parity and [allocation cost](benchmarks.md#delegating-parse).
 - [x] [Join named inputs](concurrency.md#name-the-results) with `all` and
       `forkAll`. Infer each result and label traced children by key.
-      Keep `collectAll` focused on ordered array partitions.
+      Keep `collect` focused on ordered array partitions.
 - [x] [Match every outcome](composition.md#match-every-outcome) after optional
       recovery. Infer handler arguments and the union of their results.
+
+### P2
+
+- [x] [Recover pending outcomes](composition.md#recover-selected-tags) with
+      synchronous or asynchronous handlers.
+- [x] [Describe disposable factories](concurrency.md#compose-reusable-resources)
+      with automatic scoped cleanup.
+- [x] [Separate delegated steps from item sequences](composition.md#delegate-or-inspect)
+      in TypeScript without runtime markers.
+- [x] [Partition independent inputs](composition.md#independent-inputs-with-all-and-collect)
+      with `collect(inputs)`. Replace `collectAll(inputs)` with this spelling.
+      The generator form still produces outcomes sequentially.

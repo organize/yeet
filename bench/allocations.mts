@@ -88,6 +88,14 @@ async function* leased(signal: ScopeSignal) {
     () => {},
   )
 }
+const openFile = () => ({ value: 1, [Symbol.dispose]() {} })
+const file = resource(openFile)
+async function* openDirect(signal: ScopeSignal) {
+  return (yield* signal.acquire(openFile)).value
+}
+async function* openDescription(signal: ScopeSignal) {
+  return (yield* signal.acquire(file)).value
+}
 const database = resource(
   () => ready,
   () => {},
@@ -136,6 +144,8 @@ for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
   ['retry', () => retry(policy, blocked), -1],
   ['lease', () => scoped(leased), 1],
+  ['disposable-direct', () => scoped(openDirect), 1],
+  ['disposable-description', () => scoped(openDescription), 1],
   ['resource-pair', () => scoped(fresh), 2],
   ['resource-shared', () => scoped(shared), 2],
   ['resource-direct', () => scoped(direct), 1],

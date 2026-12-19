@@ -92,7 +92,15 @@ export type Collected<E, A> = { errors: E[]; values: A[] }
  */
 export function collect<Eff extends Either<any, any>>(
   fn: () => Generator<Eff, void>,
-): Collected<InferE<Eff> | Rejected, InferA<Eff>> {
+): Collected<InferE<Eff> | Rejected, InferA<Eff>>
+/** Start independent inputs together and partition outcomes in input order. */
+export function collect<const T extends readonly AllInput<any, any>[]>(
+  inputs: T,
+): Settled<T, Collected<AllError<T[number]> | Rejected, AllValue<T[number]>>>
+export function collect<Eff extends Either<any, any>>(
+  fn: (() => Generator<Eff, void>) | readonly AllInput<any, any>[],
+): unknown {
+  if (typeof fn !== 'function') return settleInputs(fn, finishBatchCollection)
   const errors: (InferE<Eff> | Rejected)[] = []
   const values: InferA<Eff>[] = []
   try {
@@ -112,7 +120,7 @@ export function collect<Eff extends Either<any, any>>(
 }
 
 /**
- * A value or thunk accepted by {@link all} and {@link collectAll}.
+ * A value or thunk accepted by {@link all} and {@link collect}.
  *
  * Promise rejections, rejected thenables, and synchronous throws from thunks
  * are captured as `Left<Rejected>`.
@@ -224,22 +232,6 @@ export function all(
   }
 }
 
-/**
- * Runs `Either` values and `Promise<Either>` values together, partitioning all
- * successes and failures without short-circuiting.
- *
- * Async inputs are observed concurrently with `Promise.all`. Promise rejections
- * and defects reading inputs or invoking thunks contribute `Rejected` entries.
- *
- * @param inputs - Eithers, promises of Eithers, or thunks that produce them.
- */
-export function collectAll<const T extends readonly AllInput<any, any>[]>(
-  inputs: T,
-): Settled<T, Collected<AllError<T[number]> | Rejected, AllValue<T[number]>>>
-export function collectAll(inputs: readonly AllInput<any, any>[]): unknown {
-  return settleInputs(inputs, finishCollectAll)
-}
-
 function batchResult<T extends Either<unknown, unknown>>(
   result: T | Promise<T>,
 ): T | OutcomePromise<T> {
@@ -311,7 +303,9 @@ function finishAll(results: Either<any, any>[]): Either<any, any[]> {
   }
 }
 
-function finishCollectAll(results: Either<any, any>[]): Collected<any, any> {
+function finishBatchCollection(
+  results: Either<any, any>[],
+): Collected<any, any> {
   const errors: any[] = []
   const values: any[] = results
   let successes = 0

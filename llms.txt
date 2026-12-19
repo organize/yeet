@@ -37,7 +37,11 @@ with `onFail(value)`. Use `yield* ensure(condition, onFail)` for a boolean check
 Use `match(outcome, handlers)` for a closed tagged union. Supply Right and
 every error tag. The selected handler returns its value directly.
 Apply `recover(outcome, { Missing: error => right(cached) })` before delegating
-the outcome. Unmatched errors, Rejected, Aborted and Suppressed pass through.
+the outcome. Inputs and handlers can supply promises of outcomes.
+Use yield* recover(pending, handlers) directly in an async flow.
+Use resource(factory) for reusable disposable factories. Delegate single
+operations with yield* and pass only sequences of items to stream readers.
+Unmatched errors, Rejected, Aborted and Suppressed pass through.
 A throwing guard, error factory, mapper or recovery handler yields Rejected.
 
 Rules for generated code:
@@ -259,8 +263,8 @@ short-circuiting. Existing Eithers pass through by identity; thunks and promises
 flatten returned Eithers and convert throws/rejections to `Left<Rejected>`. Do
 not `yield*` the result unless you deliberately want to propagate it. Use `all`
 for concurrent tuple inputs,
-`collectAll` to partition concurrent inputs, `validate` to accumulate all
-errors in `ChecksFailed.errors`, `firstOf` for first success or `AllFailed`, and `collect` to partition yielded values.
+`collect(inputs)` to partition independent inputs, `collect(generator)` for sequential yields,
+`validate` to accumulate errors in `ChecksFailed.errors` and `firstOf` for first success or `AllFailed`.
 Use `suppressed(error, failures)` only when manually constructing the scoped
 cleanup-failure shape yeet normally creates for you.
 

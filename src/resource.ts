@@ -3,10 +3,11 @@ import type {
   AcquisitionError,
   ExitError,
   DirectError,
+  DisposableResult,
   OutcomeValue,
   ScopeSignal,
 } from './async.ts'
-import type { ResourceRelease } from './scope-resource.ts'
+import type { Delegation } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft, rejected } from './async.ts'
@@ -17,6 +18,11 @@ import {
   type NamedInputs,
   type NamedMember,
 } from './named-inputs.ts'
+import {
+  finishOpening,
+  type Started,
+  type ResourceRelease,
+} from './scope-resource.ts'
 
 // A synchronous description delegates leaves to the caller's existing
 // acquire operation. Composition itself never opens a nested scope.
@@ -43,11 +49,42 @@ class Leaf implements Open<unknown, unknown> {
   }
 }
 
-type Step<E, R> = Open<E, R> | Left<E>
+// A nested description delegates synchronously to its parent. Ask the
+// root driver for its signal before invoking a one-argument factory.
+const ownerSignal: unique symbol = Symbol('ownerSignal')
+type Step<E, R> = Open<E, R> | Left<E> | typeof ownerSignal | Started
 type Errors<S> = S extends Open<infer E, any> ? E : DirectError<S>
 type Releases<S> = S extends Open<any, infer R> ? R : never
 
-type Build<E, A, R> = () => Generator<Step<E, R>, A | Either<E, A>, unknown>
+type Builder<E, A, R> = Generator<Step<E, R>, A | Either<E, A>, unknown>
+type Build<E, A, R> = (
+  owner: ScopeSignal,
+) => Builder<E, A, R> | DisposableResult | PromiseLike<DisposableResult>
+
+// Synchronous generators are builders even on runtimes where generators
+// implement Disposable. Wrap a generator in right() to acquire it as data.
+function isBuilder<E, A, R>(
+  value: ReturnType<Build<E, A, R>>,
+): value is Builder<E, A, R> {
+  return (
+    Symbol.iterator in value &&
+    'next' in value &&
+    'throw' in value &&
+    'return' in value
+  )
+}
+
+function start<E, A, R>(
+  factory: Build<E, A, R>,
+  owner: ScopeSignal,
+): Builder<E, A, R> | Started {
+  try {
+    const value = factory(owner)
+    return isBuilder(value) ? value : { factory, pending: value }
+  } catch (cause) {
+    return { factory, pending: Promise.reject(cause) }
+  }
+}
 
 // A leaf suspends once. Keep only the pending operation per delegation,
 // including when two scopes are opening the same resource concurrently.
@@ -78,7 +115,7 @@ export class Resource<E, A, R = never> {
       : new Resource<E, Awaited<A>, R>(new Shared(this))
   }
 
-  [Symbol.iterator](): Iterator<Step<E, R>, A, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Step<E, R>, A, unknown> {
     return typeof this.#source === 'function'
       ? compose(this.#source)
       : new LeafIterator(this.#source)
@@ -99,12 +136,24 @@ export class Resource<E, A, R = never> {
       if (stopped(scope)) return yield* left(aborted(owner.reason))
       return value
     }
-    const iterator = source()
+    const iterator = start(source, owner)
+    if (!('next' in iterator)) {
+      const result = await finishOpening(scope, iterator)
+      if (!result.done) return yield* result.value
+      if (stopped(scope)) return yield* left(aborted(owner.reason))
+      return result.value
+    }
     let step = iterator.next()
     try {
       while (!step.done) {
         if (step.value instanceof Left) return yield* step.value
-        const value = yield* step.value.acquire(scope, parent)
+        let value: unknown
+        if (step.value === ownerSignal) value = owner
+        else if ('factory' in step.value) {
+          const result = await finishOpening(scope, step.value)
+          if (!result.done) return yield* result.value
+          value = result.value
+        } else value = yield* step.value.acquire(scope, parent)
         if (stopped(scope)) return yield* left(aborted(owner.reason))
         step = iterator.next(value)
       }
@@ -158,7 +207,10 @@ function stopped(scope: Scope): boolean {
 function* compose<E, A, R>(
   build: Build<E, A, R>,
 ): Generator<Step<E, R>, A, unknown> {
-  const result = yield* build()
+  const signal = (yield ownerSignal) as ScopeSignal
+  const iterator = start(build, signal)
+  if (!('next' in iterator)) return (yield iterator) as A
+  const result = yield* iterator
   return isEither(result) ? yield* result : result
 }
 
@@ -255,6 +307,14 @@ export type CloseError<D> = D extends Resource<any, any, infer R> ? R : never
 export type ResourceValue<D> =
   D extends Resource<any, infer A, any> ? Awaited<A> : never
 
+/** Combine descriptions and synchronous Either guards in acquisition order. */
+export function resource<S extends Step<any, any>, A>(
+  build: (signal: ScopeSignal) => Generator<S, A, unknown>,
+): Resource<Errors<S> | DirectError<A>, OutcomeValue<A>, Releases<S>>
+/** Acquire a disposable lazily using the owning scope's disposal stack. */
+export function resource<const T extends DisposableResult>(
+  factory: (signal: ScopeSignal) => Exclude<T, Generator> | PromiseLike<T>,
+): Resource<AcquisitionError<T>, AcquiredValue<T>>
 /** Open independent descriptions concurrently in the same scope. */
 export function resource<
   const T extends object & { [K in keyof T]: Description },
@@ -265,10 +325,6 @@ export function resource<
   { -readonly [K in keyof T]: ResourceValue<T[K]> },
   CloseError<Member<T>>
 >
-/** Combine descriptions and synchronous Either guards in acquisition order. */
-export function resource<S extends Step<any, any>, A>(
-  build: () => Generator<S, A, unknown>,
-): Resource<Errors<S> | DirectError<A>, OutcomeValue<A>, Releases<S>>
 /** Describe an acquisition with ordinary void cleanup. */
 export function resource<const T>(
   open: (signal: ScopeSignal) => T,

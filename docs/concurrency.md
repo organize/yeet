@@ -336,12 +336,12 @@ combine it with another one and let the caller choose its lifetime.
 import { left, resource, right, scoped } from '@big-time/yeet'
 
 const events: string[] = []
-const database = resource(
-  async () => ({ name: 'ledger' }),
-  () => {
+const database = resource(async () => ({
+  name: 'ledger',
+  async [Symbol.asyncDispose]() {
     events.push('disconnect')
   },
-)
+}))
 
 const transaction = resource(function* () {
   const db = yield* database
@@ -367,7 +367,13 @@ The example simulates a failed rollback. The caller receives
 the database still closes. If the body fails too, the release follows the
 [same suppression rules](#return-a-failure-from-release) as a direct acquisition.
 
-The description uses a synchronous generator. Its open and release callbacks
+A disposable factory can return a `Disposable`, an `AsyncDisposable` or
+an outcome containing one, directly or through a promise. It receives
+the owning signal and runs only on acquisition. The scope prefers
+`Symbol.asyncDispose` when both methods exist. A synchronous generator
+is a builder. Wrap it in `right(iterator)` to acquire the iterator as data.
+
+The transaction description uses a synchronous generator. Its open and release callbacks
 can be async. Delegate descriptions or synchronous `Either` checks with
 `yield*`. By default each use opens fresh resources. The owning scope registers each
 successful acquisition immediately and releases them in reverse order
@@ -481,7 +487,7 @@ key order. It stays synchronous for synchronous inputs.
 
 Both read own enumerable string and symbol keys in JavaScript enumeration
 order. Use plain records. An empty record succeeds with `{}`. For separate
-arrays of errors and successes use `collectAll([...])`.
+arrays of errors and successes use `collect([...])`.
 
 ### Take the first success
 

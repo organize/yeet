@@ -3,7 +3,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import {
   all,
-  collectAll,
+  collect,
   left,
   right,
   scoped,
@@ -83,7 +83,7 @@ it('distinguishes possibly asynchronous batches from guaranteed promises', async
     return all([value])
   }
   function partition(value: E | Promise<E>) {
-    return collectAll([() => value])
+    return collect([() => value])
   }
   expectTypeOf(batch).returns.toEqualTypeOf<Result | OutcomePromise<Result>>()
   expectTypeOf(partition).returns.toEqualTypeOf<

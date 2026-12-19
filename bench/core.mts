@@ -5,7 +5,7 @@ import { capture, type ScopeSignal } from '../src/async.ts'
 import { attempt } from '../src/attempt.ts'
 import {
   all,
-  collectAll,
+  collect,
   either,
   scoped,
   deadline,
@@ -300,11 +300,10 @@ if (process.argv.includes('--bounds')) {
     31,
   )
   await measure(
-    'collectAll-sync',
+    'collect-batch-sync',
     async () => {
       let total = 0
-      for (let i = 0; i < iterations; i++)
-        total += collectAll(inputs).values[31]!
+      for (let i = 0; i < iterations; i++) total += collect(inputs).values[31]!
       return total
     },
     31,

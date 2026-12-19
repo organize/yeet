@@ -57,7 +57,7 @@ export type YeetTransformResult = {
 
 type CombinatorName = 'recover' | 'either' | 'validate' | 'firstOf' | 'collect'
 type EitherIntrinsicName = 'attempt' | 'ensure' | 'left' | 'right'
-type HelperKey = 'either' | 'isEither' | 'left' | 'right'
+type HelperKey = 'capture' | 'either' | 'isEither' | 'left' | 'right'
 type StreamItemHelperName = 'chunks' | 'lines' | 'ndjson' | 'sse'
 
 type HelperIds = {
@@ -113,6 +113,7 @@ const STREAM_ITEM_HELPERS = new Set<StreamItemHelperName>([
   'sse',
 ])
 const HELPER_IMPORTS = {
+  capture: 'capture',
   either: 'either',
   isEither: 'isEither',
   left: 'left',
@@ -163,6 +164,10 @@ export function transformYeet(
         if (observed && observeImmediately(path)) state.optimized++
         return
       }
+      // Batch collection has no generator frame to lower. A non-inline
+      // argument could also be an array, so don't suggest rewriting it.
+      if (name === 'collect' && !t.isFunctionExpression(path.node.arguments[0]))
+        return
       const reason = lowerCombinatorCall(path, { name, source }, state)
       // Keep the generator and its runtime scheduling on a bailout. Its
       // immediately awaited return value can still skip iterator support.
@@ -277,10 +282,13 @@ function getEitherIntrinsicCall(
   if (!callee.isIdentifier()) return undefined
 
   const name = getImportedName(callee, source)
-  // Recovery and scope results are settled, even when dispatch stays dynamic.
+  // Only an explicit await guarantees a settled recovery or scope result.
   if (
-    name === 'recover' ||
-    (awaited && (name === 'deadline' || name === 'retry' || name === 'scoped'))
+    awaited &&
+    (name === 'recover' ||
+      name === 'deadline' ||
+      name === 'retry' ||
+      name === 'scoped')
   )
     return 'settled'
   if (awaited) return undefined
@@ -358,7 +366,7 @@ function lowerCombinatorCall(
     const lowered = lowerRecovery(
       callPath,
       (callee) => getImportedName(callee, source),
-      () => getHelper(ensureHelpers(program, source, state, ['left']), 'left'),
+      (key) => getHelper(ensureHelpers(program, source, state, [key]), key),
     )
     return lowered ? undefined : 'handlers'
   }

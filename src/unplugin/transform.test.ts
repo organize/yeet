@@ -385,7 +385,7 @@ describe('yeet unplugin transform', () => {
       export async function run(mode){
         const trace=[]
         const outcome=await either(async function*(){
-          const n=yield* handle(left({_tag:'Missing'}),{
+          const n=yield* await handle(left({_tag:'Missing'}),{
             Missing:()=>{trace.push('recover');return right(Promise.resolve(2))}
           })
           const x=yield* await scoped(async function*(){return n+1})
@@ -712,7 +712,9 @@ run(function* () { try { yield* read() } finally { return 1 } })
 collect(function* () { yield* read() })
 validate(function* (check) { return check })
 recover(result, handlers)
-function shadow(run) { run(other) }`,
+function shadow(run) { run(other) }
+collect([read()])
+collect(batch)`,
       'claims.ts',
       { onBailout: (event) => events.push(event) },
     )
@@ -2052,4 +2054,42 @@ either(function* () { return 1 })`
       events: ['attempt:cache', 'attempt:db', 'finally', 'return evaluated'],
     })
   })
+})
+
+it('preserves rejection handling when a local producer is inlined', async () => {
+  const { runtime, optimized, code } = await runBoth(`
+    import {recover} from ${JSON.stringify(YEET_SOURCE)}
+    function issue(ticket) {
+      if(ticket) return left({_tag:'Missing',ticket})
+      return right(0)
+    }
+    export function run(){
+      return recover(issue(1),{Missing:e=>Promise.reject(e.ticket)})
+    }`)
+  expect(code).not.toContain('issue(1)')
+  expect(simplify(optimized)).toEqual(simplify(runtime))
+  expect(optimized).toMatchObject({
+    _tag: 'Left',
+    error: { _tag: 'Rejected', cause: 1 },
+  })
+})
+
+it('observes pending recovery inputs and handlers in lowered flows', async () => {
+  for (const mode of ['input', 'handler', 'pending', 'sync']) {
+    const { runtime, optimized } = await runBoth(
+      `
+      import {recover} from ${JSON.stringify(YEET_SOURCE)}
+      export function run(mode) {
+        const miss = left({_tag:'Missing',id:2})
+        const input = mode==='input' ? Promise.reject('read') : mode==='pending' ? Promise.resolve(miss) : miss
+        return either(async function* () {
+          return yield* recover(input, {
+            Missing: e => mode==='handler' ? Promise.reject('cache') : Promise.resolve(right(e.id))
+          })
+        })
+      }`,
+      [mode],
+    )
+    expect(simplify(optimized)).toEqual(simplify(runtime))
+  }
 })

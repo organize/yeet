@@ -1,3 +1,5 @@
+import type { AsyncSequence } from './iteration.ts'
+
 import {
   type Exit,
   type ScopedExit,
@@ -32,7 +34,7 @@ type ValidConsumer<F extends Consumer<any>> =
     : never
 
 export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
-  source: (signal: AbortSignal) => AsyncIterable<T>,
+  source: (signal: AbortSignal) => AsyncSequence<T>,
   consumers: C & { [K in keyof C]: ValidConsumer<NoInfer<C[K]>> },
   options: { readonly maxLag: number },
 ) => OutcomePromise<
@@ -44,7 +46,7 @@ export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
 
 export async function broadcast<T>(
   scope: ScopeSignal,
-  source: (signal: AbortSignal) => AsyncIterable<T>,
+  source: (signal: AbortSignal) => AsyncSequence<T>,
   consumers: Record<PropertyKey, Consumer<T>>,
   { maxLag }: { maxLag: number },
   trace?: TraceNode,

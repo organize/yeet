@@ -36,7 +36,11 @@ with `onFail(value)`. Use `yield* ensure(condition, onFail)` for a boolean check
 Use `match(outcome, handlers)` for a closed tagged union. Supply Right and
 every error tag. The selected handler returns its value directly.
 Apply `recover(outcome, { Missing: error => right(cached) })` before delegating
-the outcome. Unmatched errors, Rejected, Aborted and Suppressed pass through.
+the outcome. Inputs and handlers can supply promises of outcomes.
+Use yield* recover(pending, handlers) directly in an async flow.
+Use resource(factory) for reusable disposable factories. Delegate single
+operations with yield* and pass only sequences of items to stream readers.
+Unmatched errors, Rejected, Aborted and Suppressed pass through.
 A throwing guard, error factory, mapper or recovery handler yields Rejected.
 
 ## Mental model
@@ -451,11 +455,11 @@ const { values, errors } = collect(function* () {
 // errors: (ItemError | Rejected)[]
 ```
 
-## all / collectAll — run several together
+## all / collect — run several together
 
 Include Rejected even for immediate inputs because reading an accessor can throw.
 
-`all` accepts `Either`, `Promise<Either>`, or thunks returning either. Async inputs are observed concurrently. `all` returns the first `Left` by input order, or a tuple of all success values. `collectAll` never short-circuits and partitions into `{ values, errors }`.
+`all` accepts `Either`, `Promise<Either>`, or thunks returning either. Async inputs are observed concurrently. `all` returns the first `Left` by input order, or a tuple of all success values. `collect` never short-circuits and partitions into `{ values, errors }`.
 
 ```ts
 const result = await either(async function* () {
@@ -475,7 +479,7 @@ const r2 = await either(async function* () {
 })
 // r2: Either<Rejected, { u: Response; s: Response }>
 
-const { values, errors } = await collectAll(ids.map((id) => () => fetchUser(id)))
+const { values, errors } = await collect(ids.map((id) => () => fetchUser(id)))
 // values: User[]
 // errors: (FetchUserError | Rejected)[]
 ```
@@ -576,7 +580,7 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 - Streams: import helpers from `@big-time/yeet/stream`, not the root. Use `collectText` / `consume` for hot text-delta drains, and `for await (const next of ndjson(...) | sse(...)) { const item = yield* next }` for structured streams.
 - Optimizer: stream helpers in non-abortable `either(async function* ...)` compose with the transform (`yield* json(...)`, `yield* collectText(...)`, and `yield* next` where `next` is a `const` item from yeet `ndjson` / `sse` / `lines` / `chunks`). Abortable `scoped(signal, ...)` stays on the runtime driver.
 - Check results with `isLeft` / `isRight` or `result._tag === 'Left'`.
-- Choose the runner by intent: `either` (sequential), `scoped` (cancellation and child work), `validate` (collect all errors), `firstOf` (first success), `collect` / `collectAll` (partition), and `all` (concurrent, first error or tuple). Use `capture` for a local outcome boundary.
+- Choose the runner by intent: `either` (sequential), `scoped` (cancellation and child work), `validate` (collect all errors), `firstOf` (first success), `collect(generator)` / `collect(inputs)` (partition), and `all` (concurrent, first error or tuple). Use `capture` for a local outcome boundary.
 - Avoid `this` / `arguments` inside `either` generators (also disables the build-time transform).
 - ESM only; import from `@big-time/yeet`.
 
@@ -585,7 +589,7 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 ```
 root: left right isLeft isRight isEither outcomeTag fromJSON isSerializedEither
       attempt capture recover match either scoped resource deadline retry validate firstOf
-      collect all collectAll ensure siblingSettled forkEachStopped
+      collect all ensure siblingSettled forkEachStopped
       aborted rejected suppressed
 root types: Either OutcomePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
             Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource

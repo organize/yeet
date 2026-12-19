@@ -1,7 +1,9 @@
 import type { Either, InferA, InferE, Left } from './either.ts'
+import type { Delegation } from './iteration.ts'
 
 /** A native promise of an outcome. Await to inspect, delegate to propagate. */
 export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
+  Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
 
 // Match the suspension points of yield* await outcome.

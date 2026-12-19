@@ -188,6 +188,12 @@ assert.deepEqual(receipt(missing, new Map([[1,'hit']])), right('hit'))
 // @ts-expect-error recovery only accepts tags present on the input
 if (false) recover(missing, { Denied: () => right('no') })
 `,
+  asyncRecovery: `
+${checked(compose('primary: Promise<Either<Missing'), 'Lookup', 'ReturnType<typeof lookup>')}
+const missed = Promise.resolve(y.left({_tag:'Missing',id:7}))
+assert.deepEqual(await lookup(missed,async id=>y.right(String(id))),y.right('7'))
+assert.deepEqual(await lookup(missed,async ()=>y.left({_tag:'Offline'})),y.left({_tag:'Offline'}))
+`,
   schema: `
 import type {Either} from '@big-time/yeet'
 import type {InvalidInput} from '@big-time/yeet/schema'
@@ -213,7 +219,7 @@ if (false) filedBy({status:'signed'})
   attempt: `
 import type {Either} from '@big-time/yeet'
 type User = {id:string}
-${compose('function lookup')}
+${compose('function lookup(id: string')}
 assert.equal(y.outcomeTag(await lookup('a', async () => { throw 'offline' })), 'UserUnavailable')
 type Ticket = { cents: number }
 type DisputedFare = { _tag:'DisputedFare' }
@@ -248,7 +254,7 @@ const ids = [id]
 const fetchReceipt = async (id:string): Promise<y.Either<'Missing',Receipt>> => y.right({id})
 const fetchPolicy = async (_id:string): Promise<y.Either<'Offline',Policy>> => y.right({allowed:true})
 ${checked(compose('const packet ='), 'Packet', 'typeof packet')}
-${compose('await collectAll')}
+${compose('await collect')}
 assert.deepEqual(packet,y.right([{id}, {allowed:true}]))
 assert.deepEqual(values, [{id}])
 assert.deepEqual(errors, [])

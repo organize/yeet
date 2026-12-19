@@ -1,6 +1,6 @@
 import {
   all,
-  collectAll,
+  collect,
   firstOf,
   validate,
   ensure,
@@ -21,6 +21,8 @@ import {
 } from '@big-time/yeet/diagnostics'
 import {
   capture,
+  attempt,
+  recover,
   either,
   isLeft,
   isRight,
@@ -32,7 +34,7 @@ import {
 } from '@big-time/yeet/flow'
 import { Left, Right, fromJSON } from '@big-time/yeet/result'
 import { parse, eitherSchema } from '@big-time/yeet/schema'
-import { consume, type StreamError } from '@big-time/yeet/stream'
+import { bytes, consume, type StreamError } from '@big-time/yeet/stream'
 import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
 import plugin, { type YeetBailout } from '@big-time/yeet/unplugin'
 import bun from '@big-time/yeet/unplugin/bun'
@@ -359,7 +361,7 @@ export function invalidCalls(start: () => Promise<Either<'Missing', number>>) {
   // @ts-expect-error no promise may have started
   all([start]).then()
   // @ts-expect-error a partition can settle synchronously
-  collectAll([start]).then()
+  collect([start]).then()
   // @ts-expect-error use right(value) for arbitrary data
   capture(1)
   // @ts-expect-error a thunk must take no arguments
@@ -392,3 +394,35 @@ export async function invalidConsumer(
     { maxLag: 1 },
   )
 }
+
+export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
+  const job = capture(Promise.resolve(right(42)))
+  const step = attempt(() => 1)
+  const file = resource(() => new DisposableStack())
+  // @ts-expect-error a delegated success is returned, never emitted as a chunk
+  void consume(job, { each() {} })
+  // @ts-expect-error a lazy step isn't a stream
+  void consume(step, { each() {} })
+  // @ts-expect-error no worker would receive the success value
+  s.forkEach(right(1), { concurrency: 1 }, () => right(1))
+  // @ts-expect-error an acquisition must be delegated
+  s.select({ bad: () => s.acquire(file) })
+  // oxlint-disable-next-line typescript/promise-function-async -- preserve the delegable promise.
+  const source = () => job
+  // @ts-expect-error promises of outcomes are not broadcast sources
+  void s.broadcast(source, {}, { maxLag: 1 })
+  // @ts-expect-error descriptions are not input sequences
+  s.forkEach(file, { concurrency: 1 }, () => right(1))
+  // @ts-expect-error bytes must arrive in chunks
+  void bytes(job)
+}
+
+const restore = recover(Promise.resolve(missingAccount(undefined)), {
+  Missing: async () => right(42),
+})
+assert(isRight(await restore))
+
+// @ts-expect-error a synchronous builder must delegate resource or outcome steps
+resource(function* () {
+  yield 1
+})

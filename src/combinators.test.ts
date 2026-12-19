@@ -20,7 +20,6 @@ import {
   firstOf,
   collect,
   all,
-  collectAll,
   ensure,
 } from './combinators.ts'
 import { left, right, type Either, type Left } from './either.ts'
@@ -3043,7 +3042,7 @@ it('fills nonadjacent async positions through the end of a mixed batch', async (
   const last = deferred<Either<never, number>>()
   const inputs = [right(0), first.promise, right(2), last.promise] as const
   const tuple = all(inputs)
-  const partition = collectAll(inputs)
+  const partition = collect(inputs)
   last.resolve(right(3))
   first.resolve(right(1))
   expectRight(await tuple, [0, 1, 2, 3])
@@ -3079,9 +3078,9 @@ it.each([true, false])(
   },
 )
 
-describe('collectAll', () => {
+describe('collect(inputs)', () => {
   it('partitions sync Eithers without short-circuiting', () => {
-    const result = collectAll([
+    const result = collect([
       right(1),
       left('first' as const),
       right(2),
@@ -3098,7 +3097,7 @@ describe('collectAll', () => {
     const rejectedInput: Promise<Either<never, number>> =
       Promise.reject(rejectedCause)
 
-    const result = await collectAll([
+    const result = await collect([
       Promise.resolve(right(1)),
       left('plain-error' as const),
       rejectedInput,

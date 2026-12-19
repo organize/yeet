@@ -46,6 +46,19 @@ function done(): IteratorReturnResult<undefined> {
   return { done: true, value: undefined }
 }
 
+type Factory = (signal: ScopeSignal) => unknown
+export type Started = { factory: Factory; pending: unknown }
+
+// Disposable descriptions can distinguish a builder from a factory only
+// after invocation. Always join that work, even if it just triggered abort.
+// oxlint-disable-next-line typescript/promise-function-async -- reuse the acquisition promise.
+export function finishOpening(
+  owner: Scope,
+  started: Started,
+): Promise<IteratorResult<Left<unknown>, unknown>> {
+  return new AcquisitionIterator(owner, started).next()
+}
+
 class AcquisitionIterator implements AsyncIterableIterator<
   Left<any>,
   any,
@@ -56,12 +69,12 @@ class AcquisitionIterator implements AsyncIterableIterator<
   #finished = false
   #stopRequested = false
   readonly #owner: Scope
-  readonly #factory: (signal: ScopeSignal) => unknown
+  readonly #factory: Factory | Started
   readonly #release: ResourceRelease | undefined
 
   constructor(
     owner: Scope,
-    factory: (signal: ScopeSignal) => unknown,
+    factory: Factory | Started,
     release?: ResourceRelease,
   ) {
     this.#owner = owner
@@ -100,25 +113,31 @@ class AcquisitionIterator implements AsyncIterableIterator<
   }
 
   async #run(): Promise<IteratorResult<Left<any>, any>> {
-    const before = dominantFailure(this.#owner)
-    if (before !== undefined) return this.#fail(before)
-
+    const open = this.#factory
+    if (typeof open === 'function') {
+      const before = dominantFailure(this.#owner)
+      if (before !== undefined) return this.#fail(before)
+    }
     if (!this.#owner.beginAcquisition()) {
       return this.#fail(left(aborted(this.#owner.signal.reason)))
     }
-    const acquisition = this.#owner.trace?.task('acquire', this.#factory)
+    const acquisition = this.#owner.trace?.task(
+      'acquire',
+      typeof open === 'function' ? open : open.factory,
+    )
     try {
       let result: unknown
       try {
         // Await a native promise directly. A synchronous throw still crosses
         // the same microtask boundary as a rejection before we check abort.
-        const factory = this.#factory
         let pending: unknown
-        try {
-          pending = factory(this.#owner.signal)
-        } catch (cause) {
-          pending = Promise.reject(cause)
-        }
+        if (typeof open === 'function') {
+          try {
+            pending = open(this.#owner.signal)
+          } catch (cause) {
+            pending = Promise.reject(cause)
+          }
+        } else pending = open.pending
         result = await pending
       } catch (cause) {
         const failure = toRejectedLeft(cause)

@@ -1,4 +1,5 @@
 import type { DirectError, Rejected } from './async.ts'
+import type { Delegation } from './iteration.ts'
 
 /**
  * A value that is either an error `Left<E>` or a success `Right<A>`.
@@ -84,7 +85,7 @@ class LeftIterator<E> implements Iterator<Left<E>, never, unknown> {
     throw e
   }
 
-  [Symbol.iterator](): Iterator<Left<E>, never, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
     return this
   }
 }
@@ -104,7 +105,7 @@ export class Left<out E> {
     this.error = error
   }
 
-  [Symbol.iterator](): Iterator<Left<E>, never, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
     return new LeftIterator(this)
   }
 
@@ -134,7 +135,7 @@ export class Right<out A> {
     this.value = value
   }
 
-  [Symbol.iterator](): Iterator<never, A, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<never, A, unknown> {
     return this
   }
 

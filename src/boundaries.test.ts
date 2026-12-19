@@ -5,7 +5,7 @@ import {
   all,
   attempt,
   capture,
-  collectAll,
+  collect,
   either,
   firstOf,
   fromJSON,
@@ -106,13 +106,13 @@ it('retains the input position of a failed getter and still observes remaining p
     cause,
   )
   expect(await all(items)).toEqual(left(rejected(cause)))
-  expect(await collectAll(items)).toEqual({
+  expect(await collect(items)).toEqual({
     values: [1],
     errors: [rejected(cause), rejected('later')],
   })
   const bad = unreadable(right(42), 'value', cause)
   expect(all([bad])).toEqual(left(rejected(cause)))
-  expect(await collectAll([right(1), Promise.resolve(bad), right(3)])).toEqual({
+  expect(await collect([right(1), Promise.resolve(bad), right(3)])).toEqual({
     values: [1, 3],
     errors: [rejected(cause)],
   })

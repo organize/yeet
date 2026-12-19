@@ -1,3 +1,5 @@
+import type { AsyncSequence } from './iteration.ts'
+
 import { type Aborted, aborted } from './async.ts'
 import { type Either, Left, Right, left, right } from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
@@ -10,9 +12,9 @@ export type ByteSource =
   | ArrayBuffer
   | ArrayBufferView
   | ReadableStream<unknown>
-  | AsyncIterable<unknown>
+  | AsyncSequence<unknown>
 
-export type StreamSource<T> = ReadableStream<T> | AsyncIterable<T>
+export type StreamSource<T> = ReadableStream<T> | AsyncSequence<T>
 
 export type StreamReadError = {
   readonly _tag: 'StreamReadError'
@@ -382,7 +384,7 @@ async function* chunksGenerator(
 
 /** Drain an outcome stream. A source or callback Left stops consumption. */
 export function consume<T = never, E = never, E2 = never>(
-  source: AsyncIterable<Either<E, T>>,
+  source: AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
 /**
@@ -395,18 +397,18 @@ export function consume<T, E = never>(
   options: ConsumeOptions<T, E>,
 ): OutcomePromise<Either<Aborted | StreamError | E, void>>
 export function consume<T, E, E2 = never>(
-  source: StreamSource<T> | AsyncIterable<Either<E, T>>,
+  source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
 export function consume<T, E, E2 = never>(
-  source: StreamSource<T> | AsyncIterable<Either<E, T>>,
+  source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>> {
   return delegable(readConsume(source, options))
 }
 
 async function readConsume<T, E, E2 = never>(
-  source: StreamSource<T> | AsyncIterable<Either<E, T>>,
+  source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): Promise<Either<Aborted | StreamError | E | E2, void>> {
   const stop = createStopState(options)
@@ -480,14 +482,14 @@ async function readConsume<T, E, E2 = never>(
 }
 
 export function collectText<E = never>(
-  source: StreamSource<string> | AsyncIterable<Either<E, string>>,
+  source: StreamSource<string> | AsyncSequence<Either<E, string>>,
   options?: CollectTextOptions,
 ): OutcomePromise<Either<Aborted | StreamError | E, string>> {
   return delegable(readCollectText(source, options))
 }
 
 async function readCollectText<E = never>(
-  source: StreamSource<string> | AsyncIterable<Either<E, string>>,
+  source: StreamSource<string> | AsyncSequence<Either<E, string>>,
   options: CollectTextOptions = {},
 ): Promise<Either<Aborted | StreamError | E, string>> {
   const stop = createStopState(options)

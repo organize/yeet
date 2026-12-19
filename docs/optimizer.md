@@ -258,7 +258,11 @@ A returned `Left` bypasses the mapper. A returned `Right` supplies its
 payload. The generated code checks live outcomes with `isEither`, so
 a serialized envelope remains ordinary data. The `scoped` runner always retains its runtime driver.
 
-For `yield* recover(...)` and `yield* await` of `deadline`, `retry` or
+Recovery accepts pending inputs and handlers. The static switch handles
+settled inputs and falls back to runtime dispatch for promises. It observes
+a returned promise even if the handler lacks an `async` keyword.
+
+For `yield* await` of `recover`, `deadline`, `retry` or
 `scoped`, a known import guarantees a settled outcome. The optimizer
 keeps the `Left` check and awaits the success value. It leaves scope calls
 intact and skips the check for an `Attempt`. Aliased imports qualify.

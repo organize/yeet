@@ -33,8 +33,8 @@ it receives control. The same applies to getters in expressions passed as
 arguments. Use `parse` to capture a validator defect and wrap
 `JSON.stringify` in `capture` when a payload can have a throwing `toJSON`.
 
-`all` and `collectAll` include `Rejected` for defects reading inputs and
-their payloads. `collectAll` keeps the other successes. `fromJSON` also
+`all` and `collect` include `Rejected` for defects reading inputs and
+their payloads. `collect` keeps the other successes. `fromJSON` also
 reports unreadable envelope fields as `Rejected`. Use a schema when you
 need to verify the envelope and payloads.
 
@@ -62,7 +62,9 @@ available from `@big-time/yeet/schema`. Both subpaths share the root entry's
 constructors, including when imported directly in Node or Bun.
 
 [`recover(outcome, handlers)`](composition.md#recover-selected-tags) handles
-selected domain tags on a settled `Either`. Available from the root and
+selected domain tags. Both the input and handlers may supply an `Either`
+or a promise of one. Use `await` or `yield*` if either may be pending.
+Available from the root and
 `@big-time/yeet/flow`.
 
 `InferA<T>` and `InferE<T>` accept an outcome or a promise of one. Use
@@ -115,20 +117,21 @@ For a tuple of tasks, `signal[mode](tasks)` also works when `mode` is a
 union of `'forkAll'`, `'forkFirst'` and `'forkRace'`. Its success type
 includes the joined tuple and the possible individual winners.
 
-`all` and `collectAll` return synchronously when no input produces a promise.
+`all` and `collect` return synchronously when no input produces a promise.
 That includes an empty array, even one typed as an array of promises.
 Use `await` when the batch might resolve either way. A required promise that already exists guarantees an asynchronous result.
 A thunk can throw before it starts a promise, leaving a synchronous result.
 
 | API                                                    | Description                                                                                                             |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `resource(open)`                                       | Describe a disposable factory with automatic cleanup                                                                    |
 | `resource(open, close)`, `resource(open, { release })` | Describe a lazy resource with void or typed cleanup                                                                     |
 | `resource({ east, west })`, `resource([a, b])`         | [Open independent resources concurrently](concurrency.md#share-dependencies-across-parallel-acquisitions) in one scope  |
 | `description.shared()`                                 | Share one in-flight acquisition, value and release per owning scope                                                     |
 | `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
 | `yield* signal.acquire(description)`                   | Acquire fresh resources owned by the current scope                                                                      |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
-| `collectAll(inputs)`                                   | Run independent inputs concurrently and partition all outcomes                                                          |
+| `collect(inputs)`                                      | Run independent inputs concurrently and partition all outcomes                                                          |
 | `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield*`                                             |
 | `yield* signal.spawn(task)`                            | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                                | Run signal-aware child tasks and cancel siblings on first failure                                                       |

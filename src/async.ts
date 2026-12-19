@@ -1,3 +1,4 @@
+import type { Delegation, ItemSource } from './iteration.ts'
 import type { NamedInputs, NamedMember } from './named-inputs.ts'
 import type {
   Resource,
@@ -481,11 +482,16 @@ export type AcquisitionError<T> =
       : never
     : never
 
-type AcquisitionEffect<T, R = void> = AsyncIterableIterator<
-  Left<ExitError<AcquisitionError<T>, unknown, unknown, AcquisitionError<R>>>,
-  AcquiredValue<T>,
-  unknown
->
+export type DisposableResult =
+  | Disposable
+  | AsyncDisposable
+  | Either<unknown, Disposable | AsyncDisposable>
+type AcquisitionEffect<T, R = void> = Delegation &
+  AsyncIterableIterator<
+    Left<ExitError<AcquisitionError<T>, unknown, unknown, AcquisitionError<R>>>,
+    AcquiredValue<T>,
+    unknown
+  >
 
 type ReleaseResult = Either<unknown, void>
 
@@ -511,20 +517,22 @@ export interface ScopeSignal extends AbortSignal {
   /** Delegate a reusable resource description to this scope. */
   acquire<E, A, R>(
     description: Resource<E, A, R>,
-  ): AsyncIterableIterator<
-    Left<ExitError<E, unknown, unknown, R>>,
-    Awaited<A>,
-    unknown
-  >
+  ): Delegation &
+    AsyncIterableIterator<
+      Left<ExitError<E, unknown, unknown, R>>,
+      Awaited<A>,
+      unknown
+    >
 
   /** Preserve all possible values and failures when selecting a description dynamically. */
   acquire<D extends Resource<unknown, unknown, unknown>>(
     description: D,
-  ): AsyncIterableIterator<
-    Left<ExitError<OpenError<D>, unknown, unknown, CloseError<D>>>,
-    ResourceValue<D>,
-    unknown
-  >
+  ): Delegation &
+    AsyncIterableIterator<
+      Left<ExitError<OpenError<D>, unknown, unknown, CloseError<D>>>,
+      ResourceValue<D>,
+      unknown
+    >
 
   /**
    * Open a disposable resource on `yield*`. The scope calls its async
@@ -533,12 +541,7 @@ export interface ScopeSignal extends AbortSignal {
    * @param factory - Receives the scope signal and may return a resource,
    * an `Either` or a promise of either.
    */
-  acquire<
-    const T extends
-      | Disposable
-      | AsyncDisposable
-      | Either<unknown, Disposable | AsyncDisposable>,
-  >(
+  acquire<const T extends DisposableResult>(
     factory: (signal: ScopeSignal) => T | PromiseLike<T>,
     release?: undefined,
   ): AcquisitionEffect<T>
@@ -578,11 +581,12 @@ export interface ScopeSignal extends AbortSignal {
    */
   spawn<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
-  ): AsyncIterableIterator<
-    Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
-    SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
-    unknown
-  >
+  ): Delegation &
+    AsyncIterableIterator<
+      Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
+      SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
+      unknown
+    >
 
   /**
    * Start a child immediately and wait for cleanup. A generator can
@@ -660,14 +664,14 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   forkEach<Input, R extends TaskResult<unknown, unknown, unknown>>(
-    items: Iterable<Input> | AsyncIterable<Input>,
+    items: ItemSource<Input>,
     options: ForkEachOptions,
     task: (item: Input, signal: ScopeSignal, index: number) => R,
   ): ForkEachIterator<Input, TaskError<R>, TaskValue<R>, TaskRelease<R>>
 
   /** Supply explicit input, error and success types for a worker. */
   forkEach<Input, E, A>(
-    items: Iterable<Input> | AsyncIterable<Input>,
+    items: ItemSource<Input>,
     options: ForkEachOptions,
     task: ForkEachTask<Input, E, A>,
   ): ForkEachIterator<Input, E, A>

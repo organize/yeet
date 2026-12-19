@@ -1,3 +1,4 @@
+import type { AsyncSequence } from './iteration.ts'
 import type { NamedMember } from './named-inputs.ts'
 import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
@@ -7,7 +8,7 @@ import { isCancellation } from './scope-cleanup.ts'
 import { StreamCloseFailure } from './stream-close.ts'
 
 /** Opens one named input on first demand. */
-export type SelectSource = (signal: AbortSignal) => AsyncIterable<unknown>
+export type SelectSource = (signal: AbortSignal) => AsyncSequence<unknown>
 
 type Selection<K, V> = V extends (signal: AbortSignal) => AsyncIterable<infer T>
   ? readonly [K extends number ? `${K}` : K, T]

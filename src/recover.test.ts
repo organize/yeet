@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import {
   aborted,
+  either,
   left,
   recover,
   rejected,
@@ -112,4 +113,55 @@ it('retains both possible errors when the handler map is chosen dynamically', ()
   const missing = left({ _tag: 'Missing', id: 7 })
   expect(choose(missing, byReason)).toBe(missing)
   expect(choose(missing, byId)).toEqual(right(7))
+})
+
+it('delegates pending recovery and infers handler failures without re-dispatch', async () => {
+  // oxlint-disable-next-line typescript/promise-function-async -- test inferred sync and delegable return types.
+  function load(input: Promise<Input>) {
+    return recover(input, {
+      Missing: async ({ id }) => (id ? right(id) : left({ _tag: 'Offline' })),
+    })
+  }
+  expectTypeOf(load).returns.toEqualTypeOf<
+    import('./index.ts').OutcomePromise<
+      Either<
+        Denied | null | Rejected | { readonly _tag: 'Offline' },
+        string | number
+      >
+    >
+  >()
+  const missing = left({ _tag: 'Missing', id: 7 })
+  const job = load(Promise.resolve(missing))
+  expect(
+    await either(async function* () {
+      return yield* job
+    }),
+  ).toEqual(right(7))
+  expect(await job).toEqual(right(7))
+  expect(await load(Promise.reject('read'))).toEqual(left(rejected('read')))
+  const denied = left({ _tag: 'Denied', reason: 'locked' })
+  expect(await load(Promise.resolve(denied))).toBe(denied)
+  const copy = recover(missing, {
+    Missing: async () => {
+      throw 'cache'
+    },
+  })
+  expect(await copy).toEqual(left(rejected('cache')))
+  const failed = left(suppressed(missing.error, [rejected('release')]))
+  expect(await recover(Promise.resolve(failed), {})).toBe(failed)
+})
+
+it('only suspends when the selected handler starts pending work', async () => {
+  // oxlint-disable-next-line typescript/promise-function-async -- test inferred sync and delegable return types.
+  function choose(input: Input) {
+    return recover(input, { Missing: async ({ id }) => right(id) })
+  }
+  const ok = right('present')
+  expect(choose(ok)).toBe(ok)
+  expect(await choose(left({ _tag: 'Missing', id: 5 }))).toEqual(right(5))
+  expect(
+    await either(async function* () {
+      return yield* choose(ok)
+    }),
+  ).toEqual(ok)
 })

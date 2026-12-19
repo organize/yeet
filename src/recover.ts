@@ -1,6 +1,7 @@
 import type { Either, InferA, InferE } from './either.ts'
 
-import { toRejectedLeft, type Rejected } from './async.ts'
+import { capture, toRejectedLeft, type Rejected } from './async.ts'
+import { delegable, type OutcomePromise } from './outcome-promise.ts'
 
 type Reserved = 'Rejected' | 'Aborted' | 'Suppressed'
 export type DomainTag<E> = E extends { readonly _tag: infer K extends string }
@@ -27,10 +28,10 @@ export function domainTag(error: unknown): string | undefined {
   return undefined
 }
 
+type Outcome = Either<unknown, unknown>
+type Input = Outcome | PromiseLike<Outcome>
 type Handlers<E> = {
-  [K in DomainTag<E>]?: (
-    error: E & { readonly _tag: K },
-  ) => Either<unknown, unknown>
+  [K in DomainTag<E>]?: (error: E & { readonly _tag: K }) => Input
 }
 type Handled<H> = {
   [K in keyof H]-?: H[K] extends (...args: never[]) => unknown ? K : never
@@ -41,31 +42,52 @@ type Result<H> = H extends unknown
   ? ReturnType<Extract<H[keyof H], (...args: never[]) => unknown>>
   : never
 
-/** Apply one handler to a settled domain failure. Preserve every other outcome. */
-export function recover<
-  T extends Either<unknown, unknown>,
-  H extends Handlers<InferE<T>>,
->(
-  outcome: T,
-  handlers: H & NoInfer<Record<Exclude<keyof H, DomainTag<InferE<T>>>, never>>,
-): Either<
+type Recovered<T, H> = Either<
   | Exclude<InferE<T>, { readonly _tag: Handled<H> }>
   | InferE<Result<H>>
   | Rejected,
   InferA<T> | InferA<Result<H>>
 >
-export function recover(
-  outcome: Either<unknown, unknown>,
-  handlers: Record<
-    string,
-    ((error: unknown) => Either<unknown, unknown>) | undefined
-  >,
-): Either<unknown, unknown> {
+
+// A handler may be skipped or throw before returning its promise.
+type Recovery<T, H, R extends Outcome = Recovered<T, H>> = [T] extends [
+  PromiseLike<unknown>,
+]
+  ? OutcomePromise<R>
+  : [Extract<T | Result<H>, PromiseLike<unknown>>] extends [never]
+    ? R
+    : R | OutcomePromise<R>
+
+type MapOfHandlers = Record<string, ((error: unknown) => Input) | undefined>
+
+/** Handle one domain failure. Only pending work suspends the caller. */
+export function recover<T extends Input, H extends Handlers<InferE<T>>>(
+  outcome: T,
+  handlers: H & NoInfer<Record<Exclude<keyof H, DomainTag<InferE<T>>>, never>>,
+): Recovery<T, H>
+export function recover(outcome: Input, handlers: MapOfHandlers): Input {
   try {
-    if (outcome._tag === 'Right') return outcome
-    const tag = domainTag(outcome.error)
-    if (tag === undefined || !Object.hasOwn(handlers, tag)) return outcome
-    return handlers[tag]?.(outcome.error) ?? outcome
+    if ('then' in outcome) return delegable(recoverPending(outcome, handlers))
+    const result = dispatch(outcome, handlers)
+    return 'then' in result ? capture(result) : result
+  } catch (cause) {
+    return toRejectedLeft(cause)
+  }
+}
+
+function dispatch(outcome: Outcome, handlers: MapOfHandlers): Input {
+  if (outcome._tag === 'Right') return outcome
+  const tag = domainTag(outcome.error)
+  if (tag === undefined || !Object.hasOwn(handlers, tag)) return outcome
+  return handlers[tag]?.(outcome.error) ?? outcome
+}
+
+async function recoverPending(
+  outcome: PromiseLike<Outcome>,
+  handlers: MapOfHandlers,
+): Promise<Outcome> {
+  try {
+    return await dispatch(await outcome, handlers)
   } catch (cause) {
     return toRejectedLeft(cause)
   }

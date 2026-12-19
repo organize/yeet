@@ -4,7 +4,7 @@ import {
   all,
   attempt,
   capture,
-  collectAll,
+  collect,
   either,
   firstOf,
   left,
@@ -34,7 +34,7 @@ it('accounts for a synchronous failure before an async operation starts', async 
   }
   const job = capture(start)
   const batch = all([start])
-  const partition = collectAll([start])
+  const partition = collect([start])
   const defect = { _tag: 'Rejected', cause: failure }
   expect(job).toEqual(left(defect))
   expect(batch).toEqual(left(defect))
@@ -256,4 +256,34 @@ it('joins a cancelled generator reader and releases its resources', async () => 
   controller.abort('stop')
   expect(await result).toEqual(left({ _tag: 'Aborted', reason: 'stop' }))
   expect(events).toEqual(['1', 'finished', 'released'])
+})
+
+it('collects independent work concurrently and partitions by input order', async () => {
+  const first = Promise.withResolvers<Either<'a', number>>()
+  const started: number[] = []
+  const batch = collect([
+    async () => {
+      started.push(1)
+      return first.promise
+    },
+    async () => {
+      started.push(2)
+      return left('b')
+    },
+    right(1),
+    Promise.resolve(right(2)),
+  ])
+  expectTypeOf(batch).toEqualTypeOf<
+    Promise<{ errors: ('a' | 'b' | Rejected)[]; values: number[] }>
+  >()
+  expect(started).toEqual([1, 2])
+  first.resolve(left('a'))
+  expect(await batch).toEqual(
+    collect(function* () {
+      yield left('a')
+      yield left('b')
+      yield right(1)
+      yield right(2)
+    }),
+  )
 })
