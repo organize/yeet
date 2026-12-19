@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict'
+
+import { either, deadline, left, resource, retry, right } from '../src/index.ts'
+import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
+
+// Two presses can grant local leases. Only the wire service can see
+// whether it has already published the evening edition.
+function evening(key: 'lease' | 'edition') {
+  return async ({ signal, choose, sleep, now }: Controls, delay: number) => {
+    const incident = await choose(
+      'normal',
+      'lost receipt',
+      'expiry',
+      'jam',
+      'both',
+    )
+    const sent = new Set<string>()
+    const live = new Set<string>()
+    const events: string[] = []
+    const log = (event: string) => events.push(`${now()}ms ${event}`)
+    let attempts = 0
+
+    function press(name: string) {
+      return resource(
+        async (owner) =>
+          either(async function* () {
+            const lease = `${name}-${attempts}`
+            yield* owner.spawn(async (child) => {
+              await sleep(
+                incident === 'expiry' || incident === 'both' ? 2 : 100,
+                child,
+              )
+              if (child.aborted) return right(undefined)
+              log(`expire ${lease}`)
+              return left({ _tag: 'Expired', lease })
+            })
+            live.add(lease)
+            log(`open ${lease}`)
+            await sleep(1)
+            return lease
+          }),
+        {
+          release: async (lease) => {
+            await sleep(1)
+            assert.ok(live.delete(lease))
+            log(`close ${lease}`)
+            if (live.size && (incident === 'jam' || incident === 'both'))
+              return left({ _tag: 'Jammed', lease })
+            return right(undefined)
+          },
+        },
+      )
+    }
+
+    const lease = resource.first([press('east'), press('west')])
+    const result = await deadline({ signal, ms: 7 }, async function* (job) {
+      return yield* retry(
+        { signal: job, attempts: 2, on: ['NoReceipt'] },
+        async function* (attempt) {
+          assert.equal(live.size, 0)
+          attempts++
+          const id = yield* attempt.acquire(lease)
+          assert.deepEqual([...live], [id])
+          const token = key === 'lease' ? id : 'evening'
+          log((sent.has(token) ? 'duplicate ignored ' : 'publish ') + id)
+          sent.add(token)
+          await sleep(delay, attempt)
+          attempt.throwIfAborted()
+          if (incident === 'lost receipt' && attempts === 1)
+            return yield* left({ _tag: 'NoReceipt' })
+          return id
+        },
+      )
+    })
+    assert.equal(live.size, 0)
+    return { incident, events, copies: sent.size, attempts, result }
+  }
+}
+
+function once({ copies }: { copies: number }) {
+  return copies > 1 ? left({ _tag: 'ExtraEdition' }) : right(undefined)
+}
+
+const unsafe = evening('lease')
+const report = await checkSchedules(unsafe, once, {
+  seed: 13,
+  generate: () => 1,
+  smaller: (n) => (n ? [0] : []),
+  shrink: true,
+  maxRuns: 500,
+})
+assert.equal(report._tag, 'Left')
+assert.equal(report.error._tag, 'Violation')
+const saved = report.error
+assert.equal(saved.input, 0)
+assert.equal(saved.original?.input, 1)
+const fixed = evening('edition')
+for (const scenario of [unsafe, fixed]) {
+  const replay = await schedule(scenario, { replay: saved, trace: true })
+  assert.equal(replay._tag, 'Right')
+  const { outcome, snapshot, timeline } = replay.value
+  assert.deepEqual(snapshot?.pending, [])
+  assert.equal(outcome.copies, scenario === unsafe ? 2 : 1)
+  if (scenario === unsafe) assert.deepEqual(outcome, saved.outcome)
+  console.log(outcome.events.join(' → '))
+  if (process.argv[2] === 'trace') console.log(timeline)
+}
+
+const interrupted = async (controls: Controls) => fixed(controls, 1)
+const seen = new Set<string>()
+const checked = await checkSchedules(
+  interrupted,
+  async (outcome, replay) => {
+    const run = await schedule(interrupted, { replay, trace: true })
+    assert.equal(run._tag, 'Right')
+    assert.deepEqual(run.value.outcome, outcome)
+    assert.deepEqual(run.value.snapshot?.pending, [])
+
+    const { incident, result, copies, attempts } = outcome
+    const tag = result._tag === 'Left' ? result.error._tag : 'Right'
+    seen.add(`${incident}/${tag}`)
+    assert.equal(attempts, incident === 'lost receipt' ? 2 : 1)
+    if (incident === 'normal' || incident === 'lost receipt') {
+      assert.equal(copies, 1)
+      assert.equal(tag, incident === 'normal' ? 'Right' : 'Timeout')
+    } else if (incident === 'expiry') {
+      assert.equal(tag, 'Rejected')
+      assert.ok(outcome.events.some((e) => e.includes('expire ')))
+    } else {
+      assert.equal(copies, 0)
+      if (result._tag === 'Left' && result.error._tag === 'Suppressed') {
+        const { error, suppressed } = result.error
+        assert.equal(incident, 'both')
+        assert.equal(error._tag, 'Rejected')
+        assert.equal(suppressed.length, 1)
+        assert.equal(suppressed[0]?._tag, 'Jammed')
+      } else assert.equal(tag, 'Jammed')
+    }
+    return once(outcome)
+  },
+  { maxRuns: 100 },
+)
+assert.deepEqual(
+  seen,
+  new Set([
+    'normal/Right',
+    'lost receipt/Timeout',
+    'expiry/Rejected',
+    'jam/Jammed',
+    'both/Jammed',
+    'both/Suppressed',
+  ]),
+)
+assert.equal(checked._tag, 'Right')
+assert.equal(checked.value.runs, 20)
+console.log(
+  `${checked.value.runs} schedules replayed. One evening edition at most.`,
+)

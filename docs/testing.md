@@ -147,6 +147,10 @@ Use deterministic test doubles and await all work. Real I/O, native timers,
 `Date.now()` and arbitrary microtask interleavings fall outside the model.
 Each run repeats the scenario's side effects.
 
+[The Second Evening Edition](nightmare-press.md) combines this clock with
+a speculative lease. It replays the same lost receipt against two retry
+policies and checks a monitor failure during release.
+
 ## Shrink a failing schedule
 
 Add `shrink: true` to minimize a violation. Yeet retries the scenario with
@@ -224,7 +228,7 @@ smallest check that answers your question.
 ## CI evidence
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
-all three Nightmares on each runtime. The job uploads a `test-evidence`
+all four Nightmares on each runtime. The job uploads a `test-evidence`
 artifact with the coverage summary and one JSON record per fast-check property
 and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
