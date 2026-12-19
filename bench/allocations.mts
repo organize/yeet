@@ -83,6 +83,10 @@ async function* group(signal: ScopeSignal) {
   const result = yield* await signal.forkAll(jobs)
   return result[0]
 }
+async function* spawned(signal: ScopeSignal) {
+  const handle = yield* signal.spawn(success)
+  return yield* handle.join()
+}
 async function* leased(signal: ScopeSignal) {
   return yield* signal.acquire(
     () => ready,
@@ -134,6 +138,12 @@ async function* shared(signal: ScopeSignal) {
 async function* composed(signal: ScopeSignal) {
   return yield* signal.acquire(transaction)
 }
+const nestedTransaction = resource(function* () {
+  return yield* transaction
+})
+async function* nested(signal: ScopeSignal) {
+  return yield* signal.acquire(nestedTransaction)
+}
 async function* direct(signal: ScopeSignal) {
   const id = yield* signal.acquire(
     () => ready,
@@ -156,6 +166,7 @@ async function* leasedAsync(signal: ScopeSignal) {
 for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
   ['retry', () => retry(policy, blocked), -1],
+  ['spawn', () => scoped(spawned), 1],
   ['lease', () => scoped(leased), 1],
   ['disposable-direct', () => scoped(openDirect), 1],
   ['disposable-description', () => scoped(openDescription), 1],
@@ -163,6 +174,7 @@ for (const [name, run, expected] of [
   ['resource-shared', () => scoped(shared), 2],
   ['resource-direct', () => scoped(direct), 1],
   ['resource-delegated', () => scoped(delegated), 1],
+  ['resource-nested', () => scoped(nested), 1],
   ['resource-composed', () => scoped(composed), 1],
   ['lease-typed', () => scoped(leasedTyped), 1],
   ['resource-typed', () => scoped(composedTyped), 1],

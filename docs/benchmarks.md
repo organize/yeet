@@ -115,6 +115,42 @@ resuming the builder. A single disposable description still costs 62 extra
 bytes. Direct acquisition was slightly slower on Bun and faster on Node. These small
 fixtures isolate protocol costs and omit application I/O.
 
+### Delegated payloads
+
+Run `node bench/allocations.mts resource-nested --long` with any name
+below. Against `7592e69`, five fresh process pairs per fixture on Node
+26.14.0 alternated run order with the same harness. Each figure is the
+median across processes after three warmups and seven measured batches
+of 16,384 operations per process.
+
+| Fixture             | V8 bytes before | V8 bytes after | ns before | ns after |
+| ------------------- | --------------: | -------------: | --------: | -------: |
+| `attempt`           |           2,732 |          2,723 |       501 |      506 |
+| `pending`           |           2,646 |          2,636 |       478 |      469 |
+| `lease`             |           4,199 |          4,181 |       830 |      832 |
+| `lease-typed`       |           4,718 |          4,693 |       878 |      872 |
+| `disposable-direct` |           4,386 |          4,372 |     1,073 |    1,066 |
+| `resource-direct`   |           5,468 |          5,439 |     1,143 |    1,117 |
+| `resource-composed` |           5,216 |          5,211 |     1,123 |    1,121 |
+| `resource-nested`   |           5,678 |          5,667 |     1,204 |    1,226 |
+| `resource-typed`    |           5,127 |          5,123 |       927 |      959 |
+| `resource-pair`     |           7,611 |          7,487 |     1,342 |    1,295 |
+| `resource-shared`   |           8,104 |          8,036 |     1,246 |    1,234 |
+| `spawn`             |           6,355 |          6,354 |     1,224 |    1,246 |
+
+These measure ordinary values, including promises **of** outcomes.
+A promise **inside** a success now requires waiting for that payload.
+The [payload tests](../src/payload.test.ts) cover that extra work.
+The nested fixture delegates the transaction through a second builder.
+We repeated it and the spawn control after reducing the nested generator's
+locals. The spawn implementation is unchanged and varied by one byte
+in either direction. Small differences are within run-to-run variation.
+
+At 256 inputs on TypeScript 7.1.2, `node scripts/bench-types.ts` measured
+41,795 instantiations for distinct spawn failures (previously 43,847),
+34,314 for ordered speculative failures (41,808) and 62,884 for a
+heterogeneous resource graph (62,658).
+
 ### Shared acquisition rules
 
 The [acquisition driver](../src/scope-resource.ts) checks cancellation,
