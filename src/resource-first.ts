@@ -179,15 +179,7 @@ async function race(
   if (winner) {
     // Retain the entire graph, including its private cache and children.
     // Install the disposer before checking cancellation or loser failures.
-    const { owner } = winner
-    const stack = parent.resourceStack()
-    stack.defer(async () => {
-      await owner.finish()
-      if (parent.trace && owner.trace?.releaseFailure)
-        parent.trace.releaseFailure ??= owner.trace.releaseFailure
-      retainFailures(stack, owner.currentCleanupFailures())
-      if (owner.lateFailure) retainFailures(stack, [owner.lateFailure])
-    })
+    retainWinner(parent, winner.owner)
   }
   if (interrupted) return { done: false as const, value: interrupted }
   // An outer search may recover this entire failed branch. Its teardown
@@ -209,4 +201,17 @@ async function race(
     return { done: false as const, value: failure }
   }
   return { done: true as const, value: winner.value }
+}
+
+// A disposer created in race() can retain the entire candidate array via
+// its lexical environment, even after every loser has closed.
+function retainWinner(parent: Scope, owner: Candidate) {
+  const stack = parent.resourceStack()
+  stack.defer(async () => {
+    await owner.finish()
+    if (parent.trace && owner.trace?.releaseFailure)
+      parent.trace.releaseFailure ??= owner.trace.releaseFailure
+    retainFailures(stack, owner.currentCleanupFailures())
+    if (owner.lateFailure) retainFailures(stack, [owner.lateFailure])
+  })
 }

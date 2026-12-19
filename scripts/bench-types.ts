@@ -7,7 +7,15 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const compiler = join(root, 'node_modules/typescript/bin/tsc')
 const sizes = [8, 32, 128, 256]
-const modes = ['plain', 'either', 'scoped', 'spawn', 'shared', 'graph'] as const
+const modes = [
+  'plain',
+  'either',
+  'scoped',
+  'spawn',
+  'shared',
+  'graph',
+  'first',
+] as const
 type Mode = (typeof modes)[number]
 type Sample = { checkMs: number; instantiations: number; types: number }
 
@@ -52,6 +60,23 @@ if (result._tag === 'Right') {
 function fixture(mode: Mode, size: number): string {
   const ids = Array.from({ length: size }, (_, i) => i)
   if (mode === 'graph') return graph(ids)
+  if (mode === 'first')
+    return `import { resource, scoped, type Either } from '@big-time/yeet'
+declare function open<I extends number>(id: I): Either<{ _tag: 'Offline', id: I }, I>
+const choice = resource.first([
+  ${ids.map((i) => `resource(() => open(${i}), () => {}),`).join('\n  ')}
+]).shared()
+const result = await scoped(async function* (s) {
+  return yield* s.acquire(resource({ a: choice, b: choice }))
+})
+if (result._tag === 'Right') {
+  result.value.a satisfies ${ids.join(' | ')}
+  result.value.b satisfies typeof result.value.a
+} else if (result.error._tag === 'AllFailed') {
+  const { errors } = result.error
+  errors.length satisfies ${size}
+  ${ids.map((i) => `if (errors[${i}]._tag === 'Offline') errors[${i}].id satisfies ${i}`).join('\n  ')}
+}`
   const spawn = mode === 'spawn' || mode === 'shared'
   const scoped = mode === 'scoped' || spawn
   const tags = mode === 'shared' ? [0] : ids

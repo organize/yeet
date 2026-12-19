@@ -247,3 +247,95 @@ if (process.argv[2] === 'retained') {
     })
   }
 }
+// Keep the description outside the loop. Each run owns a new candidate set.
+for (const width of [2, 8, 32]) {
+  for (const mode of ['ready', 'late', 'nested'] as const) {
+    const name = `first-${mode}-${width}`
+    if (process.argv[2] && process.argv[2] !== name) continue
+    let closed = 0
+    const late = resource(
+      async (s) => {
+        if (!s.aborted)
+          await new Promise<void>((resolve) => {
+            s.addEventListener('abort', () => resolve(), { once: true })
+          })
+        return 1
+      },
+      () => {
+        closed++
+      },
+    )
+    const leaf = resource(
+      () => 1,
+      () => {
+        closed++
+      },
+    )
+    const nested = resource.first([leaf, leaf])
+    const search = resource.first(
+      Array.from({ length: width }, (_, index) =>
+        mode === 'nested' ? nested : mode === 'late' && index ? late : leaf,
+      ),
+    )
+    const expected = width * (mode === 'nested' ? 2 : 1)
+    const count = iterations / width
+    await measure(
+      name,
+      async () => {
+        closed = 0
+        let delivered = 0
+        for (let i = 0; i < count; i++) {
+          const outcome = await scoped(async function* (s) {
+            const value = yield* s.acquire(search)
+            assert.equal(closed, (i + 1) * expected - 1)
+            return value
+          })
+          if (outcome._tag === 'Right') delivered += outcome.value
+        }
+        assert.equal(closed, count * expected)
+        return delivered
+      },
+      count,
+      count,
+    )
+  }
+}
+
+if (process.argv[2] === 'first-retained') {
+  const gc = globalThis.gc
+  assert.ok(gc, 'Run with node --expose-gc')
+  for (const width of [2, 8, 32]) {
+    const refs: WeakRef<AbortSignal>[] = []
+    const leaf = resource(
+      (s) => {
+        refs.push(new WeakRef(s))
+        return 1
+      },
+      () => {},
+    )
+    const search = resource.first(Array.from({ length: width }, () => leaf))
+    const sample = async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      gc()
+      gc()
+      return {
+        live: refs.filter((r) => r.deref()).length,
+        heap: process.memoryUsage().heapUsed,
+      }
+    }
+    const result = await scoped(async function* (s) {
+      for (let i = 0; i < 128; i++) yield* s.acquire(search)
+      return await sample()
+    })
+    assert.equal(result._tag, 'Right')
+    const after = await sample()
+    assert.equal(result.value.live, 128)
+    assert.equal(after.live, 0)
+    console.log({
+      width,
+      sampled: refs.length,
+      during: result.value,
+      after,
+    })
+  }
+}

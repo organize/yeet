@@ -88,6 +88,51 @@ resuming the builder. A single disposable description still costs 62 extra
 bytes. Direct acquisition was slightly slower on Bun and faster on Node. These small
 fixtures isolate protocol costs and omit application I/O.
 
+### Speculative acquisition
+
+Use `node bench/allocations.mts first-ready-2` or replace `node` with
+`bun`. Each row includes selection, joining every loser, delivery and final
+release. Each batch runs 4,096 divided by the width selections. These are
+medians across three fresh processes on Node 26.14.0 and Bun 1.5.0.
+
+| Fixture           | V8 bytes/selection | Node ns | Bun ns |
+| ----------------- | -----------------: | ------: | -----: |
+| `first-ready-2`   |             16,083 |   4,186 |  1,961 |
+| `first-ready-8`   |             42,518 |  10,323 |  5,979 |
+| `first-ready-32`  |            148,406 |  34,583 | 20,157 |
+| `first-late-2`    |             17,891 |   4,392 |  2,238 |
+| `first-late-8`    |             52,501 |  12,678 |  7,299 |
+| `first-late-32`   |            190,460 |  39,859 | 24,930 |
+| `first-nested-2`  |             37,249 |   9,269 |  4,690 |
+| `first-nested-8`  |            129,139 |  29,393 | 16,437 |
+| `first-nested-32` |            495,688 | 111,252 | 63,722 |
+
+`ready` opens immediately. In `late`, losers return a handle only after
+cancellation. `nested` opens another pair in each candidate. Every selection
+checks that exactly one handle reaches the caller and all close. For real
+I/O, a slow loser can dominate delivery time. Limit the number of replicas
+you start together.
+
+`node --expose-gc bench/allocations.mts first-retained` holds 128 winners
+in one scope. At width 32, the first implementation kept all 4,096 candidate
+signals reachable through a disposer closure. Moving that closure out of
+the search left 128 signals live at every width, then zero after scope
+closure. At width 32 the sampled process heap during use fell from 11.64 to
+8.90 MB. Heap totals include the harness and vary with GC.
+
+Five paired processes compared ordinary paths before (`40759be`) and after
+adding selection. V8 allocation stayed within 18 bytes. Node shared
+acquisition was 3.6% slower in this sample. A separate 14-pair run
+alternating execution order gave medians of 1,378.5 and 1,368.5 ns.
+The median within-pair change was +1.9%. With that spread, the direction
+of the timing difference is inconclusive.
+
+| Fixture             |      V8 bytes |       Node ns |    Bun ns |
+| ------------------- | ------------: | ------------: | --------: |
+| `lease`             | 4,334 → 4,316 |     929 → 928 | 479 → 471 |
+| `resource-composed` | 5,366 → 5,368 | 1,430 → 1,336 | 613 → 608 |
+| `resource-shared`   | 8,494 → 8,494 | 1,624 → 1,682 | 871 → 877 |
+
 ### Parallel and shared resources
 
 `resource-pair` opens two independent handles. `resource-shared` serves two
@@ -259,6 +304,12 @@ through the public exports. The [script](../scripts/bench-types.ts) writes
 compiler and machine details, type instantiations and timing samples to
 `bench-results.types.json`. Compare the same compiler and union sizes when
 investigating slow editor feedback.
+
+The `first` fixture shares a speculative acquisition between two consumers.
+Each candidate fails with the same tag and a distinct literal ID. The
+checker verifies the ID at every position in `AllFailed.errors`. TypeScript
+7.1.2 used 3,139 / 6,883 / 21,859 / 41,827 instantiations at widths
+8 / 32 / 128 / 256, with median check times of 2 / 3 / 12 / 38 ms.
 
 The `shared` fixture spawns children with one repeated error tag. The
 `graph` fixture opens a named set of services backed by a shared database

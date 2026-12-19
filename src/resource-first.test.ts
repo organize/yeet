@@ -700,3 +700,48 @@ it('keeps monitor cleanup defects separate from declared resource releases', asy
   >()
   expect(result).toEqual(left(suppressed('primary', [rejected(lost), flush])))
 })
+
+it('keeps failure slots local through nested selection, sharing and named composition', async () => {
+  const unavailable = { _tag: 'Unavailable' } as const
+  const jam = { _tag: 'Jam' } as const
+  const east = resource(
+    (): Either<typeof unavailable, number> => left(unavailable),
+    {
+      release: () => left(jam),
+    },
+  )
+  const west = resource(
+    () => 'west' as const,
+    () => {},
+  )
+  const local = resource.first([east, west]).shared()
+  const route = resource
+    .first([
+      local,
+      resource(
+        () => false as const,
+        () => {},
+      ),
+    ])
+    .shared()
+  const workflow = resource(function* () {
+    return yield* resource({ send: route, confirm: route })
+  })
+  type Local = AllFailed<
+    [ExitError<typeof unavailable, unknown, unknown, typeof jam>, ExitError]
+  >
+  type Miss = AllFailed<
+    [ExitError<Local, unknown, unknown, typeof jam>, ExitError]
+  >
+  type Site = number | 'west' | false
+  expectTypeOf(workflow).toEqualTypeOf<
+    Resource<Miss, { send: Site; confirm: Site }, typeof jam>
+  >()
+  const outcome = await scoped(async function* (s) {
+    return yield* s.acquire(workflow)
+  })
+  expectTypeOf(outcome).toEqualTypeOf<
+    Exit<Miss, { send: Site; confirm: Site }, unknown, unknown, typeof jam>
+  >()
+  expect(outcome).toEqual(right({ send: false, confirm: false }))
+})
