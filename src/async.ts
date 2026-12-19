@@ -1,4 +1,10 @@
 import type { NamedInputs, NamedMember } from './named-inputs.ts'
+import type {
+  Resource,
+  OpenError,
+  CloseError,
+  ResourceValue,
+} from './resource.ts'
 import type { Selected, SelectSource } from './select.ts'
 
 import {
@@ -478,10 +484,19 @@ export interface ScopeSignal extends AbortSignal {
 
   /** Delegate a reusable resource description to this scope. */
   acquire<E, A, R>(
-    description: import('./resource.ts').Resource<E, A, R>,
+    description: Resource<E, A, R>,
   ): AsyncIterableIterator<
     Left<ExitError<E, unknown, unknown, R>>,
     Awaited<A>,
+    unknown
+  >
+
+  /** Preserve all possible values and failures when selecting a description dynamically. */
+  acquire<D extends Resource<unknown, unknown, unknown>>(
+    description: D,
+  ): AsyncIterableIterator<
+    Left<ExitError<OpenError<D>, unknown, unknown, CloseError<D>>>,
+    ResourceValue<D>,
     unknown
   >
 

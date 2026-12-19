@@ -1,0 +1,66 @@
+[← Nightmares](nightmares.md) · [Executable source](../examples/nightmare-museum.mts) · [Scheduling and replay](testing.md#find-and-replay-a-race)
+
+# The Museum of Unique Objects
+
+Two visitors arrive at the cloakroom with ticket number one. One wants
+her umbrella. The other insists he checked a grand piano.
+
+Both sales succeeded. The museum has the receipts.
+
+```sh
+node examples/nightmare-museum.mts trace
+```
+
+## Count the rolls
+
+Each entrance opens a desk. Each desk asks for a roll of numbered tickets.
+With an ordinary resource description the museum loads two rolls, both
+starting at one. With [one shared description](concurrency.md#share-dependencies-across-parallel-acquisitions)
+the desks wait for the same roll and unload it once.
+
+The first schedule prints tickets one and two. Change the timing and the
+second visitor still has a piano claim.
+
+## Count the reservations
+
+The printer takes time. In the failing version a desk reads the next number,
+waits for the printer and then advances the counter. The scheduler finds
+this sequence on a single shared roll.
+
+| Decision     | East     | West     | Next number |
+| ------------ | -------- | -------- | ----------: |
+| Reserve east | Reads 1  |          |           1 |
+| Reserve west |          | Reads 1  |           1 |
+| Print east   | Prints 1 |          |           2 |
+| Print west   |          | Prints 1 |           3 |
+
+Even the closing count looks right. Two tickets used, next number three.
+The invariant has to inspect **the tickets that actually printed**.
+
+## Move one line
+
+```diff
+ const ticket = next
++next++
+ await gate(`print ${desk}`)
+-next++
+ return ticket
+```
+
+Now the read and increment happen in one synchronous turn. The program
+replays the exact failing decisions against both versions. East and West
+print **1, 1** before the change and **1, 2** afterwards.
+
+Two desk opening orders times six ways to interleave two reservations
+and their prints give **12 schedules**. The check allows the second
+ticket to print first. It requires both printed numbers and both receipts
+to contain exactly one of each number. This covers one in-memory counter
+and the explicit suspension points in the example.
+
+## Keep the receipts
+
+The last run jams the roll during unloading. The caller gets
+`Left(PaperJam)` after both tickets have printed. Retrying the whole scope
+would load a fresh roll starting at one. Send someone to fix the printer.
+
+[Next · The election](nightmare-election.md)

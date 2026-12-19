@@ -40,6 +40,10 @@ of the failure path. For shipped changes see the [release notes](https://github.
 
 ### P0
 
+- [x] [Share dependencies across parallel acquisitions](concurrency.md#share-dependencies-across-parallel-acquisitions).
+      Check cycles, late successes, typed cleanup and retry isolation.
+      Replay duplicate ticket sales in [the museum](nightmare-museum.md).
+
 - [x] [Compose reusable resources](concurrency.md#compose-reusable-resources).
       Infer acquisition and release failures, check partial acquisition and
       cancellation, and [compare direct and delegated acquisition](benchmarks.md#resource-composition).

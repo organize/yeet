@@ -261,6 +261,11 @@ export class Scope {
     if (--this.#opening === 0) this.#drained?.resolve()
   }
 
+  sharedResources(): Map<object, import('./resource.ts').Pending> {
+    this.#resources ??= new AsyncDisposableStack()
+    return (this.#resources.shared ??= new Map())
+  }
+
   registerResource(
     resource: unknown,
     release?: ResourceRelease,
@@ -343,6 +348,7 @@ export class Scope {
 
     if (this.#resources !== undefined) {
       try {
+        this.#resources.shared?.clear()
         await this.#resources.disposeAsync()
       } catch (cause) {
         const resourceFailures = cleanupFailuresFromDispose(cause)

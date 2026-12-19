@@ -99,6 +99,17 @@ const transaction = resource(function* () {
     () => {},
   )
 })
+const connection = database.shared()
+const freshPair = resource([database, database])
+const sharedPair = resource([connection, connection])
+async function* fresh(signal: ScopeSignal) {
+  const [a, b] = yield* signal.acquire(freshPair)
+  return a + b
+}
+async function* shared(signal: ScopeSignal) {
+  const [a, b] = yield* signal.acquire(sharedPair)
+  return a + b
+}
 async function* composed(signal: ScopeSignal) {
   return yield* signal.acquire(transaction)
 }
@@ -125,6 +136,8 @@ for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
   ['retry', () => retry(policy, blocked), -1],
   ['lease', () => scoped(leased), 1],
+  ['resource-pair', () => scoped(fresh), 2],
+  ['resource-shared', () => scoped(shared), 2],
   ['resource-direct', () => scoped(direct), 1],
   ['resource-delegated', () => scoped(delegated), 1],
   ['resource-composed', () => scoped(composed), 1],

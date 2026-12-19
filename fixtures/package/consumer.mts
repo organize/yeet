@@ -251,6 +251,29 @@ if (closed._tag !== 'Left' || closed.error._tag !== 'CloseFailed')
 closed.error.value satisfies number
 assert(closed.error.value === 42)
 
+const sharedSession = session.shared()
+const desks = resource({ east: sharedSession, west: sharedSession })
+const sold = await scoped(async function* (s) {
+  return yield* s.acquire(desks)
+})
+export type DeskValues = Check<
+  Same<InferA<typeof sold>, { east: number; west: number }>
+>
+if (sold._tag !== 'Left' || sold.error._tag !== 'CloseFailed')
+  throw new Error('Expected exactly one typed failure')
+assert(sold.error.value === 42)
+
+async function chooseDesk(both: boolean) {
+  return scoped(async function* (s) {
+    return yield* s.acquire(both ? desks : connection)
+  })
+}
+const chosen = await chooseDesk(false)
+export type Choice = Check<
+  Same<InferA<typeof chosen>, number | { east: number; west: number }>
+>
+assert(isRight(chosen) && chosen.value === 42)
+
 const sampled = await checkSchedules(
   async ({ gate }, size) => {
     await gate('step')

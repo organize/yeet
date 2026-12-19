@@ -87,6 +87,23 @@ the change, a single `lease` measured 4,318 and 4,333 bytes per scope.
 For `lease-async` it measured 4,400 and 4,397. Both differences fall
 within run-to-run variation.
 
+### Parallel and shared resources
+
+Run `node bench/allocations.mts resource-pair` and repeat with
+`resource-shared`. Both fixtures request two values in parallel. The first
+opens and closes two independent handles. The second shares one open and
+one release. Seven fresh Node 26.14.0 processes per case gave these medians.
+
+| Operation                        | ns per scope | V8 bytes per scope |
+| -------------------------------- | -----------: | -----------------: |
+| Two independent handles          |        1,636 |              9,232 |
+| Two consumers of a shared handle |        1,605 |              9,641 |
+
+With an already resolved promise and empty cleanup, sharing costs 409
+additional bytes here. Use it when the consumers need the same instance
+or to avoid actual I/O. Sequential `resource-composed` in the same run
+measured 1,386 ns and 6,929 bytes.
+
 ## Delegating parse
 
 Run `node bench/delegation.mts observe runtime`, then replace `runtime`

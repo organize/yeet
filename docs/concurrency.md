@@ -368,9 +368,68 @@ the database still closes. If the body fails too, the release follows the
 
 The description uses a synchronous generator. Its open and release callbacks
 can be async. Delegate descriptions or synchronous `Either` checks with
-`yield*`. Each use opens fresh resources. The owning scope registers each
+`yield*`. By default each use opens fresh resources. The owning scope registers each
 successful acquisition immediately and releases them in reverse order
-after children finish. No nested scope or shared cache is involved.
+after children finish.
+
+### Share dependencies across parallel acquisitions
+
+The east and west desks each need a printer. They must issue tickets from
+the same roll. Make one shared description and pass it to both builders.
+
+```ts
+import { resource, scoped } from '@big-time/yeet'
+
+const events: string[] = []
+const roll = resource(
+  () => {
+    events.push('load')
+    let next = 1
+    return () => next++
+  },
+  () => {
+    events.push('unload')
+  },
+).shared()
+
+function desk(name: string) {
+  return resource(function* () {
+    const print = yield* roll
+    return yield* resource(
+      () => ({ print, name }),
+      (desk) => {
+        events.push('close ' + desk.name)
+      },
+    )
+  })
+}
+
+const entrances = resource({ east: desk('east'), west: desk('west') })
+const tickets = await scoped(async function* (s) {
+  const { east, west } = yield* s.acquire(entrances)
+  return [east.print(), west.print()]
+})
+// tickets: Exit<never, number[]>
+```
+
+- `resource({ east, west })` and `resource([east, west])` start independent
+  acquisitions together. Keys and tuple positions survive out-of-order
+  completion. Use a generator for dependencies that need an earlier value.
+- `.shared()` makes the description itself the key. An in-flight open and
+  its successful result are reused in the owning scope. Calling `.shared()`
+  separately on the original twice creates two keys. Child scopes and retry
+  attempts each get a fresh cache. Pass an acquired value to a child to use
+  the parent's instance.
+- The first failure cancels the scope. It waits for outstanding opens and
+  releases even late successes, in reverse registration order. Each desk
+  closes before the roll. Sibling order depends on completion order.
+  Returned release failures retain their types.
+- Cycles between shared descriptions delegated with `yield*` produce
+  `Rejected` with a `TypeError`. Keep dependencies explicit in the builder.
+  The runtime cannot detect waits hidden inside arbitrary async callbacks.
+
+[Replay the duplicate tickets](nightmare-museum.md) and see what happens if the
+paper jams after both sales.
 
 ## Run a group
 

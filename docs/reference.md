@@ -119,6 +119,8 @@ promise input still infers an asynchronous result.
 | API                                                    | Description                                                                                                             |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
 | `resource(open, close)`, `resource(open, { release })` | Describe a lazy resource with void or typed cleanup                                                                     |
+| `resource({ east, west })`, `resource([a, b])`         | [Open independent resources concurrently](concurrency.md#share-dependencies-across-parallel-acquisitions) in one scope  |
+| `description.shared()`                                 | Share one in-flight acquisition, value and release per owning scope                                                     |
 | `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
 | `yield* signal.acquire(description)`                   | Acquire fresh resources owned by the current scope                                                                      |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |

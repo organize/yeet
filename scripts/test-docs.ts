@@ -68,6 +68,13 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  sharedResources: `
+${checked(concurrency('const entrances = resource'), 'Tickets', 'typeof tickets')}
+assert.deepEqual(tickets,y.right([1,2]))
+assert.equal(events[0],'load')
+assert.equal(events.at(-1),'unload')
+assert.deepEqual(events.slice(1,-1).sort(),['close east','close west'])
+`,
   resources: `
 ${checked(concurrency('const transaction = resource'), 'Posted', 'typeof posted')}
 assert.deepEqual(posted,y.left({_tag:'RollbackFailed'}))

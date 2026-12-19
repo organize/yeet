@@ -3,7 +3,7 @@ import type { TraceNode } from './trace-context.ts'
 
 import { aborted, type ScopeSignal, toRejectedLeft } from './async.ts'
 import { type Either, Left, Right, left } from './either.ts'
-import { Resource } from './resource.ts'
+import { Resource, type Pending } from './resource.ts'
 
 type ReleaseResult = Either<unknown, void>
 type TypedRelease = (
@@ -13,6 +13,7 @@ export type ResourceRelease =
   | ((resource: any) => void | PromiseLike<void>)
   | { readonly release: TypedRelease }
 export type ResourceStack = AsyncDisposableStack & {
+  shared?: Map<object, Pending>
   returnedFailures?: unknown[]
 }
 
