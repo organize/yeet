@@ -135,6 +135,9 @@ does not count as a missed optimization.
 Async lowering awaits promised success payloads at the delegation site and
 settles returned thenables before deciding whether the result is an `Either`.
 A rejected promise can therefore reach the generator's surrounding `catch`.
+For `attempt`, both direct and saved steps await a promised payload inside
+the attempt's rejection handler. Lowering reuses the same step and avoids
+a second await.
 
 Callbacks that capture their generator parameters in a nested function, read
 lexical `this`, `arguments`, or `new.target`, or have control flow in a

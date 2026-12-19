@@ -69,7 +69,8 @@ Available from the root and
 `@big-time/yeet/flow`.
 
 `InferA<T>` and `InferE<T>` accept an outcome or a promise of one. A promise
-inside `Right` stays part of the payload.
+inside `Right` stays part of the inspected payload. [Async delegation](composition.md#when-a-success-contains-a-promise)
+waits for that payload.
 
 ## Generator runners
 
@@ -160,6 +161,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `resource.first([a, b])`                               | [Keep the first successful resource](concurrency.md#keep-the-first-working-connection) and release the others           |
 | `description.shared()`                                 | Share one in-flight acquisition, value and release per owning scope                                                     |
 | `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
+| `yield* signal.acquire(open, close)`                   | [Open a resource and register cleanup](concurrency.md#scoped-resources) before delivering its value                     |
 | `yield* signal.acquire(description)`                   | Open in the current scope or reuse its shared instance                                                                  |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
 | `collect(inputs)`                                      | Run independent inputs concurrently and partition all outcomes                                                          |
@@ -171,7 +173,6 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `signal.forkEach(...)`                                 | Lazily map bounded child work and yield outcomes in settlement order                                                    |
 | `signal.broadcast(source, consumers, { maxLag })`      | Share one bounded input across named consumers. [Example](concurrency.md#broadcast-one-source-to-named-consumers)       |
 | `signal.select(sources)`                               | Consume a fair async iterable of correlated `[source, item]` tuples. [Example](concurrency.md#the-reviewer-gets-a-turn) |
-| `signal.acquire(...)`                                  | Acquire a raw resource owned by the current async scope                                                                 |
 
 ## Guards and async helpers
 

@@ -231,12 +231,28 @@ const result = await scoped(async function* (signal) {
 // Exit<ConnectError | TransactionError | CheckoutError, Receipt>
 ```
 
+**Migration.** Replace `await signal.acquire(open, close).next()` with
+`const handle = yield* signal.acquire(open, close)`. Replace
+`await signal.spawn(task).next()` with `const child = yield* signal.spawn(task)`.
+Use `yield* child.join()` when you need its value. A manual pull could
+start work while leaving its failures out of the enclosing generator's
+type. Both steps now expose only the delegation protocol in TypeScript.
+Keep manual pulls for item readers like `forkEach` and `select`.
+
 The factory may return a raw value, an `Either`, a promise, or a promised
 `Either`. An already-aborted scope skips the factory. Throws during acquisition
 become typed failures. Saving an acquisition for later does not extend its
 lifetime. Starting it after scope exit returns an `Aborted` failure without
 calling the factory. Scope teardown joins any factory already in flight
 and releases its resource even if it opened after cancellation.
+
+For a factory returning `right(pending)`, direct acquisition and a reusable
+description now both deliver the resolved value. This also holds inside
+another resource builder. The release callback still receives the original
+`pending` object. The scope registers it before waiting, so a rejection
+or cancellation still runs cleanup. For a release that needs the resolved
+handle, resolve it inside the factory before returning `right(handle)`.
+See [promises as data](composition.md#when-a-success-contains-a-promise).
 
 If the resource already knows how to close itself through `Disposable` or
 `AsyncDisposable`, no release callback is needed:
@@ -550,6 +566,15 @@ const summary = all({ team: right('Finance'), paid: () => right(3) })
 cleanup. Trace labels default to the key. An explicit `named` label takes
 precedence. `all` waits for every input and picks the first failure in
 key order. It stays synchronous for synchronous inputs.
+
+This choice matters under `retry`. Suppose a check returns `Busy` while a
+sibling writes a receipt and fails to flush it. With
+`yield* all([check(), s.fork(write)])`, the first slot can select `Busy`
+and discard the failed flush. Retrying `Busy` repeats the write.
+`yield* s.forkAll([check, write])` owns the sibling's cleanup. When
+`Busy` wins, the failed flush accompanies it and prevents that retry.
+[Run both cases](../src/failure-provenance.test.ts). Writes still need
+their own idempotency policy.
 
 Both read own enumerable string and symbol keys in JavaScript enumeration
 order. Use plain records. An empty record succeeds with `{}`. For separate

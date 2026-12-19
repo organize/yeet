@@ -28,6 +28,18 @@ Use `await parse(schema, row)` to **inspect** the outcome here. Use
 can throw, [delegate a thunk](composition.md#map-a-rejection-with-attempt)
 with `yield* attempt(() => read())`.
 
+Calling `s.acquire(open, close)` or `s.spawn(task)` prepares a step.
+**Delegate it to start the work.** In the [ledger batch](../README.md#four-workers-one-ledger),
+`yield* signal.acquire(connect, close)` gives the workers a ledger and
+makes the scope responsible for closing it. With `const child = yield* s.spawn(task)`,
+the scope owns the child from launch. Use `await child.join()` to inspect
+its outcome or `yield* child.join()` to get its value. A failed child
+stops its owner even if you never join it.
+
+If a success [contains a promise](composition.md#when-a-success-contains-a-promise),
+async delegation waits for that value. Inspecting the outcome keeps the
+original promise available.
+
 A [stream](streams.md) yields **items**. Read it with `for await` or
 `consume`. A delegated step returns its success to the expression on the
 left of `yield*`. Iterating it as a feed would discard that value.

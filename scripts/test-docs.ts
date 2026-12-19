@@ -56,6 +56,13 @@ assert.equal(Promise.resolve(account),account)
 assert.deepEqual(observed,y.right({team:'Finance',paid:3}))
 assert.deepEqual(label,y.right('Finance paid 3 claims'))
 `,
+  promisedPayload: `
+${compose('const answer = right(pending)')}
+type Stored = Check<Same<typeof original, Promise<number>>>
+type Delivered = Check<Same<typeof result, y.Either<Rejected, number>>>
+assert.equal(original, pending)
+assert.deepEqual(result, y.right(84))
+`,
   named: `
 ${checked(concurrency('const overview ='), 'Overview', 'typeof overview')}
 assert.deepEqual(overview,y.right({account:'Finance',balance:1200}))

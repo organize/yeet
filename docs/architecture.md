@@ -65,6 +65,23 @@ discards it. TypeScript can see otherwise identical generator signatures
 after the expression result has been discarded. A general type-only fix
 cannot be assumed.
 
+### What can the type system enforce?
+
+A delegated acquisition or spawn contributes its failure types to the
+generator's yield channel. A direct `.next()` could start exactly the
+same work while hiding those types. The [packed consumer](../fixtures/package/consumer.mts)
+checks that these methods are absent from both steps. No runtime wrapper
+is needed. JavaScript still exposes `[Symbol.asyncIterator]()`, and
+TypeScript cannot forbid a determined caller from pulling that iterator
+or discarding the return value with `for await`.
+
+The [payload tests](../src/payload.test.ts) exercise a different extraction.
+Moving `open` from `s.acquire(open, close)` to `resource(open, close)`
+preserves the value delivered to the caller and the identity passed to
+cleanup. A description's success parameter is the delivered value.
+A synchronous resource builder can delegate a promised dependency because
+the owning acquisition driver waits on its behalf.
+
 ## Who should close the press?
 
 These probes run on Node and Bun in [native-ownership.test.ts](../src/native-ownership.test.ts).

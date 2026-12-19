@@ -119,3 +119,13 @@ using a language feature or improving inference before adding an operation.
       before disposing the owner. [Measure delivery and early shutdown](benchmarks.md#reader-shutdown).
 - [x] [Preserve stream cleanup on interrupted delegation](../src/ownership-laws.test.ts)
       through adapters, child tasks and nested scopes without widening ordinary exits.
+
+### Delegation and inspection
+
+- [x] [Expose acquisition and spawn as delegated steps](architecture.md#what-can-the-type-system-enforce).
+      Check direct cursor calls in the packed declarations.
+- [x] [Await promised success payloads](composition.md#when-a-success-contains-a-promise)
+      across attempts and resource composition. Register cleanup against the
+      original handle and compare runtime and optimized rejection mapping.
+- [x] [Compare outcome selection and group ownership](concurrency.md#name-the-results)
+      when a retryable refusal competes with a failed flush.

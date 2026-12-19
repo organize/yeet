@@ -84,6 +84,33 @@ ordinary `Promise<Either<E, A>>`, use `yield* await`. Return the Yeet
 operation directly from a plain function to preserve delegation. The
 [benchmark](benchmarks.md#delegating-parse) measures the cost of each form.
 
+### When a success contains a promise
+
+Async delegation waits for the success payload. Inspection preserves the
+original outcome. Synchronous delegation gives you the payload as stored.
+
+```ts
+import { attempt, either, right } from '@big-time/yeet/flow'
+
+const pending = Promise.resolve(42)
+const answer = right(pending)
+const original = answer.value // the original Promise<number>
+const result = await either(async function* () {
+  const a = yield* answer
+  const b = yield* attempt(() => answer)
+  return a + b
+})
+// Right(84)
+```
+
+**Migration.** Code that previously received a promise from
+`yield* attempt(() => right(pending))` now receives its resolved value.
+A rejection goes to the attempt's mapper, or becomes `Rejected` by default.
+A returned `Left` still bypasses the mapper. To pass a promise as data,
+return `right({ pending })` and take responsibility for observing it.
+Only the top-level payload is awaited. A promise that resolves to another
+live outcome delivers that outcome as data.
+
 ## Recover selected tags
 
 A missing receipt can come from the cache. A denied request has to go

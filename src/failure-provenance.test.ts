@@ -214,3 +214,33 @@ it('transfers earlier cleanup exactly once when cancellation interrupts the sear
   expect(result.error.suppressed).toContainEqual(rejected(flush))
   expect(result.error.suppressed).toContainEqual(rejected(busy))
 })
+
+it('distinguishes selecting one outcome from owning a group during retry', async () => {
+  for (const join of ['all', 'forkAll'] as const) {
+    let writes = 0
+    const result = await retry(
+      { attempts: 2, on: ['Busy'] },
+      async function* (s) {
+        const written = Promise.withResolvers<void>()
+        async function refuse() {
+          await written.promise
+          return left(busy)
+        }
+        async function* write(child: ScopeSignal) {
+          yield* child.acquire(() => 1, { release: () => left(flush) })
+          writes++
+          written.resolve()
+        }
+        if (join === 'all') return yield* all([refuse(), s.fork(write)])
+        return yield* s.forkAll([refuse, write])
+      },
+    )
+    if (join === 'all') {
+      expect(result).toEqual(left(busy))
+      expect(writes).toBe(2)
+    } else {
+      expect(result).toEqual(left(suppressed(busy, [rejected(flush)])))
+      expect(writes).toBe(1)
+    }
+  }
+})
