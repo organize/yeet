@@ -65,44 +65,35 @@ needed. The small differences above are within the observed variation.
 
 ## Resource composition
 
-Run `node bench/allocations.mts resource-direct`, then repeat with
-`resource-delegated` and `resource-composed`. Each fixture opens two
-dependent resources with immediate void cleanup. These Node 26.14.0
-figures are medians across seven fresh processes per fixture.
+Run `node bench/allocations.mts resource-direct`, substituting any fixture
+below, and repeat with Bun. Each column compares 0.12.0 (`be495d9`) with
+the current driver. Figures are medians across seven fresh processes per
+fixture and version, alternating run order on Node 26.14.0 and Bun 1.4.5.
+Allocation figures come from V8 only.
 
-| Two acquisitions               | ns per scope | V8 bytes per scope |
-| ------------------------------ | -----------: | -----------------: |
-| Direct calls                   |        1,225 |              5,639 |
-| Delegate to an async generator |        1,249 |              6,403 |
-| Acquire a reusable description |        1,397 |              6,901 |
+| Fixture                  | V8 bytes/scope | Node ns/scope | Bun ns/scope |
+| ------------------------ | -------------: | ------------: | -----------: |
+| `lease`                  |  4,335 → 4,330 |     903 → 909 |    530 → 557 |
+| `disposable-direct`      |  4,503 → 4,480 | 1,312 → 1,260 |    589 → 596 |
+| `disposable-description` |  5,510 → 4,542 | 1,407 → 1,217 |    681 → 608 |
+| `resource-direct`        |  5,661 → 5,616 | 1,303 → 1,259 |    674 → 711 |
+| `resource-composed`      |  6,883 → 5,358 | 1,382 → 1,276 |    801 → 689 |
+| `resource-pair`          |  9,286 → 8,098 | 1,759 → 1,565 |  1,094 → 945 |
+| `resource-shared`        |  9,705 → 8,488 | 1,561 → 1,426 |  1,158 → 976 |
 
-The initial implementation allocated 8,103 bytes per scope against 5,636
-for direct calls. Driving the outer builder directly and using a one-step
-iterator for each leaf cut the allocation overhead from 44% to 22%.
-Nested builders still flatten returned outcomes, and each delegation has
-its own state. The async driver handles cancellation and iterator cleanup.
-
-Direct calls still take the existing acquisition path. Before and after
-the change, a single `lease` measured 4,318 and 4,333 bytes per scope.
-For `lease-async` it measured 4,400 and 4,397. Both differences fall
-within run-to-run variation.
+For two dependent acquisitions with immediate void cleanup, the composed
+description went from 22% above direct allocation to 5% below it. The
+driver opens leaves in its own loop and registers each release before
+resuming the builder. A single disposable description still costs 62 extra
+bytes. Direct acquisition was slightly slower on Bun and faster on Node. These small
+fixtures isolate protocol costs and omit application I/O.
 
 ### Parallel and shared resources
 
-Run `node bench/allocations.mts resource-pair` and repeat with
-`resource-shared`. Both fixtures request two values in parallel. The first
-opens and closes two independent handles. The second shares one open and
-one release. Seven fresh Node 26.14.0 processes per case gave these medians.
-
-| Operation                        | ns per scope | V8 bytes per scope |
-| -------------------------------- | -----------: | -----------------: |
-| Two independent handles          |        1,636 |              9,232 |
-| Two consumers of a shared handle |        1,605 |              9,641 |
-
-With an already resolved promise and empty cleanup, sharing costs 409
-additional bytes here. Use it when the consumers need the same instance
-or to avoid actual I/O. Sequential `resource-composed` in the same run
-measured 1,386 ns and 6,929 bytes.
+`resource-pair` opens two independent handles. `resource-shared` serves two
+parallel consumers with one open and one release. Sharing costs 390 extra
+bytes here. Use it when consumers need the same instance or when avoiding
+the second open matters.
 
 ## Delegating parse
 

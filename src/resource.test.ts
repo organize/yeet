@@ -383,3 +383,42 @@ it('turns a throwing disposable factory into a failed acquisition and closes ear
   expect(result).toEqual(left({ _tag: 'Rejected', cause: 'broken' }))
   expect(closed).toBe(true)
 })
+
+it('awaits a promise inside a successful description while cleanup receives the original payload', async () => {
+  const pending = Promise.resolve(42)
+  const releases: Promise<number>[] = []
+  const leaf = resource(
+    () => right(pending),
+    (payload) => {
+      releases.push(payload)
+    },
+  )
+  const shared = leaf.shared()
+  const result = await scoped(async function* (s) {
+    const single = yield* s.acquire(leaf)
+    const pair = yield* s.acquire(resource([shared, shared]))
+    return [single, ...pair] as const
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Exit<never, readonly [number, number, number]>
+  >()
+  expect(result).toEqual(right([42, 42, 42]))
+  expect(releases).toHaveLength(2)
+  expect(releases[0]).toBe(pending)
+  expect(releases[1]).toBe(pending)
+})
+
+it('shares the handle while isolating each public iterator result', async () => {
+  let opened = 0
+  const leaf = resource(
+    () => ++opened,
+    () => {},
+  ).shared()
+  const result = await scoped(async function* (s) {
+    const first = await s.acquire(leaf).next()
+    if (first.done) first.value = 42
+    return yield* s.acquire(leaf)
+  })
+  expect(result).toEqual(right(1))
+  expect(opened).toBe(1)
+})

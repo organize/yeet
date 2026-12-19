@@ -47,6 +47,7 @@ function done(): IteratorReturnResult<undefined> {
 }
 
 type Factory = (signal: ScopeSignal) => unknown
+export type Leaf = { open: Factory; close: ResourceRelease }
 export type Started = { factory: Factory; pending: unknown }
 
 // Disposable descriptions can distinguish a builder from a factory only
@@ -54,7 +55,7 @@ export type Started = { factory: Factory; pending: unknown }
 // oxlint-disable-next-line typescript/promise-function-async -- reuse the acquisition promise.
 export function finishOpening(
   owner: Scope,
-  started: Started,
+  started: Started | Leaf,
 ): Promise<IteratorResult<Left<unknown>, unknown>> {
   return new AcquisitionIterator(owner, started).next()
 }
@@ -69,12 +70,16 @@ class AcquisitionIterator implements AsyncIterableIterator<
   #finished = false
   #stopRequested = false
   readonly #owner: Scope
-  readonly #factory: Factory | Started
+  readonly #factory:
+    | Factory
+    | Started
+    | Leaf
+    | Resource<unknown, unknown, unknown>
   readonly #release: ResourceRelease | undefined
 
   constructor(
     owner: Scope,
-    factory: Factory | Started,
+    factory: Factory | Started | Leaf | Resource<unknown, unknown, unknown>,
     release?: ResourceRelease,
   ) {
     this.#owner = owner
@@ -92,7 +97,14 @@ class AcquisitionIterator implements AsyncIterableIterator<
       return Promise.resolve(done())
     }
     if (this.#pending === undefined) {
-      this.#pending = this.#run()
+      let factory = this.#factory
+      if (typeof factory !== 'function' && factory instanceof Resource) {
+        const opening = Resource.begin(this.#owner, factory)
+        if (!('pending' in opening || 'open' in opening))
+          return (this.#pending = opening)
+        factory = opening
+      }
+      this.#pending = this.#run(factory)
       return this.#pending
     }
     return this.#pending.then(done)
@@ -112,8 +124,19 @@ class AcquisitionIterator implements AsyncIterableIterator<
     throw cause
   }
 
-  async #run(): Promise<IteratorResult<Left<any>, any>> {
-    const open = this.#factory
+  async #run(
+    input: Factory | Started | Leaf,
+  ): Promise<IteratorResult<Left<any>, any>> {
+    let release = this.#release
+    const leaf = typeof input !== 'function' && 'open' in input
+    const open = leaf ? input.open : input
+    if (leaf) {
+      try {
+        release = snapshotRelease(input.close)
+      } catch (cause) {
+        return this.#fail(toRejectedLeft(cause))
+      }
+    }
     if (typeof open === 'function') {
       const before = dominantFailure(this.#owner)
       if (before !== undefined) return this.#fail(before)
@@ -126,60 +149,19 @@ class AcquisitionIterator implements AsyncIterableIterator<
       typeof open === 'function' ? open : open.factory,
     )
     try {
-      let result: unknown
+      let result: Result
       try {
-        // Await a native promise directly. A synchronous throw still crosses
-        // the same microtask boundary as a rejection before we check abort.
-        let pending: unknown
-        if (typeof open === 'function') {
-          try {
-            pending = open(this.#owner.signal)
-          } catch (cause) {
-            pending = Promise.reject(cause)
-          }
-        } else pending = open.pending
-        result = await pending
+        const raw = await invoke(open, this.#owner.signal)
+        result = settleAcquisition(this.#owner, raw, release, acquisition)
+        // The release owns the raw payload. The description's outer async
+        // boundary presents Awaited<A>, even for Right<Promise<A>>.
+        if (leaf && result.done && raw instanceof Right)
+          result.value = await result.value
       } catch (cause) {
-        const failure = toRejectedLeft(cause)
-        acquisition?.end(failure)
-        const dominant = dominantFailure(this.#owner)
-        if (dominant !== undefined) {
-          this.#owner.appendCleanupFailures([failure.error])
-          return this.#fail(dominant)
-        }
-        this.#owner.fail(failure)
-        return this.#fail(failure)
+        result = failedAcquisition(this.#owner, cause, acquisition)
       }
-
-      const dominant = dominantFailure(this.#owner)
-      if (result instanceof Left) {
-        acquisition?.end(result)
-        if (dominant !== undefined) return this.#fail(dominant)
-        this.#owner.fail(result)
-        return this.#fail(result)
-      }
-
-      const resource = result instanceof Right ? result.value : result
-      try {
-        this.#owner.registerResource(resource, this.#release, acquisition)
-        acquisition?.end()
-      } catch (cause) {
-        const registrationFailure = toRejectedLeft(cause)
-        acquisition?.end(registrationFailure)
-        const current = dominantFailure(this.#owner)
-        if (current !== undefined) {
-          this.#owner.appendCleanupFailures([registrationFailure.error])
-          return this.#fail(current)
-        }
-        this.#owner.fail(registrationFailure)
-        return this.#fail(registrationFailure)
-      }
-
-      const after = dominantFailure(this.#owner)
-      if (after !== undefined) return this.#fail(after)
-
       this.#finished = true
-      return this.#stopRequested ? done() : { done: true, value: resource }
+      return this.#stopRequested && result.done ? done() : result
     } finally {
       // A revoked proxy can fail during outcome inspection, before registration.
       if (acquisition && !acquisition.ended) acquisition.reject()
@@ -191,6 +173,63 @@ class AcquisitionIterator implements AsyncIterableIterator<
     this.#finished = true
     return { done: false, value: failure }
   }
+}
+
+type Result = IteratorResult<Left<unknown>, unknown>
+
+// Keep direct and composed opens on the same error and registration paths.
+// A synchronous throw crosses the same await boundary as a rejection.
+export function invoke(open: Factory | Started, signal: ScopeSignal): unknown {
+  if (typeof open !== 'function') return open.pending
+  try {
+    return open(signal)
+  } catch (cause) {
+    return Promise.reject(cause)
+  }
+}
+
+export function failedAcquisition(
+  owner: Scope,
+  cause: unknown,
+  trace?: TraceNode,
+): IteratorYieldResult<Left<unknown>> {
+  const failure = toRejectedLeft(cause)
+  trace?.end(failure)
+  const dominant = dominantFailure(owner)
+  if (dominant) {
+    owner.appendCleanupFailures([failure.error])
+    return { done: false, value: dominant }
+  }
+  owner.fail(failure)
+  return { done: false, value: failure }
+}
+
+export function settleAcquisition(
+  owner: Scope,
+  result: unknown,
+  release?: ResourceRelease,
+  trace?: TraceNode,
+): Result {
+  const dominant = dominantFailure(owner)
+  if (result instanceof Left) {
+    trace?.end(result)
+    if (!dominant) owner.fail(result)
+    return { done: false, value: dominant ?? result }
+  }
+  // Registration is mandatory even for a late success after cancellation.
+  const resource = result instanceof Right ? result.value : result
+  owner.registerResource(resource, release, trace)
+  trace?.end()
+  const after = dominantFailure(owner)
+  return after ? { done: false, value: after } : { done: true, value: resource }
+}
+
+export function snapshotRelease(release: ResourceRelease): ResourceRelease {
+  if (typeof release === 'function') return release
+  const callback = release.release
+  if (typeof callback !== 'function')
+    throw new TypeError('signal.acquire() release must be a function')
+  return { release: callback }
 }
 
 function dominantFailure(owner: Scope): Left<any> | undefined {
@@ -211,7 +250,7 @@ export function acquireResource(
 ): AsyncIterableIterator<Left<any>, any> {
   if (typeof factory !== 'function') {
     if (factory instanceof Resource && release === undefined)
-      return Resource.acquire(owner, factory)
+      return new AcquisitionIterator(owner, factory)
     return new AcquisitionIterator(owner, () =>
       toRejectedLeft(
         new TypeError('signal.acquire() requires a resource factory'),
@@ -221,10 +260,7 @@ export function acquireResource(
   if (release !== undefined && typeof release !== 'function') {
     // Capture once, before the resource can be opened.
     try {
-      const callback = release.release
-      if (typeof callback !== 'function')
-        throw new TypeError('signal.acquire() release must be a function')
-      release = { release: callback }
+      release = snapshotRelease(release)
     } catch (cause) {
       return new AcquisitionIterator(owner, () => toRejectedLeft(cause))
     }
