@@ -7,9 +7,10 @@ declare const delegation: unique symbol
 export type Delegation = { readonly [delegation]?: true }
 type Sequence<T> = T & { readonly [delegation]?: never }
 export type AsyncSequence<T> = Sequence<AsyncIterable<T>>
-export type ItemSource<T> =
-  | AsyncSequence<T>
-  | { [Symbol.iterator](): Sequence<Iterator<T>> }
+export type SyncSequence<T, R = unknown> = {
+  [Symbol.iterator](): Sequence<Iterator<T, R>>
+}
+export type ItemSource<T> = AsyncSequence<T> | SyncSequence<T>
 
 // A nested yield* hands the iterator return directly to its caller.
 // Outcomes belong on the yield channel, never in the return slot.

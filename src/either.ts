@@ -91,9 +91,8 @@ class LeftIterator<E> implements Iterator<Left<E>, never, unknown> {
 }
 
 /**
- * The error branch of an {@link Either}. Yielding a `Left` from a generator
- * short-circuits the computation; returning one propagates the error through
- * the active generator runner.
+ * The error branch of an {@link Either}. Delegate with `yield*` to stop
+ * a sequential flow. Use `yield` to publish an item in a sequence.
  *
  * @typeParam E - The error type.
  */

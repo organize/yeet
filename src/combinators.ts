@@ -1,3 +1,5 @@
+import type { SyncSequence } from './iteration.ts'
+
 import {
   type AllFailed,
   type Rejected,
@@ -6,6 +8,7 @@ import {
 } from './async.ts'
 import {
   type Either,
+  type Right,
   isEither,
   type InferA,
   type InferE,
@@ -25,49 +28,65 @@ export { scoped } from './scope.ts'
 export { deadline, retry, type Timeout } from './scope-bounds.ts'
 export { validate, type Check, type ChecksFailed } from './validation.ts'
 
+// A callable supplies the same sequence lazily. Neither consumer sends
+// anything back to the producer or interprets its final return as an item.
+type Outcomes<T> = SyncSequence<T, void> | (() => SyncSequence<T, void>)
+
+// A partition has a destination for successes. A search returns the
+// first success instead. Both consume each step once and close on exit.
+function scan<E, A>(
+  source: Outcomes<Either<E, A>>,
+  errors: (E | Rejected)[],
+  values?: A[],
+): Right<A> | undefined {
+  try {
+    const items = typeof source === 'function' ? source() : source
+    const iterator = items[Symbol.iterator]()
+    for (;;) {
+      const step = iterator.next()
+      if (step.done) return
+      let winner: Right<A> | undefined
+      try {
+        const outcome = step.value
+        if (outcome._tag === 'Left') {
+          errors.push(outcome.error)
+          continue
+        }
+        if (values) {
+          values.push(outcome.value)
+          continue
+        }
+        winner = right(outcome.value)
+      } catch (cause) {
+        errors.push(rejected(cause))
+      }
+      // A winner or an unreadable outcome ends iteration. A generator
+      // can suspend while closing. Never treat cleanup yields as items.
+      let closed = iterator.return?.()
+      while (closed?.done === false) closed = iterator.return?.()
+      return winner
+    }
+  } catch (cause) {
+    errors.push(rejected(cause))
+    return
+  }
+}
+
 /**
- * Runs a generator as a "first success" computation. Yields are tried in
- * order; the first `Right` short-circuits and is returned. If every yielded
- * value fails, returns all errors in order. With no candidates the result is
- * `Left<AllFailed<[]>>`. Only yielded outcomes participate.
- *
- * @param fn - A zero-argument function that returns a generator of `Either` values.
+ * Pull synchronous outcomes until the first Right. Exhaustion produces
+ * AllFailed with errors in encounter order. An empty source has no errors.
+ * Use a lazy iterator when later lookups should only run on a miss.
  *
  * @example
  * ```ts
- * const result = firstOf(function* () {
- *   yield fetchFromCache()   // Left → continue
- *   yield fetchFromDb()      // Left → continue
- *   yield fetchFromApi()     // Right → return immediately
- * })
+ * const result = firstOf(stores.values().map(store => store.read(id)))
  * ```
  */
 export function firstOf<Eff extends Either<any, any>>(
-  fn: () => Generator<Eff, void>,
+  source: Outcomes<Eff>,
 ): Either<AllFailed<(InferE<Eff> | Rejected)[]>, InferA<Eff>> {
-  let errors: (InferE<Eff> | Rejected)[] | undefined
-  try {
-    const gen = fn()
-    let next = gen.next()
-
-    while (!next.done) {
-      const eff = next.value
-      if (eff._tag === 'Right') {
-        // The winner is fixed. Close through any enclosing finally
-        // blocks without treating further yields as candidates.
-        let closed = gen.return(undefined)
-        while (!closed.done) closed = gen.return(undefined)
-        return right(eff.value)
-      }
-      ;(errors ??= []).push(eff.error)
-      next = gen.next()
-    }
-
-    return left({ _tag: 'AllFailed', errors: errors ?? [] })
-  } catch (cause) {
-    ;(errors ??= []).push(rejected(cause))
-    return left({ _tag: 'AllFailed', errors })
-  }
+  const errors: (InferE<Eff> | Rejected)[] = []
+  return scan(source, errors) ?? left({ _tag: 'AllFailed', errors })
 }
 
 /**
@@ -79,46 +98,35 @@ export function firstOf<Eff extends Either<any, any>>(
  */
 export type Collected<E, A> = { errors: E[]; values: A[] }
 
-/**
- * Runs a generator as a collection computation. Every `Either` is yielded and
- * partitioned. `Left` values go into `errors`, `Right` values into `values`.
- * Never short-circuits; always returns a {@link Collected} result.
- *
- * @param fn - A zero-argument function that returns a `void`-returning generator.
- *
- * @example
- * ```ts
- * const { errors, values } = collect(function* () {
- *   for (const item of items) yield validate(item)
- * })
- * ```
- */
-export function collect<Eff extends Either<any, any>>(
-  fn: () => Generator<Eff, void>,
-): Collected<InferE<Eff> | Rejected, InferA<Eff>>
 /** Start independent inputs together and partition outcomes in input order. */
 export function collect<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): Settled<T, Collected<AllError<T[number]> | Rejected, AllValue<T[number]>>>
+/**
+ * Partition synchronous outcomes in one pass, retaining order in each list.
+ * A producer defect ends the sequence and leaves earlier results intact.
+ *
+ * @example
+ * ```ts
+ * const { errors, values } = collect(claims.values().map(approve))
+ * ```
+ */
 export function collect<Eff extends Either<any, any>>(
-  fn: (() => Generator<Eff, void>) | readonly AllInput<any, any>[],
+  source: Outcomes<Eff>,
+): Collected<InferE<Eff> | Rejected, InferA<Eff>>
+export function collect(
+  source: Outcomes<Either<unknown, unknown>> | AllInput[],
 ): unknown {
-  if (typeof fn !== 'function') return settleInputs(fn, finishBatchCollection)
-  const errors: (InferE<Eff> | Rejected)[] = []
-  const values: InferA<Eff>[] = []
   try {
-    const gen = fn()
-    let next = gen.next()
-
-    while (!next.done) {
-      const eff = next.value
-      if (eff._tag === 'Left') errors.push(eff.error)
-      else values.push(eff.value)
-      next = gen.next()
-    }
+    if (Array.isArray(source))
+      return settleInputs(source, finishBatchCollection)
   } catch (cause) {
-    errors.push(rejected(cause))
+    // Even Array.isArray can throw for a revoked proxy.
+    return { errors: [rejected(cause)], values: [] }
   }
+  const errors: unknown[] = []
+  const values: unknown[] = []
+  scan(source, errors, values)
   return { errors, values }
 }
 

@@ -322,9 +322,31 @@ assert(
     ChecksFailed: ({ errors }) => errors[0]?._tag === 'Missing',
   }),
 )
-const choices = firstOf(function* () {
-  yield left('unavailable')
-})
+const choices = firstOf(new Set([left('unavailable')]))
+const outcomes: Iterable<Either<'Missing', number>> = [
+  left('Missing'),
+  right(3),
+]
+const found = firstOf(outcomes)
+const partition = collect(outcomes)
+const lazy = firstOf([0, 42].values().map((n) => (n ? right(n) : left('miss'))))
+export type SequenceInference = [
+  Check<Same<InferA<typeof found>, number>>,
+  Check<
+    Same<
+      InferE<typeof found>,
+      import('@big-time/yeet').AllFailed<('Missing' | Rejected)[]>
+    >
+  >,
+  Check<
+    Same<
+      typeof partition,
+      import('@big-time/yeet').Collected<'Missing' | Rejected, number>
+    >
+  >,
+  Check<Same<InferA<typeof lazy>, number>>,
+]
+assert(lazy._tag === 'Right' && lazy.value === 42)
 assert(
   match(choices, {
     Right: () => false,
@@ -374,6 +396,24 @@ export function invalidCalls(start: () => Promise<Either<'Missing', number>>) {
   capture(1)
   // @ts-expect-error a thunk must take no arguments
   capture((n: number) => n + 1)
+  // @ts-expect-error a delegated error is a step, not an item source
+  firstOf(left('bad'))
+  // @ts-expect-error a successful step has a return slot but no items
+  void collect(right(42))
+  // @ts-expect-error the factory must produce a sequence
+  firstOf(() => right(undefined))
+  function* returnsValue() {
+    yield left('bad')
+    return right(3)
+  }
+  // @ts-expect-error a generator return cannot serve as a fallback
+  firstOf(returnsValue())
+  // @ts-expect-error a partition would silently discard the result
+  void collect(returnsValue())
+  // @ts-expect-error iterators of promises cannot be partitioned synchronously
+  void collect(new Set([start()]))
+  // @ts-expect-error a search cannot observe already-started promises safely
+  firstOf([start()])
   // @ts-expect-error a raw delegated Left cannot be resumed safely
   validate(function* () {
     const value = yield* missingAccount(undefined)
