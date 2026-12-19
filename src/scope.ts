@@ -32,12 +32,7 @@ import {
   withSuppressed,
 } from './scope-cleanup.ts'
 import { forkGroup } from './scope-group.ts'
-import {
-  acquireResource,
-  registerTypedRelease,
-  type ResourceStack,
-  type ResourceRelease,
-} from './scope-resource.ts'
+import { acquireResource, type ResourceStack } from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
@@ -272,19 +267,6 @@ export class Scope {
 
   resourceStack(): ResourceStack {
     return (this.#resources ??= new AsyncDisposableStack())
-  }
-
-  registerResource(
-    resource: unknown,
-    release?: ResourceRelease,
-    acquisition?: TraceNode,
-  ): void {
-    const stack = this.resourceStack()
-    if (release && typeof release !== 'function')
-      registerTypedRelease(stack, resource, release.release, acquisition)
-    else if (acquisition) acquisition.register(stack, resource, release)
-    else if (release === undefined) stack.use(resource as Disposable)
-    else stack.adopt(resource, release)
   }
 
   appendCleanupFailures(cleanupFailures: readonly Rejected[]): void {

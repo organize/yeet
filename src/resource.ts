@@ -10,21 +10,17 @@ import type { Delegation, PlainReturn } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft, rejected } from './async.ts'
-import { left, isEither, Left, type Either } from './either.ts'
+import { left, isEither, type Left, type Either } from './either.ts'
 import {
   inputKeys,
   namedValues,
   type NamedInputs,
   type NamedMember,
 } from './named-inputs.ts'
-import { transfer, withSuppressed } from './scope-cleanup.ts'
 import {
   type Leaf,
-  invoke,
-  failedAcquisition,
-  settleAcquisition,
-  snapshotRelease,
-  finishOpening,
+  AcquisitionIterator,
+  driveBuilder,
   type Started,
   type ResourceRelease,
 } from './scope-resource.ts'
@@ -40,12 +36,12 @@ type Open<E, R> = {
 
 // A nested description delegates synchronously to its parent. Ask the
 // root driver for its signal before invoking a one-argument factory.
-const ownerSignal: unique symbol = Symbol('ownerSignal')
+export const ownerSignal: unique symbol = Symbol('ownerSignal')
 type Step<E, R> = Open<E, R> | Left<E> | typeof ownerSignal | Started | Leaf
 type Errors<S> = S extends Open<infer E, any> ? E : DirectError<S>
 type Releases<S> = S extends Open<any, infer R> ? R : never
 
-type Builder<E, A, R> = Generator<Step<E, R>, A | Either<E, A>, unknown>
+export type Builder<E, A, R> = Generator<Step<E, R>, A | Either<E, A>, unknown>
 type Build<E, A, R> = (
   owner: ScopeSignal,
 ) => Builder<E, A, R> | DisposableResult | PromiseLike<DisposableResult>
@@ -69,9 +65,9 @@ function start<E, A, R>(
 ): Builder<E, A, R> | Started {
   try {
     const value = factory(owner)
-    return isBuilder(value) ? value : { factory, pending: value }
+    return isBuilder(value) ? value : { open: factory, pending: value }
   } catch (cause) {
-    return { factory, pending: Promise.reject(cause) }
+    return { open: factory, pending: Promise.reject(cause) }
   }
 }
 
@@ -110,19 +106,20 @@ export class Resource<out E, out A, out R = never> {
       : new LeafIterator(this.#source)
   }
 
-  // Called on first next(), never at description construction. A disposable
-  // can finish in the caller's existing acquisition cursor.
+  // Resolve a description only on first pull. Internal branches don't need
+  // a public iterator, and a builder already owns its own suspension point.
   static begin(
     scope: Scope,
     description: Description,
     parent?: Pending,
-  ): Started | Leaf | Promise<Result> {
+  ): Leaf | Started | Promise<Result> {
     if (stopped(scope)) return Promise.resolve(stoppedResult(scope))
     const source = description.#source
-    if (typeof source !== 'function')
-      return 'open' in source ? source : source.acquire(scope, parent)
-    const iterator = start(source, scope.signal)
-    return 'next' in iterator ? drive(scope, iterator, parent) : iterator
+    const input =
+      typeof source === 'function' ? start(source, scope.signal) : source
+    if ('next' in input) return driveBuilder(scope, input, parent)
+    if ('open' in input) return input
+    return input.acquire(scope, parent)
   }
 
   // Parallel branches must publish failures immediately and still join
@@ -137,10 +134,7 @@ export class Resource<out E, out A, out R = never> {
       const source = description.#source
       if (source instanceof Shared && !stopped(scope))
         return await source.join(scope, parent)
-      const opening = Resource.begin(scope, description, parent)
-      const result = await ('pending' in opening || 'open' in opening
-        ? finishOpening(scope, opening)
-        : opening)
+      const result = await AcquisitionIterator.open(scope, description, parent)
       if (!result.done) scope.fail(result.value)
       return result
     } catch (cause) {
@@ -154,103 +148,16 @@ export class Resource<out E, out A, out R = never> {
   }
 }
 
-function stoppedResult(scope: Scope): IteratorYieldResult<Left<unknown>> {
+export function stoppedResult(
+  scope: Scope,
+): IteratorYieldResult<Left<unknown>> {
   return {
     done: false,
     value: scope.currentFailure() ?? left(aborted(scope.signal.reason)),
   }
 }
 
-// Consume the leaf's single IteratorResult directly. An async generator
-// wrapper here would allocate a second yield* protocol for every leaf.
-async function drive(
-  scope: Scope,
-  iterator: Builder<unknown, unknown, unknown>,
-  parent?: Pending,
-): Promise<Result> {
-  try {
-    let step = iterator.next()
-    while (!step.done) {
-      const input = step.value
-      if (input instanceof Left) {
-        return closeBuilder(iterator, input)
-      }
-      if (input === ownerSignal) {
-        if (stopped(scope)) {
-          return closeBuilder(iterator, stoppedResult(scope).value)
-        }
-        step = iterator.next(scope.signal)
-        continue
-      }
-      let result: Result
-      if ('open' in input || 'factory' in input) {
-        const started = 'factory' in input
-        const release = started ? undefined : snapshotRelease(input.close)
-        if (!started && stopped(scope)) {
-          return closeBuilder(iterator, stoppedResult(scope).value)
-        }
-        if (!scope.beginAcquisition()) {
-          return closeBuilder(iterator, stoppedResult(scope).value)
-        }
-        const trace = scope.trace?.task(
-          'acquire',
-          started ? input.factory : input.open,
-        )
-        try {
-          const opened = await invoke(
-            started ? input : input.open,
-            scope.signal,
-          )
-          result = settleAcquisition(scope, opened, release, trace)
-        } catch (cause) {
-          result = failedAcquisition(scope, cause, trace)
-        } finally {
-          if (trace && !trace.ended) trace.reject()
-          scope.endAcquisition()
-        }
-      } else result = await input.acquire(scope, parent)
-      if (!result.done) {
-        return closeBuilder(iterator, result.value)
-      }
-      if (stopped(scope)) {
-        return closeBuilder(iterator, stoppedResult(scope).value)
-      }
-      step = iterator.next(result.value)
-    }
-    let value = step.value
-    if (isEither(value)) {
-      if (value._tag === 'Left') return { done: false, value }
-      value = value.value
-    }
-    // Preserve the asynchronous boundary for returned values and thenables.
-    return { done: true, value: await value }
-  } catch (cause) {
-    return closeBuilder(iterator, toRejectedLeft(cause))
-  }
-}
-
-function closeBuilder(
-  iterator: Builder<unknown, unknown, unknown>,
-  primary: Left<unknown>,
-): Result {
-  let result = primary
-  try {
-    let step = iterator.return(undefined)
-    while (!step.done) {
-      // Never start new dependencies once the builder has failed.
-      if (step.value instanceof Left)
-        result = withSuppressed(result, [transfer(step.value.error)])
-      step = iterator.return(undefined)
-    }
-    if (step.value instanceof Left)
-      result = withSuppressed(result, [transfer(step.value.error)])
-  } catch (cause) {
-    result = withSuppressed(result, [rejected(cause)])
-  }
-  return { done: false, value: result }
-}
-
-function stopped(scope: Scope): boolean {
+export function stopped(scope: Scope): boolean {
   return scope.closing || scope.signal.aborted
 }
 

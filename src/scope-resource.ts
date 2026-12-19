@@ -1,9 +1,17 @@
 import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
 
-import { aborted, type ScopeSignal, toRejectedLeft } from './async.ts'
-import { type Either, Left, Right, left } from './either.ts'
-import { Resource, type Pending } from './resource.ts'
+import { aborted, rejected, type ScopeSignal, toRejectedLeft } from './async.ts'
+import { isEither, type Either, Left, Right, left } from './either.ts'
+import {
+  Resource,
+  type Pending,
+  type Builder,
+  ownerSignal,
+  stopped,
+  stoppedResult,
+} from './resource.ts'
+import { transfer, withSuppressed } from './scope-cleanup.ts'
 
 type ReleaseResult = Either<unknown, void>
 type TypedRelease = (
@@ -19,7 +27,7 @@ export type ResourceStack = AsyncDisposableStack & {
 
 // Keep the wrapper off the ordinary adopt() path. A returned Left is
 // data. Throws and rejections still follow native stack disposal rules.
-export function registerTypedRelease(
+function registerTypedRelease(
   stack: ResourceStack,
   resource: unknown,
   release: TypedRelease,
@@ -48,38 +56,25 @@ function done(): IteratorReturnResult<undefined> {
 
 type Factory = (signal: ScopeSignal) => unknown
 export type Leaf = { open: Factory; close: ResourceRelease }
-export type Started = { factory: Factory; pending: unknown }
+export type Started = { open: Factory; pending: unknown }
 
-// Disposable descriptions can distinguish a builder from a factory only
-// after invocation. Always join that work, even if it just triggered abort.
-// oxlint-disable-next-line typescript/promise-function-async -- reuse the acquisition promise.
-export function finishOpening(
-  owner: Scope,
-  started: Started | Leaf,
-): Promise<IteratorResult<Left<unknown>, unknown>> {
-  return new AcquisitionIterator(owner, started).next()
-}
+type Result = IteratorResult<Left<unknown>, unknown>
+type Input = Factory | Leaf | Started
 
-class AcquisitionIterator implements AsyncIterableIterator<
+export class AcquisitionIterator implements AsyncIterableIterator<
   Left<any>,
   any,
   unknown
 > {
-  #pending: Promise<IteratorResult<Left<any>, any>> | undefined
-  // A failed acquisition yields once and then completes.
-  #finished = false
-  #stopRequested = false
+  #pending: Promise<Result> | undefined
+  #state: 'ready' | 'opening' | 'stopping' | 'closed' = 'ready'
   readonly #owner: Scope
-  readonly #factory:
-    | Factory
-    | Started
-    | Leaf
-    | Resource<unknown, unknown, unknown>
+  readonly #factory: Factory | Resource<unknown, unknown, unknown>
   readonly #release: ResourceRelease | undefined
 
   constructor(
     owner: Scope,
-    factory: Factory | Started | Leaf | Resource<unknown, unknown, unknown>,
+    factory: Factory | Resource<unknown, unknown, unknown>,
     release?: ResourceRelease,
   ) {
     this.#owner = owner
@@ -93,94 +88,189 @@ class AcquisitionIterator implements AsyncIterableIterator<
 
   // oxlint-disable-next-line typescript/promise-function-async
   next(): Promise<IteratorResult<Left<any>, any>> {
-    if (this.#finished) {
-      return Promise.resolve(done())
+    if (this.#state !== 'ready') {
+      // A factory can pull its own cursor before the first next() has
+      // returned a promise. Only an independent reader has work to join.
+      return this.#pending && this.#state !== 'closed'
+        ? this.#pending.then(done)
+        : Promise.resolve(done())
     }
-    if (this.#pending === undefined) {
-      let factory = this.#factory
-      if (typeof factory !== 'function' && factory instanceof Resource) {
-        const opening = Resource.begin(this.#owner, factory)
-        if (!('pending' in opening || 'open' in opening))
-          return (this.#pending = opening)
-        factory = opening
-      }
-      this.#pending = this.#run(factory)
-      return this.#pending
-    }
-    return this.#pending.then(done)
+    this.#state = 'opening'
+    const factory = this.#factory
+    this.#pending =
+      typeof factory === 'function'
+        ? AcquisitionIterator.#run(this.#owner, factory, this)
+        : AcquisitionIterator.open(this.#owner, factory, undefined, this)
+    return this.#pending
   }
 
   async return(value?: any): Promise<IteratorReturnResult<any>> {
-    this.#stopRequested = true
+    this.#state = 'stopping'
     if (this.#pending !== undefined) await this.#pending
-    this.#finished = true
+    this.#state = 'closed'
     return { done: true, value }
   }
 
   async throw(cause?: unknown): Promise<IteratorResult<Left<any>, any>> {
-    this.#stopRequested = true
+    this.#state = 'stopping'
     if (this.#pending !== undefined) await this.#pending
-    this.#finished = true
+    this.#state = 'closed'
     throw cause
   }
 
-  async #run(
-    input: Factory | Started | Leaf,
-  ): Promise<IteratorResult<Left<any>, any>> {
-    let release = this.#release
-    const leaf = typeof input !== 'function' && 'open' in input
-    const open = leaf ? input.open : input
+  // Parallel branches have no public iterator to stop or resume.
+  // oxlint-disable-next-line typescript/promise-function-async -- reuse the builder or branch promise.
+  static open(
+    owner: Scope,
+    description: Resource<unknown, unknown, unknown>,
+    parent?: Pending,
+    cursor?: AcquisitionIterator,
+  ): Promise<Result> {
+    const opening = Resource.begin(owner, description, parent)
+    return 'open' in opening
+      ? AcquisitionIterator.#run(owner, opening, cursor)
+      : opening
+  }
+
+  static async #run(
+    owner: Scope,
+    input: Input,
+    cursor?: AcquisitionIterator,
+  ): Promise<Result> {
+    const leaf = typeof input !== 'function' && 'close' in input
+    let release = cursor ? cursor.#release : undefined
     if (leaf) {
       try {
         release = snapshotRelease(input.close)
       } catch (cause) {
-        return this.#fail(toRejectedLeft(cause))
+        return { done: false, value: toRejectedLeft(cause) }
       }
     }
-    if (typeof open === 'function') {
-      const before = dominantFailure(this.#owner)
-      if (before !== undefined) return this.#fail(before)
-    }
-    if (!this.#owner.beginAcquisition()) {
-      return this.#fail(left(aborted(this.#owner.signal.reason)))
-    }
-    const acquisition = this.#owner.trace?.task(
-      'acquire',
-      typeof open === 'function' ? open : open.factory,
-    )
+    const trace = beginOpening(owner, input)
+    if (trace && trace instanceof Left) return { done: false, value: trace }
     try {
-      let result: Result
-      try {
-        const raw = await invoke(open, this.#owner.signal)
-        result = settleAcquisition(this.#owner, raw, release, acquisition)
-        // The release owns the raw payload. The description's outer async
-        // boundary presents Awaited<A>, even for Right<Promise<A>>.
-        if (leaf && result.done && raw instanceof Right)
-          result.value = await result.value
-      } catch (cause) {
-        result = failedAcquisition(this.#owner, cause, acquisition)
-      }
-      this.#finished = true
-      return this.#stopRequested && result.done ? done() : result
+      const raw = await invoke(input, owner.signal)
+      const result = settleAcquisition(owner, raw, release, trace)
+      // Cleanup owns the raw payload. Only the outer description awaits it.
+      if (leaf && result.done && raw instanceof Right)
+        result.value = await result.value
+      return cursor && cursor.#state !== 'opening' && result.done
+        ? done()
+        : result
+    } catch (cause) {
+      return failedAcquisition(owner, cause, trace)
     } finally {
-      // A revoked proxy can fail during outcome inspection, before registration.
-      if (acquisition && !acquisition.ended) acquisition.reject()
-      this.#owner.endAcquisition()
+      if (cursor) cursor.#state = 'closed'
+      endOpening(owner, trace)
     }
-  }
-
-  #fail(failure: Left<any>): IteratorYieldResult<Left<any>> {
-    this.#finished = true
-    return { done: false, value: failure }
   }
 }
 
-type Result = IteratorResult<Left<unknown>, unknown>
+// Keep the await in the builder's frame. Calling the standalone async
+// driver here would add a promise and a microtask to each dependency.
+// Both drivers share the synchronous phases on either side of the await.
+export async function driveBuilder(
+  scope: Scope,
+  iterator: Builder<unknown, unknown, unknown>,
+  parent?: Pending,
+): Promise<Result> {
+  try {
+    let step = iterator.next()
+    while (!step.done) {
+      const input = step.value
+      if (input instanceof Left) {
+        return closeBuilder(iterator, input)
+      }
+      if (input === ownerSignal) {
+        if (stopped(scope)) {
+          return closeBuilder(iterator, stoppedResult(scope).value)
+        }
+        step = iterator.next(scope.signal)
+        continue
+      }
+      let result: Result
+      if ('open' in input) {
+        const release =
+          'close' in input ? snapshotRelease(input.close) : undefined
+        const trace = beginOpening(scope, input)
+        if (trace && trace instanceof Left) return closeBuilder(iterator, trace)
+        try {
+          const opened = await invoke(input, scope.signal)
+          result = settleAcquisition(scope, opened, release, trace)
+        } catch (cause) {
+          result = failedAcquisition(scope, cause, trace)
+        } finally {
+          endOpening(scope, trace)
+        }
+      } else result = await input.acquire(scope, parent)
+      if (!result.done) {
+        return closeBuilder(iterator, result.value)
+      }
+      if (stopped(scope)) {
+        return closeBuilder(iterator, stoppedResult(scope).value)
+      }
+      step = iterator.next(result.value)
+    }
+    let value = step.value
+    if (isEither(value)) {
+      if (value._tag === 'Left') return { done: false, value }
+      value = value.value
+    }
+    // Preserve the asynchronous boundary for returned values and thenables.
+    return { done: true, value: await value }
+  } catch (cause) {
+    return closeBuilder(iterator, toRejectedLeft(cause))
+  }
+}
+
+function closeBuilder(
+  iterator: Builder<unknown, unknown, unknown>,
+  primary: Left<unknown>,
+): Result {
+  let result = primary
+  try {
+    let step = iterator.return(undefined)
+    while (!step.done) {
+      // Never start new dependencies once the builder has failed.
+      if (step.value instanceof Left)
+        result = withSuppressed(result, [transfer(step.value.error)])
+      step = iterator.return(undefined)
+    }
+    if (step.value instanceof Left)
+      result = withSuppressed(result, [transfer(step.value.error)])
+  } catch (cause) {
+    result = withSuppressed(result, [rejected(cause)])
+  }
+  return { done: false, value: result }
+}
+
+// An already-started disposable may have triggered cancellation itself.
+// Only an unopened factory can be skipped. Both paths join late results.
+function beginOpening(
+  owner: Scope,
+  input: Input,
+): TraceNode | Left<unknown> | undefined {
+  if (typeof input === 'function' || !('pending' in input)) {
+    const failure = dominantFailure(owner)
+    if (failure) return failure
+  }
+  if (!owner.beginAcquisition()) return left(aborted(owner.signal.reason))
+  return owner.trace?.task(
+    'acquire',
+    typeof input === 'function' ? input : input.open,
+  )
+}
+
+function endOpening(owner: Scope, trace?: TraceNode): void {
+  owner.endAcquisition()
+  if (trace && !trace.ended) trace.reject()
+}
 
 // Keep direct and composed opens on the same error and registration paths.
 // A synchronous throw crosses the same await boundary as a rejection.
-export function invoke(open: Factory | Started, signal: ScopeSignal): unknown {
-  if (typeof open !== 'function') return open.pending
+function invoke(input: Input, signal: ScopeSignal): unknown {
+  if (typeof input !== 'function' && 'pending' in input) return input.pending
+  const open = typeof input === 'function' ? input : input.open
   try {
     return open(signal)
   } catch (cause) {
@@ -188,7 +278,7 @@ export function invoke(open: Factory | Started, signal: ScopeSignal): unknown {
   }
 }
 
-export function failedAcquisition(
+function failedAcquisition(
   owner: Scope,
   cause: unknown,
   trace?: TraceNode,
@@ -204,7 +294,7 @@ export function failedAcquisition(
   return { done: false, value: failure }
 }
 
-export function settleAcquisition(
+function settleAcquisition(
   owner: Scope,
   result: unknown,
   release?: ResourceRelease,
@@ -218,13 +308,18 @@ export function settleAcquisition(
   }
   // Registration is mandatory even for a late success after cancellation.
   const resource = result instanceof Right ? result.value : result
-  owner.registerResource(resource, release, trace)
+  const stack = owner.resourceStack()
+  if (release && typeof release !== 'function')
+    registerTypedRelease(stack, resource, release.release, trace)
+  else if (trace) trace.register(stack, resource, release)
+  else if (release === undefined) stack.use(resource as Disposable)
+  else stack.adopt(resource, release)
   trace?.end()
   const after = dominantFailure(owner)
   return after ? { done: false, value: after } : { done: true, value: resource }
 }
 
-export function snapshotRelease(release: ResourceRelease): ResourceRelease {
+function snapshotRelease(release: ResourceRelease): ResourceRelease {
   if (typeof release === 'function') return release
   const callback = release.release
   if (typeof callback !== 'function')

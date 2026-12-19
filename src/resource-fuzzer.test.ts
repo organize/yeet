@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { rejected, suppressed } from './async.ts'
+import { rejected, suppressed, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
 import { mulberry32 } from './random.ts'
+import { resource } from './resource.ts'
 
 type Terminal = 'none' | 'left' | 'reject' | 'abort'
 type Body = 'right' | 'left' | 'throw'
@@ -61,45 +62,57 @@ describe('signal.acquire lifecycle fuzzer', () => {
     },
   )
 
-  it('fuzzes acquisition, abort, nesting, and cleanup precedence', async () => {
-    for (let seed = 0; seed < 128; seed++) {
-      try {
-        await runScenario(makeScenario(seed))
-      } catch (cause) {
-        throw new Error(`resource lifecycle seed ${seed}`, { cause })
+  it.each(['direct', 'composed'] as const)(
+    'fuzzes %s acquisition, abort, nesting, and cleanup precedence',
+    async (path) => {
+      for (let seed = 0; seed < 128; seed++) {
+        try {
+          await runScenario(makeScenario(seed), path)
+        } catch (cause) {
+          throw new Error(`resource lifecycle seed ${seed}`, { cause })
+        }
       }
-    }
-  })
+    },
+  )
 })
 
-async function runScenario(scenario: Scenario): Promise<void> {
+async function runScenario(
+  scenario: Scenario,
+  path: 'direct' | 'composed',
+): Promise<void> {
   const controller = new AbortController()
   const events: string[] = []
   const expectedAcquired = acquiredIndices(scenario)
   const outcome = await scoped(controller.signal, async function* (signal) {
     const values: number[] = []
     for (let index = 0; index < scenario.count; index++) {
-      const resource = yield* signal.acquire(
-        async (received) => {
-          expect(received).toBe(signal)
-          await microtasks((scenario.seed + index) % 3)
-          if (index === scenario.terminalIndex) {
-            if (scenario.terminal === 'left') return left(scenario.domainError)
-            if (scenario.terminal === 'reject') throw scenario.factoryError
-            if (scenario.terminal === 'abort') {
-              controller.abort(scenario.abortReason)
-              await Promise.resolve()
-            }
+      const open = async (received: ScopeSignal) => {
+        expect(received).toBe(signal)
+        await microtasks((scenario.seed + index) % 3)
+        if (index === scenario.terminalIndex) {
+          if (scenario.terminal === 'left') return left(scenario.domainError)
+          if (scenario.terminal === 'reject') throw scenario.factoryError
+          if (scenario.terminal === 'abort') {
+            controller.abort(scenario.abortReason)
+            await Promise.resolve()
           }
-          return right({ index })
-        },
-        ({ index }) => {
-          events.push(`dispose parent:${index}`)
-          if (scenario.cleanupFails[index]) throw scenario.cleanupErrors[index]
-        },
-      )
-      events.push(`use parent:${resource.index}`)
-      values.push(resource.index)
+        }
+        return right({ index })
+      }
+      const close = ({ index }: { index: number }) => {
+        events.push(`dispose parent:${index}`)
+        if (scenario.cleanupFails[index]) throw scenario.cleanupErrors[index]
+      }
+      const handle =
+        path === 'direct'
+          ? yield* signal.acquire(open, close)
+          : yield* signal.acquire(
+              resource(function* () {
+                return yield* resource(open, close)
+              }),
+            )
+      events.push(`use parent:${handle.index}`)
+      values.push(handle.index)
     }
 
     if (scenario.nested) {

@@ -240,6 +240,28 @@ const replayed = await schedule(race, {
 })
 assert(replayed instanceof Right && replayed.value.outcome.join() === 'b,a')
 
+// Direct and composed dependencies keep identical success and error slots.
+export function checkAcquisitionTypes(s: import('@big-time/yeet').ScopeSignal) {
+  const open = (): Either<'Busy', 42> => right(42 as const)
+  const close = () => {}
+  const typed = { release: (id: 42) => left({ _tag: 'FlushFailed', id }) }
+  const plain = s.acquire(open, close)
+  const checked = s.acquire(open, typed)
+  const plainBuilder = s.acquire(
+    resource(function* () {
+      return yield* resource(open, close)
+    }),
+  )
+  const typedBuilder = s.acquire(
+    resource(function* () {
+      return yield* resource(open, typed)
+    }),
+  )
+  const samePlain: Check<Same<typeof plain, typeof plainBuilder>> = true
+  const sameTyped: Check<Same<typeof checked, typeof typedBuilder>> = true
+  return [samePlain, sameTyped]
+}
+
 const connection = resource(
   () => right(42),
   () => {},
