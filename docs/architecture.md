@@ -1,0 +1,200 @@
+[Guide](README.md) · [Roadmap](roadmap.md)
+
+# What runs a Yeet program?
+
+Consider an evening paper delivered twice. A TypeScript program picked a
+press, printed the paper, lost the receipt and tried again. Three questions
+about this incident lead to different designs.
+
+| Question                                               | Where to look                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What does this program need in order to run?           | [Effect](https://effect.website/docs/v4/getting-started/the-effect-type) represents a lazy program as `Effect<Success, Error, Requirements>`. Its runtime interprets the description. [Scopes](https://effect.website/docs/v4/resource-management/scope) manage finalizers. |
+| What can a new process recover after a crash?          | [Restate](https://docs.restate.dev/foundations/key-concepts) journals durable operations. [Replay](https://docs.restate.dev/services/versioning) constrains which operations a handler can perform and in what order.                                                       |
+| What is still alive when this call gives me an answer? | Yeet tracks a local call, the work it owns, the value or failure that gets out and what happened while closing. The [press experiment](nightmare-press.md) makes the caller supply the publication key.                                                                     |
+
+These questions overlap. Effect also handles interruption. Restate also
+propagates failures. The choice for Yeet is **where to put the boundary**.
+
+A Yeet program is ordinary executing JavaScript. Calling an async `either`
+starts work. An `OutcomePromise` lets multiple callers observe one operation.
+A thunk can start fresh work. A `Resource` is a lazy description because
+the owner has to be chosen later. Turning all four into one lazy program
+would erase distinctions the caller needs.
+
+Yeet **has a runtime**. [Generator drivers](../src/generator.ts) decide
+whether to resume or unwind. [Scopes](../src/scope.ts) track children,
+readers, acquisitions and disposal. A [resource builder](../src/resource.ts)
+even interprets its own small set of steps. In that limited sense Yeet
+handles effects. Its types track selected failures and results. An
+arbitrary call to `fetch`, a clock read or a write inside a generator has
+no entry in a general effect signature. Dependencies stay in parameters
+and closures.
+
+Yeet's [scheduler](testing.md) explores choices exposed by a test. It
+runs the code again, including side effects. Keep durable operations at
+the durable handler boundary. For example, a journaled step might run a
+local Yeet scope, close its connection and return a serializable receipt.
+Make the external write safe to repeat and decide explicitly which
+`Left` values the handler should treat as completed business decisions.
+A resolved failure value by itself conveys no retry policy to another system.
+
+## The extraction test
+
+Start with `yield* lookup(id)`. Extract the lookup into another function.
+Can the caller still use exactly that line? Inspect the return channel.
+
+| Implementation of `lookup`                              | What the caller receives                                                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Function returning a live `Either`                      | `yield*` unwraps a success or publishes a failure.                                                                                                     |
+| Function returning a Yeet `OutcomePromise`              | The async caller delegates directly. An extra JS `async` wrapper produces an ordinary promise and loses that protocol.                                 |
+| Raw generator ending in `return yield* left('missing')` | The failure reaches the runner. Code after the delegation stays unreachable.                                                                           |
+| Raw generator ending in `return left('missing')`        | The delegator receives a **value** of type `Left<'missing'>` and can continue. Running the same generator directly with `either` flattens that return. |
+| Async generator yielding rows                           | The caller wants items. Iterate with `for await` or `consume`.                                                                                         |
+
+There is a second trap. `collect(function* () { yield right(42) })`
+publishes one item. Change that to `yield* right(42)` and the collection
+is empty. JavaScript delivers 42 to the expression and the generator
+discards it. TypeScript can see otherwise identical generator signatures
+after the expression result has been discarded. A general type-only fix
+cannot be assumed.
+
+## Who should close the press?
+
+These probes run on Node and Bun in [native-ownership.test.ts](../src/native-ownership.test.ts).
+They deliberately include unsafe programs. The test names describe
+observations, including several we want to change.
+
+### Keep the handle inside a block
+
+```ts
+async function* readEdition() {
+  await using file = yield* attempt(openFile)
+  return yield* attempt(() => file.read())
+}
+```
+
+This is the first choice for a local read. Callers delegate
+`yield* readEdition()` and receive data. Change the helper to `return file`
+and the caller receives a closed file. TypeScript accepts both. A delegated
+generator's lexical block ends before the outer generator resumes.
+
+Starting a child introduces a sharper distinction. We made the child
+read its ticket on cancellation after the parent failed.
+
+| Owner                                         | Observed order                          |
+| --------------------------------------------- | --------------------------------------- |
+| `await using t = ticket()` in the parent body | Close ticket, child sees closed         |
+| `const t = yield* s.acquire(ticket)`          | Child sees ticket, close ticket         |
+| `await using t = yield* s.acquire(ticket)`    | Two owners call the same disposer twice |
+
+A native disposable is an excellent way to **describe how to close**.
+The scope can call that same method **after the last child**. The first
+two rows differ even though both programs return the same failure.
+
+### Build locally and hand off once
+
+The method is [`AsyncDisposableStack.prototype.move()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncDisposableStack/move).
+`AsyncDisposable` is the protocol implemented by a disposable value.
+The stack transfers its registered disposers, leaving the source spent.
+
+```ts
+async function* assemble(s: ScopeSignal) {
+  await using stage = new AsyncDisposableStack()
+  const file = stage.use(yield* attempt(openFile))
+  const index = stage.use(yield* attempt(() => openIndex(file)))
+  yield* s.acquire(() => stage.move())
+  return index
+}
+```
+
+The placement of `move()` matters. The receiver calls it inside its
+acquisition callback. If it refuses to start after cancellation, the
+local stack still owns the handles. Moving before offering the stack
+would leave a gap if the receiver never called the factory.
+
+We observed local rollback on failure, reverse disposal on cancellation
+before transfer, and a live handle in the caller after transfer. This is
+a useful alternative to a resource builder for one-off assembly. Often
+two direct `s.acquire` calls are even simpler. Staging earns its keep
+when rollback should occur on leaving the helper block.
+
+**What moves?** Disposal callbacks. A child monitor, its cancellation
+signal, the shared cache and the authority to stop the parent still
+belong to the original scope. A native stack has no typed channel for
+a returned `Left`. TypeScript rejects that callback and JavaScript ignores
+the value if forced. Yeet's explicit `{ release }` carries it into `Exit`.
+
+Keep `resource.first` for competition between live owners. Moving a stack
+alone cannot preserve a winner's monitor. See [the retained owner](../src/resource-first.ts)
+and the [tests for nested winners](../src/resource-first.test.ts).
+Do not add a public `move` method to Yeet on this evidence.
+
+### Can a suspended generator be the resource?
+
+Yes, with a catch. An async generator can bind a file with `await using`,
+yield it once and stay suspended. A scope can acquire the generator as an
+async disposable. Closing the scope calls its return path and the file
+closes. This design still needs a first pull, an empty case, a rule for a
+second yield and a typed failure protocol.
+
+The [native async iterator disposer](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-asynciteratorprototype-asyncdispose)
+calls `return()` once. Our generator yielded again inside `finally`.
+After native disposal its ticket was **still open**. Another `return()`
+closed it. Awaiting a promise in `finally` is fine. Yielding another item
+is the boundary. Yeet's [unwind loop](../src/generator.ts) has a real job.
+Keep this experiment out of the API.
+
+### Which failure survives?
+
+Make the body refuse with `offline` and a lexical disposer throw `jam`.
+These are the observations on the current implementation.
+
+| Body                            | `either`        | `scoped`                               |
+| ------------------------------- | --------------- | -------------------------------------- |
+| `return left('offline')`        | `Rejected(jam)` | `Rejected(jam)`                        |
+| `return yield* left('offline')` | `Rejected(jam)` | `Suppressed(offline, [Rejected(jam)])` |
+
+With a pending return, JavaScript runs the disposer before exposing the
+value. The driver never sees `offline`. With delegation, both drivers
+already saw it. The sequential driver loses it if the **first** call to
+`return()` fails. Failures after that call suspends already have a
+[separate aggregation path](../src/unwind.test.ts). This discrepancy is
+fixable without inventing syntax.
+
+## Restructuring order
+
+1. **Preserve an observed failure across every unwind.** Begin with
+   [sequential runners](../src/generator.ts), their stream completion
+   policy and the [optimizer](../src/unplugin/transform.ts). Compare
+   synchronous throws, rejected disposal, a suspended finalizer and
+   multiple native `SuppressedError` causes. Keep the existing sequential
+   convention of a `Rejected` containing both failures initially. Compare
+   it with a top-level `Suppressed` before widening every `Either`.
+   Gate the change on differential tests, including the first `return()`.
+2. **Make helpers safe to extract.** Prefer `return yield* left(e)` for a
+   refusal in reusable generator bodies. Keep ordinary functions returning
+   `Either`. Prototype rejecting outcome returns _in generator bodies_
+   against the actual examples. Count rejected intentional pass-throughs,
+   lost identity and added ceremony before deciding on a breaking change.
+   No driver can reinterpret an arbitrary nested generator's return.
+3. **Separate item consumers from step runners.** Try ordinary iterables
+   of outcomes for synchronous `firstOf` and `collect`. Compare early
+   close, laziness and inference against today's generator callbacks.
+   Check if `validate` still earns a separate runner for resumable
+   `check` steps. Keep schema validation with Standard Schema. Avoid a
+   new validator vocabulary.
+4. **Reduce ownership machinery where the language suffices.** Use block
+   ownership, then direct scope acquisition, then a reusable description
+   only where composition needs it. Compare the same job with all three
+   forms. Keep one registration and failure policy across
+   [direct acquisition](../src/scope-resource.ts) and
+   [composed acquisition](../src/resource.ts). Share invariants first.
+   Recheck [allocations](benchmarks.md#resource-composition) before merging
+   the two hot loops.
+5. **Teach by execution boundary.** A reader should be able to follow a
+   refusal from a helper through a stream, scope and trace. Put the
+   lifetime choice before the catalogue of methods. Keep the compiler
+   optional and test the packed consumer, including inferred types.
+
+The first two changes have the highest leverage. They decide whether a
+caller can trust the simplest line of a Yeet program.

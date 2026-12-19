@@ -7,3 +7,5 @@ bench-results.*.csv
 .DS_Store
 coverage/
 fuzz-results/
+
+/CONSTITUTION.md
