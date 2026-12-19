@@ -1,10 +1,10 @@
 import * as fc from 'fast-check'
-import { setImmediate as flush } from 'node:timers/promises'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 
 import { createTrace } from './diagnostics.ts'
 import { deadline, left, recover, retry, right, type Either } from './index.ts'
 import { checkProperty } from './property.test-helper.ts'
+import { schedule } from './testing.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 const failure = (cause: unknown) => ({ _tag: 'Rejected', cause })
@@ -155,83 +155,87 @@ const schedules = events.flatMap((a) =>
 it.each([false, true])(
   'checks every order of body settlement, parent cancellation and expiry against a first-event model (traced=%s)',
   async (traced) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      let checked = 0
-      for (const order of schedules) {
-        for (const action of ['success', 'domain', 'defect'] as const) {
-          for (const broken of [true, false]) {
-            const request = new AbortController()
-            const gate = Promise.withResolvers<void>()
-            const release = Promise.withResolvers<void>()
-            const trace: string[] = []
-            const recording = traced ? createTrace(request) : undefined
-            const job = deadline(
-              { ms: 5, signal: recording?.signal ?? request.signal },
-              async function* (signal) {
-                yield* signal.acquire(
-                  () => 1,
-                  async () => {
-                    trace.push('release')
-                    await release.promise
-                    if (broken) throw 'cleanup'
-                  },
-                )
-                await gate.promise
-                if (action === 'defect') throw 'body'
-                if (action === 'domain') return left({ _tag: 'Denied' })
-                return 7
-              },
-            ).then((result) => {
-              trace.push('settled')
+    let checked = 0
+    for (const order of schedules) {
+      for (const action of ['success', 'domain', 'defect'] as const) {
+        for (const broken of [true, false]) {
+          const trace: string[] = []
+          const run = await schedule(
+            async ({ signal: parent, sleep, abort }) => {
+              const recording = traced
+                ? createTrace({ signal: parent })
+                : undefined
+              // Place the other two events on either side of the
+              // deadline according to the independent permutation model.
+              const at = (event: (typeof events)[number]) =>
+                5 + order.indexOf(event) - order.indexOf('expire')
+              const cancel = sleep(at('cancel')).then(() => abort('parent'))
+              const job = deadline(
+                { ms: 5, signal: recording?.signal ?? parent },
+                async function* (signal) {
+                  yield* signal.acquire(
+                    () => 1,
+                    async () => {
+                      trace.push('release')
+                      await sleep(10)
+                      if (broken) throw 'cleanup'
+                    },
+                  )
+                  await sleep(at('complete'))
+                  if (action === 'defect') throw 'body'
+                  if (action === 'domain') return left({ _tag: 'Denied' })
+                  return 7
+                },
+              ).then((result) => {
+                trace.push('settled')
+                return result
+              })
+              await cancel
+              await sleep(3)
+              expect(trace).toEqual(['release'])
+              if (recording) {
+                expect(recording.pending().map((event) => event.kind)).toEqual([
+                  'deadline',
+                  'release',
+                ])
+              }
+              const result = await job
+              if (recording) {
+                const snapshot = recording.snapshot()
+                expect(snapshot.at).toBe(at('complete') + 10)
+                assertTraceLifetimes(snapshot)
+              }
               return result
-            })
-            await flush()
-            for (const event of order) {
-              if (event === 'complete') gate.resolve()
-              if (event === 'cancel') request.abort('parent')
-              if (event === 'expire') vi.advanceTimersByTime(5)
-              await flush()
-            }
-            expect(trace).toEqual(['release'])
-            if (recording)
-              expect(recording.pending().map((event) => event.kind)).toEqual([
-                'deadline',
-                'release',
-              ])
-            release.resolve()
-            const result = await job
-            if (recording) assertTraceLifetimes(recording.snapshot())
-            const body =
-              action === 'success'
-                ? undefined
-                : action === 'domain'
-                  ? { _tag: 'Denied' }
-                  : failure('body')
-            const primary =
-              order[0] === 'complete'
-                ? body
-                : order[0] === 'cancel'
-                  ? { _tag: 'Aborted', reason: 'parent' }
-                  : { _tag: 'Timeout', ms: 5 }
-            const defects = []
-            if (order[0] !== 'complete' && action === 'defect')
-              defects.push('body')
-            if (broken) defects.push('cleanup')
-            expect(
-              result.toJSON(),
-              JSON.stringify({ order, action, broken }),
-            ).toEqual(end(primary, defects, 7))
-            expect(trace).toEqual(['release', 'settled'])
-            expect(vi.getTimerCount()).toBe(0)
-            checked++
-          }
+            },
+          )
+          if (run._tag === 'Left') throw new Error(JSON.stringify(run.error))
+          const { outcome: result } = run.value
+          const body =
+            action === 'success'
+              ? undefined
+              : action === 'domain'
+                ? { _tag: 'Denied' }
+                : failure('body')
+          const primary =
+            order[0] === 'complete'
+              ? body
+              : order[0] === 'cancel'
+                ? { _tag: 'Aborted', reason: 'parent' }
+                : { _tag: 'Timeout', ms: 5 }
+          const defects = []
+          if (order[0] !== 'complete' && action === 'defect')
+            defects.push('body')
+          if (broken) defects.push('cleanup')
+          expect(
+            result.toJSON(),
+            JSON.stringify({ order, action, broken }),
+          ).toEqual(end(primary, defects, 7))
+          expect(trace).toEqual(['release', 'settled'])
+          checked++
         }
       }
-      expect(checked).toBe(36)
-    } finally {
-      vi.useRealTimers()
     }
+    expect(checked).toBe(36)
   },
 )
 

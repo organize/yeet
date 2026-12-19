@@ -1,5 +1,6 @@
 import type { ScopeSignal } from './async.ts'
 
+import { bindClock, clockOf } from './clock.ts'
 import {
   context,
   type TraceNode,
@@ -252,6 +253,8 @@ export function createTrace(
   try {
     const parent = options.signal
     signal = AbortSignal.any(parent ? [parent] : [])
+    const clock = clockOf(parent)
+    if (clock) bindClock(signal, clock)
   } catch (cause) {
     // An unreadable parent cannot safely authorize running uncancelled.
     signal = AbortSignal.abort(cause)
@@ -270,7 +273,7 @@ export function createTrace(
   } catch {
     capacity = 0
   }
-  const recording = new Recording(capacity, observer)
+  const recording = new Recording(capacity, observer, signal)
   new Operation(recording).bind(signal)
   return {
     signal,
@@ -284,19 +287,23 @@ class Recording {
   readonly #active = new Map<number, Operation>()
   readonly #observer: ((event: TraceEvent) => void) | undefined
   readonly #capacity: number
-  readonly #start = performance.now()
+  readonly #start: number
+  readonly #clock: ReturnType<typeof clockOf>
   count = 0
 
   constructor(
     capacity: number,
     observer: ((event: TraceEvent) => void) | undefined,
+    signal: AbortSignal,
   ) {
+    this.#clock = clockOf(signal)
+    this.#start = this.#clock?.now ?? performance.now()
     this.#capacity = capacity
     this.#observer = observer
   }
 
   now() {
-    return performance.now() - this.#start
+    return (this.#clock?.now ?? performance.now()) - this.#start
   }
 
   append(event: TraceEvent, node: Operation) {

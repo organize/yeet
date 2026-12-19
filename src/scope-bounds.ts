@@ -5,6 +5,7 @@ import {
   aborted,
   toRejectedLeft,
 } from './async.ts'
+import { cancelTimer, timer } from './clock.ts'
 import { type Either, type Left, left } from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import { domainTag, type DomainTag } from './recover.ts'
@@ -64,11 +65,11 @@ function runDeadline<Eff extends Either<any, any>, Ret>(
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
     function finish() {
-      clearTimeout(timer)
+      cancelTimer(timeout)
       signal?.removeEventListener('abort', finish)
       resolve()
     }
-    const timer = setTimeout(finish, ms)
+    const timeout = timer(signal, 'backoff', ms, finish)
     signal?.addEventListener('abort', finish, { once: true })
   })
 }

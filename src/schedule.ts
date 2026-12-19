@@ -1,12 +1,21 @@
 import { setImmediate } from 'node:timers/promises'
 
 import { toRejectedLeft, type Rejected } from './async.ts'
+import { bindClock } from './clock.ts'
 import { createTrace, formatTrace, type TraceSnapshot } from './diagnostics.ts'
 import { left, right, type Either } from './either.ts'
+import { ScheduleQueue, type Selection } from './schedule-queue.ts'
 
 export type Gate = (label: string) => Promise<void>
 export type Controls = {
   readonly gate: Gate
+  readonly now: () => number
+  /** Wait in virtual milliseconds. An optional abort signal ends the wait early. */
+  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  /** The first value is the default. Delegate directly when every option is a live outcome. */
+  readonly choose: <const V extends readonly [unknown, ...unknown[]]>(
+    ...values: V
+  ) => Selection<V[number]>
   readonly signal: AbortSignal
   readonly abort: (reason: unknown) => void
 }
@@ -35,11 +44,11 @@ export type Scenario<T> = (controls: Controls) => Promise<T>
 export type Choose = (enabled: string[], index: number) => string
 
 export type ScheduleOptions = {
-  /** Require the same enabled gates and choices at every decision. */
+  /** Require the same enabled alternatives and choices at every decision. */
   readonly replay?: Schedule
   /** Capture scoped operations and interleave decisions in the timeline. */
   readonly trace?: boolean
-  /** Maximum gate decisions. Defaults to 256. */
+  /** Maximum decisions. Defaults to 256. */
   readonly limit?: number
 }
 
@@ -50,6 +59,8 @@ export async function runSchedule<T>(
   prefix?: readonly Decision[],
 ): Promise<Either<ScheduleError, Run<T>>> {
   const parent = new AbortController()
+  const queue = new ScheduleQueue()
+  bindClock(parent.signal, queue)
   let events = 0
   const trace = options.trace
     ? createTrace({
@@ -59,24 +70,13 @@ export async function runSchedule<T>(
         },
       })
     : undefined
-  const pending = new Map<string, () => void>()
-  const counts = new Map<string, number>()
   const decisions: Decision[] = []
   const offsets: number[] = []
   const status = { finished: false, failed: false }
   const limit = options.limit ?? 256
-  let draining = false
-  let remaining = limit
-  const gate: Gate = async (label) => {
-    if (draining && remaining-- > 0) return Promise.resolve()
-    const n = (counts.get(label) ?? 0) + 1
-    counts.set(label, n)
-    return new Promise<void>((resolve) => pending.set(`${label}#${n}`, resolve))
-  }
   async function stop() {
-    draining = true
     parent.abort('schedule stopped')
-    for (const release of pending.values()) release()
+    queue.stop(limit)
     await setImmediate()
   }
 
@@ -90,7 +90,10 @@ export async function runSchedule<T>(
       return toRejectedLeft(new TypeError('Expected replay decisions'))
     const task = Promise.resolve(
       scenario({
-        gate,
+        gate: queue.gate,
+        now: () => queue.now,
+        sleep: queue.sleep,
+        choose: queue.choose,
         signal: trace?.signal ?? parent.signal,
         abort: (reason) => parent.abort(reason),
       }),
@@ -109,7 +112,7 @@ export async function runSchedule<T>(
       if (status.failed) await task
       const { finished } = status
       const index = decisions.length
-      const enabled = [...pending.keys()].sort()
+      const enabled = queue.enabled()
       const path = replay ?? prefix
       const expected = path?.[index]
       const required = index < (path?.length ?? 0)
@@ -127,7 +130,7 @@ export async function runSchedule<T>(
         finished ||
         mismatch ||
         !selected ||
-        !pending.has(selected) ||
+        !enabled.includes(selected) ||
         index >= limit
       ) {
         await stop()
@@ -145,9 +148,7 @@ export async function runSchedule<T>(
       }
       offsets.push(events)
       decisions.push({ enabled, selected })
-      const release = pending.get(selected)!
-      pending.delete(selected)
-      release()
+      queue.release(selected, enabled.indexOf(selected))
     }
     const outcome = await task
     if (!trace) return right({ outcome, decisions, timeline: '' })

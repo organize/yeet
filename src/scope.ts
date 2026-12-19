@@ -13,6 +13,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
+import { bindClock, clockOf } from './clock.ts'
 import { type Either, type InferE, type Left, left } from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import {
@@ -84,6 +85,8 @@ export class Scope {
   constructor(parent?: AbortSignal, trace?: TraceNode) {
     trace?.bind(this.signal)
     if (parent) {
+      const clock = clockOf(parent)
+      if (clock) bindClock(this.signal, clock)
       if (parent.aborted) this.#abortFrom(parent)
       else {
         this.#parent = parent

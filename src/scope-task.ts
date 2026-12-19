@@ -8,6 +8,7 @@ import {
   rejected,
   toRejectedLeft,
 } from './async.ts'
+import { cancelTimer, timer } from './clock.ts'
 import { type Either, Left, left } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
 import {
@@ -28,10 +29,12 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
   const trace = scope.trace
   let result: Either<any, any> | undefined
   let closeFailure: Left<any> | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let timeout: ReturnType<typeof timer> | undefined
   try {
     if (ms !== undefined)
-      timer = setTimeout(() => scope.fail(left({ _tag: 'Timeout', ms })), ms)
+      timeout = timer(scope.signal, 'deadline', ms, () =>
+        scope.fail(left({ _tag: 'Timeout', ms })),
+      )
     const gen = typeof body === 'function' ? body(scope.signal) : body
     let value: unknown
     let hasValue = false
@@ -101,7 +104,7 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
           : withSuppressed(primary, [rejected(cause)])
     } else result = toRejectedLeft(cause)
   } finally {
-    if (timer !== undefined) clearTimeout(timer)
+    if (timeout !== undefined) cancelTimer(timeout)
     trace?.close(result)
     closeFailure = await scope.close()
   }

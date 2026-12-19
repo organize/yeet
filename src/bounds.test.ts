@@ -1,7 +1,6 @@
 import { once } from 'node:events'
 /* oxlint-disable require-yield -- Exercise scoped bodies that only await or return. */
-import { setImmediate as flush } from 'node:timers/promises'
-import { afterEach, expect, expectTypeOf, it, vi } from 'vitest'
+import { expect, expectTypeOf, it } from 'vitest'
 
 import {
   aborted,
@@ -15,69 +14,63 @@ import {
   type Exit,
   type Timeout,
 } from './index.ts'
+import { schedule, type Scenario } from './testing.ts'
 
-async function advance(ms: number) {
-  await flush()
-  for (let i = 0; i < ms; i++) {
-    vi.advanceTimersByTime(1)
-    await flush()
-  }
+async function run<T>(scenario: Scenario<T>) {
+  const result = await schedule(scenario)
+  if (result._tag === 'Left') throw new Error(JSON.stringify(result.error))
+  return result.value
 }
 
-afterEach(() => {
-  vi.useRealTimers()
-})
-
 it('expires before same-tick completion and joins asynchronous cleanup', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const events: string[] = []
-  const job = deadline({ ms: 10 }, async function* (signal) {
-    yield* signal.acquire(
-      () => 1,
-      async () => {
-        events.push('closing')
-        await new Promise((resolve) => setTimeout(resolve, 5))
-        events.push('closed')
-        throw 'jam'
-      },
-    )
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(signal.reason).toEqual({ _tag: 'Timeout', ms: 10 })
-    return 42
+  const runResult = await run(async ({ signal: parent, sleep, now }) => {
+    const job = deadline({ ms: 10, signal: parent }, async function* (signal) {
+      yield* signal.acquire(
+        () => 1,
+        async () => {
+          events.push('closing')
+          expect(now()).toBe(10)
+          await sleep(5)
+          expect(now()).toBe(15)
+          events.push('closed')
+          throw 'jam'
+        },
+      )
+      await sleep(10)
+      expect(signal.reason).toEqual({ _tag: 'Timeout', ms: 10 })
+      return 42
+    })
+    expectTypeOf(job).toEqualTypeOf<OutcomePromise<Exit<Timeout, number>>>()
+    return job
   })
-  expectTypeOf(job).toEqualTypeOf<OutcomePromise<Exit<Timeout, number>>>()
-  await advance(10)
-  expect(events).toEqual(['closing'])
-  await advance(5)
-  expect(await job).toMatchObject({
+  expect(runResult.outcome).toMatchObject({
     error: suppressed({ _tag: 'Timeout', ms: 10 }, [rejected('jam')]),
   })
   expect(events).toEqual(['closing', 'closed'])
 })
 
 it('allows earlier completion and clears the deadline', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const job = deadline({ ms: 10 }, async function* () {
-    await new Promise((resolve) => setTimeout(resolve, 9))
-    return 'done'
-  })
-  await advance(9)
-  expect(await job).toEqual(right('done'))
-  expect(vi.getTimerCount()).toBe(0)
+  const { outcome, decisions } = await run(async ({ signal, sleep }) =>
+    deadline({ ms: 10, signal }, async function* () {
+      await sleep(9)
+      return 'done'
+    }),
+  )
+  expect(outcome).toEqual(right('done'))
+  expect(decisions).toHaveLength(1)
 })
 
 it('distinguishes parent cancellation even with a timeout-shaped reason', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const request = new AbortController()
-  const job = deadline(
-    { ms: 10, signal: request.signal },
-    async function* (signal) {
-      await once(signal, 'abort')
-    },
-  )
-  request.abort({ _tag: 'Timeout', ms: 10 })
-  expect(await job).toMatchObject({ error: aborted(request.signal.reason) })
-  expect(vi.getTimerCount()).toBe(0)
+  const { outcome, decisions } = await run(async ({ signal, abort }) => {
+    const job = deadline({ ms: 10, signal }, async function* (child) {
+      await once(child, 'abort')
+    })
+    abort({ _tag: 'Timeout', ms: 10 })
+    return job
+  })
+  expect(outcome).toMatchObject({ error: aborted({ _tag: 'Timeout', ms: 10 }) })
+  expect(decisions).toEqual([])
   const expired = await deadline({ ms: 0 }, async function* () {
     throw 'started'
   })
@@ -132,22 +125,22 @@ it('keeps the last failure and never retries through a failed release', async ()
 })
 
 it('cancels the backoff without another launch', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const request = new AbortController()
   let calls = 0
-  const job = retry(
-    { attempts: 3, on: ['Busy'], backoffMs: 100, signal: request.signal },
-    async function* () {
-      calls++
-      return busy
-    },
-  )
-  await advance(10)
-  expect(vi.getTimerCount()).toBe(1)
-  request.abort('stop')
-  expect(await job).toMatchObject({ error: aborted('stop') })
+  const { outcome, decisions } = await run(async ({ signal, sleep, abort }) => {
+    const job = retry(
+      { attempts: 3, on: ['Busy'], backoffMs: 100, signal },
+      async function* () {
+        calls++
+        return busy
+      },
+    )
+    await sleep(10)
+    abort('stop')
+    return job
+  })
+  expect(outcome).toMatchObject({ error: aborted('stop') })
   expect(calls).toBe(1)
-  expect(vi.getTimerCount()).toBe(0)
+  expect(decisions).toHaveLength(1)
 })
 
 it('ignores unselected errors and rejects unknown tags at compile time', async () => {
@@ -166,39 +159,39 @@ it('ignores unselected errors and rejects unknown tags at compile time', async (
 })
 
 it('bounds all attempts with one deadline and joins the active attempt', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const events: string[] = []
-  const job = deadline({ ms: 15 }, async function* (signal) {
-    yield* signal.acquire(
-      () => 1,
-      () => {
-        throw 'outer release'
-      },
-    )
-    return yield* await retry(
-      { signal, attempts: 3, on: ['Busy'], backoffMs: 10 },
-      async function* (child) {
-        yield* child.acquire(
-          () => events.push('open'),
-          () => {
-            events.push('close')
-            if (child.aborted) throw 'interrupted release'
-          },
-        )
-        if (events.length > 1) await once(child, 'abort')
-        return busy
-      },
-    )
-  })
-  await advance(15)
-  expect(await job).toMatchObject({
+  const { outcome, decisions } = await run(async ({ signal: parent }) =>
+    deadline({ ms: 15, signal: parent }, async function* (signal) {
+      yield* signal.acquire(
+        () => 1,
+        () => {
+          throw 'outer release'
+        },
+      )
+      return yield* await retry(
+        { signal, attempts: 3, on: ['Busy'], backoffMs: 10 },
+        async function* (child) {
+          yield* child.acquire(
+            () => events.push('open'),
+            () => {
+              events.push('close')
+              if (child.aborted) throw 'interrupted release'
+            },
+          )
+          if (events.length > 1) await once(child, 'abort')
+          return busy
+        },
+      )
+    }),
+  )
+  expect(outcome).toMatchObject({
     error: suppressed({ _tag: 'Timeout', ms: 15 }, [
       rejected('interrupted release'),
       rejected('outer release'),
     ]),
   })
   expect(events).toEqual(['open', 'close', 'open', 'close'])
-  expect(vi.getTimerCount()).toBe(0)
+  expect(decisions).toHaveLength(2)
 })
 
 it('validates budgets before starting work', async () => {
@@ -235,20 +228,31 @@ it('skips the entire factory for zero budgets and gives a cancelled parent prior
 })
 
 it('retires the deadline timer while release is still pending', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const closing = Promise.withResolvers<void>()
-  const gate = Promise.withResolvers<void>()
-  const job = deadline({ ms: 1000 }, async function* (signal) {
-    return yield* signal.acquire(
-      () => 1,
-      async () => {
-        closing.resolve()
-        await gate.promise
-      },
-    )
+  const { outcome, decisions } = await run(async ({ signal: parent, sleep }) =>
+    deadline({ ms: 1000, signal: parent }, async function* (signal) {
+      return yield* signal.acquire(
+        () => 1,
+        async () => {
+          await sleep(2000)
+        },
+      )
+    }),
+  )
+  expect(decisions).toHaveLength(1)
+  expect(outcome).toEqual(right(1))
+})
+
+it('still expires and retries with native timers outside a scheduled run', async () => {
+  const expired = await deadline({ ms: 1 }, async function* (signal) {
+    await once(signal, 'abort')
   })
-  await closing.promise
-  expect(vi.getTimerCount()).toBe(0)
-  gate.resolve()
-  expect(await job).toEqual(right(1))
+  expect(expired).toEqual(left({ _tag: 'Timeout', ms: 1 }))
+  let attempts = 0
+  const result = await retry(
+    { attempts: 2, on: ['Busy'], backoffMs: 1 },
+    async function* () {
+      return ++attempts === 1 ? busy : 42
+    },
+  )
+  expect(result).toEqual(right(42))
 })

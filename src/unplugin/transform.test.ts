@@ -555,6 +555,34 @@ describe('yeet unplugin transform', () => {
     }
   })
 
+  it('preserves both scheduled answers when lowering direct choice delegation', async () => {
+    const testing = new URL('../testing.ts', import.meta.url).href
+    const { runtime, optimized } = await runBoth(`
+      import { checkSchedules } from ${JSON.stringify(testing)}
+      export async function run() {
+        const answers = []
+        const report = await checkSchedules(
+          async ({ choose }) => either(async function* () {
+            const n = yield* choose(right(Promise.resolve(41)), left('busy'))
+            return n + 1
+          }),
+          (answer, path) => {
+            answers.push([answer.toJSON(), path.decisions.length])
+            return right(undefined)
+          },
+        )
+        return [report.value.runs, answers]
+      }`)
+    expect(runtime).toEqual([
+      2,
+      [
+        [{ _tag: 'Right', value: 42 }, 1],
+        [{ _tag: 'Left', error: 'busy' }, 1],
+      ],
+    ])
+    expect(optimized).toEqual(runtime)
+  })
+
   it('unwraps promised payloads at async delegation sites, including discarded steps', async () => {
     const body = `
       import { ensure } from ${JSON.stringify(YEET_SOURCE)}
