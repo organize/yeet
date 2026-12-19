@@ -20,9 +20,10 @@ Import from `@big-time/yeet` unless a section names a subpath.
 | `InferE<Result>`    | All failures a caller can observe                                        |
 | `InferA<Result>`    | The success payload                                                      |
 
-For an async function `load`, use `type Result = Awaited<ReturnType<typeof load>>`
-before applying `InferE` or `InferA`. With a scoped function, `InferE<Result>`
-includes cleanup and cancellation failures.
+For a sync or async function `load`, use `InferA<ReturnType<typeof load>>`
+and `InferE<ReturnType<typeof load>>`. For scoped work the latter includes
+cancellation and cleanup. A `Resource<E, A, R>` describes what can fail
+while opening, the acquired value and any typed release failures, respectively.
 
 ## Where failures become values
 
@@ -67,8 +68,7 @@ or a promise of one. Use `await` or `yield*` if either may be pending.
 Available from the root and
 `@big-time/yeet/flow`.
 
-`InferA<T>` and `InferE<T>` accept an outcome or a promise of one. Use
-`InferA<ReturnType<typeof read>>` for either kind of operation. A promise
+`InferA<T>` and `InferE<T>` accept an outcome or a promise of one. A promise
 inside `Right` stays part of the payload.
 
 ## Generator runners
@@ -76,7 +76,7 @@ inside `Right` stays part of the payload.
 | API                                                                                        | Description                                                         |
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
 | `either(fn)`                                                                               | Short-circuiting sync or async generator runner                     |
-| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `Promise<Exit<E, A>>`           |
+| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `OutcomePromise<Exit<E, A>>`    |
 | [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`                  |
 | [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                            |
 | `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`       |
@@ -143,7 +143,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `resource.first([a, b])`                               | [Keep the first successful resource](concurrency.md#keep-the-first-working-connection) and release the others           |
 | `description.shared()`                                 | Share one in-flight acquisition, value and release per owning scope                                                     |
 | `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
-| `yield* signal.acquire(description)`                   | Acquire fresh resources owned by the current scope                                                                      |
+| `yield* signal.acquire(description)`                   | Open in the current scope or reuse its shared instance                                                                  |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
 | `collect(inputs)`                                      | Run independent inputs concurrently and partition all outcomes                                                          |
 | `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield*`                                             |
@@ -246,9 +246,9 @@ and `smaller` for generated inputs, and `shrink: true` to minimize a violation.
 
 ## Bundle size
 
-With Bun 1.4.5, a minified browser bundle re-exporting only `either` from
-the root took 762 bytes gzipped. The same measurement for `scoped` was
-6,354 bytes. To compare imports in your own project, put one
+With Bun 1.5.0, a minified browser bundle re-exporting only `either` from
+the root took 1,124 bytes gzipped. The same measurement for `scoped` was
+8,277 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js

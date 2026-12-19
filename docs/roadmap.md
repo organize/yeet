@@ -76,3 +76,37 @@ of the failure path. For shipped changes see the [release notes](https://github.
 - [x] [Partition independent inputs](composition.md#independent-inputs-with-all-and-collect)
       with `collect(inputs)`. Replace `collectAll(inputs)` with this spelling.
       The generator form still produces outcomes sequentially.
+
+## [0.13 — The Second Evening Edition](releases/v0.13.0.md)
+
+- [x] [Keep a winning resource alive](concurrency.md#keep-the-first-working-connection).
+      Isolate caches, retain children and join late opens. [Measure the cost](benchmarks.md#speculative-acquisition)
+      and check losers can be collected while the parent remains open.
+- [x] [Control time and outcomes](testing.md#race-a-retry-against-a-deadline).
+      Shrink timed choices and inputs. Replay expiry, failed release and
+      retry under a deadline in [the newsroom](nightmare-press.md).
+- [x] [Delegate each row](streams.md#delegate-work-for-each-row) and stop
+      pulling after cancellation. Preserve finalizers and nested delegation.
+- [x] Check [consumer inference](benchmarks.md#consumer-type-checking) for
+      shared graphs and ordered failures. Check unused runners drop out of
+      the [packed browser build](reference.md#bundle-size).
+
+## Next pass — Cohesion
+
+[Experiments and restructuring order](architecture.md#restructuring-order)
+
+Keep the public surface fixed during the audit. Try removing a step,
+using a language feature or improving inference before adding an operation.
+
+- [x] [Compare block and scope ownership](architecture.md#who-should-close-the-press).
+      Exercise delegated generators, moved stacks and suspended finalizers.
+- [x] [Follow a rejected row](README.md#follow-one-failure-through-an-import)
+      through parsing, stream shutdown, disposal and a traced rerun.
+- [ ] Preserve the first observed failure when the first iterator close
+      throws. Compare direct execution, stream callbacks and optimized code.
+- [ ] Check extraction of generator helpers against the examples. Measure
+      the impact of refusing ambiguous outcome returns.
+- [ ] Separate item collection from delegated steps. Test simpler iterable
+      inputs and decide which existing generator runners earn their place.
+- [ ] Reconcile direct and composed acquisition against the same ownership
+      tests and allocation benchmarks.

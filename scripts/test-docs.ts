@@ -68,6 +68,64 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  nativeOwnership: `
+import { attempt, scoped, either, type ScopeSignal } from '@big-time/yeet'
+const events: string[] = []
+function openFile() {
+  return {
+    read: () => 'evening',
+    async [Symbol.asyncDispose]() { events.push('close file') },
+  }
+}
+function openIndex(file: ReturnType<typeof openFile>) {
+  return {
+    read: file.read,
+    [Symbol.dispose]() { events.push('close index') },
+  }
+}
+${snippets('docs/architecture.md')('async function* readEdition(')}
+${snippets('docs/architecture.md')('async function* assemble(')}
+assert.deepEqual(await either(readEdition), y.right('evening'))
+assert.deepEqual(events, ['close file'])
+events.length = 0
+const result = await scoped(async function* (s) {
+  const index = yield* assemble(s)
+  events.push(index.read())
+})
+assert.deepEqual(result, y.right(undefined))
+assert.deepEqual(events, ['evening','close index','close file'])
+`,
+  importLifetime: `
+${snippets('docs/README.md')('function importClaims')}
+const expected = ['read A', 'post A', 'read B', 'stop reading', 'close ledger']
+assert.deepEqual(events, expected)
+assert.ok(result._tag === 'Left' && result.error._tag === 'InvalidInput')
+assert.deepEqual(result.error.issues[0]?.path, ['cents'])
+${snippets('docs/README.md')('const run = await schedule')}
+assert.ok(run._tag === 'Right' && run.value.snapshot)
+assert.deepEqual(run.value.outcome, result)
+assert.deepEqual(events, expected)
+assert.equal(explain(run.value.snapshot).roots[0]?.releases.length,1)
+assert.deepEqual(run.value.snapshot.pending,[])
+events.length = 0
+const broken = resource(() => ({
+  post(id: string) { events.push('post ' + id) },
+  [Symbol.dispose]() { events.push('close ledger'); throw 'jam' },
+}))
+const again = await schedule(async ({ signal }) => importClaims(signal, broken),
+  {replay: {decisions: run.value.decisions}, trace: true})
+assert.ok(again._tag === 'Right' && again.value.snapshot)
+assert.deepEqual(again.value.outcome, y.left(y.suppressed(result.error, [y.rejected('jam')])))
+assert.deepEqual(events, expected)
+assert.equal(explain(again.value.snapshot).roots[0]?.failedReleases.length,1)
+`,
+  eveningEdition: `
+const makePress = (site: string) => y.resource(() => ({ print: (name: string) => site + '/' + name }), () => {})
+const east = makePress('east')
+const west = makePress('west')
+${snippets('docs/releases/v0.13.0.md')('const press = resource.first')}
+assert.ok(y.isRight(edition) && ['east/evening','west/evening'].includes(edition.value))
+`,
   firstResource: `
 ${checked(concurrency('const database = resource.first'), 'Report', 'typeof report')}
 assert.ok(y.isRight(report))
@@ -168,6 +226,22 @@ ${readme('function findAccount')}
 ${readme('function receipt')}
 ${checked(readme('function approve'), 'Policy', 'ReturnType<typeof approve>')}
 ${checked(readme('function postBatch'), 'Batch', 'ReturnType<typeof postBatch>')}
+${readme('function postWithReplicas')}
+const live = new Set<string>()
+function connect(name: string): Connect {
+  return async () => {
+    live.add(name)
+    return {
+      async post() { assert.deepEqual([...live],[name]) },
+      async close() { live.delete(name) },
+    }
+  }
+}
+const routed = await postWithReplicas(new AbortController().signal,
+  (async function*(){ yield {id:'A', cents:12} })(), connect('east'), connect('west'))
+type Routed = Check<Same<typeof routed, Exit<ReviewRequired | Rejected | y.AllFailed<[y.ExitError, y.ExitError]>, number>>>
+assert.deepEqual(routed, y.right(1))
+assert.equal(live.size, 0)
 assert.deepEqual(decision, y.right('Paid 1200 cents to Finance'))
 const valid = {id:'A17', cents:1200}
 assert.equal(await receipt(valid), 'Paid 1200 cents to Finance')

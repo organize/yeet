@@ -1,5 +1,8 @@
 # yeet
 
+Structured control flow for TypeScript. See
+docs/architecture.md for the design and native ownership experiments.
+
 TypeScript ESM library for Node 26+ and Bun 1.4.5+. Use
 `@big-time/yeet/flow` for sequential sync or async generators. Its callback
 takes no arguments. The same entry exports isEither, isLeft, isRight, InferE and InferA. Use the root
@@ -15,7 +18,7 @@ import { attempt, capture, either, scoped, left, right, type Either } from '@big
 
 const result = either(function* () {
   const user = yield* getUser(id)
-  if (!user.active) return left('Inactive')
+  if (!user.active) return yield* left('Inactive')
   const orders = yield* getOrders(user.id)
   return { user, orders }
 })
@@ -47,7 +50,7 @@ A throwing guard, error factory, mapper or recovery handler yields Rejected.
 Rules for generated code:
 
 - Use `yield* eitherValue` inside `either(...)`.
-- Use `return left(error)` for typed early exit.
+- Use `return yield* left(error)` for typed early exit in generator helpers.
 - For Yeet outcome promises, use `yield* step()` to propagate or `await step()` to inspect.
 - For ordinary `Promise<Either<E, A>>`, write `const x = yield* await step()`.
 - For raw promises or starts that can throw, write `yield* attempt(promise)`
@@ -225,7 +228,7 @@ const result = await scoped(parent, async function* (signal) {
 
   for await (const next of sse(res, { signal })) {
     const event = yield* next
-    if (event.event === 'error') return left(event.data)
+    if (event.event === 'error') return yield* left(event.data)
     yield* await handleProviderEvent(event)
   }
 

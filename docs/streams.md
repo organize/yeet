@@ -10,7 +10,7 @@ plan. Import the helpers you need from `@big-time/yeet/stream`.
 | One body                        | [`bytes`, `text`, `json`](#bounded-bodies)                | A promise of one result                               |
 | A feed                          | [`chunks`, `lines`, `ndjson`, `sse`](#structured-streams) | An async iterable of results                          |
 | Text deltas                     | [`collectText`](#text-deltas)                             | A promise of the joined string as a result            |
-| A stream you only need to drain | [`consume`](#text-deltas)                                 | A final result after the callback processes each item |
+| A stream you only need to drain | [`consume`](#delegate-work-for-each-row)                  | A final result after the callback processes each item |
 
 **Set limits explicitly.** Use `maxBytes` for the whole byte source,
 `maxLineBytes` for individual lines and `maxChars` for accumulated text.
@@ -117,6 +117,9 @@ const result = await consume(generation.textStream, {
 ```
 
 ## Delegate work for each row
+
+[Follow a rejected row through disposal](README.md#follow-one-failure-through-an-import)
+to see the order in which the source and its ledger close.
 
 When a bad row should stop the import, delegate directly inside `each`.
 The source supplies the unwrapped success value. The schema supplies the

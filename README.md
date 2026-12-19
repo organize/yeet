@@ -1,12 +1,14 @@
 # yeet
 
-Typed failures and structured concurrency for TypeScript.
+Structured control flow for TypeScript. Delegate fallible steps with
+`yield*`, return failures as values and keep resources alive until the
+last child finishes.
 
 A claim can need human review. A ledger can fail to close. On a particularly
 fine Tuesday, Finance gets both failures in the same batch.
 Yeet gives the caller a typed result and waits for cleanup before handing it over.
 
-[Guide](docs/README.md) · [API reference](docs/reference.md) · [Executable examples](docs/nightmares.md)
+[Guide](docs/README.md) · [API reference](docs/reference.md) · [Executable examples](docs/nightmares.md) · [Design](docs/architecture.md)
 
 ```sh
 npm install @big-time/yeet
@@ -145,7 +147,7 @@ up to four workers use it and close it after the last worker finishes. Pass each
 worker's own signal to its write so cancellation reaches the database.
 
 ```ts
-import { scoped } from '@big-time/yeet'
+import { scoped, type ScopeSignal } from '@big-time/yeet'
 
 type Ledger = {
   post(id: string, cents: number, signal: AbortSignal): Promise<void>
@@ -159,23 +161,31 @@ function postBatch(
 ) {
   return scoped(parent, async function* (signal) {
     const ledger = yield* signal.acquire(connect, (db) => db.close())
-    let posted = 0
-
-    const workers = signal.forkEach(
-      claims,
-      { concurrency: 4 },
-      async function* (claim, child) {
-        const cents = yield* approve(claim) // cents: number
-        return yield* attempt(() => ledger.post(claim.id, cents, child))
-      },
-    )
-    for await (const { result } of workers) {
-      // result: Exit<ReviewRequired | Rejected, void>
-      yield* result
-      posted++
-    }
-    return posted
+    return yield* postClaims(signal, ledger, claims)
   })
+}
+
+async function* postClaims(
+  signal: ScopeSignal,
+  ledger: Ledger,
+  claims: AsyncIterable<Claim>,
+) {
+  let posted = 0
+
+  const workers = signal.forkEach(
+    claims,
+    { concurrency: 4 },
+    async function* (claim, child) {
+      const cents = yield* approve(claim) // cents: number
+      return yield* attempt(() => ledger.post(claim.id, cents, child))
+    },
+  )
+  for await (const { result } of workers) {
+    // result: Exit<ReviewRequired | Rejected, void>
+    yield* result
+    posted++
+  }
+  return posted
 }
 // postBatch(…) → OutcomePromise<Exit<ReviewRequired | Rejected, number>>
 ```
@@ -196,6 +206,45 @@ failed claim IDs and keep going.
 
 [Choose a concurrency pattern](docs/concurrency.md) · [Read claims from NDJSON](docs/streams.md#structured-streams) · [Find a stuck release](docs/diagnostics.md)
 
+### What if two ledgers can take the job?
+
+A receipt can leave a child scope. A live connection needs its owner.
+Use [`forkFirst`](docs/concurrency.md#take-the-first-success) to fetch a
+receipt from competing replicas. Use [`resource.first`](docs/concurrency.md#keep-the-first-working-connection)
+to keep a winning connection open for the entire batch.
+
+```ts
+import { resource } from '@big-time/yeet'
+
+type Connect = (signal: AbortSignal) => Promise<Ledger>
+
+function replica(open: Connect) {
+  return resource(open, (db) => db.close())
+}
+
+function postWithReplicas(
+  parent: AbortSignal,
+  claims: AsyncIterable<Claim>,
+  east: Connect,
+  west: Connect,
+) {
+  const available = resource.first([replica(east), replica(west)])
+  return scoped(parent, async function* (s) {
+    const ledger = yield* s.acquire(available)
+    return yield* postClaims(s, ledger, claims)
+  })
+}
+```
+
+The workers stay exactly as they were. The caller now has one more case
+to handle, `AllFailed`, with a failure for each replica in input order.
+Each batch acquires once, so every worker already uses the same ledger.
+Use [`.shared()`](docs/concurrency.md#share-dependencies-across-parallel-acquisitions)
+when separate builders need to acquire the same description independently.
+
+[The Second Evening Edition](docs/nightmare-press.md) shows why even a
+single working connection can publish the same job twice.
+
 ## Choose an import
 
 | Import                         | Use it for                                                                                                             |
@@ -210,7 +259,7 @@ failed claim IDs and keep going.
 | `@big-time/yeet/unplugin/vite` | Compiling supported generators into ordinary branches. [Other adapters](docs/optimizer.md)                             |
 
 If bundle size matters, [measure the imports you use](docs/reference.md#bundle-size).
-A minified browser entry exporting only `either` weighs 762 bytes gzipped
+A minified browser entry exporting only `either` weighs 1,124 bytes gzipped
 in the Bun fixture.
 
 ## Where to go next

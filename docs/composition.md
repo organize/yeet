@@ -35,6 +35,10 @@ For several checks or independent jobs, choose what should run after a failure.
 A cleanup failure can change the outcome. Use `signal.forkEach` to
 limit concurrency and consume one completion at a time.
 
+If the answer is a live connection, the caller needs it to stay open.
+[Choose by lifetime](README.md#choose-a-lifetime) before deciding which
+operations to run in parallel.
+
 ## Delegate or inspect
 
 Inside an async generator, use `yield*` to propagate failure. Use `await`
@@ -347,14 +351,18 @@ function findPolicy(id: string) {
   return either(function* () {
     const cached = capture(readCache(id))
     if (cached._tag === 'Right') return cached.value
-    if (cached.error === 'Corrupt') return left(cached.error)
+    if (cached.error === 'Corrupt') return yield* left(cached.error)
     return yield* readLedger(id)
   })
 }
 // Either<'Corrupt' | 'Offline' | Rejected, Policy>
 ```
 
-Only a cache miss reaches the ledger. An existing `Either` passes through
+Only a cache miss reaches the ledger. The guard narrows `cached.error`
+to `'Corrupt'`. Delegating the original `cached` would keep `'Miss'` in
+the inferred failure union. Build the refusal from the narrowed value.
+
+An existing `Either` passes through
 `capture` by identity. If the lookup itself can throw or reject, use
 `await capture(() => readCache(id))` in an async flow. The captured
 error union then also includes `Rejected`.

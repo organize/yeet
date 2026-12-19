@@ -276,7 +276,9 @@ const result = await scoped(async function* (signal) {
 
 Native `using` and `await using` release the resource at the end of the
 current block. Choose `signal.acquire` when children can still be using it
-while the block unwinds.
+while the block unwinds. Give a handle one owner. Binding an acquired
+disposable with `await using` registers it a second time. For a helper
+that builds several handles locally, see [transferring a stack](architecture.md#build-locally-and-hand-off-once).
 
 The scope cancels and joins its children, then releases its own resources in
 reverse order. One cleanup rejection after success gives the caller a
@@ -498,6 +500,9 @@ cancellation can delay delivery.
   declared return type. Its failure travels as a `Rejected` cause. Before
   selection it rules out that candidate. After selection it interrupts the
   owning scope.
+
+[Replay a lease expiry during cleanup](nightmare-press.md) to see how
+selection, disposal and a retry interact.
 
 ## Run a group
 
