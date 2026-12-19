@@ -308,8 +308,8 @@ investigating slow editor feedback.
 The `first` fixture shares a speculative acquisition between two consumers.
 Each candidate fails with the same tag and a distinct literal ID. The
 checker verifies the ID at every position in `AllFailed.errors`. TypeScript
-7.1.2 used 3,139 / 6,883 / 21,859 / 41,827 instantiations at widths
-8 / 32 / 128 / 256, with median check times of 2 / 3 / 12 / 38 ms.
+7.1.2 used 3,120 / 6,864 / 21,840 / 41,808 instantiations at widths
+8 / 32 / 128 / 256, with median check times of 2 / 3 / 12 / 39 ms.
 
 The `shared` fixture spawns children with one repeated error tag. The
 `graph` fixture opens a named set of services backed by a shared database
@@ -322,17 +322,22 @@ baseline uses the same fixtures against `6dd4623`.
 
 | Fixture  | Baseline | Updated |
 | -------- | -------: | ------: |
-| `either` |   11,105 |  10,599 |
-| `scoped` |   18,201 |  17,702 |
-| `spawn`  |   54,241 |  44,008 |
-| `shared` |   31,792 |  22,069 |
-| `graph`  |   62,946 |  61,841 |
+| `either` |   11,105 |  10,666 |
+| `scoped` |   18,201 |  17,685 |
+| `spawn`  |   54,241 |  43,847 |
+| `shared` |   31,792 |  21,908 |
+| `graph`  |   62,946 |  62,658 |
 
 The checker can read errors directly from yielded outcomes and skip
 promise analysis for synchronous child failures. The largest savings are
-in repeated spawns. Median graph check time went from 17 to 18 ms and
-distinct-tag spawns from 202 to 211 ms. The timing ranges overlap, so
+in repeated spawns. Median graph check time went from 17 to 19 ms and
+distinct-tag spawns from 202 to 193 ms. The timing ranges overlap, so
 these counts alone do not establish an editor latency improvement.
+
+The generator return checks add 817 instantiations to the 256-service
+graph compared with `138e7d1`. Checking every child as a possible generator
+also raised the distinct-tag spawn count from 44,008 to 50,456. A separate
+signature for synchronous outcome tasks brought it back to 43,847.
 
 ## Throughput
 

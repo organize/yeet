@@ -139,9 +139,9 @@ const result = await scoped(async function* (signal) {
 ```
 
 The child owns the connection. The parent can inspect the result only
-after the child has closed it. The generator can return a plain value
-or a live outcome. Its yielded and returned errors both contribute to
-the task's error type. The same rules apply to `spawn`, `forkAll`,
+after the child has closed it. The generator returns a plain value.
+Use `return yield* outcome` to propagate a result. Its delegated
+failures contribute to the task's error type. The same rules apply to `spawn`, `forkAll`,
 `forkFirst`, `forkRace` and `forkEach`. A separate `scoped(child, …)`
 is useful when a resource must close partway through a longer task.
 
@@ -383,7 +383,7 @@ is a builder. Wrap it in `right(iterator)` to acquire the iterator as data.
 
 The transaction description uses a synchronous generator. Its open and release callbacks
 can be async. Delegate descriptions or synchronous `Either` checks with
-`yield*`. By default each use opens fresh resources. The owning scope registers each
+`yield*`. Return the handle itself. By default each use opens fresh resources. The owning scope registers each
 successful acquisition immediately and releases them in reverse order
 after children finish.
 
@@ -752,10 +752,10 @@ const upload = await scoped(request.signal, async function* (signal) {
 })
 ```
 
-A consumer can return a value or an `Either`, synchronously or asynchronously.
-An async generator consumer can also delegate operations to its child
-scope, just like a fork. Its return value becomes the named result after
-cleanup. To pass an iterator as data, return `right(iterator)` explicitly.
+An ordinary consumer can return a value or an `Either`, synchronously or
+asynchronously. It can return `right(iterator)` to pass an iterator as data.
+An async generator consumer delegates outcomes with `yield*` just like a
+fork. Its plain return value becomes the named result after cleanup.
 
 Successful values retain their consumer names. Breaking out of a branch loop or returning from its consumer retires that branch. A consumer failure or source rejection cancels the group. Pass the supplied signal into blocking I/O so pending operations can finish during teardown.
 

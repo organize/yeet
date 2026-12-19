@@ -31,7 +31,7 @@
   ],
   "rules": [
     "Import from @big-time/yeet (ESM). Use /flow for sequential generators, /result for result values, /stream for streams, /schema for Standard Schema and /diagnostics for tracing.",
-    "Use either(function* () { ... }) or either(async function* () { ... }). The generator takes no arguments. Delegate an Either with yield* to unwrap Right or stop on Left. In a generator, use return yield* left(error) to propagate a refusal through nested delegation. Ordinary returns become Right. Return right(outcome) for intentional nesting.",
+    "Use either(function* () { ... }) or either(async function* () { ... }). The generator takes no arguments. Delegate an Either with yield* to unwrap Right or stop on Left. In a generator, use return yield* left(error) to propagate a refusal through nested delegation. Ordinary returns become Right. Generator runners reject live outcome returns in TypeScript. Return { outcome } for intentional nesting.",
     "Let TypeScript infer literal errors and success values. Narrow result._tag, then result.error._tag for tagged errors. InferE and InferA extract the failure and success types. Uncaught runner defects add Rejected.",
     "Delegate a Yeet OutcomePromise directly. Use yield* await read() for an ordinary promise of Either. Use yield* attempt(() => read(), onReject) to map throws and rejections. An existing Left bypasses the mapper. A thunk starts fresh on each delegation. An existing promise shares one outcome.",
     "Use capture(work, onReject?) to start work once and inspect the outcome. Use right(value) for data. Apply recover(outcome, handlers) before delegating to handle selected domain tags. Inputs and handlers may return promised outcomes. Rejected, Aborted and Suppressed pass through.",

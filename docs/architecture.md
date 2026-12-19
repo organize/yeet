@@ -43,13 +43,20 @@ A resolved failure value by itself conveys no retry policy to another system.
 Start with `yield* lookup(id)`. Extract the lookup into another function.
 Can the caller still use exactly that line? Inspect the return channel.
 
-| Implementation of `lookup`                              | What the caller receives                                                                                                                               |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Function returning a live `Either`                      | `yield*` unwraps a success or publishes a failure.                                                                                                     |
-| Function returning a Yeet `OutcomePromise`              | The async caller delegates directly. An extra JS `async` wrapper produces an ordinary promise and loses that protocol.                                 |
-| Raw generator ending in `return yield* left('missing')` | The failure reaches the runner. Code after the delegation stays unreachable.                                                                           |
-| Raw generator ending in `return left('missing')`        | The delegator receives a **value** of type `Left<'missing'>` and can continue. Running the same generator directly with `either` flattens that return. |
-| Async generator yielding rows                           | The caller wants items. Iterate with `for await` or `consume`.                                                                                         |
+| Implementation of `lookup`                              | What the caller receives                                                                                                              |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Function returning a live `Either`                      | `yield*` unwraps a success or publishes a failure.                                                                                    |
+| Function returning a Yeet `OutcomePromise`              | The async caller delegates directly. An extra JS `async` wrapper produces an ordinary promise and loses that protocol.                |
+| Raw generator ending in `return yield* left('missing')` | The failure reaches the runner. Code after the delegation stays unreachable.                                                          |
+| Raw generator ending in `return left('missing')`        | The delegator receives a **value** of type `Left<'missing'>` and can continue. TypeScript rejects passing that generator to `either`. |
+| Async generator yielding rows                           | The caller wants items. Iterate with `for await` or `consume`.                                                                        |
+
+The runner checks the generator it receives. JavaScript handles every
+inner `yield*` before the runner can inspect a helper's return slot. If a
+caller discards that slot, the outer type loses the evidence too. For a
+reusable raw helper, check it directly with `either(lookup)` in a test
+(for a parameterless lookup), or annotate its successful return type.
+JavaScript callers still get the historical flattening at the outer boundary.
 
 There is a second trap. `collect(function* () { yield right(42) })`
 publishes one item. Change that to `yield* right(42)` and the collection
@@ -147,36 +154,30 @@ Keep this experiment out of the API.
 ### Which failure survives?
 
 Make the body refuse with `offline` and a lexical disposer throw `jam`.
-These are the observations on the current implementation.
+With `return yield* left('offline')` the runner sees the failure before
+JavaScript closes the block. The same rule holds on the first `return()`
+and [after suspension](../src/unwind.test.ts).
 
-| Body                            | `either`        | `scoped`                               |
-| ------------------------------- | --------------- | -------------------------------------- |
-| `return left('offline')`        | `Rejected(jam)` | `Rejected(jam)`                        |
-| `return yield* left('offline')` | `Rejected(jam)` | `Suppressed(offline, [Rejected(jam)])` |
+| Runner    | Failure                                                     |
+| --------- | ----------------------------------------------------------- |
+| `either`  | `Rejected(Suppressed(offline, [Rejected(jam)]))`            |
+| `scoped`  | `Suppressed(offline, [Rejected(jam)])`                      |
+| `consume` | `StreamConsumerError(Suppressed(offline, [Rejected(jam)]))` |
 
-With a pending return, JavaScript runs the disposer before exposing the
-value. The driver never sees `offline`. With delegation, both drivers
-already saw it. The sequential driver loses it if the **first** call to
-`return()` fails. Failures after that call suspends already have a
-[separate aggregation path](../src/unwind.test.ts). This discrepancy is
-fixable without inventing syntax.
+With the old `return left('offline')`, the disposer runs before JavaScript
+exposes the return value. The throw replaces it. No runner can recover
+`offline` in this case. This is why the typed generator boundary rejects
+returned outcomes even when there is no visible cleanup in the body.
 
 ## Restructuring order
 
-1. **Preserve an observed failure across every unwind.** Begin with
-   [sequential runners](../src/generator.ts), their stream completion
-   policy and the [optimizer](../src/unplugin/transform.ts). Compare
-   synchronous throws, rejected disposal, a suspended finalizer and
-   multiple native `SuppressedError` causes. Keep the existing sequential
-   convention of a `Rejected` containing both failures initially. Compare
-   it with a top-level `Suppressed` before widening every `Either`.
-   Gate the change on differential tests, including the first `return()`.
-2. **Make helpers safe to extract.** Prefer `return yield* left(e)` for a
-   refusal in reusable generator bodies. Keep ordinary functions returning
-   `Either`. Prototype rejecting outcome returns _in generator bodies_
-   against the actual examples. Count rejected intentional pass-throughs,
-   lost identity and added ceremony before deciding on a breaking change.
-   No driver can reinterpret an arbitrary nested generator's return.
+1. **Preserve an observed failure across every unwind.** Covered by the
+   [runtime](../src/unwind.test.ts), [stream](../src/stream.test.ts) and
+   [optimizer comparisons](../src/unplugin/transform.test.ts).
+2. **Make helpers safe to extract.** The [packed consumer](../fixtures/package/consumer.mts)
+   checks that sequential, scoped, worker, stream and resource generator
+   boundaries reject returned outcomes. Ordinary functions still return
+   `Either`. See [the extraction test](#the-extraction-test) for the limit.
 3. **Separate item consumers from step runners.** Try ordinary iterables
    of outcomes for synchronous `firstOf` and `collect`. Compare early
    close, laziness and inference against today's generator callbacks.
@@ -195,6 +196,3 @@ fixable without inventing syntax.
    refusal from a helper through a stream, scope and trace. Put the
    lifetime choice before the catalogue of methods. Keep the compiler
    optional and test the packed consumer, including inferred types.
-
-The first two changes have the highest leverage. They decide whether a
-caller can trust the simplest line of a Yeet program.

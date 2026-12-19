@@ -102,10 +102,10 @@ using a language feature or improving inference before adding an operation.
       Exercise delegated generators, moved stacks and suspended finalizers.
 - [x] [Follow a rejected row](README.md#follow-one-failure-through-an-import)
       through parsing, stream shutdown, disposal and a traced rerun.
-- [ ] Preserve the first observed failure when the first iterator close
+- [x] Preserve the first observed failure when the first iterator close
       throws. Compare direct execution, stream callbacks and optimized code.
-- [ ] Check extraction of generator helpers against the examples. Measure
-      the impact of refusing ambiguous outcome returns.
+- [x] Reject live outcome returns at typed generator boundaries. Check
+      extracted helpers in the examples, packed consumer and optimizer.
 - [ ] Separate item collection from delegated steps. Test simpler iterable
       inputs and decide which existing generator runners earn their place.
 - [ ] Reconcile direct and composed acquisition against the same ownership

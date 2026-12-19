@@ -145,8 +145,9 @@ function importClaims(response: Response, signal: AbortSignal) {
 // importClaims(…) → OutcomePromise<Either<Aborted | StreamError | InvalidInput | Rejected, void>>
 ```
 
-A synchronous `*each` works too. A returned or delegated `Left` stops the
-drain. A successful return value is discarded. Yeet waits for the callback
+A synchronous `*each` works too. Ordinary callbacks can return a `Left`.
+Generator callbacks delegate failures with `yield*` and return void.
+Either form stops the drain on failure. Yeet waits for the callback
 and its `finally` blocks before pulling again. Forward the signal to pending
 I/O inside the callback so cancellation can interrupt it. Earlier writes
 remain visible if a later record fails.
@@ -166,7 +167,7 @@ function readClaims(response: Response, parent: AbortSignal) {
     let malformed = 0
     for await (const row of ndjson(response, { signal, maxBytes: 1_000_000 })) {
       if (row._tag === 'Left') {
-        if (row.error._tag !== 'ParseError') return row
+        if (row.error._tag !== 'ParseError') return yield* row
         malformed++
         continue
       }
@@ -197,7 +198,7 @@ const result = await scoped(parent, async function* (signal) {
     const event = yield* next
 
     if (event.event === 'error') {
-      return left({ _tag: 'ProviderError', data: event.data })
+      return yield* left({ _tag: 'ProviderError', data: event.data })
     }
 
     yield* await handleProviderEvent(event)

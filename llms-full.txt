@@ -24,8 +24,9 @@ npm install @big-time/yeet
 import { attempt, capture, either, scoped, left, right, type Either } from '@big-time/yeet'
 ```
 
-Returning a live Left or Right from either or a scope preserves the outcome.
-Use right(outcome) for intentional nesting. A delegated attempt unwraps one
+In generator bodies, delegate live outcomes with return yield* outcome.
+Return plain successes or { outcome } to keep a result as data.
+A delegated attempt unwraps one
 outcome layer and propagates a returned Left without calling the mapper.
 
 Import `attempt`, `ensure` and `recover` from the root or `/flow`.

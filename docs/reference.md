@@ -88,9 +88,11 @@ The sequential entry also exports `isEither`, `isLeft`, `isRight` and the
 types `Either`, `InferE`, `InferA` and `Rejected`. Use the same guards and
 payload types when switching between the two imports.
 
-The `either` callback takes no arguments. Both `either` and the scoped runners
-return live Yeet outcomes unchanged and wrap ordinary returns in `Right`.
-Use `right(outcome)` to retain one as data. A plain object with a matching
+The `either` callback takes no arguments. In a sequential or scoped generator,
+return the success value and delegate any live outcome with `yield*`.
+TypeScript rejects `return left(error)` and `return right(value)` at these
+boundaries. Ordinary functions can still return outcomes directly.
+Use `return { outcome }` to retain one as data. A plain object with a matching
 `_tag` stays ordinary data. Use `fromJSON` to restore a serialized outcome.
 
 After a short circuit, Yeet calls `return()` until the generator closes.
@@ -99,7 +101,7 @@ If cleanup yields a failure, Yeet continues closing enclosing `finally`
 blocks. A bare `yield` during closure also skips the rest of that block.
 Resuming it with `next()` could restart a caller past the failed step.
 
-When cleanup yields another `Left`, `either` puts the primary error and the
+When cleanup throws, rejects or yields another `Left`, `either` puts the primary error and the
 additional errors in a `Suppressed` value inside `Rejected.cause`. A scoped
 runner keeps the primary in `Suppressed.error` and wraps the additional
 failures as `Rejected`. For typed cleanup errors, use

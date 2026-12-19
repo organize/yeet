@@ -32,7 +32,7 @@ A [stream](streams.md) yields **items**. Read it with `for await` or
 `consume`. A delegated step returns its success to the expression on the
 left of `yield*`. Iterating it as a feed would discard that value.
 
-When extracting a generator helper, prefer `return yield* left(error)`
+In a generator helper, use `return yield* left(error)`
 for early failure. A raw generator's `return left(error)` hands a value
 back to its delegator. [Compare the two paths](architecture.md#the-extraction-test).
 
