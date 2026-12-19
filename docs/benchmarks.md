@@ -297,6 +297,27 @@ measure async lowering. Default builds keep async generators on the runtime.
 Substitute `bun` for `node` to compare engines. On Node, append `--promises`
 to a core or worker run to count promise initializations separately from timing.
 
+## Synchronous outcome sequences
+
+Run `node bench/core.mts --sequences` and `bun bench/core.mts --sequences`.
+The [fixture](../bench/core.mts) starts with 32 existing outcomes.
+`firstOf` sees two misses and a hit. `collect` partitions the entire input.
+The iterator column passes `rows.values()`. The generator column passes
+a fresh generator factory forwarding the array via `yield* rows`.
+Rates are millions of calls per second, medians of seven samples after
+three warmups, with the optimizer off.
+
+| Runtime      | Operation | Array | Iterator | Generator |
+| ------------ | --------- | ----: | -------: | --------: |
+| Node 26.14.0 | `firstOf` |  45.0 |     28.1 |      14.9 |
+| Node 26.14.0 | `collect` |   4.8 |      3.2 |       1.8 |
+| Bun 1.5.0    | `firstOf` |  78.6 |     62.2 |      17.9 |
+| Bun 1.5.0    | `collect` |   7.4 |      9.6 |       2.9 |
+
+These numbers measure consumption alone. Building an array by calling
+every lookup would make the archive run even on a cache hit. Use a
+[lazy iterator](composition.md#ordered-fallback-with-firstof) to skip work.
+
 ## Consumer type checking
 
 Run `bun run bench:types` to build Yeet and type-check generated consumers

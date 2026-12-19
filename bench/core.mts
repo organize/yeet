@@ -6,6 +6,7 @@ import { attempt } from '../src/attempt.ts'
 import {
   all,
   collect,
+  firstOf,
   either,
   scoped,
   deadline,
@@ -58,7 +59,42 @@ async function measure(
   console.log(label, Math.round(rates.sort((a, b) => a - b)[3]!), 'units/s')
 }
 
-if (process.argv.includes('--bounds')) {
+if (process.argv.includes('--sequences')) {
+  const rows = inputs.map((item, index) => (index < 2 ? left('miss') : item))
+  function* candidates() {
+    yield* rows
+  }
+  for (const [name, source] of [
+    ['array', () => rows],
+    ['iterator', () => rows.values()],
+    ['generator', () => candidates],
+  ] as const) {
+    await measure(
+      `firstOf-${name}`,
+      async () => {
+        let total = 0
+        for (let i = 0; i < iterations; i++) {
+          const win = firstOf(source())
+          if (win._tag === 'Right') total += win.value
+        }
+        return total
+      },
+      2,
+    )
+    await measure(
+      `collect-${name}`,
+      async () => {
+        let total = 0
+        for (let i = 0; i < iterations; i++) {
+          const parts = collect(source())
+          total += parts.values[29]! + parts.errors.length
+        }
+        return total
+      },
+      33,
+    )
+  }
+} else if (process.argv.includes('--bounds')) {
   const { importBenchPair, cleanupBenchFixtures } =
     await import('./bench-fixture.ts')
   const source = `
