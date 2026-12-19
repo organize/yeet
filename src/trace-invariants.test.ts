@@ -59,7 +59,6 @@ async function run(mode: Mode, plans: Job[], trace?: Trace) {
     }),
   )
   async function* body(owner: ScopeSignal) {
-    if (mode === 'forkAll') return yield* await owner.forkAll(tasks)
     return yield* await owner[mode](tasks)
   }
   const outcome = await (trace ? scoped(trace.signal, body) : scoped(body))

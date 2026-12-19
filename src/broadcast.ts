@@ -13,6 +13,7 @@ import {
   Right,
   right,
 } from './either.ts'
+import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
 import { type OutcomePromise } from './outcome-promise.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { StreamCloseFailure } from './stream-close.ts'
@@ -27,8 +28,8 @@ export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
   options: { readonly maxLag: number },
 ) => OutcomePromise<
   ScopedExit<
-    InferE<Awaited<ReturnType<C[keyof C]>>>,
-    { -readonly [K in keyof C]: Value<Awaited<ReturnType<C[K]>>> }
+    InferE<Awaited<ReturnType<NamedMember<C>>>>,
+    { -readonly [K in keyof C]: Value<Awaited<ReturnType<NonNullable<C[K]>>>> }
   >
 >
 
@@ -44,9 +45,7 @@ export async function broadcast<T>(
       new RangeError('broadcast maxLag must be a positive safe integer'),
     )
 
-  const keys = Reflect.ownKeys(consumers).filter((key) =>
-    Object.prototype.propertyIsEnumerable.call(consumers, key),
-  )
+  const keys = inputKeys(consumers)
   const branches = keys.map(() => ({
     active: true,
     head: 0,
@@ -174,7 +173,5 @@ export async function broadcast<T>(
   trace?.broadcast(keys, branches, maxLag, () => full > 0)
   const outcome = await scope.forkAll(tasks)
   if (outcome._tag === 'Left') return outcome
-  return right(
-    Object.fromEntries(keys.map((key, index) => [key, outcome.value[index]])),
-  )
+  return right(namedValues(keys, outcome.value))
 }

@@ -1,3 +1,4 @@
+import type { NamedMember } from './named-inputs.ts'
 import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
 
@@ -8,15 +9,13 @@ import { StreamCloseFailure } from './stream-close.ts'
 /** Opens one named input on first demand. */
 export type SelectSource = (signal: AbortSignal) => AsyncIterable<unknown>
 
-type Values<T> = T[keyof T]
+type Selection<K, V> = V extends (signal: AbortSignal) => AsyncIterable<infer T>
+  ? readonly [K extends number ? `${K}` : K, T]
+  : never
 
 /** A union of tuples preserving the relationship between each key and its item. */
-export type Selected<S> = Values<{
-  [K in keyof S as K]-?: NonNullable<S[K]> extends (
-    signal: AbortSignal,
-  ) => AsyncIterable<infer T>
-    ? readonly [K extends number ? `${K}` : K, T]
-    : never
+export type Selected<S> = NamedMember<{
+  [K in keyof S as K]-?: Selection<K, S[K]>
 }>
 
 const nextTurn = /* @__PURE__ */ Promise.resolve()

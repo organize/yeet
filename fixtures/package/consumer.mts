@@ -84,6 +84,16 @@ const flow = either(function* () {
 const group = await scoped(async function* (signal) {
   return yield* signal.forkAll([() => read(), () => right(true)])
 })
+async function runGroup(mode: 'forkAll' | 'forkFirst' | 'forkRace') {
+  return scoped(async function* (signal) {
+    return yield* signal[mode]([() => right(1), () => right('x')] as const)
+  })
+}
+const dynamic = await runGroup('forkAll')
+assert(isRight(dynamic) && Array.isArray(dynamic.value))
+const jobs: Promise<Either<never, number>>[] = []
+const empty = all(jobs)
+assert(isRight(await empty))
 const batch = all([read, () => right(true)])
 const limited = deadline({ ms: 5000 }, async function* () {
   return yield* read()
@@ -161,7 +171,10 @@ assert(
 
 type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Check<T extends true> = T
+type BatchResult = Either<Rejected, number[]>
 export type Contracts = [
+  Check<Same<typeof empty, BatchResult | OutcomePromise<BatchResult>>>,
+  Check<Same<InferA<typeof dynamic>, [number, string] | number | string>>,
   Check<
     Same<
       typeof flushed,

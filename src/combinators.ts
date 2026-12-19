@@ -138,19 +138,31 @@ type IsAsyncAllInput<T> = T extends () => infer R
     ? true
     : false
 
-type HasAsyncAllInput<T> =
-  true extends IsAsyncAllInput<
-    T extends readonly unknown[] ? T[number] : T[keyof T]
-  >
-    ? true
-    : false
+type AsyncResult<R> = [R] extends [Either<unknown, unknown>]
+  ? OutcomePromise<R>
+  : Promise<R>
 
-type Settled<T, Result> =
-  HasAsyncAllInput<T> extends true
-    ? [Result] extends [Either<unknown, unknown>]
-      ? OutcomePromise<Result>
-      : Promise<Result>
-    : Result
+// An array or index signature may be empty. Only a required position
+// whose every alternative is async guarantees a promise.
+type RequiredAsyncKeys<T> = keyof {
+  [
+    K in keyof T as {} extends Pick<T, K>
+      ? never
+      : IsAsyncAllInput<T[K]> extends true
+        ? K
+        : never
+  ]: unknown
+}
+
+type Settled<T, R> = T extends unknown
+  ? true extends IsAsyncAllInput<
+      T extends readonly unknown[] ? T[number] : T[keyof T]
+    >
+    ? [RequiredAsyncKeys<T>] extends [never]
+      ? R | AsyncResult<R>
+      : AsyncResult<R>
+    : R
+  : never
 
 /**
  * Runs `Either` values and `Promise<Either>` values together, returning the
@@ -177,7 +189,7 @@ export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): Settled<T, Either<AllError<T[number]> | Rejected, AllValues<T>>>
 export function all<
-  const T extends object & { [K in keyof T]-?: AllInput<any, any> },
+  const T extends object & { [K in keyof T]: AllInput<any, any> },
 >(
   inputs: NamedInputs<T>,
 ): Settled<T, Either<AllError<NamedMember<T>> | Rejected, AllValues<T>>>

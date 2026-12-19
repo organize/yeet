@@ -107,6 +107,14 @@ Tasks passed to `fork`, `spawn`, the fork groups and `forkEach` can return
 an outcome synchronously or asynchronously. They can also be async
 generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
 `all` and `signal.forkAll` accept tuples or [named inputs](concurrency.md#name-the-results).
+For a tuple of tasks, `signal[mode](tasks)` also works when `mode` is a
+union of `'forkAll'`, `'forkFirst'` and `'forkRace'`. Its success type
+includes the joined tuple and the possible individual winners.
+
+`all` and `collectAll` return synchronously when no input produces a promise.
+That includes an empty array, even one typed as an array of promises.
+Use `await` when the batch might resolve either way. A tuple with a required
+promise input still infers an asynchronous result.
 
 | API                                                    | Description                                                                                                             |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |

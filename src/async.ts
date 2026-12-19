@@ -415,9 +415,11 @@ type ScopeTaskValue<T extends ScopeTask<any, any, any>> = TaskValue<
   ReturnType<T>
 >
 
-/** Success values from `forkAll`, aligned with the input task tuple. */
-type ScopeTaskValues<T extends readonly ScopeTask<any, any, any>[]> = {
-  -readonly [K in keyof T]: ScopeTaskValue<T[K]>
+type Tasks = readonly ScopeTask<any, any, any>[]
+type Group<T> = object & { [K in keyof T]: ScopeTask<any, any, any> }
+type Member<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
+type ScopeTaskValues<T extends Group<T>> = {
+  -readonly [K in keyof T]: ScopeTaskValue<NonNullable<T[K]>>
 }
 
 /**
@@ -559,42 +561,30 @@ export interface ScopeSignal extends AbortSignal {
    * The first failure cancels unfinished siblings and waits for their
    * cleanup. An empty input succeeds with an empty tuple.
    */
-  forkAll<const T extends readonly ScopeTask<any, any, any>[]>(
-    tasks: T,
-  ): OutcomePromise<ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValues<T>>>
-
-  /** Start named children together. Keys label traced tasks and identify the results. */
-  forkAll<
-    const T extends object & { [K in keyof T]: ScopeTask<any, any, any> },
-  >(
+  forkAll<const T extends Group<T>>(
     tasks: NamedInputs<T>,
-  ): OutcomePromise<
-    ScopedExit<
-      ScopeTaskError<NamedMember<T>>,
-      {
-        -readonly [K in keyof T]: ScopeTaskValue<NonNullable<T[K]>>
-      }
-    >
-  >
+  ): OutcomePromise<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
 
   /**
    * Take the first success and cancel the remaining tasks. If every
    * task fails, return all failures in input order. An empty input
    * fails with an empty tuple. Cleanup failures can override a win.
    */
-  forkFirst<const T extends readonly ScopeTask<any, any, any>[]>(
-    tasks: T,
-  ): OutcomePromise<Exit<ScopeTaskErrors<T>, ScopeTaskValue<T[number]>>>
+  forkFirst<const T extends Group<T>>(
+    tasks: T & Tasks,
+  ): OutcomePromise<
+    Exit<ScopeTaskErrors<Extract<T, Tasks>>, ScopeTaskValue<Member<T>>>
+  >
 
   /**
    * Take the first outcome, success or failure. Cancel and join
    * unfinished siblings before returning. Cleanup failures can override
    * a success or accompany a failure. Empty input yields `Rejected`.
    */
-  forkRace<const T extends readonly ScopeTask<any, any, any>[]>(
-    tasks: T,
+  forkRace<const T extends Group<T>>(
+    tasks: T & Tasks,
   ): OutcomePromise<
-    ScopedExit<ScopeTaskError<T[number]>, ScopeTaskValue<T[number]>>
+    ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValue<Member<T>>>
   >
 
   /**
