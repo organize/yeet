@@ -119,7 +119,7 @@ it.each(paths)(
     let nested: Promise<IteratorResult<unknown>> | undefined
     const result = await scoped(async function* (s) {
       function open(): number {
-        if (++opens === 1) nested = cursor.next()
+        if (++opens === 1) nested = cursor[Symbol.asyncIterator]().next()
         return opens
       }
       const close = () => {
@@ -158,9 +158,10 @@ it.each(['return', 'throw'] as const)(
         const close = (id: number) => {
           released.push(id)
         }
-        const cursor = direct
+        const step = direct
           ? s.acquire(open, close)
           : s.acquire(resource(open, close))
+        const cursor = step[Symbol.asyncIterator]()
         const read = cursor.next()
         const interrupted =
           stop === 'return' ? cursor.return?.() : cursor.throw?.('stop')

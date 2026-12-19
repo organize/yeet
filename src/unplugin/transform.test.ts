@@ -1769,7 +1769,7 @@ either(function* () { return 1 })`
     }
   })
 
-  it('preserves a promise inside a Right from direct and saved attempts', async () => {
+  it('awaits a promise inside a Right from direct and saved attempts', async () => {
     const { runtime, optimized, code } = await runBoth(`
       import { attempt } from ${JSON.stringify(YEET_SOURCE)}
       export async function run() {
@@ -1778,13 +1778,39 @@ either(function* () { return 1 })`
           const direct = yield* attempt(() => right(payload))
           const operation = attempt(() => right(payload))
           const indirect = yield* operation
-          return direct === payload && indirect === payload
+          return direct === 42 && indirect === 42
         })
       }
     `)
     expect(code).not.toContain('function*')
     expect(runtime).toMatchObject({ _tag: 'Right', value: true })
     expect(optimized).toEqual(runtime)
+  })
+
+  it('maps rejected payloads before resuming direct and wrapped attempts', async () => {
+    const body = `
+      import { attempt } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(wrapped) {
+        const events = []
+        const work = () => right(Promise.reject("jam"))
+        const map = cause => { events.push(cause); return "broken" }
+        const result = await either(async function* () {
+          if (wrapped) {
+            const step = attempt(work, map)
+            yield* step
+          }
+          yield* attempt(work, map)
+          events.push("resumed")
+        })
+        return [result.error,events]
+      }
+    `
+    for (const wrapped of [false, true]) {
+      const { runtime, optimized, code } = await runBoth(body, [wrapped])
+      expect(code).not.toContain('function*')
+      expect(runtime).toEqual(['broken', ['jam']])
+      expect(optimized).toEqual(runtime)
+    }
   })
 
   it('runs direct and wrapped attempt steps once and propagates mapped errors', async () => {

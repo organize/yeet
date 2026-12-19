@@ -1876,7 +1876,7 @@ describe('signal.acquire', () => {
       )
     })
     if (saved._tag === 'Left') throw saved.error
-    const step = await saved.value.next()
+    const step = await saved.value[Symbol.asyncIterator]().next()
     expect(step).toMatchObject({
       done: false,
       value: { _tag: 'Left', error: { _tag: 'Aborted' } },
@@ -1894,6 +1894,7 @@ describe('signal.acquire', () => {
             await abortAsLeft(owner, 'stop')
             return disposable('late', events)
           })
+          [Symbol.asyncIterator]()
           .next()
         return right(1)
       })
@@ -1913,6 +1914,7 @@ describe('signal.acquire', () => {
           },
           () => {},
         )
+        [Symbol.asyncIterator]()
         .next()
       return yield* left('stop')
     })
@@ -2374,7 +2376,7 @@ describe('signal.acquire', () => {
             throw resourceError
           },
         )
-        const step = await acquired.next()
+        const step = await acquired[Symbol.asyncIterator]().next()
         expect(step).toEqual({ done: true, value: 'child resource' })
         throw taskError
       })
@@ -2414,11 +2416,13 @@ describe('signal.acquire', () => {
     const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* (signal) {
-        const acquisition = signal.acquire(async () => {
-          calls++
-          await Promise.resolve()
-          return disposable('shared', [])
-        })
+        const acquisition = signal
+          .acquire(async () => {
+            calls++
+            await Promise.resolve()
+            return disposable('shared', [])
+          })
+          [Symbol.asyncIterator]()
         const [first, second] = await Promise.all([
           acquisition.next(),
           acquisition.next(),
@@ -2440,10 +2444,12 @@ describe('signal.acquire', () => {
     const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* (signal) {
-        const acquisition = signal.acquire(() => {
-          calls++
-          return disposable('never', [])
-        })
+        const acquisition = signal
+          .acquire(() => {
+            calls++
+            return disposable('never', [])
+          })
+          [Symbol.asyncIterator]()
 
         expect(await acquisition.return?.()).toEqual({
           done: true,

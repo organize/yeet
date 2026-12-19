@@ -1,5 +1,6 @@
 import type {
   AcquiredValue,
+  DelegatedValue,
   AcquisitionError,
   ExitError,
   DirectError,
@@ -17,6 +18,7 @@ import {
   type NamedInputs,
   type NamedMember,
 } from './named-inputs.ts'
+import { pendingValue } from './outcome-promise.ts'
 import {
   type Leaf,
   AcquisitionIterator,
@@ -94,10 +96,10 @@ export class Resource<out E, out A, out R = never> {
   }
 
   /** Open once per owning scope, including concurrent requests for this description. */
-  shared(): Resource<E, Awaited<A>, R> {
+  shared(): Resource<E, A, R> {
     return this.#source instanceof Shared
-      ? (this as Resource<E, Awaited<A>, R>)
-      : new Resource<E, Awaited<A>, R>(new Shared(this))
+      ? this
+      : new Resource<E, A, R>(new Shared(this))
   }
 
   [Symbol.iterator](): Delegation & Iterator<Step<E, R>, A, unknown> {
@@ -164,11 +166,22 @@ export function stopped(scope: Scope): boolean {
 function* compose<E, A, R>(
   build: Build<E, A, R>,
 ): Generator<Step<E, R>, A, unknown> {
-  const signal = (yield ownerSignal) as ScopeSignal
-  const iterator = start(build, signal)
+  const iterator = start(build, (yield ownerSignal) as ScopeSignal)
   if (!('next' in iterator)) return (yield iterator) as A
-  const result = yield* iterator
-  return isEither(result) ? yield* result : result
+  let value = yield* iterator
+  if (isEither(value)) value = yield* value
+  const pending = pendingValue(value)
+  return pending ? ((yield resolveBuilder(pending)) as A) : value
+}
+
+// A nested synchronous builder has no await of its own. Only a
+// promised return needs another step in the owning driver.
+function resolveBuilder(pending: Promise<unknown>): Open<never, never> {
+  return {
+    async acquire() {
+      return { done: true, value: await pending }
+    },
+  }
 }
 
 type Description = Resource<unknown, unknown, unknown>
@@ -263,17 +276,16 @@ class Parallel {
 type Member<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
 export type OpenError<D> = D extends Resource<infer E, any, any> ? E : never
 export type CloseError<D> = D extends Resource<any, any, infer R> ? R : never
-export type ResourceValue<D> =
-  D extends Resource<any, infer A, any> ? Awaited<A> : never
+export type ResourceValue<D> = D extends Resource<any, infer A, any> ? A : never
 
 /** Combine descriptions and synchronous Either guards in acquisition order. */
 export function resource<S extends Step<any, any>, A>(
   build: (signal: ScopeSignal) => Generator<S, A, unknown> & PlainReturn<A>,
-): Resource<Errors<S>, A, Releases<S>>
+): Resource<Errors<S>, Awaited<A>, Releases<S>>
 /** Acquire a disposable lazily using the owning scope's disposal stack. */
 export function resource<const T extends DisposableResult>(
   factory: (signal: ScopeSignal) => Exclude<T, Generator> | PromiseLike<T>,
-): Resource<AcquisitionError<T>, AcquiredValue<T>>
+): Resource<AcquisitionError<T>, DelegatedValue<Awaited<T>>>
 /** Open independent descriptions concurrently in the same scope. */
 export function resource<
   const T extends object & { [K in keyof T]: Description },
@@ -288,7 +300,7 @@ export function resource<
 export function resource<const T>(
   open: (signal: ScopeSignal) => T,
   close: (value: AcquiredValue<T>) => void | PromiseLike<void>,
-): Resource<AcquisitionError<T>, AcquiredValue<T>>
+): Resource<AcquisitionError<T>, DelegatedValue<Awaited<T>>>
 /** Preserve a typed cleanup error separately from acquisition errors. */
 export function resource<
   const T,
@@ -296,7 +308,11 @@ export function resource<
 >(
   open: (signal: ScopeSignal) => T,
   options: { readonly release: (value: AcquiredValue<T>) => R },
-): Resource<AcquisitionError<T>, AcquiredValue<T>, AcquisitionError<R>>
+): Resource<
+  AcquisitionError<T>,
+  DelegatedValue<Awaited<T>>,
+  AcquisitionError<R>
+>
 export function resource(
   open: ((signal: ScopeSignal) => unknown) | object,
   close?: ResourceRelease,

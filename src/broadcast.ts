@@ -171,7 +171,7 @@ export async function broadcast<T>(
         return Promise.reject(closed.value.error.cause)
     },
   )
-  const acquired = await ownership.next()
+  const acquired = await ownership[Symbol.asyncIterator]().next()
   if (!acquired.done) return acquired.value
 
   tasks[keys.length] = async (child) => {

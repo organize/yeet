@@ -1475,7 +1475,7 @@ function buildEitherYieldRewrite(
             ),
           ),
         ],
-        // A Right iterator awaits its payload. An async step returns data.
+        // Attempt.step already awaited its payload. A Right still needs it.
         replacement: choose(
           member(temp, 'value'),
           receive(member(temp, 'value')),

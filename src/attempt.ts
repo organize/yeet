@@ -3,23 +3,21 @@ import type { Delegation } from './iteration.ts'
 import {
   failureFrom,
   rejected,
-  type OutcomeValue,
+  type DelegatedValue,
+  type DirectError,
   type Rejected,
 } from './async.ts'
-import {
-  isEither,
-  type InferE,
-  right,
-  type Either,
-  type Left,
-} from './either.ts'
+import { isEither, right, type Either, type Left } from './either.ts'
+import { pendingValue } from './outcome-promise.ts'
 
 type Work = (() => unknown) | PromiseLike<unknown>
 type Step = IteratorResult<Left<unknown>, unknown>
 
 /** A thunk runs per delegation. An eager operation shares one settled step. */
 class Attempt {
-  readonly _tag = 'Attempt'
+  get _tag() {
+    return 'Attempt' as const
+  }
   readonly #work: (() => unknown) | Promise<Step>
   readonly #onReject: (cause: unknown) => unknown
 
@@ -36,16 +34,17 @@ class Attempt {
   }
 
   async #settle(work: Work): Promise<Step> {
-    const onReject = this.#onReject
     try {
-      const result = await (typeof work === 'function' ? work() : work)
+      let result = await (typeof work === 'function' ? work() : work)
       if (isEither(result)) {
         if (result._tag === 'Left') return { done: false, value: result }
-        return { done: true, value: result.value }
+        result = result.value
+        const pending = pendingValue(result)
+        if (pending) result = await pending
       }
       return { done: true, value: result }
     } catch (cause) {
-      return { done: false, value: failureFrom(onReject, cause) }
+      return { done: false, value: failureFrom(this.#onReject, cause) }
     }
   }
 
@@ -81,7 +80,8 @@ class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
  * Delegate with yield* in an async generator to unwrap a possibly throwing
  * operation. A throw or rejection becomes Rejected or the mapped domain error.
  * Mapper defects become Rejected. A returned Left propagates without invoking
- * the mapper. A returned Right yields its payload. Use right(outcome) to
+ * the mapper. A returned Right delivers its awaited payload. A rejected
+ * payload goes through the same mapper. Use right(outcome) to
  * pass an outcome to the caller as data.
  *
  * A thunk runs once per delegation. An existing promise is observed
@@ -91,14 +91,17 @@ class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
 export function attempt<T>(
   work: (() => T) | PromiseLike<T>,
 ): Delegation &
-  AsyncIterable<Left<Rejected | InferE<Awaited<T>>>, OutcomeValue<Awaited<T>>>
+  AsyncIterable<
+    Left<Rejected | DirectError<Awaited<T>>>,
+    DelegatedValue<Awaited<T>>
+  >
 export function attempt<T, const E>(
   work: (() => T) | PromiseLike<T>,
   onReject: (cause: unknown) => E,
 ): Delegation &
   AsyncIterable<
-    Left<E | Rejected | InferE<Awaited<T>>>,
-    OutcomeValue<Awaited<T>>
+    Left<E | Rejected | DirectError<Awaited<T>>>,
+    DelegatedValue<Awaited<T>>
   >
 export function attempt(
   work: Work,

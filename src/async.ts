@@ -15,7 +15,6 @@ import type { Selected, SelectSource } from './select.ts'
 
 import {
   type Either,
-  type InferA,
   type InferE,
   type Left,
   type Right,
@@ -25,7 +24,7 @@ import {
 } from './either.ts'
 import {
   delegable,
-  nativePromise,
+  pendingValue,
   type OutcomePromise,
 } from './outcome-promise.ts'
 
@@ -213,7 +212,7 @@ export type Exit<
 export type DirectError<T> = T extends Left<infer E> ? E : never
 
 /** Unwrap one outcome layer, leaving ordinary values alone. */
-export type OutcomeValue<T> =
+type OutcomeValue<T> =
   T extends Left<any> ? never : T extends Right<infer A> ? A : T
 
 /**
@@ -267,29 +266,11 @@ export const capture: Capture = ((
     value = typeof input === 'function' ? (input as () => unknown)() : input
     if (isEither(value)) return value
 
-    if (
-      value !== null &&
-      (typeof value === 'object' || typeof value === 'function')
-    ) {
-      const then = (value as { readonly then?: unknown }).then
-      if (typeof then === 'function') {
-        const fail = onReject ? rejectionHandler(onReject) : toRejectedLeft
-        if (then === Promise.prototype.then && nativePromise(value))
-          return delegable(value.then(finishCaptured, fail))
-        // Assimilate a foreign thenable once, preserving its receiver and
-        // the microtask boundary even when its getter is stateful.
-        const { promise, resolve, reject } = Promise.withResolvers<unknown>()
-        queueMicrotask(() => {
-          try {
-            Reflect.apply(then, value, [resolve, reject])
-          } catch (cause) {
-            reject(cause)
-          }
-        })
-        return delegable(promise.then(finishCaptured, fail))
-      }
+    const pending = pendingValue(value)
+    if (pending) {
+      const fail = onReject ? rejectionHandler(onReject) : toRejectedLeft
+      return delegable(pending.then(finishCaptured, fail))
     }
-
     return right(value)
   } catch (cause) {
     const failure = onReject
@@ -481,28 +462,21 @@ type ScopeTaskErrors<T extends readonly ScopeTask<any, unknown, any>[]> = {
   >
 }
 
-export type AcquiredValue<T> =
-  Awaited<T> extends infer Result
-    ? Result extends Either<any, any>
-      ? InferA<Result>
-      : Result
-    : never
-
-export type AcquisitionError<T> =
-  Awaited<T> extends infer Result
-    ? Result extends Either<any, any>
-      ? InferE<Result>
-      : never
-    : never
+// A release owns the raw handle. An async delegator receives its settled
+// value. T has already crossed the factory's await before unwrapping.
+export type AcquiredValue<T> = OutcomeValue<Awaited<T>>
+export type DelegatedValue<T> =
+  T extends Left<any> ? never : T extends Right<infer A> ? Awaited<A> : T
+export type AcquisitionError<T> = DirectError<Awaited<T>>
 
 export type DisposableResult =
   | Disposable
   | AsyncDisposable
   | Either<unknown, Disposable | AsyncDisposable>
 type AcquisitionEffect<T, R = void> = Delegation &
-  AsyncIterableIterator<
+  AsyncIterable<
     Left<ExitError<AcquisitionError<T>, unknown, unknown, AcquisitionError<R>>>,
-    AcquiredValue<T>,
+    DelegatedValue<Awaited<T>>,
     unknown
   >
 
@@ -531,17 +505,13 @@ export interface ScopeSignal extends AbortSignal {
   acquire<E, A, R>(
     description: Resource<E, A, R>,
   ): Delegation &
-    AsyncIterableIterator<
-      Left<ExitError<E, unknown, unknown, R>>,
-      Awaited<A>,
-      unknown
-    >
+    AsyncIterable<Left<ExitError<E, unknown, unknown, R>>, A, unknown>
 
   /** Preserve all possible values and failures when selecting a description dynamically. */
   acquire<D extends Resource<unknown, unknown, unknown>>(
     description: D,
   ): Delegation &
-    AsyncIterableIterator<
+    AsyncIterable<
       Left<ExitError<OpenError<D>, unknown, unknown, CloseError<D>>>,
       ResourceValue<D>,
       unknown
@@ -563,6 +533,9 @@ export interface ScopeSignal extends AbortSignal {
    * Open a resource on `yield*` and register its release before returning
    * it to the caller. A failed factory short-circuits the scope. A resource
    * that arrives after cancellation is released without reaching the caller.
+   *
+   * A promised Right payload is registered before awaiting it. Delegation
+   * receives its resolved value and cleanup receives the original payload.
    *
    * @param factory - Opens the resource using the scope signal.
    * @param release - Called with the unwrapped resource. Required for
@@ -597,7 +570,7 @@ export interface ScopeSignal extends AbortSignal {
   spawn<R extends Either<unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
   ): Delegation &
-    AsyncIterableIterator<
+    AsyncIterable<
       Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
       SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
       unknown
@@ -605,7 +578,7 @@ export interface ScopeSignal extends AbortSignal {
   spawn<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R & TaskReturn<R>,
   ): Delegation &
-    AsyncIterableIterator<
+    AsyncIterable<
       Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
       SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
       unknown

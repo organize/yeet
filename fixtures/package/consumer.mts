@@ -557,3 +557,39 @@ export function generatorReturns(s: import('@big-time/yeet').ScopeSignal) {
     return { data }
   })
 }
+
+export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
+  const open = () => right(Promise.resolve(42 as const))
+  const options = {
+    release: (raw: Promise<42>) => left({ _tag: 'Flush', raw }),
+  }
+  const step = s.acquire(open, options)
+  const leaf = resource(open, options)
+  const launch = s.spawn(() => left('Lost'))
+  // @ts-expect-error a manual pull could hide Flush from the enclosing Exit
+  void step.next()
+  // @ts-expect-error descriptions have the same delegation-only contract
+  void s.acquire(leaf).return()
+  // @ts-expect-error a manual launch could hide Lost
+  void launch.next()
+  const task = s.spawn(async function* () {
+    return yield* right(1)
+  })
+  // @ts-expect-error generator tasks also require delegation
+  void task.throw('stop')
+  return async function* () {
+    const a = yield* step
+    const b = yield* s.acquire(leaf)
+    const c = yield* attempt(open)
+    const d = yield* s.acquire(
+      resource(function* () {
+        return yield* leaf
+      }),
+    )
+    const same: Check<
+      Same<[typeof a, typeof b, typeof c, typeof d], [42, 42, 42, 42]>
+    > = true
+    yield* launch
+    return same
+  }
+}

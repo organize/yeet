@@ -46,12 +46,40 @@ const prototype: object = Object.freeze(
 )
 
 // A subclass or custom species can return a borrowed object from then().
-export function nativePromise(value: object): value is Promise<unknown> {
+function nativePromise(value: object): value is Promise<unknown> {
   const parent: unknown = Object.getPrototypeOf(value)
   return (
     (parent === Promise.prototype || parent === prototype) &&
     !Object.hasOwn(value, 'constructor')
   )
+}
+
+// Keep ordinary payloads in the caller's frame. Inspect a foreign then
+// getter once, then invoke it with its receiver in a promise job.
+// oxlint-disable-next-line typescript/promise-function-async
+export function pendingValue(value: unknown): Promise<unknown> | undefined {
+  if (
+    value === null ||
+    (typeof value !== 'object' && typeof value !== 'function')
+  )
+    return
+  const then = (value as { readonly then?: unknown }).then
+  if (typeof then !== 'function') return
+  if (then === Promise.prototype.then && nativePromise(value)) return value
+  return assimilate(value, then)
+}
+
+// oxlint-disable-next-line typescript/promise-function-async
+function assimilate(value: object, then: Function): Promise<unknown> {
+  const { promise, resolve, reject } = Promise.withResolvers<unknown>()
+  queueMicrotask(() => {
+    try {
+      Reflect.apply(then, value, [resolve, reject])
+    } catch (cause) {
+      reject(cause)
+    }
+  })
+  return promise
 }
 
 // oxlint-disable-next-line typescript/promise-function-async

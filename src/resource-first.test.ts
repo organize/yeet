@@ -8,6 +8,7 @@ import {
   type Either,
   type Resource,
   type ScopeSignal,
+  either,
   retry,
   aborted,
   left,
@@ -281,9 +282,9 @@ async function connectionRace({ signal, gate }: Controls) {
   const order: string[] = []
   function open(id: string) {
     return resource(
-      named(id, async (branch: ScopeSignal) => {
-        await branch
-          .spawn(
+      named(id, async (branch: ScopeSignal) =>
+        either(async function* () {
+          yield* branch.spawn(
             named(`monitor ${id}`, async function* (child: ScopeSignal) {
               yield* child.acquire(
                 () => id,
@@ -295,10 +296,11 @@ async function connectionRace({ signal, gate }: Controls) {
               await waitForAbort(child)
             }),
           )
-          .next()
-        await gate(`open ${id}`)
-        return id
-      }),
+
+          await gate(`open ${id}`)
+          return id
+        }),
+      ),
       (id) => {
         order.push(`release ${id}`)
       },
@@ -363,17 +365,17 @@ it('propagates a retained monitor failure through nested winners with its origin
   const lost = { _tag: 'LostLease' } as const
   const trigger = Promise.withResolvers<void>()
   const connection = resource(
-    async (branch) => {
-      await branch
-        .spawn(
+    async (branch) =>
+      either(async function* () {
+        yield* branch.spawn(
           named('heartbeat', async () => {
             await trigger.promise
             return left(lost)
           }),
         )
-        .next()
-      return 17
-    },
+
+        return 17
+      }),
     () => {},
   )
   const result = await scoped(trace.signal, async function* (s) {
@@ -476,15 +478,15 @@ it('never delivers a winner whose monitor dies during loser cleanup', async () =
   const dead = { _tag: 'Expired' } as const
   const trigger = Promise.withResolvers<void>()
   const winner = resource(
-    async (s) => {
-      await s
-        .spawn(async () => {
+    async (s) =>
+      either(async function* () {
+        yield* s.spawn(async () => {
           await trigger.promise
           return left(dead)
         })
-        .next()
-      return 42
-    },
+
+        return 42
+      }),
     () => {},
   )
   const used: number[] = []
@@ -510,15 +512,15 @@ it('reports child failure during parent disposal once and keeps the original bod
   const trigger = Promise.withResolvers<void>()
   const result = await scoped(async function* (parent) {
     const leaf = resource(
-      async (s) => {
-        await s
-          .spawn(async () => {
+      async (s) =>
+        either(async function* () {
+          yield* s.spawn(async () => {
             await trigger.promise
             return left(lost)
           })
-          .next()
-        return s
-      },
+
+          return s
+        }),
       () => {},
     )
     const branch = yield* parent.acquire(resource.first([leaf]))
@@ -610,7 +612,10 @@ it('keeps teardown joined if a manual acquisition outlives its caller', async ()
             },
           },
         )
-        void s.acquire(resource.first([db])).next()
+        void s
+          .acquire(resource.first([db]))
+          [Symbol.asyncIterator]()
+          .next()
         return yield* right('done')
       }),
     { trace: true },
@@ -647,11 +652,12 @@ it('rejects a failed monitor locally while another connection can still win', as
     async ({ signal, gate }) =>
       scoped(signal, async function* (s) {
         const east = resource(
-          async (branch) => {
-            await branch.spawn(() => left(failure)).next()
-            await waitForAbort(branch)
-            return 'east'
-          },
+          async (branch) =>
+            either(async function* () {
+              yield* branch.spawn(() => left(failure))
+              await waitForAbort(branch)
+              return 'east'
+            }),
           () => {},
         )
         const west = resource(
@@ -680,6 +686,7 @@ it('keeps monitor cleanup defects separate from declared resource releases', asy
           yield* child.acquire(() => 1, { release: () => left(lost) })
           await waitForAbort(child)
         })
+        [Symbol.asyncIterator]()
         .next()
       return 17
     },

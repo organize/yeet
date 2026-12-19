@@ -215,7 +215,7 @@ it('delegates outcomes and skips builders saved past scope exit', async () => {
     return s.acquire(item)
   })
   if (saved._tag === 'Left') throw new Error('Unexpected failure')
-  expect(await saved.value.next()).toMatchObject({
+  expect(await saved.value[Symbol.asyncIterator]().next()).toMatchObject({
     done: false,
     value: { _tag: 'Left', error: { _tag: 'Aborted' } },
   })
@@ -416,7 +416,7 @@ it('shares the handle while isolating each public iterator result', async () => 
     () => {},
   ).shared()
   const result = await scoped(async function* (s) {
-    const first = await s.acquire(leaf).next()
+    const first = await s.acquire(leaf)[Symbol.asyncIterator]().next()
     if (first.done) first.value = 42
     return yield* s.acquire(leaf)
   })

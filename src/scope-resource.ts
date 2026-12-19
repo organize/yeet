@@ -3,6 +3,7 @@ import type { TraceNode } from './trace-context.ts'
 
 import { aborted, rejected, type ScopeSignal, toRejectedLeft } from './async.ts'
 import { isEither, type Either, Left, Right, left } from './either.ts'
+import { pendingValue } from './outcome-promise.ts'
 import {
   Resource,
   type Pending,
@@ -137,9 +138,8 @@ export class AcquisitionIterator implements AsyncIterableIterator<
     input: Input,
     cursor?: AcquisitionIterator,
   ): Promise<Result> {
-    const leaf = typeof input !== 'function' && 'close' in input
     let release = cursor ? cursor.#release : undefined
-    if (leaf) {
+    if (typeof input !== 'function' && 'close' in input) {
       try {
         release = snapshotRelease(input.close)
       } catch (cause) {
@@ -149,11 +149,13 @@ export class AcquisitionIterator implements AsyncIterableIterator<
     const trace = beginOpening(owner, input)
     if (trace && trace instanceof Left) return { done: false, value: trace }
     try {
-      const raw = await invoke(input, owner.signal)
-      const result = settleAcquisition(owner, raw, release, trace)
-      // Cleanup owns the raw payload. Only the outer description awaits it.
-      if (leaf && result.done && raw instanceof Right)
-        result.value = await result.value
+      let result = settleAcquisition(
+        owner,
+        await invoke(input, owner.signal),
+        release,
+        trace,
+      )
+      if (result instanceof Promise) result = deliver(owner, await result)
       return cursor && cursor.#state !== 'opening' && result.done
         ? done()
         : result
@@ -188,15 +190,20 @@ export async function driveBuilder(
         step = iterator.next(scope.signal)
         continue
       }
-      let result: Result
+      let result: Result | Promise<unknown>
       if ('open' in input) {
         const release =
           'close' in input ? snapshotRelease(input.close) : undefined
         const trace = beginOpening(scope, input)
         if (trace && trace instanceof Left) return closeBuilder(iterator, trace)
         try {
-          const opened = await invoke(input, scope.signal)
-          result = settleAcquisition(scope, opened, release, trace)
+          result = settleAcquisition(
+            scope,
+            await invoke(input, scope.signal),
+            release,
+            trace,
+          )
+          if (result instanceof Promise) result = deliver(scope, await result)
         } catch (cause) {
           result = failedAcquisition(scope, cause, trace)
         } finally {
@@ -284,7 +291,7 @@ function failedAcquisition(
   trace?: TraceNode,
 ): IteratorYieldResult<Left<unknown>> {
   const failure = toRejectedLeft(cause)
-  trace?.end(failure)
+  if (!trace?.ended) trace?.end(failure)
   const dominant = dominantFailure(owner)
   if (dominant) {
     owner.appendCleanupFailures([failure.error])
@@ -299,7 +306,7 @@ function settleAcquisition(
   result: unknown,
   release?: ResourceRelease,
   trace?: TraceNode,
-): Result {
+): Result | Promise<unknown> {
   const dominant = dominantFailure(owner)
   if (result instanceof Left) {
     trace?.end(result)
@@ -307,7 +314,8 @@ function settleAcquisition(
     return { done: false, value: dominant ?? result }
   }
   // Registration is mandatory even for a late success after cancellation.
-  const resource = result instanceof Right ? result.value : result
+  const wrapped = result instanceof Right
+  const resource = wrapped ? result.value : result
   const stack = owner.resourceStack()
   if (release && typeof release !== 'function')
     registerTypedRelease(stack, resource, release.release, trace)
@@ -315,6 +323,16 @@ function settleAcquisition(
   else if (release === undefined) stack.use(resource as Disposable)
   else stack.adopt(resource, release)
   trace?.end()
+  // Cleanup owns the original payload, even when cancellation wins
+  // before the handle is ready. Keep the opening joined until it settles.
+  if (wrapped) {
+    const pending = pendingValue(resource)
+    if (pending) return pending
+  }
+  return deliver(owner, resource)
+}
+
+function deliver(owner: Scope, resource: unknown): Result {
   const after = dominantFailure(owner)
   return after ? { done: false, value: after } : { done: true, value: resource }
 }
