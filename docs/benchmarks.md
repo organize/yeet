@@ -45,6 +45,33 @@ To investigate retention, use the separate `retained` run. It holds weak
 references to sampled signals and reports how many remain live after GC.
 Bun does not expose the equivalent V8 allocation counter.
 
+### Reader shutdown
+
+Run `node bench/allocations.mts worker-stop --long`, substituting any
+fixture below. The first row drains a pool of eight workers and measures
+one item. Each remaining row includes starting a reader, taking one item
+and stopping early. The worker, selection and broadcast rows include the
+owning scope. The consumer stops with a domain refusal.
+
+Node 26.14.0, five pairs of fresh processes, alternating order against
+`65b2796` with the same harness. Each process warmed up three times and
+reported the median of seven batches of 16,384 units. The table gives
+the median across processes.
+
+| Fixture          | V8 bytes before | V8 bytes after | ns before | ns after |
+| ---------------- | --------------: | -------------: | --------: | -------: |
+| `worker`         |           3,263 |          3,263 |       643 |      635 |
+| `worker-stop`    |          14,810 |         14,766 |     2,385 |    2,369 |
+| `select-stop`    |          12,542 |         12,486 |     3,526 |    3,538 |
+| `broadcast-stop` |          24,833 |         24,590 |     8,053 |    8,017 |
+| `consume-stop`   |           2,030 |          2,019 |       263 |      259 |
+
+Small differences vary between processes. These fixtures exercise ordinary
+delivery and early close. A suspended finalizer requires additional returns.
+Closing a worker iterator with buffered results also sorts the undelivered
+completions to merge cleanup failures in input order. The
+[ownership tests](../src/ownership-laws.test.ts) exercise those paths.
+
 ### Void release allocation
 
 The [lease fixtures](../bench/allocations.mts) measure one acquisition with

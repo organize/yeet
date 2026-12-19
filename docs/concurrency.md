@@ -701,6 +701,19 @@ Breaking the loop, calling `.return()`, or disposing the iterator with
 `forkEachStopped()` (`{ _tag: 'ForkEachStopped' }`). Yeet waits for both source
 and child teardown before settling. A pending source pull or worker that ignores cancellation can keep the scope open.
 
+**Delivery transfers responsibility.** A completed worker can still be
+waiting in the buffer. Until its completion reaches a reader, the iterator
+accounts for failed cleanup on early exit. A discarded domain refusal stays
+discarded. A failed release reaches the owner as a `Rejected` cause, since
+the loop may never have delegated that worker's result. Once delivered,
+the result is yours to inspect, recover from or propagate.
+
+For example, one worker returns a receipt and two others fail to flush.
+Breaking after the receipt must keep both failed flushes, even if they
+finished before the break. The [schedule test](../src/ownership-laws.test.ts)
+checks all six orders with tracing on and off. A surrounding retry runs
+the write only once.
+
 If an input pull fails while workers own resources, its `Rejected` error stays
 primary even if the parent cancels during teardown. If cancellation happens
 first, `Aborted` stays primary. Yeet attaches worker cleanup failures in input

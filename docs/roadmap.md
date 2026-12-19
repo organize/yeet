@@ -110,3 +110,12 @@ using a language feature or improving inference before adding an operation.
       and keep resumable checks for dependent domain decisions.
 - [x] Check direct and composed acquisition against the same [ownership tests](../src/acquisition.test.ts)
       and [allocation benchmarks](benchmarks.md#shared-acquisition-rules).
+
+### Ownership across boundaries
+
+- [x] [Keep failed releases until delivery](concurrency.md#bounded-workers).
+      Check every order of two failed releases and a loop break under retry.
+- [x] [Finish suspended source finalizers](streams.md#closing-a-stream)
+      before disposing the owner. [Measure delivery and early shutdown](benchmarks.md#reader-shutdown).
+- [x] [Preserve stream cleanup on interrupted delegation](../src/ownership-laws.test.ts)
+      through adapters, child tasks and nested scopes without widening ordinary exits.

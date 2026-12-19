@@ -12,6 +12,7 @@ import {
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
+import { consume } from '../src/stream.ts'
 
 // Measure cumulative V8 allocation, including objects already collected.
 // This is neither retained heap nor native memory.
@@ -231,6 +232,63 @@ await measure(
     })
     assert.equal(outcome._tag, 'Right')
     return outcome.value
+  },
+  iterations,
+)
+
+// A single delivered item includes the cost of closing a live reader.
+async function* rows() {
+  yield 1
+  yield 2
+}
+const stop = () => busy
+async function* stopWorkers(s: ScopeSignal) {
+  for await (const { result } of s.forkEach(
+    rows(),
+    { concurrency: 1 },
+    success,
+  )) {
+    return yield* result
+  }
+  return 0
+}
+async function* stopSelection(s: ScopeSignal) {
+  for await (const [, value] of s.select({ rows })) return yield* right(value)
+  return 0
+}
+async function firstRow(items: AsyncIterable<number>) {
+  for await (const value of items) return value
+  return 0
+}
+async function* stopBroadcast(s: ScopeSignal) {
+  const { first } = yield* s.broadcast(rows, { first: firstRow }, { maxLag: 1 })
+  return first
+}
+for (const [name, run] of [
+  ['worker-stop', stopWorkers],
+  ['select-stop', stopSelection],
+  ['broadcast-stop', stopBroadcast],
+] as const) {
+  await measure(
+    name,
+    async () => {
+      let count = 0
+      for (let i = 0; i < iterations; i++) {
+        const outcome = await scoped(run)
+        if (outcome._tag === 'Right') count += outcome.value
+      }
+      return count
+    },
+    iterations,
+  )
+}
+await measure(
+  'consume-stop',
+  async () => {
+    let count = 0
+    for (let i = 0; i < iterations; i++)
+      if ((await consume(rows(), { each: stop })) === busy) count++
+    return count
   },
   iterations,
 )

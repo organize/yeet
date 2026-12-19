@@ -228,6 +228,18 @@ If cancellation has a reason and closing fails, the read error’s `cause`
 is a native `SuppressedError` with the close defect in `error` and the
 cancellation reason in `suppressed`.
 
+If a scope is interrupted while delegating `consume`, cancellation can
+win before the stream finishes closing. A distinct close defect then
+appears in the scope's `suppressed` list as `Rejected(cause)`. The original
+abort reason stays primary. A late ordinary row refusal adds no defect.
+
+A generator can yield again inside `finally`. When a source suspends
+during close, Yeet calls `return()` again until it finishes or throws.
+This runs enclosing finalizers and skips code after a cleanup yield.
+Use `await` for asynchronous cleanup. A source that never finishes
+returning can keep its owner open. The same [shutdown tests](../src/ownership-laws.test.ts)
+cover `consume`, layered streams, `forkEach`, `select` and `broadcast`.
+
 Consumer-driven exits tear down the source too. If you `break` a
 `for await (const next of ndjson(...) | sse(...) | lines(...) | chunks(...))`
 loop, or `consume()` stops because `each` returns a `Left`, yeet cancels the
