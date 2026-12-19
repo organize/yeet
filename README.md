@@ -206,7 +206,7 @@ failed claim IDs and keep going.
 | `@big-time/yeet/diagnostics`   | [Inspect pending work and trace cancellation](docs/diagnostics.md)                                                     |
 | `@big-time/yeet/stream`        | Bounded bodies, NDJSON, SSE, and incremental text                                                                      |
 | `@big-time/yeet/schema`        | [Parsing with a Standard Schema](docs/composition.md#parse-with-an-existing-schema) and validating serialized outcomes |
-| `@big-time/yeet/testing`       | [Explore gate orders and replay a failing schedule](docs/testing.md#find-and-replay-a-race)                            |
+| `@big-time/yeet/testing`       | [Explore timing, failures and gate orders](docs/testing.md#race-a-retry-against-a-deadline)                            |
 | `@big-time/yeet/unplugin/vite` | Compiling supported generators into ordinary branches. [Other adapters](docs/optimizer.md)                             |
 
 If bundle size matters, [measure the imports you use](docs/reference.md#bundle-size).

@@ -230,10 +230,14 @@ Import these helpers from `@big-time/yeet/diagnostics`.
 Import from `@big-time/yeet/testing` on Node or Bun. Both functions return
 promises of `Either`. [Find and replay a race](testing.md#find-and-replay-a-race).
 
-| API                                                      | Description                                                                                                    |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `schedule(scenario, { replay?, trace?, limit? }?)`       | Run once and return the outcome, decisions and timeline. Enable tracing for a snapshot and populated timeline. |
-| `checkSchedules(scenario, check, { maxRuns?, limit? }?)` | Explore explicit gate orders until the first violation, scheduler failure or exhaustive success.               |
+| API                                                      | Description                                                                                                              |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `schedule(scenario, { replay?, trace?, limit? }?)`       | Run once and return the outcome, decisions and timeline. Enable tracing for a snapshot and populated timeline.           |
+| `checkSchedules(scenario, check, { maxRuns?, limit? }?)` | Explore gates, virtual timers and dependency answers until the first violation, scheduler failure or exhaustive success. |
+
+Scenario controls include `signal`, `abort`, `gate`, `sleep`, `now` and `choose`.
+Pass a violation as `replay` to restore its input and decisions.
+[Race a retry against a deadline](testing.md#race-a-retry-against-a-deadline).
 
 With `seed`, `checkSchedules` samples reproducible schedules. Add `generate`
 and `smaller` for generated inputs, and `shrink: true` to minimize a violation.

@@ -52,7 +52,7 @@ orders now pass. Replay the old decisions against the repair to check that
 specific order again.
 
 A **scenario** is an async function. Each invocation gets a fresh parent
-signal, a `gate(label)` function and an `abort(reason)` function. Create fresh
+signal, gates, a virtual clock, dependency choices and `abort(reason)`. Create fresh
 state inside the scenario. Pass the signal to scoped work to include it in
 a trace. To race cancellation against work, start
 `const cancel = gate('cancel').then(() => abort('stop'))` alongside it and
@@ -66,9 +66,9 @@ with the original outcome, run count and a replay object. Save
 `JSON.stringify(report.error.replay)` in the violation branch. Only the
 decisions need to be serializable.
 
-`schedule` picks the lexicographically first enabled gate on each turn.
+For gate-only scenarios, `schedule` picks the first enabled gate in lexical order.
 Repeated names get occurrence numbers such as `read#1` and `read#2`.
-Replay checks the whole enabled set as well as the selected gate.
+Replay checks the whole enabled set as well as the selected decision.
 `checkSchedules` starts with the same order and explores alternatives
 depth first. It returns `Right({ runs })` only after exhausting the search.
 
@@ -76,18 +76,76 @@ depth first. It returns `Right({ runs })` only after exhausting the search.
 | ----------- | ----------------------------------------------------------------------------------------------- |
 | `Violation` | The first failing check, with `error`, `outcome`, `runs` and `replay`                           |
 | `Diverged`  | A replay or repeated prefix changed at `index`. Compare `expected` with `enabled`.              |
-| `Blocked`   | The scenario was still pending with no gate to release after a host turn.                       |
+| `Blocked`   | The scenario was still pending with no controlled decision after a host turn.                   |
 | `Limit`     | The per-run decision limit was reached (`index`), or more schedules remained after `runs` runs. |
 | `Rejected`  | A scenario or check threw or rejected, or a budget was invalid. Inspect `cause`.                |
 
 Both calls accept `limit` (default 256 decisions). `checkSchedules` also
 accepts `maxRuns` (default 1,000). Use positive safe integers. These bounds
 count choices and runs, not elapsed time. On a stopped run the scheduler
-signals cancellation and allows a bounded drain of cooperative gates.
+signals cancellation and allows a bounded drain of cooperative work.
 
-Only explicit gates are controlled. Use deterministic test doubles and
-await all work. Real I/O, timers and arbitrary microtask interleavings
-fall outside the model. Each run repeats the scenario's side effects.
+## Race a retry against a deadline
+
+A warehouse has 30 ms to reserve a parcel. The first request takes 10 ms.
+If the warehouse is busy, the caller waits 10 ms and tries once more.
+Can the second answer arrive in time?
+
+```ts
+import { deadline, left, retry, right } from '@big-time/yeet'
+import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
+
+async function reserve({ signal, sleep, choose }: Controls) {
+  return deadline({ signal, ms: 30 }, async function* (order) {
+    return yield* retry(
+      { signal: order, attempts: 2, on: ['Busy'], backoffMs: 10 },
+      async function* (attempt) {
+        await sleep(10, attempt)
+        attempt.throwIfAborted()
+        return yield* choose(right('reserved'), left({ _tag: 'Busy' }))
+      },
+    )
+  })
+}
+
+const report = await checkSchedules(
+  reserve,
+  (result) => (result._tag === 'Left' ? result : right(undefined)),
+  { maxRuns: 20, shrink: true },
+)
+
+if (report._tag === 'Left' && report.error._tag === 'Violation') {
+  const run = await schedule(reserve, { replay: report.error, trace: true })
+  if (run._tag === 'Right') console.log(run.value.timeline)
+}
+```
+
+A first-try success finishes at 10 ms. With one `Busy`, the second answer
+and the deadline are both due at 30 ms. The search can select either
+timer first. Here it finds a `Timeout` and stops at that violation.
+
+- `now()` reads virtual milliseconds since the start of this run. Pass
+  the scenario signal to Yeet and forward child signals to nested work.
+  Deadlines, backoffs and trace events use that same clock.
+- `sleep(ms)` waits for a nonnegative integer delay. `sleep(ms, signal)`
+  also wakes on abort. Check the signal before performing a side effect.
+  A release can use plain `sleep(ms)` to finish cleanup after cancellation.
+- Gates compete with the earliest timers. By default gates run first,
+  then timers in registration order for a tie. Choosing a timer advances
+  time directly to its due date. Each decision counts toward `limit`.
+- `await choose(normal, ...alternatives)` selects a value. When every
+  argument is a live `Left` or `Right`, use `yield* choose(...)` to propagate
+  the failure or read the success. Plain values, promises and mixed choices
+  use `await` and preserve the union of possible answers. The search
+  tries at most one non-default answer per run, across all calls.
+  Choices resolve in request order before the next gate or timer. Put
+  gates before calls to vary that order. Arguments are evaluated eagerly,
+  so pass data or functions for deferred work. Replay records positions,
+  so keep the order and meaning of alternatives stable.
+
+Use deterministic test doubles and await all work. Real I/O, native timers,
+`Date.now()` and arbitrary microtask interleavings fall outside the model.
+Each run repeats the scenario's side effects.
 
 ## Shrink a failing schedule
 
@@ -124,17 +182,19 @@ const checked = await checkSchedules(
 )
 
 if (checked._tag === 'Left' && checked.error._tag === 'Violation') {
-  const { input, replay, original } = checked.error
+  const { input, original } = checked.error
   console.log(original?.input, input)
-  const rerun = await schedule((c) => batch(c, input), { replay, trace: true })
+  const rerun = await schedule(batch, { replay: checked.error, trace: true })
   if (rerun._tag === 'Right') console.log(rerun.value.timeline)
 }
 ```
 
 `generate` receives a seeded random function. The scenario receives the
 input after its controls. The check can also read it as its third argument,
-after the outcome and schedule. Treat input values as immutable. Save
-`{ input, replay }` to replay the same case against a repair.
+after the outcome and schedule. Treat inputs as immutable. Pass a violation,
+its `original`, or just `{ input, replay }` to restore the case. Persist that
+pair when the input is JSON-safe. Replay checks timer deadlines as well as
+enabled choices. Shrinking can move a timer and records its new due time.
 
 `smaller` supplies simpler inputs, in preference order. The search retries
 inputs and schedule edits until none preserves the failure or it reaches

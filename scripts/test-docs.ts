@@ -80,12 +80,21 @@ ${checked(concurrency('const transaction = resource'), 'Posted', 'typeof posted'
 assert.deepEqual(posted,y.left({_tag:'RollbackFailed'}))
 assert.deepEqual(events,['ledger','rollback','disconnect'])
 `,
+  virtualTime: `
+${snippets('docs/testing.md')('async function reserve(')}
+assert.ok(report._tag==='Left' && report.error._tag==='Violation')
+assert.deepEqual(report.error.error,{_tag:'Timeout',ms:30})
+const incident = await schedule(reserve, {replay: report.error, trace:true})
+assert.ok(incident._tag==='Right')
+assert.equal(incident.value.snapshot?.at,30)
+assert.match(incident.value.timeline,/backoff timer#1 at 20ms/)
+`,
   shrinking: `
 ${snippets('docs/testing.md')('async function batch(')}
 assert.ok(checked._tag==='Left' && checked.error._tag==='Violation')
-const {input,replay,original}=checked.error
+const {input,original}=checked.error
 assert.ok(original && original.input > input)
-assert.deepEqual((await schedule(c=>batch(c,input),{replay}))._tag,'Right')
+assert.deepEqual((await schedule(batch,{replay:checked.error}))._tag,'Right')
 assert.deepEqual(checked.error.outcome,checked.error.error._tag==='OutOfOrder' ? checked.error.error.order : [])
 `,
   release012: `
