@@ -1,10 +1,11 @@
+import type { PlainReturn } from './iteration.ts'
+
 import {
   type Aborted,
   type DirectError,
   type ScopedExit,
   type Exit,
   type ForkEachTask,
-  type OutcomeValue,
   type Rejected,
   type ScopeSignal,
   type ScopeTask,
@@ -15,7 +16,7 @@ import {
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
-import { type Either, type InferE, type Left, left } from './either.ts'
+import { type Either, type Left, left } from './either.ts'
 import {
   delegable,
   withObserver,
@@ -481,20 +482,16 @@ export class Scope {
   }
 }
 
-// Combine domain errors before adding ExitError. A failed cleanup can suppress
-// any primary from the body, including a spawned failure or returned Left.
-export type GeneratorErrors<Eff, Ret> = DirectError<Eff> | InferE<Ret>
-
 /** Run an async generator with child ownership, cancellation and joined cleanup.
  * Even a body with no yields can fail during selection or scope teardown.
  */
 function scoped<Eff extends Either<any, any>, Ret>(
-  body: ScopeBody<Eff, Ret>,
-): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
+  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
+): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
 function scoped<Eff extends Either<any, any>, Ret>(
   parent: AbortSignal,
-  body: ScopeBody<Eff, Ret>,
-): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
+  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
+): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
 // oxlint-disable-next-line typescript/promise-function-async
 function scoped<Eff extends Either<any, any>, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,

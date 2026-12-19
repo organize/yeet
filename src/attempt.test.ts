@@ -181,12 +181,14 @@ it('preserves one live outcome layer and leaves tagged data alone', async () => 
   for (const value of [right(42), left('missing'), nested]) {
     expect(capture(() => value)).toBe(value)
     expect(
+      // @ts-expect-error untyped callers keep the legacy outcome identity
       either(function* () {
         yield* right(undefined)
         return value
       }),
     ).toBe(value)
     expect(
+      // @ts-expect-error generator returns are data in typed flows
       await scoped(async function* () {
         yield* right(undefined)
         return value
@@ -196,7 +198,7 @@ it('preserves one live outcome layer and leaves tagged data alone', async () => 
   const result = await either(async function* () {
     const saved = yield* attempt(() => nested)
     const raw = yield* attempt(() => data)
-    return right({ saved, raw })
+    return { saved, raw }
   })
   expectTypeOf(result).toEqualTypeOf<
     Either<Rejected, { saved: typeof nested.value; raw: typeof data }>

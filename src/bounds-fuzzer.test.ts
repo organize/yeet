@@ -64,8 +64,9 @@ it('matches a retry state machine including failed releases and cancellation', a
             signal.throwIfAborted()
             if (step.action === 'throw') throw 'body'
             if (step.action === 'reject') await Promise.reject('body')
-            if (step.action === 'busy') return left({ _tag: 'Busy', id })
-            if (step.action === 'denied') return left({ _tag: 'Denied', id })
+            if (step.action === 'busy') return yield* left({ _tag: 'Busy', id })
+            if (step.action === 'denied')
+              return yield* left({ _tag: 'Denied', id })
             return id
           },
         )
@@ -183,7 +184,8 @@ it.each([false, true])(
                   )
                   await sleep(at('complete'))
                   if (action === 'defect') throw 'body'
-                  if (action === 'domain') return left({ _tag: 'Denied' })
+                  if (action === 'domain')
+                    return yield* left({ _tag: 'Denied' })
                   return 7
                 },
               ).then((result) => {

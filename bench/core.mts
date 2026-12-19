@@ -117,12 +117,11 @@ if (process.argv.includes('--bounds')) {
   const busy = left({ _tag: 'Busy' })
   const policy = { attempts: 3, on: ['Busy'] } as const
   // oxlint-disable-next-line require-yield
-  async function* read(): AsyncGenerator<never, number | typeof busy> {
+  async function* read(): AsyncGenerator<typeof busy, number> {
     return 1
   }
-  // oxlint-disable-next-line require-yield
   async function* blocked() {
-    return busy
+    return yield* busy
   }
   async function* leased(signal: ScopeSignal) {
     return yield* signal.acquire(
@@ -137,7 +136,7 @@ if (process.argv.includes('--bounds')) {
         () => ++calls,
         () => {},
       )
-      if (id < 3) return busy
+      if (id < 3) return yield* busy
       return id
     })
   }
@@ -334,7 +333,7 @@ if (process.argv.includes('--bounds')) {
       for (let i = 0; i < iterations; i++) {
         const result = await either(async function* () {
           const value = yield* right(i)
-          if (value < 0) return left('negative')
+          if (value < 0) return yield* left('negative')
           return 1
         })
         if (result._tag === 'Right') total += result.value

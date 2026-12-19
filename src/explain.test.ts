@@ -167,7 +167,7 @@ it('keeps failures local to their root and ignores recovered attempts and race l
   await retry(
     { signal: trace.signal, attempts: 2, on: ['Busy'] },
     named('retry', async function* () {
-      if (!count++) return left({ _tag: 'Busy' })
+      if (!count++) return yield* left({ _tag: 'Busy' })
       return yield* right(1)
     }),
   )

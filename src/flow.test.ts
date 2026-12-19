@@ -11,13 +11,13 @@ import {
   type Rejected,
 } from './flow.ts'
 
-it('infers yielded and returned errors and closes a short-circuited flow', () => {
+it('infers delegated errors and closes a short-circuited flow', () => {
   const events: string[] = []
   const run = (n: number): Either<Rejected | 'Negative' | 'Zero', number> =>
     either(function* () {
       try {
         yield* ensure(n >= 0, () => 'Negative' as const)
-        if (!n) return left('Zero' as const)
+        if (!n) return yield* left('Zero' as const)
         return yield* right(n)
       } finally {
         events.push('closed')

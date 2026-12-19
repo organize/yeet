@@ -77,7 +77,7 @@ it('links retries, backoff and nested deadlines without crossing recordings', as
       return yield* await retry(
         { signal: owner, attempts: 2, on: ['Busy'], backoffMs: 1 },
         async function* () {
-          if (++n === 1) return left({ _tag: 'Busy' })
+          if (++n === 1) return yield* left({ _tag: 'Busy' })
           return yield* right(n)
         },
       )
@@ -173,7 +173,7 @@ it('preserves receiver, getter count, LIFO and suppressed disposal failures', as
         log.push('buffer')
       },
     }))
-    return left({ _tag: 'Failed' })
+    return yield* left({ _tag: 'Failed' })
   })
   expect(log).toEqual(['read', 'buffer', 'file'])
   expect(outcome).toMatchObject({

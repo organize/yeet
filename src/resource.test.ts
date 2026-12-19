@@ -193,7 +193,7 @@ it('unwinds a description once on failure and catches a broken builder', async (
   expect(effects).toEqual(['finally', 'release', 'release'])
 })
 
-it('flattens returned outcomes and skips builders saved past scope exit', async () => {
+it('delegates outcomes and skips builders saved past scope exit', async () => {
   let builds = 0
   const item = resource(function* () {
     builds++
@@ -201,7 +201,8 @@ it('flattens returned outcomes and skips builders saved past scope exit', async 
       () => 1,
       () => {},
     )
-    return builds === 1 ? right(id) : left(busy)
+    if (builds !== 1) return yield* left(busy)
+    return id
   })
   const read = async function* (s: ScopeSignal) {
     return yield* s.acquire(item)
@@ -248,7 +249,7 @@ it('isolates overlapping uses of a shared leaf and nested builder', async () => 
     },
   )
   const nested = resource(function* () {
-    return right(yield* leaf)
+    return yield* leaf
   })
   const pair = resource(function* () {
     return [yield* nested, yield* leaf]

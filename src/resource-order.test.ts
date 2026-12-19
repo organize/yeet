@@ -130,7 +130,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
           await allStarted.promise
 
           if (worker === 0) {
-            return left({ _tag: 'LiveDemoDetected' as const })
+            return yield* left({ _tag: 'LiveDemoDetected' as const })
           }
 
           await aborted(childScope)

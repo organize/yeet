@@ -1,4 +1,4 @@
-import type { AsyncSequence } from './iteration.ts'
+import type { AsyncSequence, TaskReturn } from './iteration.ts'
 
 import {
   type Exit,
@@ -30,7 +30,7 @@ type ValidConsumer<F extends Consumer<any>> =
     Extract<Awaited<ReturnType<F>>, AsyncGenerator>,
     AsyncGenerator<Either<any, any>>
   > extends never
-    ? unknown
+    ? TaskReturn<ReturnType<F>>
     : never
 
 export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(

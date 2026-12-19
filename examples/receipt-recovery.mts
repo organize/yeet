@@ -20,8 +20,8 @@ const result = await deadline({ ms: 1000 }, async function* (signal) {
           open = false
         },
       )
-      if (connection === 1) return left({ _tag: 'Busy' })
-      return left({ _tag: 'Missing', id: 17 })
+      if (connection === 1) return yield* left({ _tag: 'Busy' })
+      return yield* left({ _tag: 'Missing', id: 17 })
     },
   )
 })

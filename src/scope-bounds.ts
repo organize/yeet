@@ -1,5 +1,7 @@
+import type { PlainReturn } from './iteration.ts'
+
 import {
-  type OutcomeValue,
+  type DirectError,
   type ScopedExit,
   type Rejected,
   aborted,
@@ -15,7 +17,7 @@ import {
 import { domainTag, type DomainTag } from './recover.ts'
 import { hasRecordedCleanup } from './scope-cleanup.ts'
 import { runScoped, type ScopeBody } from './scope-task.ts'
-import { Scope, type GeneratorErrors } from './scope.ts'
+import { Scope } from './scope.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
 /** The scope's own time budget expired. */
@@ -33,10 +35,8 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
 // oxlint-disable-next-line typescript/promise-function-async
 function deadline<Eff extends Either<any, any>, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
-  body: ScopeBody<Eff, Ret>,
-): OutcomePromise<
-  ScopedExit<Timeout | GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>
-> {
+  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
+): OutcomePromise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
   return delegable(runDeadline(options, body))
 }
 
@@ -44,7 +44,7 @@ function deadline<Eff extends Either<any, any>, Ret>(
 function runDeadline<Eff extends Either<any, any>, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
   body: ScopeBody<Eff, Ret>,
-): Promise<ScopedExit<Timeout | GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>> {
+): Promise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
   try {
     const { ms, signal } = options
     const invalid = checkDelay(ms)
@@ -82,14 +82,14 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 // yields. Allow strings during that pass, then check the inferred tags.
 // Aggregates can include cancellation, defects and failed releases.
 type AggregateTag = 'AllFailed' | 'ChecksFailed'
-type RetryTag<Eff, Ret> =
+type RetryTag<Eff> =
   Either<any, any> extends Eff
     ? string
-    : Exclude<DomainTag<GeneratorErrors<Eff, Ret>>, AggregateTag>
+    : Exclude<DomainTag<DirectError<Eff>>, AggregateTag>
 
-type RetryOptions<Eff, Ret> = {
+type RetryOptions<Eff> = {
   readonly attempts: number
-  readonly on: readonly RetryTag<Eff, Ret>[]
+  readonly on: readonly RetryTag<Eff>[]
   readonly backoffMs?: number
   readonly signal?: AbortSignal
 }
@@ -97,16 +97,16 @@ type RetryOptions<Eff, Ret> = {
 /** Retry selected primary domain failures after each scope closes. */
 // oxlint-disable-next-line typescript/promise-function-async
 function retry<Eff extends Either<any, any>, Ret>(
-  options: RetryOptions<Eff, Ret>,
-  body: ScopeBody<Eff, Ret>,
-): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>> {
+  options: RetryOptions<Eff>,
+  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
+): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>> {
   return delegable(runRetry(options, body))
 }
 
 async function runRetry<Eff extends Either<any, any>, Ret>(
-  options: RetryOptions<Eff, Ret>,
+  options: RetryOptions<Eff>,
   body: ScopeBody<Eff, Ret>,
-): Promise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>> {
+): Promise<ScopedExit<DirectError<Eff>, Ret>> {
   let trace: TraceNode | undefined
   let cause: number | undefined
   try {

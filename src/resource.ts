@@ -4,10 +4,9 @@ import type {
   ExitError,
   DirectError,
   DisposableResult,
-  OutcomeValue,
   ScopeSignal,
 } from './async.ts'
-import type { Delegation } from './iteration.ts'
+import type { Delegation, PlainReturn } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft, rejected } from './async.ts'
@@ -362,8 +361,8 @@ export type ResourceValue<D> =
 
 /** Combine descriptions and synchronous Either guards in acquisition order. */
 export function resource<S extends Step<any, any>, A>(
-  build: (signal: ScopeSignal) => Generator<S, A, unknown>,
-): Resource<Errors<S> | DirectError<A>, OutcomeValue<A>, Releases<S>>
+  build: (signal: ScopeSignal) => Generator<S, A, unknown> & PlainReturn<A>,
+): Resource<Errors<S>, A, Releases<S>>
 /** Acquire a disposable lazily using the owning scope's disposal stack. */
 export function resource<const T extends DisposableResult>(
   factory: (signal: ScopeSignal) => Exclude<T, Generator> | PromiseLike<T>,

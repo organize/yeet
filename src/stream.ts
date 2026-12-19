@@ -107,8 +107,8 @@ export type ConsumeOptions<T, E = never> = StreamOptions & {
   ) =>
     | Consumed<E>
     | PromiseLike<Consumed<E>>
-    | Generator<Either<E, unknown>, Consumed<E>, unknown>
-    | AsyncGenerator<Either<E, unknown>, Consumed<E>, unknown>
+    | Generator<Either<E, unknown>, void, unknown>
+    | AsyncGenerator<Either<E, unknown>, void, unknown>
 }
 
 export type LineOptions = ByteOptions & {

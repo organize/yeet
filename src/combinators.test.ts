@@ -39,9 +39,8 @@ type User = { id: string; name: string; active: boolean }
 type Order = { id: string; userId: string }
 
 const getUser = (id: string) =>
-  // oxlint-disable-next-line require-yield
   either(function* () {
-    if (id !== '1') return left('UserNotFound' as const)
+    if (id !== '1') return yield* left('UserNotFound' as const)
     return { id, name: 'Axel', active: true } satisfies User
   })
 
@@ -86,7 +85,7 @@ describe('either (sync)', () => {
     const result = either(function* () {
       const user = yield* getUser('1')
       // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (!user.active) return left('UserInactive' as const)
+      if (!user.active) return yield* left('UserInactive' as const)
       return user
     })
 
@@ -97,9 +96,9 @@ describe('either (sync)', () => {
     const result = either(function* () {
       const user = yield* getUser('1')
       // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (!user.active) return left('UserInactive' as const)
+      if (!user.active) return yield* left('UserInactive' as const)
       const orders = yield* getOrders(user.id)
-      if (!orders[0]) return left('NoOrders' as const)
+      if (!orders[0]) return yield* left('NoOrders' as const)
       return { user, first: orders[0] }
     })
 
@@ -113,9 +112,9 @@ describe('either (sync)', () => {
     const result = either(function* () {
       const user = yield* getUser('999')
       // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (!user.active) return left('UserInactive' as const)
+      if (!user.active) return yield* left('UserInactive' as const)
       const orders = yield* getOrders(user.id)
-      if (!orders[0]) return left('NoOrders' as const)
+      if (!orders[0]) return yield* left('NoOrders' as const)
       return { user, first: orders[0] }
     })
 
@@ -350,7 +349,7 @@ describe('signal.spawn', () => {
     const cause = new Error('lease release failed')
     const result = await scoped(async function* (signal) {
       yield* signal.spawn(async (child) => await rejectOnAbort(child, cause))
-      return left({ _tag: 'ReportFailed', reportId: 42 })
+      return yield* left({ _tag: 'ReportFailed', reportId: 42 })
     })
     expectLeft(result, {
       _tag: 'Suppressed',
@@ -395,7 +394,7 @@ describe('either (async)', () => {
     const result = await either(async function* () {
       const user = yield* await fetchUser('1')
       const orders = yield* await fetchEmpty()
-      if (orders.length === 0) return left('NoOrders' as const)
+      if (orders.length === 0) return yield* left('NoOrders' as const)
       return { user, orders }
     })
 
@@ -499,10 +498,10 @@ describe('either (async)', () => {
 })
 
 describe('scoped', () => {
-  it('propagates a returned Left from a sync flow', () => {
+  it('propagates a delegated Left from a sync flow', () => {
     const result = either(function* () {
       yield* right(undefined)
-      return left('Nope' as const)
+      return yield* left('Nope' as const)
     })
 
     expectLeft(result, 'Nope')
@@ -2082,7 +2081,7 @@ describe('signal.acquire', () => {
           events.push(`failure ${name}`)
         },
       )
-      return left('Stop' as const)
+      return yield* left('Stop' as const)
     })
 
     expectRight(success, 'ok')

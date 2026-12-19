@@ -1,4 +1,9 @@
-import type { Delegation, ItemSource } from './iteration.ts'
+import type {
+  Delegation,
+  ItemSource,
+  TaskReturn,
+  PlainReturn,
+} from './iteration.ts'
 import type { NamedInputs, NamedMember } from './named-inputs.ts'
 import type {
   Resource,
@@ -307,11 +312,12 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
 
 type TaskBody<E, A, Release> =
   | Either<E, A>
-  | AsyncGenerator<
+  | (AsyncGenerator<
       Either<ExitError<E, unknown, unknown, Release>, unknown>,
-      A | Exit<E, A, unknown, unknown, Release>,
+      A,
       unknown
-    >
+    > &
+      PlainReturn<A>)
 
 type TaskResult<E, A, Release = never> =
   | TaskBody<E, A, Release>
@@ -421,8 +427,8 @@ export type ScopedExit<E, A> = Exit<
 export type TaskErrors<T> =
   T extends Left<infer E> ? E : SettledTaskErrors<Awaited<T>>
 type SettledTaskErrors<R> =
-  R extends AsyncGenerator<infer Eff, infer Ret, unknown>
-    ? DirectError<Eff> | InferE<Ret>
+  R extends AsyncGenerator<infer Eff, unknown, unknown>
+    ? DirectError<Eff>
     : DirectError<R>
 type TaskError<R> = ScopeDomainError<TaskErrors<R>>
 type TaskRelease<R> = ReleaseError<TaskErrors<R>>
@@ -431,17 +437,17 @@ export type TaskValue<T> =
   T extends Left<unknown> ? never : SettledTaskValue<Awaited<T>>
 type SettledTaskValue<R> =
   R extends AsyncGenerator<unknown, infer Ret, unknown>
-    ? OutcomeValue<Ret>
+    ? Ret
     : R extends Right<infer A>
       ? A
       : never
 
 // Groups infer a tuple of callbacks. Reuse the same outcome inference as
 // fork, spawn and forkEach for each callback's return type.
-type ScopeTaskError<T extends ScopeTask<any, any, any>> = TaskErrors<
+type ScopeTaskError<T extends ScopeTask<any, unknown, any>> = TaskErrors<
   ReturnType<T>
 >
-type ScopeTaskValue<T extends ScopeTask<any, any, any>> = TaskValue<
+type ScopeTaskValue<T extends ScopeTask<any, unknown, any>> = TaskValue<
   ReturnType<T>
 >
 
@@ -454,9 +460,10 @@ export type AllFailed<Errors extends readonly unknown[]> = {
   readonly errors: Errors
 }
 
-type Tasks = readonly ScopeTask<any, any, any>[]
-type Group<T> = object & { [K in keyof T]: ScopeTask<any, any, any> }
+type Tasks = readonly ScopeTask<any, unknown, any>[]
+type Group<T> = object & { [K in keyof T]: ScopeTask<any, unknown, any> }
 type Member<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
+type CheckedGroup<T extends Group<T>> = TaskReturn<ReturnType<Member<T>>>
 type ScopeTaskValues<T extends Group<T>> = {
   -readonly [K in keyof T]: ScopeTaskValue<NonNullable<T[K]>>
 }
@@ -465,7 +472,7 @@ type ScopeTaskValues<T extends Group<T>> = {
  * Failures from an unsuccessful `forkFirst`, aligned with the input
  * task tuple. Each position includes the corresponding scope failures.
  */
-type ScopeTaskErrors<T extends readonly ScopeTask<any, any, any>[]> = {
+type ScopeTaskErrors<T extends readonly ScopeTask<any, unknown, any>[]> = {
   -readonly [K in keyof T]: ExitError<
     TaskError<ReturnType<T[K]>>,
     unknown,
@@ -585,8 +592,18 @@ export interface ScopeSignal extends AbortSignal {
    * return receipt
    * ```
    */
-  spawn<R extends TaskResult<unknown, unknown, unknown>>(
+  // Synchronous outcomes need no generator check. Keep the two return
+  // signatures inline to avoid instantiating an extra type per child.
+  spawn<R extends Either<unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
+  ): Delegation &
+    AsyncIterableIterator<
+      Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
+      SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
+      unknown
+    >
+  spawn<R extends TaskResult<unknown, unknown, unknown>>(
+    task: (signal: ScopeSignal) => R & TaskReturn<R>,
   ): Delegation &
     AsyncIterableIterator<
       Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
@@ -601,7 +618,7 @@ export interface ScopeSignal extends AbortSignal {
    * failure must interrupt the parent without a join.
    */
   fork<R extends TaskResult<unknown, unknown, unknown>>(
-    task: (signal: ScopeSignal) => R,
+    task: (signal: ScopeSignal) => R & TaskReturn<R>,
   ): OutcomePromise<ScopedExit<TaskErrors<R>, TaskValue<R>>>
 
   /** Supply explicit error and success types for a child task. */
@@ -613,7 +630,7 @@ export interface ScopeSignal extends AbortSignal {
    * cleanup. An empty input succeeds with an empty tuple.
    */
   forkAll<const T extends Group<T>>(
-    tasks: NamedInputs<T>,
+    tasks: NamedInputs<T> & CheckedGroup<T>,
   ): OutcomePromise<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
 
   /**
@@ -622,7 +639,7 @@ export interface ScopeSignal extends AbortSignal {
    * fails with AllFailed and an empty errors tuple. Cleanup failures can override a win.
    */
   forkFirst<const T extends Group<T>>(
-    tasks: T & Tasks,
+    tasks: T & Tasks & CheckedGroup<T>,
   ): OutcomePromise<
     Exit<
       FailedGroup<ScopeTaskErrors<Extract<T, Tasks>>>,
@@ -636,7 +653,7 @@ export interface ScopeSignal extends AbortSignal {
    * a success or accompany a failure. Empty input yields `Rejected`.
    */
   forkRace<const T extends Group<T>>(
-    tasks: T & Tasks,
+    tasks: T & Tasks & CheckedGroup<T>,
   ): OutcomePromise<
     ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValue<Member<T>>>
   >
@@ -672,7 +689,11 @@ export interface ScopeSignal extends AbortSignal {
   forkEach<Input, R extends TaskResult<unknown, unknown, unknown>>(
     items: ItemSource<Input>,
     options: ForkEachOptions,
-    task: (item: Input, signal: ScopeSignal, index: number) => R,
+    task: (
+      item: Input,
+      signal: ScopeSignal,
+      index: number,
+    ) => R & TaskReturn<R>,
   ): ForkEachIterator<Input, TaskError<R>, TaskValue<R>, TaskRelease<R>>
 
   /** Supply explicit input, error and success types for a worker. */

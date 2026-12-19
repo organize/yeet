@@ -18,7 +18,7 @@ import {
   type ScopeSignal,
 } from './index.ts'
 
-it('infers worker inputs, yielded and returned errors and child failures', async () => {
+it('infers worker inputs, delegated errors and child failures', async () => {
   const events: string[] = []
   const report = await scoped(async function* (signal) {
     const jobs = signal.forkEach(
@@ -36,7 +36,7 @@ it('infers worker inputs, yielded and returned errors and child failures', async
           },
         )
         yield* ensure(item !== 0, () => 'Invalid' as const)
-        if (item === 1) return left('Missing')
+        if (item === 1) return yield* left('Missing')
 
         const handle = yield* worker.spawn(async function* () {
           yield* ensure(item !== 2, () => 'LostLease' as const)
@@ -69,7 +69,7 @@ it('preserves tuple positions across ordinary and generator tasks', async () => 
       () => right(1 as const),
       async function* (child: ScopeSignal) {
         yield* ensure(!child.aborted, () => 'Stopped' as const)
-        return right('ready' as const)
+        return 'ready' as const
       },
     ] as const
     const all = await signal.forkAll(tasks)
@@ -100,7 +100,7 @@ it('keeps fork failures local and propagates an unjoined generator spawn', async
         () => 1,
         () => {},
       )
-      return left('Fatal')
+      return yield* left('Fatal')
     })
     if (!signal.aborted) await once(signal, 'abort')
     return 'unreachable'
@@ -181,7 +181,7 @@ it('reports release failures in the same order as an explicit inner scope', asyn
         },
       )
     }
-    return left('primary')
+    return yield* left('primary')
   }
   const report = await scoped(async function* (signal) {
     const original = await signal.fork(async (child) =>

@@ -48,7 +48,7 @@ it('keeps acquisition, body and release failures in the inferred union', async (
       yield* owner.acquire(() => (open ? right(7) : left(unavailable)), {
         release: () => left(flush),
       })
-      return left(invalid)
+      return yield* left(invalid)
     })
   const failed = await run(true)
   expectTypeOf(failed).toEqualTypeOf<
@@ -109,7 +109,7 @@ it.each([false, true])(
             return right(undefined)
           },
         })
-        return left(invalid)
+        return yield* left(invalid)
       },
     )
     expect(effects).toEqual([4, 3, 2, 1])
@@ -254,7 +254,7 @@ it('keeps domain errors out of void cleanup across groups and bounds', async () 
           () => 2,
           async () => {},
         )
-        return left(invalid)
+        return yield* left(invalid)
       },
     ])
     return value
@@ -269,7 +269,7 @@ it('keeps domain errors out of void cleanup across groups and bounds', async () 
 it('propagates only release errors into secondary positions through owned tasks', async () => {
   async function* task(owner: ScopeSignal) {
     yield* owner.acquire(() => 1, { release: () => left(flush) })
-    return left(invalid)
+    return yield* left(invalid)
   }
   type Failed = Exit<typeof invalid, never, unknown, unknown, typeof flush>
   const grouped = await scoped(async function* (owner) {

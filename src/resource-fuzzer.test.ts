@@ -119,7 +119,7 @@ async function runScenario(scenario: Scenario): Promise<void> {
     }
 
     if (scenario.body === 'left')
-      return left({ _tag: 'BodyFailed' as const, seed: scenario.seed })
+      return yield* left({ _tag: 'BodyFailed' as const, seed: scenario.seed })
     if (scenario.body === 'throw') throw scenario.bodyError
     return values
   })

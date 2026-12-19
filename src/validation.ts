@@ -1,3 +1,5 @@
+import type { PlainReturn } from './iteration.ts'
+
 import { type Rejected, rejected } from './async.ts'
 import { type Either, type InferA, type InferE, left, right } from './either.ts'
 
@@ -58,12 +60,7 @@ export type Check = typeof check
  * ```
  */
 export function validate<Eff extends Checked<Either<any, any>>, Ret>(
-  fn: (
-    check: Check,
-  ) => Generator<Eff, Ret> &
-    ([Extract<Ret, Either<unknown, unknown>>] extends [never]
-      ? unknown
-      : never),
+  fn: (check: Check) => Generator<Eff, Ret> & PlainReturn<Ret>,
 ): Either<ChecksFailed<InferE<Eff> | Rejected>, Ret> {
   let errors: (InferE<Eff> | Rejected)[] | undefined
   try {

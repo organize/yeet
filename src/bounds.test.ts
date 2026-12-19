@@ -90,8 +90,8 @@ it('releases each attempt before opening a fresh scope', async () => {
         events.push('close')
       },
     )
-    if (owners.size < 3) return busy
-    return 42
+    if (owners.size < 3) return yield* busy
+    return 42 as const
   })
   expectTypeOf(job).toEqualTypeOf<OutcomePromise<Exit<typeof busy.error, 42>>>()
   expect(await job).toEqual(right(42))
@@ -102,7 +102,7 @@ it('keeps the last failure and never retries through a failed release', async ()
   let calls = 0
   expect(
     await retry({ attempts: 2, on: ['Busy'] }, async function* () {
-      return left({ _tag: 'Busy', attempt: ++calls })
+      return yield* left({ _tag: 'Busy', attempt: ++calls })
     }),
   ).toMatchObject({ error: { _tag: 'Busy', attempt: 2 } })
   const result = await retry(
@@ -115,7 +115,7 @@ it('keeps the last failure and never retries through a failed release', async ()
           throw 'broken'
         },
       )
-      return busy
+      return yield* busy
     },
   )
   expect(result).toMatchObject({
@@ -131,7 +131,7 @@ it('cancels the backoff without another launch', async () => {
       { attempts: 3, on: ['Busy'], backoffMs: 100, signal },
       async function* () {
         calls++
-        return busy
+        return yield* busy
       },
     )
     await sleep(10)
@@ -151,7 +151,7 @@ it('ignores unselected errors and rejects unknown tags at compile time', async (
     async function* (signal) {
       signal.throwIfAborted()
       calls++
-      return busy
+      return yield* busy
     },
   )
   expect(await job).toBe(busy)
@@ -179,7 +179,7 @@ it('bounds all attempts with one deadline and joins the active attempt', async (
             },
           )
           if (events.length > 1) await once(child, 'abort')
-          return busy
+          return yield* busy
         },
       )
     }),
@@ -251,7 +251,8 @@ it('still expires and retries with native timers outside a scheduled run', async
   const result = await retry(
     { attempts: 2, on: ['Busy'], backoffMs: 1 },
     async function* () {
-      return ++attempts === 1 ? busy : 42
+      if (++attempts === 1) return yield* busy
+      return 42
     },
   )
   expect(result).toEqual(right(42))

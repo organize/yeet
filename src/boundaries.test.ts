@@ -223,7 +223,7 @@ it('finishes every release after reentrant cancellation and a revoked proxy defe
         throw proxy.proxy
       },
     )
-    return left('Primary')
+    return yield* left('Primary')
   })
   expect(events).toEqual(['second', 'first'])
   if (

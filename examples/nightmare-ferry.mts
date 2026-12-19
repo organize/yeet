@@ -354,7 +354,7 @@ async function* processClaim(
   index: number,
 ) {
   if (row._tag === 'Left') {
-    if (row.error._tag !== 'ParseError') return row
+    if (row.error._tag !== 'ParseError') return yield* row
 
     shift.quarantined.push('Syntax')
     return undefined
@@ -362,7 +362,7 @@ async function* processClaim(
 
   const checked = await parse(ticketSchema, row.value)
   if (checked._tag === 'Left') {
-    if (checked.error._tag === 'Rejected') return checked
+    if (checked.error._tag === 'Rejected') return yield* checked
 
     const reasons = checked.error.issues.map((issue) => issue.message)
     shift.quarantined.push(reasons.join('+'))

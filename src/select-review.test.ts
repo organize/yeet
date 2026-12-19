@@ -107,7 +107,7 @@ async function edition(mode: 'stop' | 'blackout' | 'recall' | 'stale') {
               () => ({ _tag: 'WrongEdition', id: receipt.id }),
             )
             if (receipt.data === 'recall')
-              return left({ _tag: 'Recall', edition: 17 })
+              return yield* left({ _tag: 'Recall', edition: 17 })
             assert.equal(receipt.data, 'stop')
             return { command: receipt.data, draft: [...press] }
           }

@@ -459,12 +459,12 @@ describe('consume', () => {
     expect(events).toEqual(['1', 'release', 'next', 'release', 'close'])
   })
 
-  it('infers both returned and delegated failures from sync callbacks', async () => {
+  it('infers multiple delegated failures from sync callbacks', async () => {
     const result = await consume(stringChunks(['ok', 'stop']), {
       *each(chunk) {
         expectTypeOf(chunk).toEqualTypeOf<string>()
         if (!chunk) yield* left('empty')
-        if (chunk === 'stop') return left('stop')
+        if (chunk === 'stop') return yield* left('stop')
         return undefined
       },
     })
@@ -1058,7 +1058,7 @@ describe('yeet-style stream flows', () => {
       )) {
         const event = yield* next
         if (event.event === 'error') {
-          return left({
+          return yield* left({
             _tag: 'ProviderError' as const,
             data: event.data,
           })

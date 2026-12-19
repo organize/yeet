@@ -76,7 +76,7 @@ async function* empty() {
   return 1
 }
 async function* blocked() {
-  return busy
+  return yield* busy
 }
 async function* group(signal: ScopeSignal) {
   const result = yield* await signal.forkAll(jobs)

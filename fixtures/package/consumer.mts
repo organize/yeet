@@ -5,6 +5,7 @@ import {
   validate,
   ensure,
   deadline,
+  retry,
   resource,
   scoped,
   type Either,
@@ -433,3 +434,64 @@ assert(isRight(await restore))
 resource(function* () {
   yield 1
 })
+
+// A nested yield* passes the return slot to its caller without inspection.
+export function generatorReturns(s: import('@big-time/yeet').ScopeSignal) {
+  function* sync() {
+    yield* right(0)
+    return left('missing')
+  }
+  async function* task() {
+    yield* right(0)
+    return left('missing')
+  }
+  // @ts-expect-error a generator must delegate a refusal
+  void either(sync)
+  // @ts-expect-error no implicit success wrapper either
+  void either(function* () {
+    yield* right(0)
+    return right(1)
+  })
+  // @ts-expect-error check the whole union of return branches
+  void either(async function* () {
+    yield* right(0)
+    return s.aborted ? 1 : left('bad')
+  })
+  // @ts-expect-error no implicit outcome returns at the scope boundary
+  void scoped(task)
+  // @ts-expect-error a time budget does not change generator semantics
+  void deadline({ ms: 1 }, task)
+  // @ts-expect-error retries run the same generator
+  void retry({ attempts: 1, on: [] }, task)
+  // @ts-expect-error a builder returns only a successful value
+  void resource(sync)
+  // @ts-expect-error a task generator delegates its failures
+  void s.fork(task)
+  // @ts-expect-error a monitor generator delegates its failures
+  void s.spawn(task)
+  // @ts-expect-error named groups check each generator
+  void s.forkAll({ bad: task })
+  // @ts-expect-error a promise must not hide a generator return
+  void s.fork(async () => task())
+  // @ts-expect-error a sibling carrying data cannot mask an invalid generator
+  void s.forkAll({ ok: () => right(1), bad: task })
+  // @ts-expect-error tuple groups check each generator
+  void s.forkFirst([task])
+  // @ts-expect-error race tasks use the same return rule
+  void s.forkRace([task])
+  // @ts-expect-error workers also delegate their failures
+  void s.forkEach([0], { concurrency: 1 }, task)
+  async function* rows() {
+    yield 0
+  }
+  // @ts-expect-error stream generators delegate failures
+  void consume(rows(), { each: task })
+  // @ts-expect-error broadcast consumers also delegate failures
+  void s.broadcast(rows, { bad: task }, { maxLag: 1 })
+  const data = left('missing')
+  void s.fork<never, typeof data>(() => right(data))
+  void either(function* () {
+    yield* right(0)
+    return { data }
+  })
+}

@@ -42,7 +42,7 @@ it('passes the actual child signal to every scoped body', async () => {
           { signal: budget, attempts: 2, on: ['Busy'] },
           async function* (attempt) {
             yield* observe(attempt)
-            if (signals.size === 3) return left({ _tag: 'Busy' })
+            if (signals.size === 3) return yield* left({ _tag: 'Busy' })
             return 'ready' as const
           },
         )
@@ -64,7 +64,8 @@ it('keeps one exit envelope for mixed task forms and nested scopes', async () =>
   const load = async (child: ScopeSignal) =>
     scoped(child, async function* () {
       yield* right(1)
-      if (child.aborted) return left<Missing>({ _tag: 'Missing', id: 17 })
+      if (child.aborted)
+        return yield* left<Missing>({ _tag: 'Missing', id: 17 })
       return 'user' as const
     })
   const policy = async function* (child: ScopeSignal) {
@@ -72,7 +73,7 @@ it('keeps one exit envelope for mixed task forms and nested scopes', async () =>
       _tag: 'Denied',
       permission: 'read',
     }))
-    return right(42 as const)
+    return 42 as const
   }
 
   const outcome = await deadline({ ms: 5000 }, async function* (scope) {
@@ -109,7 +110,7 @@ it('preserves the typed primary when a nested task fails during cleanup', async 
           throw 'close'
         },
       )
-      return left(missing)
+      return yield* left(missing)
     })
   const outcome = await scoped(async function* (signal) {
     const child = yield* signal.spawn(task)

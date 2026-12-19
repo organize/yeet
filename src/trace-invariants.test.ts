@@ -52,8 +52,9 @@ async function run(mode: Mode, plans: Job[], trace?: Trace) {
             },
           )
           for (let i = 0; i < delay; i++) await Promise.resolve()
-          if (busy && n === 1) return left({ _tag: 'Busy', id })
-          return fail ? left({ _tag: 'Denied', id }) : right(id)
+          if (busy && n === 1) return yield* left({ _tag: 'Busy', id })
+          if (fail) return yield* left({ _tag: 'Denied', id })
+          return id
         },
       )
     }),

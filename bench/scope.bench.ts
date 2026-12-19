@@ -327,7 +327,8 @@ async function yeetResources(
         releaseBenchResource,
       )
     }
-    return scenario.fail ? left('Stop' as const) : scenario.count
+    if (scenario.fail) return yield* left('Stop')
+    return scenario.count
   })
 }
 

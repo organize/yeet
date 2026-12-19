@@ -165,9 +165,13 @@ it('distinguishes a published failure from a pending return when disposal throws
   expect(await scoped(publish)).toEqual(
     left(suppressed('offline', [rejected('jam')])),
   )
+  // @ts-expect-error untyped callers can still lose a pending return
   expect(await scoped(pending)).toEqual(left(rejected('jam')))
-  expect(await either(publish)).toEqual(left(rejected('jam')))
-  expect(await either(pending)).toEqual(left(rejected('jam')))
+  expect(await either(publish)).toEqual(
+    left(rejected(suppressed('offline', [rejected('jam')]))),
+  )
+  // @ts-expect-error the refusal must be delegated
+  expect(await Promise.resolve(either(pending))).toEqual(left(rejected('jam')))
 })
 
 it('two registrations of one disposable really do close it twice', async () => {
@@ -187,6 +191,7 @@ it('a raw generator return is data to its delegator, even when it is a Left', ()
     yield* right(undefined)
     return left('missing')
   }
+  // @ts-expect-error reject the helper before its two interpretations diverge
   expect(either(lookup)).toEqual(left('missing'))
   const delegated = either(function* () {
     const value = yield* lookup()

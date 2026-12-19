@@ -92,7 +92,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
         await allStarted.promise
 
         if (worker === 0) {
-          return left({
+          return yield* left({
             _tag: 'LiveDemoDetected',
             action: 'close the pool while everybody is still holding the cable',
           })
@@ -104,7 +104,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
     )
 
     const first = await completions.next()
-    if (first.done) return left({ _tag: 'NoCompletions' })
+    if (first.done) return yield* left({ _tag: 'NoCompletions' })
     if (poisonBeforeClose) connection.poisoned = true
     return yield* first.value.result
   })
