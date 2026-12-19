@@ -78,6 +78,11 @@ A failed release stops retries even when its tag matches `on`. The body
 may already have completed a write. Only retry work that is safe
 to repeat. A scope cannot undo a write that reached the ledger.
 
+Yeet remembers a failed release on the original `Left`. Passing that outcome
+through `capture`, `attempt`, an unmatched `recover` or a join that selects it
+preserves the retry decision. Reusing the same error payload in a new `left`
+or decoding a serialized result creates a fresh outcome without that history.
+
 The deadline timer starts before the body. Expiry aborts the scope with
 `{ _tag: 'Timeout', ms: 1000 }`. A parent that cancels first produces
 `Aborted` with its original reason. Zero milliseconds skips the body.
@@ -496,6 +501,12 @@ Use `signal.forkFirst` when all candidates start together and the first
 running. Once a `Right` arrives, unfinished candidates are aborted with
 `siblingSettled()` and awaited. If everything fails, the result is a
 tagged `AllFailed` error. Its `errors` tuple preserves input order.
+
+A candidate's failed release survives even if it finishes before a sibling
+wins. The join reports the cleanup error as a `Rejected` cause, just as it
+does for an interrupted sibling. Additional cleanup failures appear in
+`Suppressed.suppressed`. If every candidate fails, each failure stays in
+its own `AllFailed` slot.
 
 ```ts
 const result = await scoped(async function* (signal) {

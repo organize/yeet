@@ -15,6 +15,7 @@ import {
   cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
   leftFromCleanupFailures,
+  recordReleaseOutcome,
   withSuppressed,
 } from './scope-cleanup.ts'
 
@@ -53,6 +54,7 @@ export function forkGroup(
   const trace = owner.trace
   const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
   let collected: unknown[] | undefined
+  let earlierCleanup: Rejected[] | undefined
   let remaining = length
   let settled = false
   const pending = new Promise<Exit<any, any>>((resolve) => {
@@ -100,13 +102,24 @@ export function forkGroup(
           (mode === 'forkAll' && !failure) ||
           (mode === 'forkFirst' && failure)
         ) {
+          // Only cleanup failures survive a later win or cancellation.
+          if (failure) {
+            const errors = cleanupFailuresFromOutcome(failure, true)
+            if (errors.length) (earlierCleanup ??= []).push(...errors)
+          }
           collected ??= []
           collected[index] = payload
           if (--remaining > 0) return
           settled = true
           if (mode === 'forkAll')
             resolve(right(keys ? namedValues(keys, collected) : collected))
-          else resolve(left({ _tag: 'AllFailed', errors: collected }))
+          else {
+            const result = left({ _tag: 'AllFailed', errors: collected })
+            // Keep the ordered slots intact. An interrupted or unjoined
+            // search can transfer its cleanup through the same outcome.
+            if (earlierCleanup) recordReleaseOutcome(result, earlierCleanup)
+            resolve(result)
+          }
           return
         }
 
@@ -115,7 +128,8 @@ export function forkGroup(
           handles,
           failure ? payload : siblingSettled(),
           winner,
-        ).then((cleanup) => {
+        ).then((late) => {
+          const cleanup = earlierCleanup ? [...earlierCleanup, ...late] : late
           if (owner.currentFailure()) {
             // Closing scopes already snapshot their outstanding children.
             // For an interrupted join, recover children that released before
@@ -131,12 +145,16 @@ export function forkGroup(
             resolve(left(aborted(owner.signal.reason)))
             return
           }
-          const final = failure
-            ? withSuppressed(failure, cleanup)
-            : (leftFromCleanupFailures(cleanup) ?? result)
-          if (failure && final !== failure && winner !== undefined)
-            trace?.link(final, winner)
-          resolve(final)
+          if (failure) {
+            const final = withSuppressed(failure, cleanup)
+            if (final !== failure && winner !== undefined)
+              trace?.link(final, winner)
+            resolve(final)
+          } else {
+            const lost = leftFromCleanupFailures(cleanup)
+            if (lost) recordReleaseOutcome(lost, cleanup)
+            resolve(lost ?? result)
+          }
         })
       })
     }

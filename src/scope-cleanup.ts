@@ -27,7 +27,7 @@ type ChildCleanup = {
 }
 let cleanup: WeakMap<Left<unknown>, ChildCleanup> | undefined
 
-function transfer(error: unknown): Rejected {
+export function transfer(error: unknown): Rejected {
   try {
     return isRejectedError(error) ? error : rejected(error)
   } catch (cause) {
@@ -129,11 +129,17 @@ export function withSuppressed(
 
   try {
     const error = primary.error
-    return left(
+    const combined = left(
       isSuppressedError(error)
         ? suppressed(error.error, [...error.suppressed, ...cleanupFailures])
         : suppressed(error, cleanupFailures),
     )
+    // A standalone failed release can itself become the primary when
+    // another scope closes. Preserve both layers for a later interrupted join.
+    const previous = cleanup?.get(primary)
+    if (previous)
+      recordReleaseOutcome(combined, [...previous.failures, ...cleanupFailures])
+    return combined
   } catch (cause) {
     return left(suppressed(rejected(cause), cleanupFailures))
   }
