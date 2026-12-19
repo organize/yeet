@@ -25,20 +25,46 @@ export type {
   ScheduleOptions,
 } from './schedule.ts'
 
-/** Run once, choosing the first enabled gate unless replaying a saved schedule. */
+type Saved<P> = Pick<Counterexample<unknown, unknown, P>, 'input' | 'replay'>
+type ReplayOptions<P> = Omit<ScheduleOptions, 'replay'> & {
+  readonly replay: Saved<P>
+}
+type Scheduled<T> = OutcomePromise<Either<ScheduleError, Run<T>>>
+
+/** Run once or replay a saved path. */
 export function schedule<T>(
   scenario: Scenario<T>,
-  options: ScheduleOptions = {},
-): OutcomePromise<Either<ScheduleError, Run<T>>> {
+  options?: ScheduleOptions,
+): Scheduled<T>
+/** Restore both the input and the path from a violation or its original example. */
+export function schedule<P, T>(
+  scenario: (controls: Controls, input: P) => Promise<T>,
+  options: ReplayOptions<P>,
+): Scheduled<T>
+export function schedule<P, T>(
+  scenario: (controls: Controls, input: P) => Promise<T>,
+  options: ScheduleOptions | ReplayOptions<P> = {},
+): Scheduled<T> {
   return delegable(observeSchedule(scenario, options))
 }
 
-// Preserve the public async boundary around the internal schedule driver.
-async function observeSchedule<T>(
-  scenario: Scenario<T>,
-  options: ScheduleOptions,
+async function observeSchedule<P, T>(
+  scenario: (controls: Controls, input: P) => Promise<T>,
+  options: ScheduleOptions | ReplayOptions<P>,
 ): Promise<Either<ScheduleError, Run<T>>> {
-  return runSchedule(scenario, options)
+  try {
+    const saved = options.replay
+    if (saved && 'replay' in saved) {
+      return runSchedule(async (controls) => scenario(controls, saved.input), {
+        ...options,
+        replay: saved.replay,
+        limit: options.limit ?? Math.max(256, saved.replay.decisions.length),
+      })
+    }
+    return runSchedule(scenario as Scenario<T>, options as ScheduleOptions)
+  } catch (cause) {
+    return toRejectedLeft(cause)
+  }
 }
 
 export type Counterexample<E, T, P = undefined> = {
@@ -61,7 +87,7 @@ export type Violation<E, T, P = undefined> = Counterexample<E, T, P> & {
 export type CheckOptions = {
   /** Maximum complete runs. Defaults to 1,000. */
   readonly maxRuns?: number
-  /** Maximum gate decisions per run. Defaults to 256. */
+  /** Maximum decisions per run. Defaults to 256. */
   readonly limit?: number
   /** Sample choices reproducibly instead of exhausting the schedule tree. */
   readonly seed?: number
@@ -115,6 +141,12 @@ type Execute<E, T, P> = (
   prefix?: readonly Decision[],
 ) => Promise<Trial<E, T, P>>
 
+// A smaller input can move a timer. Prefer the same timer occurrence,
+// then save the actual new timestamp for strict replay.
+function preference(name: string) {
+  return name.replace(/ at [0-9]+ms$/, '')
+}
+
 // Delete preferences, never decisions. Each candidate rediscovers the gates
 // enabled by that input, so it remains replayable even after a branch vanishes.
 async function minimize<E, T, P>(
@@ -130,7 +162,7 @@ async function minimize<E, T, P>(
   function* candidates() {
     const choices = current.replay.decisions
       .filter((d) => d.selected !== d.enabled[0])
-      .map((d) => d.selected)
+      .map((d) => preference(d.selected))
     if (smaller)
       for (const value of smaller(current.input)) yield { value, choices }
     for (let i = 0; i < choices.length; i++)
@@ -150,9 +182,11 @@ async function minimize<E, T, P>(
       let i = 0
       const trial = await execute(candidate.value, (enabled) => {
         const preferred = candidate.choices[i]
-        if (preferred && enabled.includes(preferred)) {
+        const match =
+          preferred && enabled.find((name) => preference(name) === preferred)
+        if (match) {
           i++
-          return preferred
+          return match
         }
         return enabled[0]!
       })
@@ -189,7 +223,7 @@ export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
   check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
   options: GeneratedOptions<P>,
 ): Report<InferE<C>, T, P>
-/** Exhaust the gate tree by default. With a seed, sample maxRuns schedules.
+/** Exhaust the decision tree by default. With a seed, sample maxRuns schedules.
  * A scenario's Left is data. A check's Left reports a replayable violation. */
 export function checkSchedules<T, C extends Either<unknown, unknown>>(
   scenario: Scenario<T>,

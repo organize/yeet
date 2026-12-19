@@ -1,0 +1,283 @@
+import { expect, expectTypeOf, it } from 'vitest'
+
+import {
+  deadline,
+  retry,
+  scoped,
+  left,
+  right,
+  type Left,
+  type OutcomePromise,
+  type Exit,
+  type Right,
+} from './index.ts'
+import { schedule, checkSchedules, type Controls } from './testing.ts'
+import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
+
+it('explores both orders at a deadline and cancels outstanding sleeps', async () => {
+  const seen: string[] = []
+  const result = await checkSchedules(
+    async ({ signal, sleep }) =>
+      deadline({ signal, ms: 10 }, async function* (s) {
+        await sleep(10, s)
+        return yield* right('done')
+      }),
+    (outcome) => {
+      seen.push(outcome._tag)
+      return right(undefined)
+    },
+  )
+  expect(result).toEqual(right({ runs: 2 }))
+  expect(seen).toEqual(['Left', 'Right'])
+})
+
+it('allows time to pass before a gate and keeps concurrent clocks isolated', async () => {
+  const runs = await Promise.all(
+    [10, 1000000].map(async (ms) => {
+      const seen: number[] = []
+      const result = await checkSchedules(
+        async ({ sleep, gate, now }) => {
+          const read = gate('read').then(now)
+          await sleep(ms)
+          return read
+        },
+        (time) => {
+          seen.push(time)
+          return right(undefined)
+        },
+      )
+      expect(result).toEqual(right({ runs: 2 }))
+      return seen
+    }),
+  )
+  expect(runs).toEqual([
+    [0, 10],
+    [0, 1000000],
+  ])
+})
+
+it('interrupts nested retry backoff at the outer deadline and traces virtual time', async () => {
+  let calls = 0
+  const run = await schedule(
+    async ({ signal }) =>
+      deadline({ signal, ms: 12 }, async function* (s) {
+        return yield* s.fork(async function* (child) {
+          return yield* retry(
+            { signal: child, attempts: 3, on: ['Busy'], backoffMs: 10 },
+            async function* () {
+              calls++
+              return yield* left({ _tag: 'Busy' })
+            },
+          )
+        })
+      }),
+    { trace: true },
+  )
+  if (run._tag === 'Left') throw new Error(JSON.stringify(run.error))
+  expect(calls).toBe(2)
+  expect(run.value.outcome).toEqual(left({ _tag: 'Timeout', ms: 12 }))
+  expect(run.value.decisions.map((d) => d.selected)).toEqual([
+    'backoff timer#1 at 10ms',
+    'deadline timer#1 at 12ms',
+  ])
+  const snapshot = run.value.snapshot!
+  assertTraceLifetimes(snapshot)
+  expect(snapshot.at).toBe(12)
+  expect(
+    snapshot.events.filter((e) => e.kind === 'backoff').map((e) => e.at),
+  ).toEqual([0, 10, 10, 12])
+})
+
+it('explores each alternative once across concurrent requests, with at most one fault', async () => {
+  const results: string[] = []
+  const report = await checkSchedules(
+    async ({ choose }) => {
+      const a = choose(
+        right(1),
+        left({ _tag: 'Busy' }),
+        left({ _tag: 'Missing' }),
+      )
+      expectTypeOf(a).toEqualTypeOf<
+        OutcomePromise<
+          | Right<number>
+          | Left<{ readonly _tag: 'Busy' }>
+          | Left<{ readonly _tag: 'Missing' }>
+        >
+      >()
+      const [first, second] = await Promise.all([a, choose('ok', 'broken')])
+      return [first._tag === 'Left' ? first.error._tag : 'ok', second].join('/')
+    },
+    (answer) => {
+      results.push(answer)
+      return right(undefined)
+    },
+  )
+  expect(report).toEqual(right({ runs: 4 }))
+  expect(results).toEqual(['ok/ok', 'ok/broken', 'Busy/ok', 'Missing/ok'])
+})
+
+async function incident(
+  { gate, signal, choose, sleep, now }: Controls,
+  delay: number,
+) {
+  return scoped(signal, async function* (s) {
+    yield* s.acquire(
+      () => 1,
+      async () => {
+        await sleep(2)
+      },
+    )
+    const answer = await choose('ok', 'busy')
+    const ack = gate('ack').then(now)
+    await sleep(delay)
+    return { answer, at: await ack }
+  })
+}
+
+it('shrinks a fault, input and timer race together and replays the violation directly', async () => {
+  const report = await checkSchedules(
+    incident,
+    (result) =>
+      result._tag === 'Right' &&
+      result.value.answer === 'busy' &&
+      result.value.at > 0
+        ? left({ _tag: 'Late', at: result.value.at })
+        : right(undefined),
+    {
+      seed: 42,
+      maxRuns: 100,
+      generate: () => 10,
+      smaller: (n) => (n > 1 ? [n - 1] : []),
+      shrink: true,
+    },
+  )
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+    throw new Error(JSON.stringify(report))
+  const violation = report.error
+  expect(violation.input).toBe(1)
+  expect(violation.error).toEqual({ _tag: 'Late', at: 1 })
+  for (const saved of [violation, violation.original!]) {
+    const rerun = await schedule(incident, { replay: saved, trace: true })
+    if (rerun._tag === 'Left') throw new Error(JSON.stringify(rerun.error))
+    expectTypeOf(rerun.value.outcome).toEqualTypeOf<typeof saved.outcome>()
+    expect(rerun.value.outcome).toEqual(saved.outcome)
+    expect(rerun.value.decisions).toEqual(saved.replay.decisions)
+    expect(rerun.value.snapshot?.at).toBe(saved.input + 2)
+    expect(rerun.value.timeline).toContain('choice#1[1]')
+    expect(rerun.value.timeline).toContain(`at ${saved.input}ms`)
+  }
+  expect(
+    await schedule(incident, {
+      replay: { input: 2, replay: violation.replay },
+    }),
+  ).toMatchObject({ error: { _tag: 'Diverged', index: 1 } })
+  const missingInput = async () =>
+    // @ts-expect-error a path alone cannot supply the generated input
+    schedule(incident, { replay: violation.replay })
+  expectTypeOf(missingInput).toBeFunction()
+})
+
+it('bounds timed runs and drains suspended cleanup on a decision limit', async () => {
+  const events: string[] = []
+  const result = await schedule(
+    async ({ sleep, signal }) =>
+      scoped(signal, async function* (s) {
+        yield* s.acquire(
+          () => 1,
+          async () => {
+            await sleep(20)
+            events.push('closed')
+          },
+        )
+        await sleep(1)
+        await sleep(2)
+      }),
+    { limit: 1 },
+  )
+  expect(result).toMatchObject({ error: { _tag: 'Limit', index: 1 } })
+  expect(events).toEqual(['closed'])
+  for (const ms of [-1, 0.5, Infinity]) {
+    expect(await schedule(async ({ sleep }) => sleep(ms))).toMatchObject({
+      error: { _tag: 'Rejected', cause: expect.any(RangeError) },
+    })
+  }
+})
+
+it('restores a serialized input and path beyond the usual decision budget', async () => {
+  async function steps({ sleep, now }: Controls, count: number) {
+    for (let i = 0; i < count; i++) await sleep(1)
+    return now()
+  }
+  const report = await checkSchedules(steps, () => left('too late'), {
+    generate: () => 257,
+    seed: 1,
+    maxRuns: 1,
+    limit: 257,
+  })
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+    throw new Error(JSON.stringify(report))
+  const { input, replay } = report.error
+  const saved = JSON.parse(JSON.stringify({ input, replay })) as {
+    input: number
+    replay: typeof replay
+  }
+  expect(await schedule(steps, { replay: saved })).toMatchObject({
+    value: { outcome: 257 },
+  })
+  expect(await schedule(steps, { replay: saved, limit: 2 })).toMatchObject({
+    error: { _tag: 'Limit', index: 2 },
+  })
+})
+
+it('delegates and inspects the same choice without scheduling another answer', async () => {
+  const busy = left({ _tag: 'Busy' })
+  const ok = right(Promise.resolve(42))
+  const seen: string[] = []
+  const report = await checkSchedules(
+    async ({ signal, choose }) => {
+      const answer = choose(ok, busy)
+      const inspect = await answer
+      expect(Promise.resolve(answer)).toBe(answer)
+      const result = await scoped(signal, async function* () {
+        const first = yield* answer
+        expectTypeOf(first).toEqualTypeOf<number>()
+        return first + (yield* answer)
+      })
+      expectTypeOf(result).toEqualTypeOf<Exit<typeof busy.error, number>>()
+      if (inspect._tag === 'Left') expect(result).toBe(busy)
+      else expect(result).toEqual(right(84))
+      return result
+    },
+    (result, path) => {
+      expect(path.decisions).toHaveLength(1)
+      seen.push(result._tag)
+      return right(undefined)
+    },
+  )
+  expect(report).toEqual(right({ runs: 2 }))
+  expect(seen).toEqual(['Right', 'Left'])
+})
+
+it('preserves ordinary, mixed and promised choices as plain native promises', async () => {
+  const run = await schedule(async ({ choose }) => {
+    const plain = choose('ready', 'busy', 0)
+    const mixed = choose(left('no'), 'yes')
+    const borrowed = Object.freeze(Promise.resolve(right(3)))
+    const pending = choose(borrowed, left('late'))
+    const data = choose({ _tag: 'Right', value: 1 })
+    expectTypeOf(plain).toEqualTypeOf<Promise<'ready' | 'busy' | 0>>()
+    expectTypeOf(mixed).toEqualTypeOf<Promise<Left<'no'> | 'yes'>>()
+    expectTypeOf(pending).toEqualTypeOf<Promise<Right<number> | Left<'late'>>>()
+    expectTypeOf(data).toEqualTypeOf<
+      Promise<{ readonly _tag: 'Right'; readonly value: 1 }>
+    >()
+    for (const promise of [plain, mixed, pending, data, borrowed])
+      expect(Symbol.asyncIterator in promise).toBe(false)
+    return Promise.all([plain, mixed, pending, data])
+  })
+  expect(run).toMatchObject({
+    value: {
+      outcome: ['ready', left('no'), right(3), { _tag: 'Right', value: 1 }],
+    },
+  })
+})
