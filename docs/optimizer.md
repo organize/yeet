@@ -126,7 +126,11 @@ The following patterns qualify for lowering, with async cases requiring the opt-
   integers use the same stream parser in both execution paths.
 - statically primitive final returns without a redundant outcome check
 - direct `yield* check(someEither())` steps in `validate`
-- direct `yield someEither` attempts in `firstOf` and `collect`
+- direct `yield someEither` attempts in inline `firstOf` and `collect` generators
+
+Ordinary [iterable sources](composition.md#ordered-fallback-with-firstof)
+need no generator transformation. Passing one to `firstOf` or `collect`
+does not count as a missed optimization.
 
 Async lowering awaits promised success payloads at the delegation site and
 settles returned thenables before deciding whether the result is an `Either`.

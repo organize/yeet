@@ -169,9 +169,11 @@ export function transformYeet(
         if (observed && observeImmediately(path)) state.optimized++
         return
       }
-      // Batch collection has no generator frame to lower. A non-inline
-      // argument could also be an array, so don't suggest rewriting it.
-      if (name === 'collect' && !t.isFunctionExpression(path.node.arguments[0]))
+      // A sequence needs no generator rewrite or bailout diagnostic.
+      if (
+        (name === 'collect' || name === 'firstOf') &&
+        !t.isFunctionExpression(path.node.arguments[0])
+      )
         return
       const reason = lowerCombinatorCall(path, { name, source }, state)
       // Keep the generator and its runtime scheduling on a bailout. Its

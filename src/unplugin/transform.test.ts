@@ -838,7 +838,7 @@ describe('yeet unplugin transform', () => {
   it('explains skipped calls even when the entire file stays on the runtime', () => {
     const events: YeetBailout[] = []
     const result = transformYeet(
-      `import { either as run, collect, recover, validate } from '@big-time/yeet'
+      `import { either as run, collect, firstOf, recover, validate } from '@big-time/yeet'
   run(function* () { return 1 + (yield* read()) })
 run(function* () { return yield* saved })
 run(function* () { return this.value })
@@ -848,7 +848,9 @@ validate(function* (check) { return check })
 recover(result, handlers)
 function shadow(run) { run(other) }
 collect([read()])
-collect(batch)`,
+collect(batch)
+firstOf(batch.values())
+firstOf([read()])`,
       'claims.ts',
       { onBailout: (event) => events.push(event) },
     )
