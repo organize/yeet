@@ -3,7 +3,11 @@ import type { AsyncSequence } from './iteration.ts'
 import { type Aborted, aborted } from './async.ts'
 import { type Either, Left, Right, left, right } from './either.ts'
 import { runAsync, runSync } from './generator.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import {
+  delegable,
+  withObserver,
+  type OutcomePromise,
+} from './outcome-promise.ts'
 import { StreamCloseFailure } from './stream-close.ts'
 
 export type ByteSource =
@@ -165,7 +169,7 @@ const CONTINUE_ON_MAPPED_LEFT: MapLinesBehavior = {
   continueOnMappedLeft: true,
 }
 
-export function bytes(
+function bytes(
   source: ByteSource,
   options?: ByteOptions,
 ): OutcomePromise<Either<Aborted | StreamError, Uint8Array>> {
@@ -240,7 +244,7 @@ async function readBytes(
   }
 }
 
-export function text(
+function text(
   source: ByteSource,
   options?: TextOptions,
 ): OutcomePromise<Either<Aborted | StreamError, string>> {
@@ -260,7 +264,7 @@ async function readText(
   }
 }
 
-export function json(
+function json(
   source: ByteSource,
   options?: JsonOptions,
 ): OutcomePromise<Either<Aborted | StreamError, unknown>> {
@@ -389,7 +393,7 @@ async function* chunksGenerator(
 }
 
 /** Drain an outcome stream. A source or callback Left stops consumption. */
-export function consume<T = never, E = never, E2 = never>(
+function consume<T = never, E = never, E2 = never>(
   source: AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
@@ -398,15 +402,15 @@ export function consume<T = never, E = never, E2 = never>(
  * stops consumption. Sync and async generators finish cleanup before the
  * next pull. Throws and rejections become StreamConsumerError.
  */
-export function consume<T, E = never>(
+function consume<T, E = never>(
   source: StreamSource<T>,
   options: ConsumeOptions<T, E>,
 ): OutcomePromise<Either<Aborted | StreamError | E, void>>
-export function consume<T, E, E2 = never>(
+function consume<T, E, E2 = never>(
   source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
-export function consume<T, E, E2 = never>(
+function consume<T, E, E2 = never>(
   source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>> {
@@ -488,7 +492,7 @@ async function readConsume<T, E, E2 = never>(
   }
 }
 
-export function collectText<E = never>(
+function collectText<E = never>(
   source: StreamSource<string> | AsyncSequence<Either<E, string>>,
   options?: CollectTextOptions,
 ): OutcomePromise<Either<Aborted | StreamError | E, string>> {
@@ -1323,8 +1327,26 @@ function parseError(
 }
 
 // The optimizer uses these only for directly awaited drains.
-Object.defineProperty(bytes, '_observe', { value: readBytes })
-Object.defineProperty(text, '_observe', { value: readText })
-Object.defineProperty(json, '_observe', { value: readJson })
-Object.defineProperty(consume, '_observe', { value: readConsume })
-Object.defineProperty(collectText, '_observe', { value: readCollectText })
+const bytesWithObserver: typeof bytes = /* @__PURE__ */ withObserver(
+  bytes,
+  readBytes,
+)
+export { bytesWithObserver as bytes }
+const textWithObserver: typeof text = /* @__PURE__ */ withObserver(
+  text,
+  readText,
+)
+export { textWithObserver as text }
+const jsonWithObserver: typeof json = /* @__PURE__ */ withObserver(
+  json,
+  readJson,
+)
+export { jsonWithObserver as json }
+const consumeWithObserver: typeof consume = /* @__PURE__ */ withObserver(
+  consume,
+  readConsume,
+)
+export { consumeWithObserver as consume }
+const collectTextWithObserver: typeof collectText =
+  /* @__PURE__ */ withObserver(collectText, readCollectText)
+export { collectTextWithObserver as collectText }

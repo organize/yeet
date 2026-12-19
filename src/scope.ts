@@ -16,7 +16,11 @@ import {
 import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
 import { type Either, type InferE, type Left, left } from './either.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import {
+  delegable,
+  withObserver,
+  type OutcomePromise,
+} from './outcome-promise.ts'
 import {
   NO_CLEANUP_FAILURES,
   recordReleaseOutcome,
@@ -484,22 +488,26 @@ export type GeneratorErrors<Eff, Ret> = DirectError<Eff> | InferE<Ret>
 /** Run an async generator with child ownership, cancellation and joined cleanup.
  * Even a body with no yields can fail during selection or scope teardown.
  */
-export function scoped<Eff extends Either<any, any>, Ret>(
+function scoped<Eff extends Either<any, any>, Ret>(
   body: ScopeBody<Eff, Ret>,
 ): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
-export function scoped<Eff extends Either<any, any>, Ret>(
+function scoped<Eff extends Either<any, any>, Ret>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret>,
 ): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>>
 // oxlint-disable-next-line typescript/promise-function-async
-export function scoped<Eff extends Either<any, any>, Ret>(
+function scoped<Eff extends Either<any, any>, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
 ): Promise<Either<any, any>> {
   return delegable(runScope(parentOrBody, body))
 }
 
-Object.defineProperty(scoped, '_observe', { value: runScope })
+const scopedWithObserver: typeof scoped = /* @__PURE__ */ withObserver(
+  scoped,
+  runScope,
+)
+export { scopedWithObserver as scoped }
 
 // oxlint-disable-next-line typescript/promise-function-async
 function runScope<Eff extends Either<any, any>, Ret>(

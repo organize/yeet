@@ -73,6 +73,40 @@ try {
       stdio: 'inherit',
     })
     execFileSync(runtime, ['consumer.mts'], { cwd, stdio: 'inherit' })
+    if (runtime === 'bun') {
+      // A runner's optimizer hooks must survive bundling without pulling
+      // scope ownership into an application that only uses either.
+      const bundle = (entry: string) => {
+        writeFileSync(join(cwd, 'entry.mjs'), entry)
+        return execFileSync(
+          'bun',
+          [
+            'build',
+            'entry.mjs',
+            '--minify',
+            '--target=browser',
+            '--format=esm',
+          ],
+          { cwd, encoding: 'utf8' },
+        )
+      }
+      const rootOnly = bundle("export { either } from '@big-time/yeet'")
+      const flowOnly = bundle("export { either } from '@big-time/yeet/flow'")
+      if (
+        rootOnly.includes('AsyncDisposableStack') ||
+        rootOnly.length > flowOnly.length * 1.1
+      )
+        throw new Error('Root either import retained the scope runtime')
+      const hooks =
+        bundle(`import { either, scoped, deadline, retry } from '@big-time/yeet'
+        import { parse } from '@big-time/yeet/schema'
+        import { bytes, text, json, collectText, consume } from '@big-time/yeet/stream'
+        for (const fn of [either, scoped, deadline, retry, parse, bytes, text, json, collectText, consume])
+          if (typeof fn._observe !== 'function') throw new Error('Missing observer')
+        if (typeof either._async !== 'function') throw new Error('Missing delegator')`)
+      writeFileSync(join(cwd, 'hooks.mjs'), hooks)
+      execFileSync(runtime, ['hooks.mjs'], { cwd, stdio: 'inherit' })
+    }
     console.log(`${packed} passed on ${runtime} (${module})`)
   }
 } finally {

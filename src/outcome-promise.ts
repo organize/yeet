@@ -61,3 +61,13 @@ export function delegable<T extends Either<unknown, unknown>>(
   Object.setPrototypeOf(owned, prototype)
   return owned as OutcomePromise<T>
 }
+
+// Keep the optimizer hook on the exported function. A standalone top-level
+// mutation would make bundlers retain the runner even when nobody imports it.
+// Only pass a local function and export the return value of the pure call.
+export function withObserver<F extends object>(
+  runner: F,
+  observe: (...args: never[]) => unknown,
+): F {
+  return Object.defineProperty(runner, '_observe', { value: observe })
+}

@@ -7,7 +7,11 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { type Either, type SerializedEither, left, right } from './either.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import {
+  delegable,
+  withObserver,
+  type OutcomePromise,
+} from './outcome-promise.ts'
 
 const VENDOR = 'yeet'
 
@@ -60,7 +64,7 @@ export type InvalidInput = {
  * ```
  */
 // oxlint-disable-next-line typescript/promise-function-async
-export function parse<Output>(
+function parse<Output>(
   schema: StandardSchemaV1<unknown, Output>,
   input: unknown,
 ): OutcomePromise<Either<InvalidInput | Rejected, Output>> {
@@ -68,7 +72,11 @@ export function parse<Output>(
 }
 
 // Only the compiler can prove the caller never receives the promise.
-Object.defineProperty(parse, '_observe', { value: validate })
+const parseWithObserver: typeof parse = /* @__PURE__ */ withObserver(
+  parse,
+  validate,
+)
+export { parseWithObserver as parse }
 
 async function validate<Output>(
   schema: StandardSchemaV1<unknown, Output>,

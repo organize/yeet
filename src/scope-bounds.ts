@@ -7,7 +7,11 @@ import {
 } from './async.ts'
 import { cancelTimer, timer } from './clock.ts'
 import { type Either, type Left, left } from './either.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import {
+  delegable,
+  withObserver,
+  type OutcomePromise,
+} from './outcome-promise.ts'
 import { domainTag, type DomainTag } from './recover.ts'
 import { hasRecordedCleanup } from './scope-cleanup.ts'
 import { runScoped, type ScopeBody } from './scope-task.ts'
@@ -27,7 +31,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
 
 /** Abort on expiry and wait for the scope to finish unwinding. */
 // oxlint-disable-next-line typescript/promise-function-async
-export function deadline<Eff extends Either<any, any>, Ret>(
+function deadline<Eff extends Either<any, any>, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
   body: ScopeBody<Eff, Ret>,
 ): OutcomePromise<
@@ -92,7 +96,7 @@ type RetryOptions<Eff, Ret> = {
 
 /** Retry selected primary domain failures after each scope closes. */
 // oxlint-disable-next-line typescript/promise-function-async
-export function retry<Eff extends Either<any, any>, Ret>(
+function retry<Eff extends Either<any, any>, Ret>(
   options: RetryOptions<Eff, Ret>,
   body: ScopeBody<Eff, Ret>,
 ): OutcomePromise<ScopedExit<GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>> {
@@ -158,5 +162,13 @@ async function runRetry<Eff extends Either<any, any>, Ret>(
   }
 }
 
-Object.defineProperty(deadline, '_observe', { value: runDeadline })
-Object.defineProperty(retry, '_observe', { value: runRetry })
+const deadlineWithObserver: typeof deadline = /* @__PURE__ */ withObserver(
+  deadline,
+  runDeadline,
+)
+export { deadlineWithObserver as deadline }
+const retryWithObserver: typeof retry = /* @__PURE__ */ withObserver(
+  retry,
+  runRetry,
+)
+export { retryWithObserver as retry }
