@@ -9,8 +9,12 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { type Either, Left, left } from './either.ts'
-import { finishEither } from './generator.ts'
-import { cleanupFailuresFromOutcome, withSuppressed } from './scope-cleanup.ts'
+import { drainAsync, finishEither } from './generator.ts'
+import {
+  cleanupFailuresFromOutcome,
+  transfer,
+  withSuppressed,
+} from './scope-cleanup.ts'
 
 export type ScopeBody<Eff extends Either<any, any>, Ret> = (
   signal: ScopeSignal,
@@ -31,13 +35,13 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
     const gen = typeof body === 'function' ? body(scope.signal) : body
     let value: unknown
     let hasValue = false
+    let completed = false
 
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       const existing = scope.currentFailure()
       if (existing !== undefined) {
         result = existing
-        await gen.return(undefined as Ret)
         break
       }
 
@@ -62,11 +66,11 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
           )
         }
         result = next
-        await gen.return(undefined as Ret)
         break
       }
 
       if (next.done) {
+        completed = true
         result = finishEither(next.value)
         break
       }
@@ -74,11 +78,17 @@ export async function runScoped<Eff extends Either<any, any>, Ret>(
       const eff = next.value
       if (eff._tag === 'Left') {
         result = eff
-        await gen.return(undefined as Ret)
         break
       }
       value = eff.value
       hasValue = true
+    }
+    if (!completed && result._tag === 'Left') {
+      const closed = await gen.return(undefined as Ret)
+      if (!closed.done || closed.value instanceof Left) {
+        const failures = await drainAsync(gen, closed)
+        result = withSuppressed(result, failures.map(transfer))
+      }
     }
   } catch (cause) {
     const primary = result ?? scope.currentFailure()

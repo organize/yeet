@@ -53,7 +53,10 @@ export function firstOf<Eff extends Either<any, any>>(
     while (!next.done) {
       const eff = next.value
       if (eff._tag === 'Right') {
-        gen.return(undefined)
+        // The winner is fixed. Close through any enclosing finally
+        // blocks without treating further yields as candidates.
+        let closed = gen.return(undefined)
+        while (!closed.done) closed = gen.return(undefined)
         return right(eff.value)
       }
       ;(errors ??= []).push(eff.error)

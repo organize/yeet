@@ -593,6 +593,27 @@ describe('yeet unplugin transform', () => {
     expect(simplify(optimized)).toEqual(simplify(runtime))
   })
 
+  it('preserves nested cleanup when a delegated finalizer suspends', async () => {
+    const { runtime, optimized } = await runBoth(`
+      export function run() {
+        const events = []
+        function* child() {
+          try { return yield* left('primary') }
+          finally {
+            try { yield right(1) }
+            finally { events.push('inner') }
+          }
+        }
+        const result = either(function* () {
+          try { yield* child(); events.push('unreachable') }
+          finally { events.push('outer') }
+        })
+        return either(function* () { return yield* right([result.error, events]) }).value
+      }`)
+    expect(runtime).toEqual(['primary', ['inner', 'outer']])
+    expect(optimized).toEqual(runtime)
+  })
+
   it('retains generator frames observed by closures and overriding finalizers', () => {
     for (const expression of [
       'either(function* (ctx) { return () => ctx.signal })',

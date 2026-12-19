@@ -136,6 +136,11 @@ Callbacks that capture their generator parameters in a nested function, read
 lexical `this`, `arguments`, or `new.target`, or have control flow in a
 `finally` block that could override a short-circuit use the runtime driver.
 
+The optimizer also keeps delegation to a local generator declaration or
+generator expression on the runtime. For opaque calls such as imports,
+it assumes a supported outcome or step. Wrap a generator in `either` at its
+definition before exposing it as an outcome-returning helper.
+
 ## Why a call stayed on the runtime
 
 Pass `onBailout` to any adapter to see which recognized calls the optimizer

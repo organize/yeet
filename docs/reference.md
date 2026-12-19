@@ -93,6 +93,19 @@ return live Yeet outcomes unchanged and wrap ordinary returns in `Right`.
 Use `right(outcome)` to retain one as data. A plain object with a matching
 `_tag` stays ordinary data. Use `fromJSON` to restore a serialized outcome.
 
+After a short circuit, Yeet calls `return()` until the generator closes.
+Successful `yield* right(value)` steps in a `finally` block finish normally.
+If cleanup yields a failure, Yeet continues closing enclosing `finally`
+blocks. A bare `yield` during closure also skips the rest of that block.
+Resuming it with `next()` could restart a caller past the failed step.
+
+When cleanup yields another `Left`, `either` puts the primary error and the
+additional errors in a `Suppressed` value inside `Rejected.cause`. A scoped
+runner keeps the primary in `Suppressed.error` and wraps the additional
+failures as `Rejected`. For typed cleanup errors, use
+[`acquire` with a release callback](concurrency.md#return-a-failure-from-release).
+In `firstOf`, closing yields cannot replace the winning candidate.
+
 Every generator runner captures uncaught exceptions as `Rejected`, including
 bodies with no yields. For `either`, include `Rejected` in explicit error
 unions and exhaustive switches. A local `try` block can still handle an

@@ -908,13 +908,14 @@ function isPlausibleEitherExpression(node: t.Expression): boolean {
   return false
 }
 
-// A nested sequential flow can close over a parent scope. Its lazy
-// operations must be delegated to, never read as an already settled Either.
-function isScopeOperation(path: NodePath, seen: Set<t.Identifier>): boolean {
+// Scoped operations and local generators need the iterator protocol,
+// including return() when a nested finally suspends.
+function requiresIterator(path: NodePath, seen: Set<t.Identifier>): boolean {
   // A TypeScript assertion can wrap the callee itself, not just its result.
   const callee = path.isExpression()
     ? skipTransparentExpressionPath(path)
     : path
+  if (callee.isFunctionExpression()) return callee.node.generator
   if (callee.isMemberExpression()) {
     const { computed, property } = callee.node
     if (computed && !t.isStringLiteral(property)) return true
@@ -929,6 +930,7 @@ function isScopeOperation(path: NodePath, seen: Set<t.Identifier>): boolean {
   const name = callee.node.name
   if (name === 'acquire' || name === 'spawn') return true
   const binding = callee.scope.getBinding(name)
+  if (binding?.path.isFunctionDeclaration()) return binding.path.node.generator
   if (!binding?.path.isVariableDeclarator() || seen.has(binding.identifier))
     return false
   const declaration = binding.path
@@ -937,7 +939,7 @@ function isScopeOperation(path: NodePath, seen: Set<t.Identifier>): boolean {
   if (t.isObjectPattern(declaration.node.id)) return true
   seen.add(binding.identifier)
   const init = getConstBindingInitializer(declaration)
-  return init !== undefined && isScopeOperation(init, seen)
+  return init !== undefined && requiresIterator(init, seen)
 }
 
 function isPlausibleEitherExpressionPath(
@@ -946,7 +948,7 @@ function isPlausibleEitherExpressionPath(
 ): boolean {
   const expression = skipTransparentExpressionPath(path)
   if (expression.isCallExpression())
-    return !isScopeOperation(expression.get('callee'), seen)
+    return !requiresIterator(expression.get('callee'), seen)
 
   if (expression.isAwaitExpression()) {
     const argument = expression.get('argument')

@@ -1,5 +1,5 @@
-import { toRejectedLeft } from './async.ts'
-import { type Either, isEither, right } from './either.ts'
+import { rejected, suppressed, toRejectedLeft } from './async.ts'
+import { type Either, isEither, Left, right } from './either.ts'
 
 export function finishEither(ret: unknown): Either<any, any> {
   return isEither(ret) ? ret : right(ret)
@@ -12,8 +12,12 @@ export function runSync<Eff extends Either<any, any>, Ret>(
   while (!next.done) {
     const eff = next.value
     if (eff._tag === 'Left') {
-      gen.return(undefined as Ret)
-      return eff
+      const closed = gen.return(undefined as Ret)
+      if (closed.done && !(closed.value instanceof Left)) return eff
+      const failures = drainSync(gen, closed)
+      return failures.length
+        ? toRejectedLeft(suppressed(eff.error, failures))
+        : eff
     }
     next = gen.next(eff.value)
   }
@@ -28,8 +32,12 @@ export async function runAsync<Eff extends Either<any, any>, Ret>(
     while (!next.done) {
       const eff = next.value
       if (eff._tag === 'Left') {
-        await gen.return(undefined as Ret)
-        return eff
+        const closed = await gen.return(undefined as Ret)
+        if (closed.done && !(closed.value instanceof Left)) return eff
+        const failures = await drainAsync(gen, closed)
+        return failures.length
+          ? toRejectedLeft(suppressed(eff.error, failures))
+          : eff
       }
       next = await gen.next(eff.value)
     }
@@ -37,4 +45,41 @@ export async function runAsync<Eff extends Either<any, any>, Ret>(
   } catch (cause) {
     return toRejectedLeft(cause)
   }
+}
+
+// return() can suspend in a delegated finally. Even on a bare Right,
+// next() would let the caller of yield* resume past the failed step.
+// Keep returning through enclosing finally blocks until the frame closes.
+function drainSync(
+  gen: Generator<Either<unknown, unknown>, unknown, unknown>,
+  step: IteratorResult<Either<unknown, unknown>, unknown>,
+): unknown[] {
+  const failures: unknown[] = []
+  try {
+    while (!step.done) {
+      if (step.value._tag === 'Left') failures.push(step.value.error)
+      step = gen.return(undefined)
+    }
+    if (step.value instanceof Left) failures.push(step.value.error)
+  } catch (cause) {
+    failures.push(rejected(cause))
+  }
+  return failures
+}
+
+export async function drainAsync(
+  gen: AsyncGenerator<Either<unknown, unknown>, unknown, unknown>,
+  step: IteratorResult<Either<unknown, unknown>, unknown>,
+): Promise<unknown[]> {
+  const failures: unknown[] = []
+  try {
+    while (!step.done) {
+      if (step.value._tag === 'Left') failures.push(step.value.error)
+      step = await gen.return(undefined)
+    }
+    if (step.value instanceof Left) failures.push(step.value.error)
+  } catch (cause) {
+    failures.push(rejected(cause))
+  }
+  return failures
 }
