@@ -19,17 +19,17 @@ failure. Decide what to do **before** delegating a result with `yield*`.
 
 For several checks or independent jobs, choose what should run after a failure.
 
-| Helper                                                        | What starts                                                 | What the caller gets                                 |
-| ------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------- |
-| [`parse(schema, input)`](#parse-with-an-existing-schema)      | The schema checks unknown input                             | Its transformed output or the original issues        |
-| [`validate(generator)`](#accumulate-errors-with-validate)     | Checks run in sequence                                      | The final return value or all errors                 |
-| [`firstOf`](#ordered-fallback-with-firstof)                   | One synchronous alternative at a time                       | First success or all failures                        |
-| [`collect(generator)`](#partition-a-batch-with-collect)       | A synchronous generator runs to completion unless it throws | Separate lists of values and errors                  |
-| [`all`](#independent-inputs-with-all-and-collect)             | All inputs, including thunks                                | Tuple or record, or the first failure in input order |
-| [`collect(inputs)`](#independent-inputs-with-all-and-collect) | All inputs, including thunks                                | Separate lists after all inputs settle               |
-| `signal.forkAll`                                              | Concurrent child tasks                                      | Tuple or record, or the first observed failure       |
-| `signal.forkFirst`                                            | Concurrent child tasks                                      | First success or all failures in input order         |
-| `signal.forkRace`                                             | Concurrent child tasks                                      | First outcome                                        |
+| Helper                                                        | What starts                                            | What the caller gets                                 |
+| ------------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------- |
+| [`parse(schema, input)`](#parse-with-an-existing-schema)      | The schema checks unknown input                        | Its transformed output or the original issues        |
+| [`validate(generator)`](#accumulate-errors-with-validate)     | Checks run in sequence                                 | The final return value or all errors                 |
+| [`firstOf`](#ordered-fallback-with-firstof)                   | One synchronous alternative at a time                  | First success or all failures                        |
+| [`collect(iterable)`](#partition-a-batch-with-collect)        | Pull synchronous outcomes until exhaustion or a defect | Separate lists of values and errors                  |
+| [`all`](#independent-inputs-with-all-and-collect)             | All inputs, including thunks                           | Tuple or record, or the first failure in input order |
+| [`collect(inputs)`](#independent-inputs-with-all-and-collect) | All inputs, including thunks                           | Separate lists after all inputs settle               |
+| `signal.forkAll`                                              | Concurrent child tasks                                 | Tuple or record, or the first observed failure       |
+| `signal.forkFirst`                                            | Concurrent child tasks                                 | First success or all failures in input order         |
+| `signal.forkRace`                                             | Concurrent child tasks                                 | First outcome                                        |
 
 [Fork groups](concurrency.md#run-a-group) cancel and join unfinished siblings before returning.
 A cleanup failure can change the outcome. Use `signal.forkEach` to
@@ -232,31 +232,41 @@ succeeded. [The ferry's claims desk](nightmare-ferry.md) uses this distinction.
 
 ## Accumulate errors with `validate`
 
-Use [Standard Schema](#parse-with-an-existing-schema) to parse external data.
-Once the input is typed, `validate` can accumulate independent domain
-failures from existing outcomes, including in a loop.
+Use [Standard Schema](#parse-with-an-existing-schema) for unknown input.
+Here the expense is already typed. The clerk wants one decision and every
+reason it could not be approved. A missing account makes the budget check
+impossible. The clerk can still ask for the missing signature.
 
 ```ts
-import { left, right, validate, type ChecksFailed } from '@big-time/yeet'
+import { left, validate, type Either, type ChecksFailed } from '@big-time/yeet'
 
-function authorizePayment(approved: boolean, available: number, cents: number) {
+function authorizePayment(
+  account: Either<'MissingAccount', { available: number }>,
+  signed: boolean,
+  cents: number,
+) {
   return validate(function* (check) {
-    yield* check(approved ? right(undefined) : left('ApprovalRequired'))
-    yield* check(cents <= available ? right(undefined) : left('OverBudget'))
+    const budget = yield* check(account)
+    if (budget && cents > budget.available) yield* check(left('OverBudget'))
+    if (!signed) yield* check(left('Unsigned'))
     return cents
   })
 }
 
-const payment = authorizePayment(false, 500, 700)
-// Either<ChecksFailed<'ApprovalRequired' | 'OverBudget' | Rejected>, number>
-// Left({ _tag: 'ChecksFailed', errors: ['ApprovalRequired', 'OverBudget'] })
+const payment = authorizePayment(left('MissingAccount'), false, 700)
+// Either<ChecksFailed<'MissingAccount' | 'OverBudget' | 'Unsigned' | Rejected>, number>
+// Left({ _tag: 'ChecksFailed', errors: ['MissingAccount', 'Unsigned'] })
 ```
 
-A failed `check` contributes an error and gives the generator `undefined` for
-that step. Later checks still run. Delegate through `check` and return
-ordinary data. A direct `yield* outcome` assumes that failure stops the
-generator. TypeScript rejects that pattern here. On failure, match
-`ChecksFailed` to inspect `errors` in encounter order.
+`yield* check(account)` gives the generator the budget on success.
+On failure it records the error and resumes with `undefined`. A successful
+`undefined` also resumes with `undefined`, so inspect the original outcome
+if the distinction matters. Only a run with no errors returns the amount.
+
+Use `validate` when one check decides which others make sense and you
+need a single result. To keep every successful item alongside failures,
+use [`collect`](#partition-a-batch-with-collect). To stop on the first failure,
+use [`either`](#delegate-or-inspect).
 
 ## Narrow a value with a guard
 
@@ -408,24 +418,24 @@ const { values, errors } = await collect(
 
 ## Ordered fallback with `firstOf`
 
-`firstOf` tries yielded results in order and returns on the first success.
-That makes it useful when asking the archive costs money. Here the cache
-can report `'Miss'` or `'Corrupt'`, and the archive can report `'Offline'`.
+`firstOf` pulls synchronous outcomes until one succeeds. Reading the
+archive costs money, so start with the cache.
 
 ```ts
 import { firstOf, type AllFailed } from '@big-time/yeet'
 
-const policy = firstOf(function* () {
-  yield readCache(id)
-  yield readLocalArchive(id)
-})
+const stores = [readCache, readLocalArchive]
+const policy = firstOf(stores.values().map((read) => read(id)))
 // policy: Either<AllFailed<('Miss' | 'Corrupt' | 'Offline' | Rejected)[]>, Policy>
 ```
 
-A cache hit ends the generator before the archive lookup starts. If both
-return a `Left`, the caller can match `AllFailed` and read both errors in
-lookup order from `errors`. With no candidates, that array is empty. Only a yielded `Right` can succeed. Yield a final
-`right(defaultPolicy)` for a fallback. A bare `return` ends the search.
+The `.values()` matters. An iterator's `.map()` calls each lookup on demand.
+A cache hit closes the iterator before the archive runs. Array `.map()`
+would call both before the search starts. If you have the results already,
+pass the array directly.
+
+On exhaustion, `AllFailed.errors` holds the failures in lookup order. An
+empty source gives an empty list. A `Right(undefined)` is a win.
 [`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 
 ## Partition a batch with `collect`
@@ -433,15 +443,20 @@ lookup order from `errors`. With no candidates, that array is empty. Only a yiel
 ```ts
 import { collect } from '@big-time/yeet'
 
-const { values, errors } = collect(function* () {
-  for (const claim of claims) yield approve(claim)
-})
+const { values, errors } = collect(claims.values().map(approve))
 // values: number[]
 // errors: (ReviewRequired | Rejected)[]
 ```
 
-The generator produces one outcome at a time. Use [the array form](#independent-inputs-with-all-and-collect)
-for concurrent work. Both forms preserve the relative order within each list.
+Both consumers accept an array, a set, a generator instance or another
+synchronous iterable of outcomes. Pass a factory such as `function* () { … }`
+to open the sequence inside the error boundary. In a generator, `yield`
+publishes an item. A generator's final return is discarded. TypeScript
+rejects a lone outcome as an item source.
+
+`collect` pulls once, preserving order within each list. Use
+[an array of promises or thunks](#independent-inputs-with-all-and-collect)
+for concurrent work. The array overload observes every started job.
 
 Here `approve` is the [README policy](../README.md#add-a-business-rule). Every claim
 gets a decision, including the ones after a claim that needs review.

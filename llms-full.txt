@@ -439,24 +439,21 @@ const result = validate(function* (check) {
 
 ## firstOf — first success wins
 
-Tries yielded `Either`s in order; returns the first `Right`. If all fail, returns
+Pulls a synchronous iterable of outcomes or a factory for one until the first `Right`. If all fail, returns
 `Left<AllFailed<E[]>>` with every error. Use `signal.forkFirst` when the attempts should run
 concurrently under a scope. An empty firstOf returns AllFailed with empty errors. Only yield candidates, never return a default value.
 
 ```ts
-const user = firstOf(function* () {
-  yield getUserFromCache(id)
-  yield getUserFromReplica(id)
-  yield getUserFromPrimary(id)
-}) // Either<AllFailed<(Error | Rejected)[]>, User>
+const sources = [getUserFromCache, getUserFromReplica, getUserFromPrimary]
+const user = firstOf(sources.values().map(read => read(id))) // Either<AllFailed<(Error | Rejected)[]>, User>
 ```
 
 ## collect — partition without short-circuiting
 
+Pass a synchronous iterable of outcomes or a factory for one. In a generator, yield each item. A single outcome is a step and must be wrapped in a collection.
+
 ```ts
-const { values, errors } = collect(function* () {
-  for (const item of items) yield processItem(item)
-})
+const { values, errors } = collect(items.values().map(processItem))
 // values: ProcessedItem[]
 // errors: (ItemError | Rejected)[]
 ```

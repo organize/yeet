@@ -73,15 +73,13 @@ inside `Right` stays part of the payload.
 
 ## Generator runners
 
-| API                                                                                        | Description                                                         |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                     |
-| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `OutcomePromise<Exit<E, A>>`    |
-| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`                  |
-| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                            |
-| `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`       |
-| `firstOf(fn)`                                                                              | Return the first yielded `Right` or `AllFailed` with ordered errors |
-| `collect(fn)`                                                                              | Partition yielded values into errors and values                     |
+| API                                                                                        | Description                                                      |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                  |
+| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `OutcomePromise<Exit<E, A>>` |
+| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`               |
+| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                         |
+| `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`    |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
 The sequential entry also exports `isEither`, `isLeft`, `isRight` and the
@@ -106,7 +104,6 @@ additional errors in a `Suppressed` value inside `Rejected.cause`. A scoped
 runner keeps the primary in `Suppressed.error` and wraps the additional
 failures as `Rejected`. For typed cleanup errors, use
 [`acquire` with a release callback](concurrency.md#return-a-failure-from-release).
-In `firstOf`, closing yields cannot replace the winning candidate.
 
 Every generator runner captures uncaught exceptions as `Rejected`, including
 bodies with no yields. For `either`, include `Rejected` in explicit error
@@ -114,13 +111,31 @@ unions and exhaustive switches. A local `try` block can still handle an
 exception inside the body. A guard factory or `attempt` mapper that throws
 produces a `Left<Rejected>` at the step itself.
 
-`validate` and `firstOf` append defects to the errors already observed.
-`collect` retains both arrays and appends the defect to `errors`. A defect
-ends iteration. Code that runs before calling a helper remains the
-caller's responsibility. Pass work as a thunk to capture its invocation.
+`validate` appends defects to the errors already observed. A delegated
+`check` resumes with the value or `undefined` so later checks can still run.
 
 Import `scoped` from the root for resources, child work and cancellation.
 Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
+
+## Synchronous outcome sequences
+
+| API                                                                | Description                                                         |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| [`firstOf(source)`](composition.md#ordered-fallback-with-firstof)  | Take the first success or return `AllFailed` with ordered errors    |
+| [`collect(source)`](composition.md#partition-a-batch-with-collect) | Partition all outcomes into `{ errors, values }` in encounter order |
+
+Pass a synchronous iterable of outcomes or a zero-argument factory for one.
+The consumers read items once. A generator publishes them with `yield` and
+returns void. A lone `Either` is a step. Put it in an array to publish it.
+
+`firstOf` closes the iterator on a win. If its `return()` suspends during
+cleanup, Yeet keeps closing that iterator and ignores cleanup yields.
+A close that throws fails the search. Both helpers append defects to
+previous errors. A producer defect ends iteration. To capture a throw
+during setup, pass the factory itself.
+
+Arrays passed to `collect` use the batch path below. It also accepts
+promises and thunks and continues observing later jobs after a defect.
 
 ## Concurrency
 

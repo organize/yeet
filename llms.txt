@@ -267,8 +267,10 @@ short-circuiting. Existing Eithers pass through by identity; thunks and promises
 flatten returned Eithers and convert throws/rejections to `Left<Rejected>`. Do
 not `yield*` the result unless you deliberately want to propagate it. Use `all`
 for concurrent tuple inputs,
-`collect(inputs)` to partition independent inputs, `collect(generator)` for sequential yields,
-`validate` to accumulate errors in `ChecksFailed.errors` and `firstOf` for first success or `AllFailed`.
+`collect(array)` to partition independent jobs including promises and thunks.
+`firstOf` and `collect` accept synchronous iterables of outcomes and factories for them.
+`firstOf(stores.values().map(read))` stops on the first success or reports AllFailed.
+`validate` resumes failed domain checks and accumulates errors in ChecksFailed.errors.
 Use `suppressed(error, failures)` only when manually constructing the scoped
 cleanup-failure shape yeet normally creates for you.
 

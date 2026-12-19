@@ -106,7 +106,7 @@ using a language feature or improving inference before adding an operation.
       throws. Compare direct execution, stream callbacks and optimized code.
 - [x] Reject live outcome returns at typed generator boundaries. Check
       extracted helpers in the examples, packed consumer and optimizer.
-- [ ] Separate item collection from delegated steps. Test simpler iterable
-      inputs and decide which existing generator runners earn their place.
+- [x] [Consume iterable outcomes](composition.md#ordered-fallback-with-firstof)
+      and keep resumable checks for dependent domain decisions.
 - [ ] Reconcile direct and composed acquisition against the same ownership
       tests and allocation benchmarks.

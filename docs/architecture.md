@@ -178,12 +178,15 @@ returned outcomes even when there is no visible cleanup in the body.
    checks that sequential, scoped, worker, stream and resource generator
    boundaries reject returned outcomes. Ordinary functions still return
    `Either`. See [the extraction test](#the-extraction-test) for the limit.
-3. **Separate item consumers from step runners.** Try ordinary iterables
-   of outcomes for synchronous `firstOf` and `collect`. Compare early
-   close, laziness and inference against today's generator callbacks.
-   Check if `validate` still earns a separate runner for resumable
-   `check` steps. Keep schema validation with Standard Schema. Avoid a
-   new validator vocabulary.
+3. **Separate item consumers from step runners.** [One loop](../src/combinators.ts)
+   now pulls outcomes for both `firstOf` and `collect`. Generator functions
+   supply a lazy source and remain eligible for inline optimization.
+   [The extraction tests](../src/sequences.test.ts) show why `validate`
+   keeps its runner. A helper can delegate a check, receive a typed budget,
+   skip dependent work on failure and let the caller check the signature.
+   The yielded type carries every possible failure across that extraction.
+   A partition would lose the link between the budget and its use.
+   [Standard Schema](composition.md#parse-with-an-existing-schema) owns parsing.
 4. **Reduce ownership machinery where the language suffices.** Use block
    ownership, then direct scope acquisition, then a reusable description
    only where composition needs it. Compare the same job with all three

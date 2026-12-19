@@ -260,7 +260,7 @@ assert.equal(await receipt(valid), 'Payment failed unexpectedly')
 bank.pay = async () => { throw 'offline' }
 assert.deepEqual(await reimburse(valid), y.left({_tag:'Rejected',cause:'offline'}))
 const claims = [{id:'A', cents:50_000}, {id:'B', cents:50_001}, valid]
-${compose('yield approve(claim)')}
+${compose('claims.values().map(approve)')}
 type Errors = Check<Same<typeof errors, (ReviewRequired | Rejected)[]>>
 assert.deepEqual(values, [50_000,1200])
 assert.deepEqual(errors, [{_tag:'ReviewRequired',id:'B'}])
@@ -308,10 +308,10 @@ assert.deepEqual(ticket, y.right({id:'17',cents:1201}))
 assert.equal(y.outcomeTag(await fare(null)), 'InvalidInput')
 `,
   checks: `
-import type {Either} from '@big-time/yeet'
 ${checked(compose('function authorizePayment'), 'Payment', 'typeof payment')}
-assert.deepEqual(payment, y.left({_tag:'ChecksFailed',errors:['ApprovalRequired','OverBudget']}))
-assert.deepEqual(authorizePayment(true, 700, 700), y.right(700))
+assert.deepEqual(payment, y.left({_tag:'ChecksFailed',errors:['MissingAccount','Unsigned']}))
+assert.deepEqual(authorizePayment(y.right({available:500}), false, 700),y.left({_tag:'ChecksFailed',errors:['OverBudget','Unsigned']}))
+assert.deepEqual(authorizePayment(y.right({available:700}), true, 700), y.right(700))
 `,
   guard: `
 ${compose('function filedBy')}
