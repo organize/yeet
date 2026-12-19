@@ -199,17 +199,17 @@ below are available from the root and `/result`.
 
 Import these from `@big-time/yeet/stream`.
 
-| API                             | Description                                               |
-| ------------------------------- | --------------------------------------------------------- |
-| `bytes(source, options?)`       | Read a bounded byte source into `Uint8Array`              |
-| `text(source, options?)`        | Read and UTF-8 decode a byte source                       |
-| `json(source, options?)`        | Read, decode, and `JSON.parse` a byte source              |
-| `chunks(source, options?)`      | Yield byte chunks as `Either` values                      |
-| `consume(source, options)`      | Drain raw or `Either` streams without success allocations |
-| `collectText(source, options?)` | Drain text deltas and join once                           |
-| `lines(source, options?)`       | Yield UTF-8 lines as `Either` values                      |
-| `ndjson(source, options?)`      | Yield parsed NDJSON records as `Either` values            |
-| `sse(source, options?)`         | Yield server-sent events as `Either` values               |
+| API                             | Description                                                                                         |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `bytes(source, options?)`       | Read a bounded byte source into `Uint8Array`                                                        |
+| `text(source, options?)`        | Read and UTF-8 decode a byte source                                                                 |
+| `json(source, options?)`        | Read, decode, and `JSON.parse` a byte source                                                        |
+| `chunks(source, options?)`      | Yield byte chunks as `Either` values                                                                |
+| `consume(source, options)`      | Drain raw or `Either` streams with a callback or [generator](streams.md#delegate-work-for-each-row) |
+| `collectText(source, options?)` | Drain text deltas and join once                                                                     |
+| `lines(source, options?)`       | Yield UTF-8 lines as `Either` values                                                                |
+| `ndjson(source, options?)`      | Yield parsed NDJSON records as `Either` values                                                      |
+| `sse(source, options?)`         | Yield server-sent events as `Either` values                                                         |
 
 ## Diagnostics
 

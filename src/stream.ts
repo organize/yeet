@@ -2,6 +2,7 @@ import type { AsyncSequence } from './iteration.ts'
 
 import { type Aborted, aborted } from './async.ts'
 import { type Either, Left, Right, left, right } from './either.ts'
+import { runAsync, runSync } from './generator.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import { StreamCloseFailure } from './stream-close.ts'
 
@@ -95,8 +96,15 @@ export type CollectTextOptions = StreamOptions & {
   readonly tee?: ((chunk: string) => void | Promise<void>) | undefined
 }
 
+type Consumed<E> = void | Either<E, unknown>
 export type ConsumeOptions<T, E = never> = StreamOptions & {
-  readonly each: (chunk: T) => void | Left<E> | Promise<void | Left<E>>
+  readonly each: (
+    chunk: T,
+  ) =>
+    | Consumed<E>
+    | PromiseLike<Consumed<E>>
+    | Generator<Either<E, unknown>, Consumed<E>, unknown>
+    | AsyncGenerator<Either<E, unknown>, Consumed<E>, unknown>
 }
 
 export type LineOptions = ByteOptions & {
@@ -131,7 +139,7 @@ type ContinueResult<T> = { readonly done: false; readonly result: T }
 type RaceResult<T> = StopResult | ContinueResult<T>
 type StopState = {
   readonly promise: Promise<Aborted | StreamError> | undefined
-  readonly initial: Aborted | StreamError | undefined
+  current: Aborted | StreamError | undefined
   readonly cleanup: () => Left<StreamReadError> | undefined
 }
 type CloseMode = 'cancel' | 'release'
@@ -149,7 +157,7 @@ const STREAM_DECODE_OPTIONS = { stream: true }
 const NOOP = (): undefined => undefined
 const NO_STOP: StopState = {
   promise: undefined,
-  initial: undefined,
+  current: undefined,
   cleanup: NOOP,
 }
 const STOP_ON_MAPPED_LEFT: MapLinesBehavior = {}
@@ -169,7 +177,7 @@ async function readBytes(
   options: ByteOptions = {},
 ): Promise<Either<Aborted | StreamError, Uint8Array>> {
   const stop = createStopState(options)
-  if (stop.initial !== undefined) return left(stop.initial)
+  if (stop.current !== undefined) return left(stop.current)
 
   const immediate = immediateBytes(source, options)
   if (immediate !== undefined) return stop.cleanup() ?? immediate
@@ -183,14 +191,13 @@ async function readBytes(
 
   let close: CloseMode = 'release'
   let closeReason: unknown
-  const stopPromise = stop.promise
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<unknown>
-      if (stopPromise !== undefined) {
-        const next = await nextOrStop(iterator, stopPromise)
+      if (stop.promise !== undefined) {
+        const next = await nextOrStop(iterator, stop)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -298,8 +305,8 @@ async function* chunksGenerator(
   unknown
 > {
   const stop = createStopState(options)
-  if (stop.initial !== undefined) {
-    yield left(stop.initial)
+  if (stop.current !== undefined) {
+    yield left(stop.current)
     return
   }
 
@@ -319,14 +326,13 @@ async function* chunksGenerator(
   let close: CloseMode = 'release'
   let closeReason: unknown
   let completed = false
-  const stopPromise = stop.promise
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<unknown>
-      if (stopPromise !== undefined) {
-        const next = await nextOrStop(iterator, stopPromise)
+      if (stop.promise !== undefined) {
+        const next = await nextOrStop(iterator, stop)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -388,9 +394,9 @@ export function consume<T = never, E = never, E2 = never>(
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
 /**
- * Drain raw chunks without collecting them. Returning a Left from `each`
- * adds its error to the result. A side-effect-only callback contributes
- * no domain error. Throws and rejections become StreamConsumerError.
+ * Drain raw chunks without collecting them. A returned or delegated Left
+ * stops consumption. Sync and async generators finish cleanup before the
+ * next pull. Throws and rejections become StreamConsumerError.
  */
 export function consume<T, E = never>(
   source: StreamSource<T>,
@@ -412,7 +418,7 @@ async function readConsume<T, E, E2 = never>(
   options: ConsumeOptions<T, E2>,
 ): Promise<Either<Aborted | StreamError | E | E2, void>> {
   const stop = createStopState(options)
-  if (stop.initial !== undefined) return left(stop.initial)
+  if (stop.current !== undefined) return left(stop.current)
 
   const iterator = streamIterator<T | Either<E, T>>(source)
   if (iterator instanceof Left) {
@@ -420,14 +426,13 @@ async function readConsume<T, E, E2 = never>(
   }
   let close: CloseMode = 'release'
   let closeReason: unknown
-  const stopPromise = stop.promise
 
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<T | Either<E, T>>
-      if (stopPromise !== undefined) {
-        const next = await nextOrStop(iterator, stopPromise)
+      if (stop.promise !== undefined) {
+        const next = await nextOrStop(iterator, stop)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -448,22 +453,24 @@ async function readConsume<T, E, E2 = never>(
       }
       const value = item instanceof Right ? item.value : item
 
-      let step: void | Left<E2> | undefined
+      let step: Consumed<E2>
       try {
         const result = options.each(value)
-        step =
-          result === undefined
-            ? undefined
-            : isPromiseLike(result)
-              ? await result
-              : result
+        if (result === undefined) continue
+        if (result instanceof Left || result instanceof Right) step = result
+        else if (isConsumer(result)) {
+          step =
+            Symbol.asyncIterator in result
+              ? await runAsync(result, consumerCompletion)
+              : runSync(result, consumerCompletion)
+        } else step = await result
       } catch (cause) {
         close = 'cancel'
         closeReason = cause
         return left(streamConsumerError(cause))
       }
 
-      if (isLeftValue(step)) {
+      if (step instanceof Left) {
         close = 'cancel'
         closeReason = step.error
         return step
@@ -493,7 +500,7 @@ async function readCollectText<E = never>(
   options: CollectTextOptions = {},
 ): Promise<Either<Aborted | StreamError | E, string>> {
   const stop = createStopState(options)
-  if (stop.initial !== undefined) return left(stop.initial)
+  if (stop.current !== undefined) return left(stop.current)
 
   const iterator = streamIterator<string | Either<E, string>>(source)
   if (iterator instanceof Left) {
@@ -503,7 +510,6 @@ async function readCollectText<E = never>(
   let chars = 0
   let close: CloseMode = 'release'
   let closeReason: unknown
-  const stopPromise = stop.promise
 
   try {
     const maxChars = options.maxChars
@@ -511,8 +517,8 @@ async function readCollectText<E = never>(
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<string | Either<E, string>>
-      if (stopPromise !== undefined) {
-        const next = await nextOrStop(iterator, stopPromise)
+      if (stop.promise !== undefined) {
+        const next = await nextOrStop(iterator, stop)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -716,8 +722,8 @@ async function* mapLinesGenerator<A>(
   unknown
 > {
   const stop = createStopState(options)
-  if (stop.initial !== undefined) {
-    yield left(stop.initial)
+  if (stop.current !== undefined) {
+    yield left(stop.current)
     return
   }
 
@@ -734,15 +740,14 @@ async function* mapLinesGenerator<A>(
   let closeReason: unknown
   let completed = false
   let yieldedError: unknown
-  const stopPromise = stop.promise
   try {
     const decoder = createUtf8Decoder(options)
     const maxLineBytes = options.maxLineBytes
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
       let result: IteratorResult<unknown>
-      if (stopPromise !== undefined) {
-        const next = await nextOrStop(iterator, stopPromise)
+      if (stop.promise !== undefined) {
+        const next = await nextOrStop(iterator, stop)
         if (next.done) {
           close = 'cancel'
           closeReason = cancelReasonFromError(next.error)
@@ -1108,8 +1113,25 @@ function asByteChunk(chunk: unknown): Either<StreamError, Uint8Array> {
   return bytes === undefined ? left(invalidChunk(chunk)) : right(bytes)
 }
 
-function isLeftValue(value: unknown): value is Left<unknown> {
-  return value instanceof Left
+function isConsumer<T>(
+  value: T,
+): value is Extract<T, Generator | AsyncGenerator> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'next' in value &&
+    'return' in value &&
+    'throw' in value
+  )
+}
+
+const consumerCompletion = {
+  finish(value: unknown) {
+    return value instanceof Left ? value : RIGHT_VOID
+  },
+  defect(cause: unknown) {
+    return left(streamConsumerError(cause))
+  },
 }
 
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
@@ -1121,7 +1143,7 @@ function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
 }
 
 function stopped(error: Aborted | StreamError): StopState {
-  return { promise: undefined, initial: error, cleanup: NOOP }
+  return { promise: undefined, current: error, cleanup: NOOP }
 }
 
 function createStopState(options: StreamOptions): StopState {
@@ -1131,11 +1153,15 @@ function createStopState(options: StreamOptions): StopState {
     if (signal?.aborted) return stopped(aborted(signal.reason))
 
     const { promise, resolve } = Promise.withResolvers<Aborted | StreamError>()
+    function fail(error: Aborted | StreamError) {
+      state.current ??= error
+      resolve(error)
+    }
     const onAbort = () => {
       try {
-        resolve(aborted(signal?.reason))
+        fail(aborted(signal?.reason))
       } catch (cause) {
-        resolve(streamReadError(cause))
+        fail(streamReadError(cause))
       }
     }
     const cleanup = () => {
@@ -1146,17 +1172,21 @@ function createStopState(options: StreamOptions): StopState {
       }
       return undefined
     }
+    const state: StopState = { promise, current: undefined, cleanup }
     try {
       signal?.addEventListener('abort', onAbort, { once: true })
       if (error !== undefined) {
-        const failed = (cause: unknown) => resolve(streamExternalError(cause))
+        const failed = (cause: unknown) => fail(streamExternalError(cause))
         error.then(failed, failed)
       }
     } catch (cause) {
       cleanup()
       return stopped(streamExternalError(cause))
     }
-    return { promise, initial: undefined, cleanup }
+    // A foreign thenable can settle during registration, before a reader
+    // exists to detach the listener in its finally block.
+    if (state.current) cleanup()
+    return state
   } catch (cause) {
     return stopped(streamReadError(cause))
   }
@@ -1164,9 +1194,12 @@ function createStopState(options: StreamOptions): StopState {
 
 async function nextOrStop<T>(
   iterator: AsyncIterator<T>,
-  stop: Promise<Aborted | StreamError>,
+  stop: StopState,
 ): Promise<RaceResult<IteratorResult<T>>> {
-  const result = await Promise.race([iterator.next(), stop])
+  // A callback or a yielded chunk may have suspended while cancellation
+  // won. Starting another pull here could block iterator.return() forever.
+  if (stop.current) return { done: true, error: stop.current }
+  const result = await Promise.race([iterator.next(), stop.promise!])
   return isStopError(result)
     ? { done: true, error: result }
     : { done: false, result }

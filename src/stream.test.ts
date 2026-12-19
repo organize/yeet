@@ -403,6 +403,157 @@ describe('consume', () => {
     }
   })
 
+  it('drives each generator to completion before pulling another outcome', async () => {
+    const events: string[] = []
+    const denied = left({ _tag: 'Denied' })
+    async function* rows() {
+      try {
+        yield right(1)
+        events.push('next')
+        yield right(2)
+        yield left('source')
+      } finally {
+        events.push('close')
+      }
+    }
+    const result = await consume(rows(), {
+      async *each(row) {
+        expectTypeOf(row).toEqualTypeOf<number>()
+        try {
+          const value = yield* row === 1 ? right(row) : denied
+          await Promise.resolve()
+          events.push(String(value))
+        } finally {
+          await Promise.resolve()
+          events.push('release')
+        }
+      },
+    })
+    expectTypeOf(result).toEqualTypeOf<
+      Either<Aborted | StreamError | 'source' | typeof denied.error, void>
+    >()
+    expect(result).toBe(denied)
+    expect(events).toEqual(['1', 'release', 'next', 'release', 'close'])
+  })
+
+  it('infers both returned and delegated failures from sync callbacks', async () => {
+    const result = await consume(stringChunks(['ok', 'stop']), {
+      *each(chunk) {
+        expectTypeOf(chunk).toEqualTypeOf<string>()
+        if (!chunk) yield* left('empty')
+        if (chunk === 'stop') return left('stop')
+        return undefined
+      },
+    })
+    expectTypeOf(result).toEqualTypeOf<
+      Either<Aborted | StreamError | 'empty' | 'stop', void>
+    >()
+    expect(result).toEqual(left('stop'))
+  })
+
+  it('accepts pending outcomes without widening a successful drain', async () => {
+    const result = await consume(stringChunks(['ok']), {
+      each: async (value) => right(value.length),
+    })
+    expectTypeOf(result).toEqualTypeOf<Either<Aborted | StreamError, void>>()
+    expect(result).toEqual(right(undefined))
+  })
+
+  it('classifies generator defects and drains enclosing cleanup on failure', async () => {
+    const events: string[] = []
+    const result = await consume(stringChunks(['ok']), {
+      async *each() {
+        try {
+          try {
+            yield* left('primary')
+          } finally {
+            yield* left('secondary')
+          }
+        } finally {
+          await Promise.resolve()
+          events.push('closed')
+        }
+      },
+    })
+    expect(events).toEqual(['closed'])
+    expect(result).toEqual(
+      left({
+        _tag: 'StreamConsumerError',
+        cause: {
+          _tag: 'Suppressed',
+          error: 'primary',
+          suppressed: ['secondary'],
+        },
+      }),
+    )
+    const defect = await consume(stringChunks(['ok']), {
+      async *each(value) {
+        yield* right(value)
+        throw 'offline'
+      },
+    })
+    expect(defect).toEqual(
+      left({ _tag: 'StreamConsumerError', cause: 'offline' }),
+    )
+  })
+
+  it.each(['abort', 'external'])(
+    'joins the consumer without pulling again after %s',
+    async (mode) => {
+      const parent = new AbortController()
+      const external = Promise.withResolvers<unknown>()
+      const events: string[] = []
+      async function* source() {
+        try {
+          yield 1
+          events.push('unexpected pull')
+          yield 2
+        } finally {
+          events.push('closed')
+        }
+      }
+      const result = await consume(source(), {
+        signal: parent.signal,
+        error: external.promise,
+        async *each(n) {
+          yield* right(n)
+          if (mode === 'abort') parent.abort('stop')
+          else external.resolve('stop')
+          await Promise.resolve()
+          events.push('finished')
+        },
+      })
+      expect(events).toEqual(['finished', 'closed'])
+      expect(result).toEqual(
+        left(
+          mode === 'abort'
+            ? { _tag: 'Aborted', reason: 'stop' }
+            : { _tag: 'StreamExternalError', cause: 'stop' },
+        ),
+      )
+    },
+  )
+
+  it('detaches cancellation when an external thenable settles during setup', async () => {
+    const { signal } = new AbortController()
+    const result = await consume(stringChunks(['unread']), {
+      signal,
+      error: {
+        // oxlint-disable-next-line unicorn/no-thenable -- deliberately synchronous settlement
+        async then(resolve) {
+          return resolve!('offline')
+        },
+      },
+      each() {
+        throw new Error('unexpected pull')
+      },
+    })
+    expect(result).toEqual(
+      left({ _tag: 'StreamExternalError', cause: 'offline' }),
+    )
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+  })
+
   it('can be stopped by an external error promise', async () => {
     let closed = false
     const iterator: AsyncIterator<string> = {

@@ -21,7 +21,7 @@ import {
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
-import { ndjson, sse, type StreamError } from '../src/stream.ts'
+import { consume, ndjson, sse, type StreamError } from '../src/stream.ts'
 
 // The Last Ferry to Yesterday
 //
@@ -418,15 +418,18 @@ async function refundDesk(
       (row, worker, index) => processClaim(shift, row, worker, index),
     )
 
-    for await (const { result } of jobs) {
-      const receipt = yield* result
-      if (!receipt) continue
+    yield* consume(jobs, {
+      signal,
+      *each({ result }) {
+        const receipt = yield* result
+        if (!receipt) return
 
-      assert.ok(shift.officeOpen)
-      shift.books.journal.set(receipt.id, receipt.cents)
-
-      if (receipt.id === ticketIds.filedReceipt) reportReady(shift, receipt.id)
-    }
+        assert.ok(shift.officeOpen)
+        shift.books.journal.set(receipt.id, receipt.cents)
+        if (receipt.id === ticketIds.filedReceipt)
+          reportReady(shift, receipt.id)
+      },
+    })
 
     return shift.books.journal.size
   })

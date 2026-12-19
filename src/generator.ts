@@ -5,8 +5,17 @@ export function finishEither(ret: unknown): Either<any, any> {
   return isEither(ret) ? ret : right(ret)
 }
 
+// Stream callbacks discard successful values and classify their own
+// defects. Both consumers share delegation and iterator unwinding.
+type Completion = {
+  finish: (value: unknown) => Either<unknown, unknown>
+  defect: (cause: unknown) => Left<unknown>
+}
+const sequential: Completion = { finish: finishEither, defect: toRejectedLeft }
+
 export function runSync<Eff extends Either<any, any>, Ret>(
   gen: Generator<Eff, Ret, unknown>,
+  completion: Completion = sequential,
 ): Either<any, any> {
   let next = gen.next()
   while (!next.done) {
@@ -16,16 +25,17 @@ export function runSync<Eff extends Either<any, any>, Ret>(
       if (closed.done && !(closed.value instanceof Left)) return eff
       const failures = drainSync(gen, closed)
       return failures.length
-        ? toRejectedLeft(suppressed(eff.error, failures))
+        ? completion.defect(suppressed(eff.error, failures))
         : eff
     }
     next = gen.next(eff.value)
   }
-  return finishEither(next.value)
+  return completion.finish(next.value)
 }
 
 export async function runAsync<Eff extends Either<any, any>, Ret>(
   gen: AsyncGenerator<Eff, Ret, unknown>,
+  completion: Completion = sequential,
 ): Promise<Either<any, any>> {
   try {
     let next = await gen.next()
@@ -36,14 +46,14 @@ export async function runAsync<Eff extends Either<any, any>, Ret>(
         if (closed.done && !(closed.value instanceof Left)) return eff
         const failures = await drainAsync(gen, closed)
         return failures.length
-          ? toRejectedLeft(suppressed(eff.error, failures))
+          ? completion.defect(suppressed(eff.error, failures))
           : eff
       }
       next = await gen.next(eff.value)
     }
-    return finishEither(next.value)
+    return completion.finish(next.value)
   } catch (cause) {
-    return toRejectedLeft(cause)
+    return completion.defect(cause)
   }
 }
 

@@ -302,6 +302,17 @@ ${checked(concurrency('const result = await deadline'), 'Timed', 'typeof result'
 assert.deepEqual(result,y.right({id:claimId}))
 assert.equal(calls,2)
 `,
+  consumeRows: `
+import type {Either, Aborted} from '@big-time/yeet'
+import type {InvalidInput} from '@big-time/yeet/schema'
+import type {StreamError} from '@big-time/yeet/stream'
+${checked(stream('function importClaims'), 'ImportResult', 'ReturnType<typeof importClaims>')}
+const rows = [{id:'first', cents:12}, {id:'bad'}, {id:'last', cents:10}]
+const source = new Response(rows.map(row=>JSON.stringify(row)).join('\\n'))
+const result = await importClaims(source, new AbortController().signal)
+assert.equal(y.outcomeTag(result), 'InvalidInput')
+assert.deepEqual([...ledger],[['first',12]])
+`,
   stream: `
 import type {StreamError} from '@big-time/yeet/stream'
 ${checked(stream('function readClaims'), 'Feed', 'ReturnType<typeof readClaims>')}

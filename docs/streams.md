@@ -116,6 +116,38 @@ const result = await consume(generation.textStream, {
 // result: Either<Aborted | StreamError | 'QuotaReached', void>
 ```
 
+## Delegate work for each row
+
+When a bad row should stop the import, delegate directly inside `each`.
+The source supplies the unwrapped success value. The schema supplies the
+type of `claim`.
+
+```ts
+import { parse } from '@big-time/yeet/schema'
+import { consume, ndjson } from '@big-time/yeet/stream'
+import { z } from 'zod'
+
+const claimSchema = z.object({ id: z.string(), cents: z.number().int() })
+const ledger = new Map<string, number>()
+
+function importClaims(response: Response, signal: AbortSignal) {
+  return consume(ndjson(response, { signal }), {
+    signal,
+    async *each(row) {
+      const claim = yield* parse(claimSchema, row)
+      ledger.set(claim.id, claim.cents)
+    },
+  })
+}
+// importClaims(…) → OutcomePromise<Either<Aborted | StreamError | InvalidInput | Rejected, void>>
+```
+
+A synchronous `*each` works too. A returned or delegated `Left` stops the
+drain. A successful return value is discarded. Yeet waits for the callback
+and its `finally` blocks before pulling again. Forward the signal to pending
+I/O inside the callback so cancellation can interrupt it. Earlier writes
+remain visible if a later record fails.
+
 ## Structured streams
 
 An expense feed can recover from a malformed record and still stop on a broken
