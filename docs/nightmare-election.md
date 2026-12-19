@@ -1,6 +1,6 @@
-[← Nightmares](nightmares.md) · [Executable source](../examples/nightmare-viii.mts) · [Reading a trace](diagnostics.md)
+[← Nightmares](nightmares.md) · [Executable source](../examples/nightmare-election.mts) · [Reading a trace](diagnostics.md)
 
-# Nightmare VIII: The Office of Premature Congratulations
+# The Office of Premature Congratulations
 
 The mayor believes the first duty of an elected official is to thank the
 electorate promptly. Last year the thank-you telegrams went out at 9.03 pm.
@@ -11,25 +11,17 @@ At 8.59 the Harbour, Hill and Heath vans are loaded. The returning officer
 calls for a recount. Nobody has left the yard. So why does the duty clerk
 have only 24 of the 36 telegrams?
 
-```mermaid
-flowchart TD
-  Office[Dispatch office] --> Vans[Three vans in parallel]
-  Vans --> Print[Three printers per van]
-  Print --> Ribbon{Address 7?}
-  Ribbon -->|First attempt| Replace[Replace ribbon and retry]
-  Replace --> Pack
-  Ribbon -->|Otherwise| Pack[Pack twelve telegrams]
-  Pack --> Ready[Wait for all three vans]
-  Ready -->|Clear to leave| Deliver[Deliver all 36]
-  Ready -->|Recount| Recall[Calling van returns its sack]
-  Recall --> Cancel[Cancel the two other routes]
-  Cancel --> Clear[Second sack returned]
-  Cancel --> Jam[Rear door jammed]
-  Jam --> Inspect[Inspect the pending release]
-  Inspect --> Pry[Recover last sack and bend crowbar]
-  Clear --> Log[File incident report]
-  Pry --> Log
-```
+## The last count before the door opens
+
+| Van     | Last instruction            | Back at the office |
+| ------- | --------------------------- | -----------------: |
+| Harbour | Called the recount          |                 12 |
+| Hill    | Cancelled, rear door jammed |                  0 |
+| Heath   | Cancelled, sack returned    |                 12 |
+
+The clerk needs to identify the missing sack **while the operation is
+still running**. Waiting for the final error would mean waiting for the
+clerk to find the van and open its door.
 
 ## Count the sacks
 
@@ -39,10 +31,10 @@ for a turn. Each printer pool can get three letters ahead. The seventh
 address on each route needs a fresh ribbon, giving the office 39 print
 attempts and exactly 36 distinct envelopes.
 
-Run the Harbour recount and read from the bottom up.
+Run the Harbour recount. The program prints a live snapshot filtered to the vans and their releases, then the final report.
 
 ```sh
-node examples/nightmare-viii.mts Harbour
+node examples/nightmare-election.mts Harbour
 ```
 
 Find the running `release` in the pending list. Its start event points to
@@ -75,4 +67,4 @@ shift gets the all-clear and delivers every letter. The program runs each
 shift with tracing off and on, comparing the complete outcome, attempts,
 deliveries and returns. Every recording must finish with no pending work.
 
-[← Nightmares](nightmares.md) · [Replay a schedule](testing.md#concurrency)
+[Previous · The museum](nightmare-museum.md) · [Next · The ferry](nightmare-ferry.md)

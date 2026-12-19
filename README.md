@@ -219,6 +219,6 @@ in the Bun fixture.
 - [Choose how failures travel](docs/composition.md). Recover a missing receipt, collect every form error or try the next supplier.
 - [Send a result over the wire](docs/serialization.md). Tell a valid refusal from a malformed response.
 - [Measure the cost](docs/benchmarks.md). Compare tracing on and off, or see what the optional optimizer removes.
-- [Read a Nightmare](docs/nightmares.md). Start with [Quarterly Synergy Reconciliation](docs/nightmare-i.md), where eight GPUs arrive under “ergonomic stationery” and rollback has a little incident of its own.
+- [Run a Nightmare](docs/nightmares.md). Replay a duplicate ticket sale, find twelve missing telegrams or restart a refund desk after the bank has already paid.
 
 [Documentation](docs/README.md) · [Testing and replay](docs/testing.md) · [MIT license](LICENSE)

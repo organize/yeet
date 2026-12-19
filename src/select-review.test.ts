@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { it } from 'vitest'
 
-import { attempt, ensure, left, right, scoped } from '../src/index.ts'
-import { sse } from '../src/stream.ts'
+import { attempt, ensure, left, right, scoped } from './index.ts'
+import { sse } from './stream.ts'
 
 // City Hall hired a model to write its own retraction. The wire service
 // bills per token. Legal has approved exactly one word of the draft.
@@ -146,10 +147,7 @@ async function edition(mode: 'stop' | 'blackout' | 'recall' | 'stale') {
   }
 }
 
-await edition('stop')
-await edition('recall')
-await edition('blackout')
-await edition('stale')
-console.log(
-  'The Reviewer Said Stop. City Hall retracts “Oops.” The ticker and the lock have filed separate complaints.',
-)
+it('stops a metered stream on an editorial decision', async () => {
+  for (const mode of ['stop', 'recall', 'blackout', 'stale'] as const)
+    await edition(mode)
+})

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { it } from 'vitest'
 
-import { attempt, left, right, scoped } from '../src/index.ts'
-import { ndjson } from '../src/stream.ts'
+import { attempt, left, right, scoped } from './index.ts'
+import { ndjson } from './stream.ts'
 
 // The Ministry of Paperless Government has ordered 10,000 copies of
 // “How to cancel a print job”. Only the lease holder may put ink on paper.
@@ -215,16 +216,14 @@ const orders: Order[] = [
   [3, 1, 2],
   [3, 2, 1],
 ]
-for (const ending of ['lost', 'offline', 'evacuate'] as const) {
-  for (const order of orders) {
-    await run(ending, order, 1)
-    await run(ending, order, 3)
+it('orders cleanup failures by worker across 36 lease interruptions', async () => {
+  for (const ending of ['lost', 'offline', 'evacuate'] as const) {
+    for (const order of orders) {
+      await run(ending, order, 1)
+      await run(ending, order, 3)
+    }
   }
-  console.log(
-    `${ending}: 12 schedules. Zero pages printed. 9,997 orders unread. Three maintenance tickets per incident.`,
-  )
-}
-await run('print', [1, 2, 3], 1)
-console.log(
-  'The Printer Lost Its Lease. Control run printed all 60 cancellation instructions.',
-)
+})
+it('prints the full queue while the lease holds', async () => {
+  await run('print', [1, 2, 3], 1)
+})

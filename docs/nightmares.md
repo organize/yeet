@@ -1,100 +1,54 @@
-[Guide](README.md) · [API reference](reference.md)
+[Guide](README.md) · [Testing and replay](testing.md)
 
 # Nightmares
 
-A Nightmare is an executable incident report. Give several parts of yeet
-a job to do together, then arrange for something to go wrong at the least
-convenient moment. A little institutional absurdity helps.
+Three incidents, each with a question you can answer by running the code.
+Start with a race that fits on one receipt. End with a ferry full of
+passengers who would quite reasonably like their money back.
 
-New to Yeet? Start with [the expense report](nightmare-i.md).
-For a smaller question about cleanup, try [the shared connection](nightmare-ii.md).
-For a full shutdown, restart and audit, [the ferry](nightmare-vii.md) sails
-twice a year, both times on the same evening.
-
-Each report links to its executable source. [Run a case](#run-them) to see
-what actually happened before reading the post-mortem.
-
-## I. Quarterly Synergy Reconciliation
-
-Finance has filed eight GPUs under ergonomic stationery. When a live demo
-stops the batch and the GPU rollback fails, what survives a JSON round trip?
-
-[Incident report](./nightmare-i.md) · [Executable source](../examples/nightmare-i.mts)
-
-## II. The Connection Has Tenure
-
-Four workers share a connection that turns poisonous on release. Can the
-last worker finish cleaning up before somebody pulls the plug?
-
-[Incident report](./nightmare-ii.md) · [Executable source](../examples/nightmare-ii.mts)
-
-## III. The Backlog That Never Opened
-
-A passenger has checked in the baggage carousel. With four tickets out
-and one bag delivered, how far into the backlog did dispatch get?
-
-[Incident report](./nightmare-iii.md) · [Executable source](../examples/nightmare-iii.mts)
-
-## IV. The Reviewer Said Stop
-
-City Hall retracts “Oops.” How much did the model bill for, and what
-exactly made it into print?
-
-[Incident report](./nightmare-iv.md) · [Executable source](../examples/nightmare-iv.mts)
-
-## V. The Auditor Only Read the Header
-
-The museum is archiving 10,000 pages of blank paper. How can three
-blocks be waiting for tape when the queue only holds two?
-
-[Incident report](./nightmare-v.md) · [Executable source](../examples/nightmare-v.mts)
-
-## VI. The Printer Lost Its Lease
-
-The Ministry of Paperless Government has 36 ways to print nothing. Why
-does the technician insist the maintenance tickets are out of order?
-
-[Incident report](./nightmare-vi.md) · [Executable source](../examples/nightmare-vi.mts)
-
-## VII. The Last Ferry to Yesterday
-
-The ferry sold a second New Year's Eve. The bank says two refunds went
-through. The purser can produce one receipt. Can the next shift start
-again at line one without paying anyone twice?
-
-[Incident report](./nightmare-vii.md) · [Executable source](../examples/nightmare-vii.mts)
-
-## VIII. The Office of Premature Congratulations
-
-The polls have barely closed. Three vans are ready and the recount is in.
-Can the duty clerk find the missing twelve telegrams before anyone delivers one?
-
-[Incident report](./nightmare-viii.md) · [Executable source](../examples/nightmare-viii.mts)
+| When you arrive                             | What you know                           | What you have to prove                              |
+| ------------------------------------------- | --------------------------------------- | --------------------------------------------------- |
+| [Before the next sale](nightmare-museum.md) | Two desks printed ticket #1             | The same race can't issue a duplicate after the fix |
+| [During a recount](nightmare-election.md)   | Three vans stopped, two sacks came back | Which van is stuck and what stopped the convoy      |
+| [After a restart](nightmare-ferry.md)       | Two refunds issued, one receipt filed   | Every passenger gets exactly one refund             |
 
 ## Run them
 
-From the repository root, run `bun install` and `bun run build`. Choose a
-case by its Roman numeral. To catch the ferry on either runtime, run
+From the repository root, run `bun install`. These programs import the
+local source. Each command runs on Node 26+ or with `bun` in place of
+`node`. Every case checks its own answers.
+
+### The Museum of Unique Objects
 
 ```sh
-node examples/nightmare-vii.mts
-bun examples/nightmare-vii.mts
+node examples/nightmare-museum.mts trace
 ```
 
-To replay every incident on Node, run
+Both desks report success. Look for the two reservations before the first
+print. Then watch the program replay the same choices with one increment
+moved across an `await`.
+
+[Read the incident](nightmare-museum.md) · [Inspect the program](../examples/nightmare-museum.mts)
+
+### The Office of Premature Congratulations
 
 ```sh
-for report in examples/nightmare-*.mts; do node "$report" || break; done
+node examples/nightmare-election.mts Harbour
 ```
 
-The examples live in the repository. The npm tarball has suffered enough.
+The mayor has a crowbar and twelve missing telegrams. Read the pending
+operations before you read the final report. Which van should he open?
 
-## Write a Nightmare
+[Read the incident](nightmare-election.md) · [Inspect the program](../examples/nightmare-election.mts)
 
-When adding a case, start with what someone would have to explain the next
-morning. Which writes escaped? Who was still holding the connection? How
-much of the backlog did we touch? Make those answers assertions. Put real
-work in flight before triggering the incident, use explicit handshakes to
-replay it, and include a control that would catch a system that simply
-stopped doing work. Keep isolated API examples in the reference and unit
-tests.
+### The Last Ferry to Yesterday
+
+```sh
+node examples/nightmare-ferry.mts recall/312/123
+```
+
+The cable broke after the bank credited the second passenger. Follow
+that passenger through shutdown and restart. Drop the argument to run
+all 108 interruptions and compare every transfer with a clean shift.
+
+[Read the incident](nightmare-ferry.md) · [Inspect the program](../examples/nightmare-ferry.mts)

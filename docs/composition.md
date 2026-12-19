@@ -194,7 +194,7 @@ function fare(input: unknown) {
 A schema can itself produce an outcome. Parsing a valid error envelope
 with `eitherSchema` gives `Right(Left(error))`. The outer result says
 whether the message was readable. The inner one says whether the operation
-succeeded. [The ferry's claims desk](nightmare-vii.md) uses this distinction.
+succeeded. [The ferry's claims desk](nightmare-ferry.md) uses this distinction.
 
 ## Accumulate errors with `validate`
 
@@ -301,7 +301,7 @@ const refund = await either(async function* () {
 // refund: Either<DisputedFare | ReceiptLost | Rejected, Ticket>
 ```
 
-In [the ferry](nightmare-vii.md), a broken cable becomes `ReceiptLost`
+In [the ferry](nightmare-ferry.md), a broken cable becomes `ReceiptLost`
 and can be retried. A returned `DisputedFare` skips the mapper. To keep
 either outcome as data, use `capture` or wrap it explicitly in `right`.
 

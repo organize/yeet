@@ -15,7 +15,7 @@ of the failure path. For shipped changes see the [release notes](https://github.
 - [x] [Benchmark](benchmarks.md#diagnostics-under-load) latency, allocation
       and retained heap on Node and Bun.
 - [x] [Compare 414 schedules](testing.md#concurrency) with tracing enabled
-      and disabled. Follow a blocked release in [Nightmare VIII](nightmare-viii.md).
+      and disabled. Follow a blocked release in [the election recount](nightmare-election.md).
 
 ### Scheduling and replay
 

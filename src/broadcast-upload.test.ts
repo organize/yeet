@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
+import { it } from 'vitest'
 
-import { attempt, either, left, right, scoped } from '../src/index.ts'
+import { attempt, either, left, right, scoped } from './index.ts'
 
 // The museum has digitized its collection of blank paper. The auditor
 // approves the header, the archivist signs every byte, and a tape drive
@@ -168,9 +169,6 @@ async function upload(mode: 'archive' | 'forgery' | 'full') {
   }
 }
 
-await upload('archive')
-await upload('forgery')
-await upload('full')
-console.log(
-  'The Auditor Only Read the Header. 10,000 blank pages authenticated. The animated GIF of the curator was declined.',
-)
+it('bounds an upload with a retiring reader', async () => {
+  for (const mode of ['archive', 'forgery', 'full'] as const) await upload(mode)
+})

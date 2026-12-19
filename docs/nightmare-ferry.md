@@ -1,6 +1,6 @@
-[← Nightmares](./nightmares.md) · [How retries release resources](concurrency.md#deadlines-and-retries)
+[← Nightmares](nightmares.md) · [Executable source](../examples/nightmare-ferry.mts) · [How retries release resources](concurrency.md#deadlines-and-retries)
 
-# Nightmare VII: The Last Ferry to Yesterday
+# The Last Ferry to Yesterday
 
 The International Date Line Ferry sells a second New Year's Eve. Have
 dinner, count down to midnight, board the ferry and do it all again.
@@ -13,7 +13,11 @@ Somebody has put a yellow sticky note on the terminal.
 
 > Start again from the top. Mind the second passenger.
 
-[Read the executable source.](../examples/nightmare-vii.mts)
+Run one interruption and its restart.
+
+```sh
+node examples/nightmare-ferry.mts recall/312/123
+```
 
 ## Two shifts, one missing receipt
 
@@ -127,13 +131,7 @@ current bulletin arrive.
 
 ## The order in which things fell apart
 
-Run one incident with its dispatch log.
-
-```sh
-node examples/nightmare-vii.mts recall/312/123
-```
-
-The harbour recalls the refund authorization for `NYE-2`. After seat 0,
+In `recall/312/123`, the harbour recalls the refund authorization for `NYE-2`. After seat 0,
 the manifest lists seats **3, 1, 2**. The test makes the connections
 release in order **1, 2, 3**. Seat 2 opens late and goes straight back
 unused. Seat 1's receipt spool jams first. Seat 3's drawer sticks last.
@@ -176,8 +174,8 @@ The remaining 1,200 cents have been referred to a human.
 ## Run the whole night
 
 ```sh
-node examples/nightmare-vii.mts
-bun examples/nightmare-vii.mts
+node examples/nightmare-ferry.mts
+bun examples/nightmare-ferry.mts
 ```
 
 Each of the six manifest orders runs against all six release orders
@@ -192,3 +190,5 @@ every transfer against its statement and check the statement against
 the fare list. A map alone could hide a second payment under the same key.
 
 Sixty-four passengers. 78,816 cents. One New Year's Eve apiece.
+
+[Previous · The election](nightmare-election.md) · [All Nightmares](nightmares.md)

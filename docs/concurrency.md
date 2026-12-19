@@ -278,10 +278,9 @@ For example, after narrowing to `Suppressed`, a caller can narrow its
 `error` field to the checkout error raised by the body or to either
 acquisition error.
 
-That ordering is exercised end-to-end by
-[Nightmare II](./nightmare-ii.md): four bounded children share one outer
-connection, touch it during abort teardown, and turn any early release into a
-tagged defect in the final memo.
+The [ownership test](../src/scope-ownership.test.ts) shares one connection
+across four workers. Each worker uses the connection during teardown.
+Poisoning it early makes the remaining workers report a cleanup failure.
 
 Cancellation remains cooperative. A factory that ignores its signal and never
 settles can keep the scope waiting forever.
@@ -588,7 +587,7 @@ const result = await scoped(async function* (signal) {
 ```
 
 Each worker closes its session before its completion reaches the loop.
-The [print queue](nightmare-vi.md) also tests the case where a resource
+The [print queue test](../src/fork-each-lease.test.ts) also tests the case where a resource
 arrives after its worker has been cancelled.
 
 Each completion is `{ item, index, result }`, so out-of-order work never loses
@@ -676,7 +675,7 @@ const upload = await scoped(request.signal, async function* (signal) {
 
 A consumer can return a value or an `Either`, synchronously or asynchronously. Successful values retain their consumer names. Breaking out of a branch loop or returning from its consumer retires that branch. A consumer failure or source rejection cancels the group. Pass the supplied signal into blocking I/O so pending operations can finish during teardown.
 
-Choose a positive safe integer for `maxLag`. It bounds the number of unread items per active consumer. A full branch pauses source pulls until it reads or retires. Each consumer can also be processing an item, and upstream buffering has its own limits. An empty consumer object succeeds without opening the source. [Executable upload example](../examples/nightmare-v.mts)
+Choose a positive safe integer for `maxLag`. It bounds the number of unread items per active consumer. A full branch pauses source pulls until it reads or retires. Each consumer can also be processing an item, and upstream buffering has its own limits. An empty consumer object succeeds without opening the source. [See the upload test](../src/broadcast-upload.test.ts).
 
 ## The reviewer gets a turn
 

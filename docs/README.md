@@ -48,6 +48,6 @@ TypeScript control flow between steps.
 
 The [API reference](reference.md) groups exports by job. The [Nightmares](nightmares.md)
 are complete programs with assertions. For the full tour, board
-[The Last Ferry to Yesterday](nightmare-vii.md). Bring your receipt.
+[The Last Ferry to Yesterday](nightmare-ferry.md). Bring your receipt.
 
 [Testing and replay](testing.md) · [What’s new in 0.11](releases/v0.11.0.md) · [Release notes](https://github.com/organize/yeet/releases)

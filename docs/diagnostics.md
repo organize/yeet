@@ -239,5 +239,5 @@ stack traces, resources and raw abort reasons. Treat labels, tags and input name
 For long-running jobs, choose a bounded capacity. Without a traced signal, the runtime creates no events. The recorder
 and renderer ship together in the optional diagnostics entry point.
 
-[Follow a blocked release in Nightmare VIII](nightmare-viii.md) ·
+[Follow a blocked release in the election recount](nightmare-election.md) ·
 [Compare recording costs on Node and Bun](benchmarks.md#diagnostics-under-load)

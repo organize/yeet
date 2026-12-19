@@ -215,7 +215,7 @@ warmups. Lower is faster.
 | Inline the credit producer |  22.4 | 23.7 |
 
 Generator lowering accounts for most of the difference. This fixture isolates
-a synchronous bank operation. [The whole ferry](nightmare-vii.md) also pays for
+a synchronous bank operation. [The whole ferry](nightmare-ferry.md) also pays for
 streaming, scheduling, cancellation and cleanup.
 
 ## Wrapped async attempts

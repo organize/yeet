@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { it } from 'vitest'
 
-import { attempt, left, right, scoped } from '../src/index.ts'
+import { attempt, left, right, scoped } from './index.ts'
 
 // The baggage carousel has a 100-bag shift. Oversized luggage goes first.
 // A passenger has checked in the carousel itself.
@@ -108,9 +109,6 @@ async function dispatch(mode: 'shift' | 'stop' | 'jam') {
   }
 }
 
-await dispatch('stop')
-await dispatch('jam')
-await dispatch('shift')
-console.log(
-  'The Backlog That Never Opened. Three tickets returned, one label eaten. Fresh luggage stayed upstairs.',
-)
+it('limits pulls from concatenated queues', async () => {
+  for (const mode of ['stop', 'jam', 'shift'] as const) await dispatch(mode)
+})

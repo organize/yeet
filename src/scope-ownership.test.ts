@@ -1,5 +1,7 @@
+import { it, expect } from 'vitest'
+
 // oxlint-disable typescript/no-unnecessary-condition
-import { type Either, scoped, left, isLeft, outcomeTag } from '../src/index.ts'
+import { type Either, scoped, left, isLeft, outcomeTag } from './index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -21,65 +23,30 @@ type SweepRow = {
 type QueueOrder = 'abort-first' | 'operation-first'
 
 const workerCount = 4
-const healthy = await runOwnershipScenario(false)
-const poisoned = await runOwnershipScenario(true)
-const teardown = healthy.events.filter((event) => event.startsWith('teardown'))
-const releaseWasLast = healthy.events.at(-1) === 'release connection'
-const poisonedWorkers = poisoned.defects.map(({ worker }) => worker)
 
-console.log(`
-NIGHTMARE II: THE CONNECTION HAS TENURE
-
-OWNERSHIP MEMO
-  result                 : ${outcomeTag(healthy.result)}
-  children started       : ${healthy.started}
-  children torn down     : ${teardown.length}
-  connection released    : ${healthy.events.includes('release connection') ? 'yes' : 'no'}
-  release happened last  : ${releaseWasLast ? 'yes' : 'NO'}
-  used after release     : ${healthy.defects.length === 0 ? 'none' : JSON.stringify(healthy.defects)}
-
-POISONED CONTROL
-  poison before shutdown : yes
-  result                 : ${outcomeTag(poisoned.result)}
-  used after release     : ${poisonedWorkers.length === 0 ? 'NONE. THE ALARM IS DECORATIVE.' : `workers ${poisonedWorkers.join(', ')}`}
-`)
-
-const abortFirst = await runSweep('abort-first')
-const operationFirst = await runSweep('operation-first')
-
-console.log('ACQUISITION ABORT WINDOW')
-printSweep('abort queued first (adversarial)', abortFirst)
-printSweep('operation queued first', operationFirst)
-
-if (
-  !isLeft(healthy.result) ||
-  outcomeTag(healthy.result) !== 'LiveDemoDetected' ||
-  !isLeft(poisoned.result) ||
-  outcomeTag(poisoned.result) !== 'Suppressed' ||
-  poisonedWorkers.join(',') !== '1,2,3' ||
-  teardown.length !== workerCount ||
-  !releaseWasLast ||
-  healthy.defects.length !== 0 ||
-  [...abortFirst, ...operationFirst].some(
-    (row) => row.opened !== 1 || row.released !== 1,
+it('detects an early release with a poisoned connection control', async () => {
+  const healthy = await runOwnershipScenario(false)
+  const poisoned = await runOwnershipScenario(true)
+  expect(outcomeTag(healthy.result)).toBe('LiveDemoDetected')
+  expect(healthy.events.filter((e) => e.startsWith('teardown'))).toHaveLength(
+    workerCount,
   )
-) {
-  console.log('\nINCIDENT MEMO')
-  console.log(
-    JSON.stringify({
-      healthy: healthy.result,
-      poisoned: poisoned.result,
-      abortFirst,
-      operationFirst,
-    }),
-  )
-  throw new Error('Nightmare II found daylight')
-}
+  expect(healthy.events.at(-1)).toBe('release connection')
+  expect(healthy.defects).toEqual([])
+  expect(outcomeTag(poisoned.result)).toBe('Suppressed')
+  expect(poisoned.defects.map((d) => d.worker)).toEqual([1, 2, 3])
+})
 
-console.log(
-  '\nThe children came home before the connection was turned into a pumpkin.',
-)
-
+it('releases once on both sides of the acquisition abort boundary', async () => {
+  for (const order of ['abort-first', 'operation-first'] as const) {
+    for (const offset of [-1, 0, 1, 2]) {
+      expect(await runAcquisitionSweep(offset, order)).toMatchObject({
+        opened: 1,
+        released: 1,
+      })
+    }
+  }
+})
 async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   readonly result: Either<unknown, unknown>
   readonly events: readonly string[]
@@ -143,24 +110,6 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   })
 
   return { result, events, defects, started }
-}
-
-async function runSweep(order: QueueOrder): Promise<readonly SweepRow[]> {
-  const rows: SweepRow[] = []
-  for (const offset of [-1, 0, 1, 2]) {
-    rows.push(await runAcquisitionSweep(offset, order))
-  }
-  return rows
-}
-
-function printSweep(label: string, rows: readonly SweepRow[]): void {
-  console.log(`\n  ${label}`)
-  console.log('  abort  opened  released  exposed')
-  for (const row of rows) {
-    console.log(
-      `  ${row.abort.padEnd(5)}  ${String(row.opened).padEnd(6)}  ${String(row.released).padEnd(8)}  ${row.exposed}`,
-    )
-  }
 }
 
 async function runAcquisitionSweep(

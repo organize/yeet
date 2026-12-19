@@ -31,7 +31,7 @@ import { ndjson, sse, type StreamError } from '../src/stream.ts'
 //
 //   Start again from the top. Mind the second passenger.
 //
-// Replay a single shift with node examples/nightmare-vii.mts recall/312/123
+// Replay a single shift with node examples/nightmare-ferry.mts recall/312/123
 
 const selectedSchedule = process.argv[2]
 const sailing = 'NYE-2'
@@ -262,7 +262,8 @@ function bankConnection(shift: Shift, id: string, attemptNumber: number) {
   return { open, release, heldUntilAbort }
 }
 
-async function pay(shift: Shift, ticket: Ticket, owner: ScopeSignal) {
+// oxlint-disable-next-line typescript/promise-function-async -- preserve retry's delegable result.
+function pay(shift: Shift, ticket: Ticket, owner: ScopeSignal) {
   let attemptNumber = 0
 
   return retry(
@@ -378,7 +379,7 @@ async function* processClaim(
   shift.peakWorkers = Math.max(shift.peakWorkers, shift.activeWorkers)
 
   try {
-    const [quote] = yield* await signal.forkAll([
+    const [quote] = yield* signal.forkAll([
       async (registers) => quoteFare(registers, ticket.id),
       async (owner) => waitForStamp(shift, index, owner),
     ])
@@ -389,7 +390,7 @@ async function* processClaim(
     }))
 
     assert.ok(shift.linesArchived > index)
-    return yield* await pay(shift, ticket, signal)
+    return yield* pay(shift, ticket, signal)
   } finally {
     shift.activeWorkers--
   }
@@ -481,13 +482,13 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
 
     if (message.data === 'silence') {
       // A real timer against a peer that can only wake on cancellation.
-      return yield* await deadline({ signal, ms: 1 }, async function* (clock) {
+      return yield* deadline({ signal, ms: 1 }, async function* (clock) {
         await once(clock, 'abort')
         return yield* right(undefined)
       })
     }
 
-    return left({ _tag: 'SailingRecalled', sailing })
+    return yield* left({ _tag: 'SailingRecalled', sailing })
   }
 
   return undefined
@@ -522,7 +523,7 @@ async function runShift(shift: Shift) {
         )
       }
 
-      return yield* await signal.broadcast(
+      return yield* signal.broadcast(
         () => readManifest(shift),
         {
           archive: async (rows) => archive(shift, rows),
@@ -788,7 +789,7 @@ for (const stop of stops) {
       await replay(manifestOrder, incident, reference)
       count++
     } catch (cause) {
-      console.error(`Replay with node examples/nightmare-vii.mts ${name}`)
+      console.error(`Replay with node examples/nightmare-ferry.mts ${name}`)
       throw cause
     }
   }

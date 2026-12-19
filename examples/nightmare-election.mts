@@ -25,14 +25,14 @@ async function shift(recount: Route | undefined, traced: boolean) {
   const returned: Route[] = []
 
   async function* print(address: string, worker: ScopeSignal) {
-    return yield* await retry(
+    return yield* retry(
       { signal: worker, attempts: 2, on: ['OutOfRibbon'] },
       async function* () {
         const count = (attempts.get(address) ?? 0) + 1
         attempts.set(address, count)
         if (count === 1 && address.endsWith('/7'))
-          return left({ _tag: 'OutOfRibbon' })
-        return yield* right(address)
+          return yield* left({ _tag: 'OutOfRibbon' })
+        return address
       },
     )
   }
@@ -71,7 +71,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
       if (parked.size === routes.length) loaded.resolve()
       await loaded.promise
 
-      if (route === recount) return left({ _tag: 'Recount', route })
+      if (route === recount) return yield* left({ _tag: 'Recount', route })
       if (recount) {
         if (!crew.aborted)
           await new Promise<void>((resolve) =>
@@ -90,8 +90,11 @@ async function shift(recount: Route | undefined, traced: boolean) {
   const job = deadline(
     { ms: 5000, ...(trace && { signal: trace.signal }) },
     async function* (office) {
-      const vans = routes.map((route) => named(route, dispatch(route)))
-      return yield* await office.forkAll(vans)
+      return yield* office.forkAll({
+        Harbour: dispatch('Harbour'),
+        Hill: dispatch('Hill'),
+        Heath: dispatch('Heath'),
+      })
     },
   )
 
@@ -120,7 +123,12 @@ async function shift(recount: Route | undefined, traced: boolean) {
         ).length,
         2,
       )
-      if (process.argv[2] === recount) console.log(formatTrace(live))
+      if (process.argv[2] === recount) {
+        const events = live.events.filter(
+          (e) => e.kind === 'forkAll' || e.kind === 'release',
+        )
+        console.log(formatTrace({ ...live, events }))
+      }
     }
     unjam.resolve()
   }
@@ -152,16 +160,22 @@ async function shift(recount: Route | undefined, traced: boolean) {
       error: { _tag: 'Recount', route: recount },
       suppressed: [{ _tag: 'Rejected', cause: 'Bent crowbar' }],
     })
-  } else assert.deepEqual(outcome, right([12, 12, 12]))
+  } else assert.deepEqual(outcome, right({ Harbour: 12, Hill: 12, Heath: 12 }))
 
   return { outcome, delivered, recovered, attempts }
 }
 
+if (process.argv[2])
+  assert.ok(
+    routes.some((route) => route === process.argv[2]),
+    'Choose Harbour, Hill or Heath',
+  )
 for (const recount of [undefined, ...routes]) {
   const ordinary = await shift(recount, false)
   assert.deepEqual(await shift(recount, true), ordinary)
+  console.log(
+    recount
+      ? `${recount} recount · 24 returned, 12 behind the jammed door · ${ordinary.recovered.size} recovered`
+      : `All clear · ${ordinary.delivered.size} delivered`,
+  )
 }
-
-console.log(
-  'One landslide, three recounts. All 108 premature congratulations recovered.',
-)

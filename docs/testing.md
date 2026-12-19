@@ -164,7 +164,7 @@ smallest check that answers your question.
 ## CI evidence
 
 The CI `test` job runs the Node suite with V8 coverage, the Bun suite, and
-Nightmares I through VIII on each runtime. The job uploads a `test-evidence`
+all three Nightmares on each runtime. The job uploads a `test-evidence`
 artifact with the coverage summary and one JSON record per fast-check property
 and runtime. Run `bun run test:coverage` for current statement, branch,
 function, and line percentages across production TypeScript under `src/`.
@@ -202,7 +202,7 @@ and on. Compare outcomes and abort reasons against each other and the model.
 The [replay check](../src/trace-invariants.test-helper.ts) requires one
 terminal event per operation, children settled before their owner, causes
 pointing backwards and a distinct successful acquisition for each release.
-[Nightmare VIII](nightmare-viii.md) also compares
+[The election recount](nightmare-election.md) also compares
 observable side effects during a failed release.
 
 The [`trace-ownership` property](../src/trace-invariants.test.ts) combines
@@ -212,9 +212,9 @@ must deliver the same events to its observer and retain exactly the expected
 suffix, even at capacity zero. Separate cases exercise observers that start
 another scope, throw or return a rejected promise.
 
-[Nightmare VII](nightmare-vii.md) runs 108 shutdowns and replays the
+[The ferry](nightmare-ferry.md) runs 108 shutdowns and replays the
 manifest after each one. To inspect an individual incident, run
-`node examples/nightmare-vii.mts recall/312/123`. The three fields select
+`node examples/nightmare-ferry.mts recall/312/123`. The three fields select
 the stop signal, manifest order and physical release order.
 
 The [deadline model](../src/bounds-fuzzer.test.ts) checks all six orders

@@ -180,7 +180,7 @@ do not produce diagnostics. A lowered call can still contain runtime helpers.
 
 ## Recovering a payment
 
-In [the ferry](../examples/nightmare-vii.mts), the bank may already have
+In [the ferry](../examples/nightmare-ferry.mts), the bank may already have
 paid a passenger. Only a duplicate needs the amount checked.
 
 ```ts
