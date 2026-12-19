@@ -88,6 +88,22 @@ assert.ok(original && original.input > input)
 assert.deepEqual((await schedule(c=>batch(c,input),{replay}))._tag,'Right')
 assert.deepEqual(checked.error.outcome,checked.error.error._tag==='OutOfOrder' ? checked.error.error.order : [])
 `,
+  release012: `
+let opened = 0
+let closed = 0
+async function loadRoll() { opened++; return {next:1} }
+function unload(paper:{next:number}) {
+  assert.equal(paper.next,3)
+  closed++
+  return y.right(undefined)
+}
+async function printTicket(_name:string, number:number) { return y.right(number) }
+${snippets('docs/releases/v0.12.0.md')('const roll = resource')}
+type Sales = Check<Same<y.InferA<typeof sales>, {east:number;west:number}>>
+assert.deepEqual(sales,y.right({east:1,west:2}))
+assert.equal(opened,1)
+assert.equal(closed,1)
+`,
   release011: `
 ${snippets('docs/releases/v0.11.0.md')('async function ledger')}
 assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')

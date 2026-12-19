@@ -50,4 +50,4 @@ The [API reference](reference.md) groups exports by job. The [Nightmares](nightm
 are complete programs with assertions. For the full tour, board
 [The Last Ferry to Yesterday](nightmare-ferry.md). Bring your receipt.
 
-[Testing and replay](testing.md) · [What’s new in 0.11](releases/v0.11.0.md) · [Release notes](https://github.com/organize/yeet/releases)
+[Testing and replay](testing.md) · [What’s new in 0.12](releases/v0.12.0.md) · [Release notes](https://github.com/organize/yeet/releases)

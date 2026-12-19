@@ -36,7 +36,7 @@ of the failure path. For shipped changes see the [release notes](https://github.
 - [x] [Measure wrapped attempts](benchmarks.md#wrapped-async-attempts) and
       remove the extra suspension in experimental lowering.
 
-## 0.12 — Compose once, test every way
+## [0.12 — The Museum of Unique Objects](releases/v0.12.0.md)
 
 ### P0
 
