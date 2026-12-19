@@ -1,5 +1,6 @@
 import {
   type Aborted,
+  type DirectError,
   type ScopedExit,
   type Exit,
   type ForkEachTask,
@@ -480,7 +481,7 @@ export class Scope {
 
 // Combine domain errors before adding ExitError. A failed cleanup can suppress
 // any primary from the body, including a spawned failure or returned Left.
-export type GeneratorErrors<Eff, Ret> = InferE<Eff> | InferE<Ret>
+export type GeneratorErrors<Eff, Ret> = DirectError<Eff> | InferE<Ret>
 
 /** Run an async generator with child ownership, cancellation and joined cleanup.
  * Even a body with no yields can fail during selection or scope teardown.

@@ -7,12 +7,51 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const compiler = join(root, 'node_modules/typescript/bin/tsc')
 const sizes = [8, 32, 128, 256]
-const modes = ['plain', 'either', 'scoped', 'spawn', 'shared'] as const
+const modes = ['plain', 'either', 'scoped', 'spawn', 'shared', 'graph'] as const
 type Mode = (typeof modes)[number]
 type Sample = { checkMs: number; instantiations: number; types: number }
 
+// Grow one heterogeneous graph. Force both the leaf results and every
+// correlated open error through a named acquisition and a child join.
+function graph(ids: number[]): string {
+  return `import { scoped, resource, left, right, recover, type Either } from '@big-time/yeet'
+declare function open<I extends number>(db: string, id: I): Either<{ _tag: \`E\${I}\`; id: I }, I>
+declare function lookup(id: number): Promise<Either<{ _tag: 'Missing'; id: number }, number>>
+const database = resource(() => 'db', { release: () => left({ _tag: 'Flush' }) }).shared()
+const services = resource({
+  ${ids.map((i) => `s${i}: resource(function* () { return yield* open(yield* database, ${i}) }),`).join('\n  ')}
+})
+const result = await scoped(async function* (signal) {
+  const handles = yield* signal.acquire(services)
+  const { price, replica } = yield* signal.forkAll({
+    price: async function* () {
+      return yield* recover(lookup(handles.s0), { Missing: async e => right(e.id) })
+    },
+    replica: async function* (child) {
+      return yield* child.forkFirst([() => lookup(handles.s0), () => left({ _tag: 'Offline' })])
+    }
+  })
+  return { handles, price, replica }
+})
+if (result._tag === 'Right') {
+  ${ids.map((i) => `result.value.handles.s${i} satisfies ${i}`).join('\n  ')}
+  result.value.price satisfies number
+  result.value.replica satisfies number
+} else {
+  const error = result.error
+  switch (error._tag) {
+    ${ids.map((i) => `case 'E${i}': error.id satisfies ${i}; break`).join('\n    ')}
+    case 'AllFailed': error.errors.length satisfies 2; break
+    case 'Flush': case 'Rejected': case 'Aborted': case 'Suppressed': break
+    default: error satisfies never
+  }
+}
+`
+}
+
 function fixture(mode: Mode, size: number): string {
   const ids = Array.from({ length: size }, (_, i) => i)
+  if (mode === 'graph') return graph(ids)
   const spawn = mode === 'spawn' || mode === 'shared'
   const scoped = mode === 'scoped' || spawn
   const tags = mode === 'shared' ? [0] : ids

@@ -416,19 +416,25 @@ export type ScopedExit<E, A> = Exit<
   ReleaseError<E>
 >
 
-export type TaskErrors<T> = SettledTaskErrors<Awaited<T>>
+// A synchronous Left already establishes the error and has no success
+// value. Avoid instantiating the async task machinery for each such tag.
+export type TaskErrors<T> =
+  T extends Left<infer E> ? E : SettledTaskErrors<Awaited<T>>
 type SettledTaskErrors<R> =
   R extends AsyncGenerator<infer Eff, infer Ret, unknown>
-    ? InferE<Eff> | InferE<Ret>
-    : InferE<R>
+    ? DirectError<Eff> | InferE<Ret>
+    : DirectError<R>
 type TaskError<R> = ScopeDomainError<TaskErrors<R>>
 type TaskRelease<R> = ReleaseError<TaskErrors<R>>
 
-export type TaskValue<T> = SettledTaskValue<Awaited<T>>
+export type TaskValue<T> =
+  T extends Left<unknown> ? never : SettledTaskValue<Awaited<T>>
 type SettledTaskValue<R> =
   R extends AsyncGenerator<unknown, infer Ret, unknown>
     ? OutcomeValue<Ret>
-    : InferA<R>
+    : R extends Right<infer A>
+      ? A
+      : never
 
 // Groups infer a tuple of callbacks. Reuse the same outcome inference as
 // fork, spawn and forkEach for each callback's return type.

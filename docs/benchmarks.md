@@ -260,6 +260,29 @@ compiler and machine details, type instantiations and timing samples to
 `bench-results.types.json`. Compare the same compiler and union sizes when
 investigating slow editor feedback.
 
+The `shared` fixture spawns children with one repeated error tag. The
+`graph` fixture opens a named set of services backed by a shared database
+with typed cleanup, then joins a recovery and a replica search. The checker
+must verify each service value, each corresponding open error and both
+slots of the aggregate failure.
+
+TypeScript 7.1.2 reported these instantiation counts at size 256. The
+baseline uses the same fixtures against `6dd4623`.
+
+| Fixture  | Baseline | Updated |
+| -------- | -------: | ------: |
+| `either` |   11,105 |  10,599 |
+| `scoped` |   18,201 |  17,702 |
+| `spawn`  |   54,241 |  44,008 |
+| `shared` |   31,792 |  22,069 |
+| `graph`  |   62,946 |  61,841 |
+
+The checker can read errors directly from yielded outcomes and skip
+promise analysis for synchronous child failures. The largest savings are
+in repeated spawns. Median graph check time went from 17 to 18 ms and
+distinct-tag spawns from 202 to 211 ms. The timing ranges overlap, so
+these counts alone do not establish an editor latency improvement.
+
 ## Throughput
 
 Run the quick suite for a broader comparison of plain JavaScript,

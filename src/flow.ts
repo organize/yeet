@@ -2,7 +2,7 @@ export type { OutcomePromise } from './outcome-promise.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 export { match } from './match.ts'
 export { recover } from './recover.ts'
-import type { Either, InferE } from './either.ts'
+import type { Either } from './either.ts'
 
 import {
   toRejectedLeft,
@@ -33,7 +33,7 @@ export {
  */
 export function either<Eff extends Either<any, any>, Ret>(
   fn: () => Generator<Eff, Ret>,
-): Either<Rejected | InferE<Eff> | DirectError<Ret>, OutcomeValue<Ret>>
+): Either<Rejected | DirectError<Eff> | DirectError<Ret>, OutcomeValue<Ret>>
 /**
  * Run asynchronous steps and wait for generator cleanup. A returned
  * outcome keeps its branch. Uncaught throws and rejections become Rejected.
@@ -41,7 +41,7 @@ export function either<Eff extends Either<any, any>, Ret>(
 export function either<Eff extends Either<any, any>, Ret>(
   fn: () => AsyncGenerator<Eff, Ret>,
 ): OutcomePromise<
-  Either<Rejected | InferE<Eff> | DirectError<Ret>, OutcomeValue<Ret>>
+  Either<Rejected | DirectError<Eff> | DirectError<Ret>, OutcomeValue<Ret>>
 >
 export function either(
   fn: () => Generator<Either<any, any>> | AsyncGenerator<Either<any, any>>,

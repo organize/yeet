@@ -92,7 +92,7 @@ class LeafIterator<E, A, R> implements Iterator<Open<E, R> | Leaf, A, unknown> {
 }
 
 /** A lazy description. Each delegation creates a fresh iterator. */
-export class Resource<E, A, R = never> {
+export class Resource<out E, out A, out R = never> {
   readonly #source: Build<E, A, R> | Open<E, R> | Leaf
   constructor(source: Build<E, A, R> | Open<E, R> | Leaf) {
     this.#source = source
