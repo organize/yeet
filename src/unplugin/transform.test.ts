@@ -1040,9 +1040,9 @@ either(function* () { return 1 })`
           onBailout(event) {
             reasons.push(event.reason)
           },
-        }),
+        })?.code,
         step,
-      ).toBeNull()
+      ).toContain('yield* pending')
       expect(reasons, step).toEqual(['operand'])
     }
   })
@@ -1261,6 +1261,87 @@ either(function* () { return 1 })`
     }
   })
 
+  it('keeps cleanup, retries and timeouts on directly awaited scopes', async () => {
+    const source = `
+      import {scoped, retry, deadline, left, right} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(){
+        const events = []
+        let attempts = 0
+        async function* body(s){
+          const id = yield* s.acquire(() => right(++attempts), n => { events.push(n) })
+          if(id < 3) return yield* left({_tag:'Busy'})
+          return id
+        }
+        const first = await scoped(body)
+        const next = await retry({attempts:2,on:['Busy']},body)
+        const last = await deadline({ms:0},body)
+        return [events,first,next,last]
+      }
+    `
+    const transformed = transformYeet(source, 'scope.ts', {
+      moduleNames: [YEET_SOURCE],
+    })
+    expect(transformed?.code.match(/\._observe/g)).toHaveLength(3)
+    const runtime = await importCode(source)
+    const built = await importCode(transformed!.code)
+    const results = await built.run()
+    expect(results).toEqual(await runtime.run())
+    expect(results).toMatchObject([
+      [1, 2, 3],
+      { error: { _tag: 'Busy' } },
+      { value: 3 },
+      { error: { _tag: 'Timeout' } },
+    ])
+  })
+
+  it('skips the promise prototype only for immediate schema consumers', async () => {
+    const schema = new URL('../schema.ts', import.meta.url).href
+    const source = `
+      import {parse as read} from ${JSON.stringify(schema)}
+      import {either} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(value){
+        let calls = 0
+        const validator={'~standard':{validate(x){
+          calls++
+          return x > 0 ? {value:x} : {issues:[]}
+        }}}
+        const saved=read(validator,value)
+        const seen=await read(validator,value)
+        const used=await either(async function*(){
+          const n=yield* read(validator,value)
+          return n+1
+        })
+        async function shadow(read){return await read(5)}
+        return [calls,typeof saved[Symbol.asyncIterator],seen,used,await shadow(x=>x)]
+      }
+    `
+    const runtime = await importCode(source)
+    for (const experimentalAsync of [false, true]) {
+      const transformed = transformYeet(source, 'read.ts', {
+        schemaModuleNames: [schema],
+        moduleNames: [YEET_SOURCE],
+        experimentalAsync,
+      })
+      expect(transformed?.code.match(/read\._observe/g)).toHaveLength(1)
+      expect(transformed?.code).not.toContain('._async(')
+      const built = await importCode(transformed!.code)
+      for (const value of [0, 42])
+        expect(await built.run(value)).toEqual(await runtime.run(value))
+    }
+    expect(
+      transformYeet(
+        "import {parse} from '@big-time/yeet/schema'; const job=parse(s,x); await job",
+        'saved.ts',
+      ),
+    ).toBeNull()
+    expect(
+      transformYeet(
+        "import {parse} from 'another/schema'; await parse(s,x)",
+        'foreign.ts',
+      ),
+    ).toBeNull()
+  })
+
   it('keeps lowered async flows delegable by optimized and unoptimized callers', async () => {
     const source = `
       import {either, left, right, capture} from ${JSON.stringify(YEET_SOURCE)}
@@ -1340,7 +1421,7 @@ either(function* () { return 1 })`
       const mixed = transformYeet(source, 'unwind.ts', {
         moduleNames: [YEET_SOURCE],
       })
-      expect(mixed).toMatchObject({ optimized: 1, bailed: 1 })
+      expect(mixed).toMatchObject({ optimized: 2, bailed: 1 })
       const runtime = await importCode(source)
       const lowered = transformYeet(source, 'unwind.ts', {
         moduleNames: [YEET_SOURCE],
@@ -1640,7 +1721,7 @@ either(function* () { return 1 })`
     const { runtime, optimized, code } = await runBoth(body)
 
     expect(simplifyEither(optimized)).toEqual(simplifyEither(runtime))
-    expect(code).toContain('await json')
+    expect(code).toContain('json._observe')
     expect(code).toContain('_tag === "Left"')
     expect(code).not.toContain('function*')
   })

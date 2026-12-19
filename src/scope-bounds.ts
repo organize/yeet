@@ -31,10 +31,18 @@ export function deadline<Eff extends Either<any, any>, Ret>(
 ): OutcomePromise<
   ScopedExit<Timeout | GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>
 > {
+  return delegable(runDeadline(options, body))
+}
+
+// oxlint-disable-next-line typescript/promise-function-async
+function runDeadline<Eff extends Either<any, any>, Ret>(
+  options: { readonly ms: number; readonly signal?: AbortSignal },
+  body: ScopeBody<Eff, Ret>,
+): Promise<ScopedExit<Timeout | GeneratorErrors<Eff, Ret>, OutcomeValue<Ret>>> {
   try {
     const { ms, signal } = options
     const invalid = checkDelay(ms)
-    if (invalid) return delegable(Promise.resolve(invalid))
+    if (invalid) return Promise.resolve(invalid)
     const trace = traceOf(signal)?.task('deadline', body)
     const cancelled = signal?.aborted
     if (cancelled || ms === 0) {
@@ -43,11 +51,11 @@ export function deadline<Eff extends Either<any, any>, Ret>(
         : left({ _tag: 'Timeout', ms })
       trace?.cancel(failure)
       trace?.end(failure)
-      return delegable(Promise.resolve(failure))
+      return Promise.resolve(failure)
     }
-    return delegable(runScoped(body, new Scope(signal, trace), ms))
+    return runScoped(body, new Scope(signal, trace), ms)
   } catch (cause) {
-    return delegable(Promise.resolve(toRejectedLeft(cause)))
+    return Promise.resolve(toRejectedLeft(cause))
   }
 }
 
@@ -133,3 +141,6 @@ async function runRetry<Eff extends Either<any, any>, Ret>(
     return failure
   }
 }
+
+Object.defineProperty(deadline, '_observe', { value: runDeadline })
+Object.defineProperty(retry, '_observe', { value: runRetry })

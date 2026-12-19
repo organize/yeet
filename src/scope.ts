@@ -488,18 +488,26 @@ export function scoped<Eff extends Either<any, any>, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
 ): Promise<Either<any, any>> {
+  return delegable(runScope(parentOrBody, body))
+}
+
+Object.defineProperty(scoped, '_observe', { value: runScope })
+
+// oxlint-disable-next-line typescript/promise-function-async
+function runScope<Eff extends Either<any, any>, Ret>(
+  parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
+  body?: ScopeBody<Eff, Ret>,
+): Promise<Either<any, any>> {
   const run = typeof parentOrBody === 'function' ? parentOrBody : body
   if (!run)
-    return delegable(
-      Promise.resolve(
-        toRejectedLeft(new TypeError('scoped requires an async generator')),
-      ),
+    return Promise.resolve(
+      toRejectedLeft(new TypeError('scoped requires an async generator')),
     )
   try {
     const parent = typeof parentOrBody === 'function' ? undefined : parentOrBody
     const scope = new Scope(parent, traceOf(parent)?.task('scoped', run))
-    return delegable(runScoped(run, scope))
+    return runScoped(run, scope)
   } catch (cause) {
-    return delegable(Promise.resolve(toRejectedLeft(cause)))
+    return Promise.resolve(toRejectedLeft(cause))
   }
 }

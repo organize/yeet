@@ -98,6 +98,13 @@ construction, including evaluating a guard's callback expression on success but
 only calling it on failure. Tiny details, yes. Tiny details are where compilers
 hide the knives.
 
+For an immediate `await parse(schema, input)`, the optimizer skips installing
+iterator support on the promise. This also applies to direct imports of
+`either`, `scoped`, `deadline`, `retry` and the stream drains `bytes`, `text`,
+`json`, `consume` and `collectText`. Saved, returned, chained and directly
+delegated promises keep their iterator. The shortcut keeps the same await
+and can apply even when a diagnostic explains why a generator stays intact.
+
 Async generators use the runtime by default. Removing a suspension can
 change whether a queued cancellation is visible to the next statement.
 For experiments on isolated workloads, pass `yeet({ experimentalAsync: true })`.

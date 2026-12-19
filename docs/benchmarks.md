@@ -89,27 +89,33 @@ within run-to-run variation.
 
 ## Delegating parse
 
-Run `node bench/delegation.mts observe`, then repeat with `normal` and
-`direct`. These Node 26.14.0 medians use seven fresh processes per case,
-each with three warmups and seven timed batches of 16,384 calls. The
-validator immediately returns a number. The baseline uses the same
-fixture against `acc3e31`.
+Run `node bench/delegation.mts observe runtime`, then replace `runtime`
+with `compiled`. Use `inline` in place of `observe` for an immediately
+awaited async `either` that delegates to `parse`. The validator immediately
+returns a number. The harness compiles the call site outside the timed loop
+and checks every batch's sum.
 
-| Operation                          | ns per call | V8 bytes per call |
-| ---------------------------------- | ----------: | ----------------: |
-| Await parse before P1              |          70 |               383 |
-| Await parse                        |         117 |               384 |
-| Flow with `yield* await` before P1 |         273 |             1,879 |
-| Flow with `yield* await`           |         366 |             1,875 |
-| Flow with `yield*`                 |         327 |             1,900 |
+These are medians across seven fresh processes per case on Node 26.14.0
+and Bun 1.4.5. Each process warms up for 13 batches and measures seven
+batches of 65,536 calls. The baseline uses the same harness on `acc3e31`.
+V8 allocation counts are specific to this warmed loop.
 
-The first prototype installed an iterator method per promise and added
-38 bytes. Sharing the method on a prototype brought observation back
-within the baseline range (382–388 bytes here, 382–390 at baseline).
-A cursor is allocated only on delegation. Changing the prototype costs
-time on each returned promise, including when callers only await it.
+| Operation                                    | Node ns per call | Bun ns per call | V8 bytes per call |
+| -------------------------------------------- | ---------------: | --------------: | ----------------: |
+| Await parse before delegation                |               27 |              29 |               138 |
+| Await parse at runtime                       |               69 |              48 |               138 |
+| Await parse with optimizer                   |               28 |              29 |               138 |
+| Inline flow at runtime                       |              569 |             298 |             2,574 |
+| Inline flow with optimizer                   |              524 |             275 |             2,575 |
+| Inline flow with experimental async lowering |              221 |             166 |             1,979 |
 
-The same seven-process comparison with `node bench/allocations.mts scope`
+Sharing the iterator method avoids the original 38 bytes per promise.
+Changing the prototype still costs time at runtime. The optimizer skips
+that step for immediately awaited calls. In the inline flow, only the
+outer promise qualifies. The inner `yield* parse(...)` still needs its
+iterator. Experimental lowering can change scheduling.
+
+A separate seven-process comparison with `node bench/allocations.mts scope`
 went from 423 to 478 ns and 1,884 to 1,897 bytes. The four-task `group`
 went from 2,585 to 2,723 ns and 11,921 to 11,930 bytes. The allocation
 ranges overlapped for both fixtures.

@@ -1286,3 +1286,10 @@ function parseError(
 ): ParseError {
   return { _tag: 'ParseError', format, cause }
 }
+
+// The optimizer uses these only for directly awaited drains.
+Object.defineProperty(bytes, '_observe', { value: readBytes })
+Object.defineProperty(text, '_observe', { value: readText })
+Object.defineProperty(json, '_observe', { value: readJson })
+Object.defineProperty(consume, '_observe', { value: readConsume })
+Object.defineProperty(collectText, '_observe', { value: readCollectText })

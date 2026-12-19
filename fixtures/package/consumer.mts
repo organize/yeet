@@ -151,6 +151,11 @@ const optimizer = plugin.vite({
     skipped.push(event)
   },
 })
+const observed = optimizer.transform.handler(
+  "import {parse} from '@big-time/yeet/schema'; await parse(schema,input)",
+  'schema.ts',
+)
+assert(observed?.code.includes('parse._observe') === true)
 const output = optimizer.transform.handler(
   "import { either } from '@big-time/yeet/flow'; either(saved); either(function* () { return 1 })",
   'sample.ts',

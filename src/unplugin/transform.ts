@@ -45,6 +45,7 @@ export type YeetTransformOptions = {
   onBailout?: (diagnostic: YeetBailout) => void
   moduleNames?: readonly string[]
   streamModuleNames?: readonly string[]
+  schemaModuleNames?: readonly string[]
 }
 
 export type YeetTransformResult = {
@@ -123,14 +124,16 @@ const HELPER_IMPORTS = {
   left: 'left',
   right: 'right',
 } satisfies Record<HelperKey, string>
-const MAYBE_COMBINATOR = /\b(?:either|validate|firstOf|collect|recover)\b/
+const DRAINS = new Set(['bytes', 'text', 'json', 'consume', 'collectText'])
+const MAYBE_COMBINATOR =
+  /\b(?:either|validate|firstOf|collect|recover|parse|scoped|deadline|retry|bytes|text|json|consume|collectText)\b/
 
 export function transformYeet(
   code: string,
   id: string,
   options: YeetTransformOptions = {},
 ): YeetTransformResult | null {
-  if (!MAYBE_COMBINATOR.test(code)) return null
+  if (!code.includes('import') || !MAYBE_COMBINATOR.test(code)) return null
 
   const ast = parse(code, {
     sourceType: 'module',
@@ -147,12 +150,30 @@ export function transformYeet(
     bailed: 0,
   }
 
+  const schemas = options.schemaModuleNames ?? [
+    '@big-time/yeet/schema',
+    'yeet/schema',
+  ]
   traverse(ast, {
     CallExpression(path) {
-      const target = getYeetCombinatorImport(path, state.moduleNames)
-      if (target === undefined) return
-
-      const reason = lowerCombinatorCall(path, target, state)
+      const target = importedCall(path)
+      if (!target) return
+      const { name, source } = target
+      const root = state.moduleNames.includes(source)
+      if (!root || !isCombinatorName(name)) {
+        const observed =
+          (name === 'parse' && schemas.includes(source)) ||
+          (root &&
+            (name === 'scoped' || name === 'retry' || name === 'deadline')) ||
+          (state.streamModuleNames.includes(source) && DRAINS.has(name))
+        if (observed && observeImmediately(path)) state.optimized++
+        return
+      }
+      const reason = lowerCombinatorCall(path, { name, source }, state)
+      // Keep the generator and its runtime scheduling on a bailout. Its
+      // immediately awaited return value can still skip iterator support.
+      if (reason && name === 'either' && observeImmediately(path))
+        state.optimized++
       if (reason === undefined) {
         state.optimized++
         return
@@ -165,7 +186,7 @@ export function transformYeet(
             id,
             line: start.line,
             column: start.column + 1,
-            combinator: target.name,
+            combinator: name,
             reason,
             message: reasons[reason],
           })
@@ -196,10 +217,26 @@ export function transformYeet(
   }
 }
 
-function getYeetCombinatorImport(
+// Only an immediate await proves the promise cannot escape. A saved,
+// returned or chained call must retain its ordinary public contract.
+function observeImmediately(path: NodePath<t.CallExpression>): boolean {
+  const callee = path.node.callee
+  if (
+    !t.isIdentifier(callee) ||
+    !skipTransparentParents(path).parentPath.isAwaitExpression()
+  )
+    return false
+  path.node.callee = t.logicalExpression(
+    '??',
+    member(callee, '_observe'),
+    t.cloneNode(callee),
+  )
+  return true
+}
+
+function importedCall(
   path: NodePath<t.CallExpression>,
-  moduleNames: readonly string[],
-): { readonly name: CombinatorName; readonly source: string } | undefined {
+): { readonly name: string; readonly source: string } | undefined {
   if (!path.get('callee').isIdentifier()) return undefined
   const callee = path.get('callee') as NodePath<t.Identifier>
   const binding = path.scope.getBinding(callee.node.name)
@@ -212,7 +249,6 @@ function getYeetCombinatorImport(
 
   const imported = bindingPath.node.imported
   const name = t.isIdentifier(imported) ? imported.name : imported.value
-  if (!isCombinatorName(name)) return undefined
 
   const declaration = bindingPath.parentPath
   if (
@@ -222,7 +258,7 @@ function getYeetCombinatorImport(
     return undefined
 
   const source = declaration.node.source.value
-  return moduleNames.includes(source) ? { name, source } : undefined
+  return { name, source }
 }
 
 function isCombinatorName(name: string): name is CombinatorName {
@@ -533,7 +569,8 @@ function lowerEitherCall(
     [],
   )
   callPath.replaceWith(
-    fnPath.node.async
+    fnPath.node.async &&
+      !skipTransparentParents(callPath).parentPath.isAwaitExpression()
       ? t.callExpression(member(helper('either'), '_async'), [iife])
       : iife,
   )

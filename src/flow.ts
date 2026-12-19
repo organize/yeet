@@ -41,9 +41,18 @@ export function either<Eff extends Either<any, any>, Ret>(
 export function either(
   fn: () => Generator<Either<any, any>> | AsyncGenerator<Either<any, any>>,
 ): Either<unknown, unknown> | Promise<Either<unknown, unknown>> {
+  return runEither(fn, true)
+}
+
+function runEither(
+  fn: () => Generator<Either<any, any>> | AsyncGenerator<Either<any, any>>,
+  decorate = false,
+): Either<unknown, unknown> | Promise<Either<unknown, unknown>> {
   try {
     const gen = fn()
-    return Symbol.asyncIterator in gen ? delegable(runAsync(gen)) : runSync(gen)
+    if (!(Symbol.asyncIterator in gen)) return runSync(gen)
+    const result = runAsync(gen)
+    return decorate ? delegable(result) : result
   } catch (cause) {
     return toRejectedLeft(cause)
   }
@@ -51,4 +60,7 @@ export function either(
 
 // Lowered async bodies already produce a native promise of a settled outcome.
 // Keep the optimizer hook off the public TypeScript surface.
-Object.defineProperty(either, '_async', { value: delegable })
+Object.defineProperties(either, {
+  _async: { value: delegable },
+  _observe: { value: runEither },
+})

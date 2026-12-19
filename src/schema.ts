@@ -67,6 +67,9 @@ export function parse<Output>(
   return delegable(validate(schema, input))
 }
 
+// Only the compiler can prove the caller never receives the promise.
+Object.defineProperty(parse, '_observe', { value: validate })
+
 async function validate<Output>(
   schema: StandardSchemaV1<unknown, Output>,
   input: unknown,
