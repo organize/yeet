@@ -41,11 +41,3 @@ export function ensure<A, E>(
     return toRejectedLeft(cause)
   }
 }
-
-/** Return a non-nullish value or call the error factory for null and undefined. */
-export function ensureNotNull<A, const E>(
-  value: A | null | undefined,
-  onNull: () => E,
-): Either<E | Rejected, NonNullable<A>> {
-  return value != null ? right(value) : failureFrom(onNull)
-}

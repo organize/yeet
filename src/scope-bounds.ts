@@ -8,6 +8,7 @@ import {
 import { type Either, type Left, left } from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import { domainTag, type DomainTag } from './recover.ts'
+import { hasRecordedCleanup } from './scope-cleanup.ts'
 import { runScoped, type ScopeBody } from './scope-task.ts'
 import { Scope, type GeneratorErrors } from './scope.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
@@ -74,8 +75,12 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 
 // Contextual typing checks options before it infers an inline generator's
 // yields. Allow strings during that pass, then check the inferred tags.
+// Aggregates can include cancellation, defects and failed releases.
+type AggregateTag = 'AllFailed' | 'ChecksFailed'
 type RetryTag<Eff, Ret> =
-  Either<any, any> extends Eff ? string : DomainTag<GeneratorErrors<Eff, Ret>>
+  Either<any, any> extends Eff
+    ? string
+    : Exclude<DomainTag<GeneratorErrors<Eff, Ret>>, AggregateTag>
 
 type RetryOptions<Eff, Ret> = {
   readonly attempts: number
@@ -112,14 +117,24 @@ async function runRetry<Eff extends Either<any, any>, Ret>(
     for (let n = 1; ; n++) {
       if (signal?.aborted) break
       const attempt = trace?.child('attempt', n, cause)
-      const result = await runScoped(body, new Scope(signal, attempt))
+      const scope = new Scope(signal, attempt)
+      const result = await runScoped(body, scope)
       cause = attempt?.ended
       if (result._tag === 'Right' || n === attempts) {
         trace?.end(result, cause)
         return result
       }
       const tag = domainTag(result.error)
-      if (tag === undefined || !tags.includes(tag)) {
+      // A successful body can leave a lone typed release failure. Its
+      // tag may be identical to a retryable failure from the body.
+      if (
+        tag === undefined ||
+        tag === 'AllFailed' ||
+        tag === 'ChecksFailed' ||
+        !tags.includes(tag) ||
+        scope.currentCleanupFailures().length ||
+        hasRecordedCleanup(result)
+      ) {
         trace?.end(result, cause)
         return result
       }

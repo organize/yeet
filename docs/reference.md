@@ -65,17 +65,21 @@ constructors, including when imported directly in Node or Bun.
 selected domain tags on a settled `Either`. Available from the root and
 `@big-time/yeet/flow`.
 
+`InferA<T>` and `InferE<T>` accept an outcome or a promise of one. Use
+`InferA<ReturnType<typeof read>>` for either kind of operation. A promise
+inside `Right` stays part of the payload.
+
 ## Generator runners
 
-| API                                                                                        | Description                                                    |
-| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                |
-| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `Promise<Exit<E, A>>`      |
-| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`             |
-| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                       |
-| `validate(fn)`                                                                             | Accumulate every yielded error                                 |
-| `firstOf(fn)`                                                                              | Return the first yielded `Right` or `Left([])` for empty input |
-| `collect(fn)`                                                                              | Partition yielded values into errors and values                |
+| API                                                                                        | Description                                                         |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                     |
+| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `Promise<Exit<E, A>>`           |
+| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`                  |
+| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                            |
+| `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`       |
+| `firstOf(fn)`                                                                              | Return the first yielded `Right` or `AllFailed` with ordered errors |
+| `collect(fn)`                                                                              | Partition yielded values into errors and values                     |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
 The sequential entry also exports `isEither`, `isLeft`, `isRight` and the
@@ -113,8 +117,8 @@ includes the joined tuple and the possible individual winners.
 
 `all` and `collectAll` return synchronously when no input produces a promise.
 That includes an empty array, even one typed as an array of promises.
-Use `await` when the batch might resolve either way. A tuple with a required
-promise input still infers an asynchronous result.
+Use `await` when the batch might resolve either way. A required promise that already exists guarantees an asynchronous result.
+A thunk can throw before it starts a promise, leaving a synchronous result.
 
 | API                                                    | Description                                                                                                             |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
@@ -128,7 +132,7 @@ promise input still infers an asynchronous result.
 | `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield*`                                             |
 | `yield* signal.spawn(task)`                            | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                                | Run signal-aware child tasks and cancel siblings on first failure                                                       |
-| `signal.forkFirst(tasks)`                              | Return the first child `Right`, or every error in input order                                                           |
+| `signal.forkFirst(tasks)`                              | Return the first child `Right` or `AllFailed` with an ordered error tuple                                               |
 | `signal.forkRace(tasks)`                               | Return the first child outcome and abort losing tasks                                                                   |
 | `signal.forkEach(...)`                                 | Lazily map bounded child work and yield outcomes in settlement order                                                    |
 | `signal.broadcast(source, consumers, { maxLag })`      | Share one bounded input across named consumers. [Example](concurrency.md#broadcast-one-source-to-named-consumers)       |
@@ -137,18 +141,17 @@ promise input still infers an asynchronous result.
 
 ## Guards and async helpers
 
-| API                               | Description                                                                                         |
-| --------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `ensure(condition, onFail)`       | Return `Right<void>` or `Left(onFail())`                                                            |
-| `ensure(value, guard, onFail)`    | Return the value narrowed by the guard or call `onFail(value)`. Callback throws become `Rejected`.  |
-| `ensureNotNull(value, onNull)`    | Unwrap a non-nullish value or return `Left(onNull())`                                               |
-| `yield* attempt(work, onReject?)` | Await a thunk or existing promise and short-circuit with `Rejected` or a mapped error               |
-| `capture(work)`                   | Inspect an outcome, value, thunk or promise locally. Throws and rejections become `Left<Rejected>`. |
-| `aborted(reason)`                 | Create an `Aborted` error payload                                                                   |
-| `rejected(cause)`                 | Create a `Rejected` error payload                                                                   |
-| `siblingSettled()`                | Get the race-loser cancellation reason singleton                                                    |
-| `forkEachStopped()`               | Get the stopped-completion-stream reason singleton                                                  |
-| `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                                       |
+| API                               | Description                                                                                                |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ensure(condition, onFail)`       | Return `Right<void>` or `Left(onFail())`                                                                   |
+| `ensure(value, guard, onFail)`    | Return the value narrowed by the guard or call `onFail(value)`. Callback throws become `Rejected`.         |
+| `yield* attempt(work, onReject?)` | Await a thunk or existing promise and short-circuit with `Rejected` or a mapped error                      |
+| `capture(work, onReject?)`        | Inspect a settled outcome by identity, or start a thunk or observe a promise. Use `right(value)` for data. |
+| `aborted(reason)`                 | Create an `Aborted` error payload                                                                          |
+| `rejected(cause)`                 | Create a `Rejected` error payload                                                                          |
+| `siblingSettled()`                | Get the race-loser cancellation reason singleton                                                           |
+| `forkEachStopped()`               | Get the stopped-completion-stream reason singleton                                                         |
+| `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                                              |
 
 A [type guard](composition.md#narrow-a-value-with-a-guard) narrows the returned
 value. A boolean predicate preserves its type. In an async generator,

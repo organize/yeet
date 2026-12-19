@@ -198,35 +198,31 @@ succeeded. [The ferry's claims desk](nightmare-ferry.md) uses this distinction.
 
 ## Accumulate errors with `validate`
 
-Use a generator when several domain operations can fail independently.
-Each check can use values from earlier steps or run inside a loop.
+Use [Standard Schema](#parse-with-an-existing-schema) to parse external data.
+Once the input is typed, `validate` can accumulate independent domain
+failures from existing outcomes, including in a loop.
 
 ```ts
-import { ensure, validate } from '@big-time/yeet'
+import { left, right, validate, type ChecksFailed } from '@big-time/yeet'
 
-function checkForm(cents: number, receipt: string) {
+function authorizePayment(approved: boolean, available: number, cents: number) {
   return validate(function* (check) {
-    yield* check(
-      ensure(
-        Number.isSafeInteger(cents) && cents > 0,
-        () => 'InvalidAmount' as const,
-      ),
-    )
-    yield* check(
-      ensure(receipt.trim().length > 0, () => 'MissingReceipt' as const),
-    )
-    return { cents, receipt }
+    yield* check(approved ? right(undefined) : left('ApprovalRequired'))
+    yield* check(cents <= available ? right(undefined) : left('OverBudget'))
+    return cents
   })
 }
 
-const form = checkForm(0, '')
-// Either<('InvalidAmount' | 'MissingReceipt' | Rejected)[], { cents: number; receipt: string }>
-// Left(['InvalidAmount', 'MissingReceipt'])
+const payment = authorizePayment(false, 500, 700)
+// Either<ChecksFailed<'ApprovalRequired' | 'OverBudget' | Rejected>, number>
+// Left({ _tag: 'ChecksFailed', errors: ['ApprovalRequired', 'OverBudget'] })
 ```
 
 A failed `check` contributes an error and gives the generator `undefined` for
-that step. Later checks still run. If any failed, the caller gets their errors
-in encounter order.
+that step. Later checks still run. Delegate through `check` and return
+ordinary data. A direct `yield* outcome` assumes that failure stops the
+generator. TypeScript rejects that pattern here. On failure, match
+`ChecksFailed` to inspect `errors` in encounter order.
 
 ## Narrow a value with a guard
 
@@ -256,6 +252,9 @@ A type predicate narrows the returned value. A boolean predicate keeps its
 original type. Both receive the original object, and the error factory only
 runs on a failed check. Either callback can throw a defect, which becomes
 `Rejected`. Use `ensure(condition, onFail)` when you only need to proceed or stop.
+
+For a nullable lookup, `ensure(value, x => x != null, onMissing)` infers
+`NonNullable<T>` and preserves zero, false and empty strings.
 
 ## Map a rejection with `attempt`
 
@@ -330,6 +329,16 @@ Only a cache miss reaches the ledger. An existing `Either` passes through
 `await capture(() => readCache(id))` in an async flow. The captured
 error union then also includes `Rejected`.
 
+Use `capture(() => read(), classify)` to start the operation once now.
+The mapper sees a thrown start or rejection and leaves a returned `Left`
+alone. Use `yield* attempt(() => read(), classify)` to start fresh on
+each delegation. Both protect against a throwing mapper. Use `right(value)`
+for plain data, including functions you want to keep as values.
+
+Even a function declared to return a promise can throw before returning it.
+Use `await` or `yield*` on the captured result. This also applies to batches
+of thunks. A synchronous startup failure may leave no promise to chain.
+
 ## Independent inputs with `all` and `collectAll`
 
 Suppose the receipt store and the policy service each return a promised
@@ -366,18 +375,18 @@ That makes it useful when asking the archive costs money. Here the cache
 can report `'Miss'` or `'Corrupt'`, and the archive can report `'Offline'`.
 
 ```ts
-import { firstOf } from '@big-time/yeet'
+import { firstOf, type AllFailed } from '@big-time/yeet'
 
 const policy = firstOf(function* () {
   yield readCache(id)
   yield readLocalArchive(id)
 })
-// policy: Either<('Miss' | 'Corrupt' | 'Offline' | Rejected)[], Policy>
+// policy: Either<AllFailed<('Miss' | 'Corrupt' | 'Offline' | Rejected)[]>, Policy>
 ```
 
 A cache hit ends the generator before the archive lookup starts. If both
-return a `Left`, the result carries both errors in lookup order. With no candidates,
-the result is `Left([])`. Only a yielded `Right` can succeed. Yield a final
+return a `Left`, the caller can match `AllFailed` and read both errors in
+lookup order from `errors`. With no candidates, that array is empty. Only a yielded `Right` can succeed. Yield a final
 `right(defaultPolicy)` for a fallback. A bare `return` ends the search.
 [`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 

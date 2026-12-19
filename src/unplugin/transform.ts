@@ -56,12 +56,7 @@ export type YeetTransformResult = {
 }
 
 type CombinatorName = 'recover' | 'either' | 'validate' | 'firstOf' | 'collect'
-type EitherIntrinsicName =
-  | 'attempt'
-  | 'ensure'
-  | 'ensureNotNull'
-  | 'left'
-  | 'right'
+type EitherIntrinsicName = 'attempt' | 'ensure' | 'left' | 'right'
 type HelperKey = 'either' | 'isEither' | 'left' | 'right'
 type StreamItemHelperName = 'chunks' | 'lines' | 'ndjson' | 'sse'
 
@@ -108,7 +103,6 @@ const COMBINATOR_NAMES = new Set<CombinatorName>([
 const EITHER_INTRINSIC_NAMES = new Set<EitherIntrinsicName>([
   'attempt',
   'ensure',
-  'ensureNotNull',
   'left',
   'right',
 ])
@@ -304,7 +298,7 @@ function getEitherIntrinsicCall(
       return undefined
   } else if (intrinsic === 'ensure') {
     if (arity !== 2 && arity !== 3) return undefined
-  } else if (arity !== (intrinsic === 'ensureNotNull' ? 2 : 1)) return undefined
+  } else if (arity !== 1) return undefined
 
   const args: t.Expression[] = []
   for (const input of expression.node.arguments) {
@@ -467,6 +461,16 @@ function generatorFrameReason(
   return needed
 }
 
+function aggregate(
+  tag: 'AllFailed' | 'ChecksFailed',
+  errors: t.Expression,
+): t.ObjectExpression {
+  return t.objectExpression([
+    t.objectProperty(t.identifier('_tag'), t.stringLiteral(tag)),
+    t.objectProperty(t.identifier('errors'), errors),
+  ])
+}
+
 // Keep the boundary outside user try/finally blocks so local catches
 // run first. Accumulators must remain visible when the body fails.
 function captureDefects(
@@ -474,6 +478,7 @@ function captureDefects(
   left: t.Identifier | undefined,
   errors?: t.Identifier,
   values?: t.Identifier,
+  tag?: 'AllFailed' | 'ChecksFailed',
 ): void {
   const cause = path.scope.generateUidIdentifier('cause')
   const defect = t.objectExpression([
@@ -504,7 +509,7 @@ function captureDefects(
       values && errors
         ? collectedObject(errors, values)
         : t.callExpression(t.cloneNode(left!), [
-            errors ? t.cloneNode(errors) : defect,
+            errors && tag ? aggregate(tag, t.cloneNode(errors)) : defect,
           ]),
     ),
   )
@@ -655,7 +660,7 @@ function lowerValidateCall(
     ),
   )
 
-  captureDefects(fnPath, leftHelper, errors)
+  captureDefects(fnPath, leftHelper, errors, undefined, 'ChecksFailed')
   fnPath.node.body.body.unshift(
     t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
   )
@@ -681,12 +686,15 @@ function lowerFirstOfCall(
   // a yielded Right can win. Exhaustion also covers zero candidates.
   const exhausted = () =>
     t.callExpression(t.cloneNode(leftHelper), [
-      t.logicalExpression('??', t.cloneNode(errors), t.arrayExpression([])),
+      aggregate(
+        'AllFailed',
+        t.logicalExpression('??', t.cloneNode(errors), t.arrayExpression([])),
+      ),
     ])
   rewriteFinalizingReturns(fnPath, exhausted)
   fnPath.node.body.body.push(t.returnStatement(exhausted()))
 
-  captureDefects(fnPath, leftHelper, errors)
+  captureDefects(fnPath, leftHelper, errors, undefined, 'AllFailed')
   fnPath.node.body.body.unshift(
     t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
   )
@@ -1426,7 +1434,7 @@ function buildEitherYieldRewrite(
   const value = path.scope.generateUidIdentifier('yeetValue')
   const onFail = path.scope.generateUidIdentifier('yeetOnFail')
   const third = intrinsic.arguments[2]
-  const conditionOnly = intrinsic.name === 'ensure' && !third
+  const conditionOnly = !third
   const bindings = [constDeclaration(value, first)]
   let fail: t.Statement
   if (third) {
@@ -1450,9 +1458,7 @@ function buildEitherYieldRewrite(
   } else {
     bindings.push(constDeclaration(onFail, second))
     fail = t.ifStatement(
-      conditionOnly
-        ? t.unaryExpression('!', t.cloneNode(value))
-        : t.binaryExpression('==', t.cloneNode(value), t.nullLiteral()),
+      t.unaryExpression('!', t.cloneNode(value)),
       t.blockStatement([
         mappedFailure(
           path,
@@ -1704,7 +1710,9 @@ function finishWithErrors(
       t.unaryExpression('void', t.numericLiteral(0)),
     ),
     t.callExpression(t.cloneNode(rightHelper), [ret]),
-    t.callExpression(t.cloneNode(leftHelper), [t.cloneNode(errors)]),
+    t.callExpression(t.cloneNode(leftHelper), [
+      aggregate('ChecksFailed', t.cloneNode(errors)),
+    ]),
   )
 }
 

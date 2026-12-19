@@ -2,6 +2,7 @@ import type {
   AcquiredValue,
   AcquisitionError,
   ExitError,
+  DirectError,
   OutcomeValue,
   ScopeSignal,
 } from './async.ts'
@@ -9,7 +10,7 @@ import type { ResourceRelease } from './scope-resource.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft, rejected } from './async.ts'
-import { left, isEither, Left, type Either, type InferE } from './either.ts'
+import { left, isEither, Left, type Either } from './either.ts'
 import {
   inputKeys,
   namedValues,
@@ -43,7 +44,7 @@ class Leaf implements Open<unknown, unknown> {
 }
 
 type Step<E, R> = Open<E, R> | Left<E>
-type Errors<S> = S extends Open<infer E, any> ? E : InferE<S>
+type Errors<S> = S extends Open<infer E, any> ? E : DirectError<S>
 type Releases<S> = S extends Open<any, infer R> ? R : never
 
 type Build<E, A, R> = () => Generator<Step<E, R>, A | Either<E, A>, unknown>
@@ -267,7 +268,7 @@ export function resource<
 /** Combine descriptions and synchronous Either guards in acquisition order. */
 export function resource<S extends Step<any, any>, A>(
   build: () => Generator<S, A, unknown>,
-): Resource<Errors<S> | InferE<A>, OutcomeValue<A>, Releases<S>>
+): Resource<Errors<S> | DirectError<A>, OutcomeValue<A>, Releases<S>>
 /** Describe an acquisition with ordinary void cleanup. */
 export function resource<const T>(
   open: (signal: ScopeSignal) => T,

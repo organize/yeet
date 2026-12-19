@@ -73,7 +73,9 @@ const result = await deadline(
 After a plain `Busy`, yeet joins the children and releases the resources
 before waiting 50 ms. Cancellation interrupts the wait. The last allowed
 attempt returns its own outcome. A `Missing` ends the loop immediately,
-as do `Rejected`, `Aborted` and `Suppressed`. Only retry work that is safe
+as do `Rejected`, `Aborted`, `Suppressed`, `AllFailed` and `ChecksFailed`.
+A failed release stops retries even when its tag matches `on`. The body
+may already have completed a write. Only retry work that is safe
 to repeat. A scope cannot undo a write that reached the ledger.
 
 The deadline timer starts before the body. Expiry aborts the scope with
@@ -487,7 +489,7 @@ Use `signal.forkFirst` when all candidates start together and the first
 `Right` wins. A `Left` or rejection is recorded while viable siblings keep
 running. Once a `Right` arrives, unfinished candidates are aborted with
 `siblingSettled()` and awaited. If everything fails, the result is a
-position-preserving error tuple in input order.
+tagged `AllFailed` error. Its `errors` tuple preserves input order.
 
 ```ts
 const result = await scoped(async function* (signal) {
@@ -502,11 +504,11 @@ const result = await scoped(async function* (signal) {
 
 // inferred:
 // Exit<
-//     [
+//     AllFailed<[
 //       ExitError<OpenAIError>,
 //       ExitError<AnthropicError>,
 //       ExitError<LocalModelError>
-//     ],
+//     ]>,
 //     Completion
 // >
 ```
@@ -528,8 +530,7 @@ const result = await scoped(async function* (signal) {
 // all-failed result preserves each replica error by position
 ```
 
-`signal.forkFirst([])` returns `Left([])`: there was no candidate that could
-possibly succeed, and no exceptional ceremony is required to say so.
+`signal.forkFirst([])` returns `Left({ _tag: 'AllFailed', errors: [] })`.
 
 ### Take the first answer
 
@@ -673,7 +674,12 @@ const upload = await scoped(request.signal, async function* (signal) {
 })
 ```
 
-A consumer can return a value or an `Either`, synchronously or asynchronously. Successful values retain their consumer names. Breaking out of a branch loop or returning from its consumer retires that branch. A consumer failure or source rejection cancels the group. Pass the supplied signal into blocking I/O so pending operations can finish during teardown.
+A consumer can return a value or an `Either`, synchronously or asynchronously.
+An async generator consumer can also delegate operations to its child
+scope, just like a fork. Its return value becomes the named result after
+cleanup. To pass an iterator as data, return `right(iterator)` explicitly.
+
+Successful values retain their consumer names. Breaking out of a branch loop or returning from its consumer retires that branch. A consumer failure or source rejection cancels the group. Pass the supplied signal into blocking I/O so pending operations can finish during teardown.
 
 Choose a positive safe integer for `maxLag`. It bounds the number of unread items per active consumer. A full branch pauses source pulls until it reads or retires. Each consumer can also be processing an item, and upstream buffering has its own limits. An empty consumer object succeeds without opening the source. [See the upload test](../src/broadcast-upload.test.ts).
 

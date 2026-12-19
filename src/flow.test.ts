@@ -6,7 +6,6 @@ import {
   left,
   capture,
   ensure,
-  ensureNotNull,
   right,
   type Either,
   type Rejected,
@@ -58,7 +57,10 @@ it('captures guard factory defects and completes exhausted Left iterators', () =
   const fail = () => {
     throw 'factory'
   }
-  for (const result of [ensure(false, fail), ensureNotNull(null, fail)]) {
+  for (const result of [
+    ensure(false, fail),
+    ensure(0, (item) => item > 0, fail),
+  ]) {
     expect(result).toMatchObject({
       _tag: 'Left',
       error: { _tag: 'Rejected', cause: 'factory' },
@@ -108,7 +110,12 @@ it('narrows a delegated value with a guard and keeps the original object', () =>
   expect(read({ kind: 'draft' })).toEqual(
     left({ _tag: 'Unposted', item: { kind: 'draft' } }),
   )
-  const present = <T>(x: T) => ensureNotNull(x, () => 'Missing')
+  const present = <T>(x: T) =>
+    ensure(
+      x,
+      (item) => item != null,
+      () => 'Missing',
+    )
   expectTypeOf(present<unknown>).returns.toEqualTypeOf<
     Either<Rejected | 'Missing', NonNullable<unknown>>
   >()

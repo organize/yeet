@@ -203,6 +203,9 @@ export type Exit<
   Release = never,
 > = Either<ExitError<E, Reason, Cause, Release>, A>
 
+/** Inspect a synchronous return without awaiting promises held as data. */
+export type DirectError<T> = T extends Left<infer E> ? E : never
+
 /** Unwrap one outcome layer, leaving ordinary values alone. */
 export type OutcomeValue<T> =
   T extends Left<any> ? never : T extends Right<infer A> ? A : T
@@ -211,40 +214,35 @@ export type OutcomeValue<T> =
  * Inspect a result locally before deciding whether to propagate it.
  * A thrown value or rejected promise becomes `Left<Rejected>`.
  */
+type Captured<T, E> = Either<InferE<T> | E | Rejected, OutcomeValue<T>>
+type CapturedWork<T, E> = [Extract<T, PromiseLike<unknown>>] extends [never]
+  ? Captured<T, E>
+  : // A promise-returning function can throw before producing its promise.
+    | Left<E | Rejected>
+    | (T extends PromiseLike<unknown>
+        ? OutcomePromise<Captured<Awaited<T>, E>>
+        : Captured<T, E>)
+
 type Capture = {
   /** Keep an existing outcome and its exact branch by identity. */
   <T extends Either<unknown, unknown>>(value: T): T
-
-  /**
-   * Call the thunk now. A synchronous result stays synchronous.
-   * If it returns a promise, await the captured outcome. An eventual
-   * `Either` keeps its original branch.
-   */
-  <T>(
+  /** Start once now. A synchronous startup failure is a Left. */
+  <T, const E = never>(
     work: () => T,
-  ): [Extract<T, PromiseLike<unknown>>] extends [never]
-    ? Either<InferE<T> | Rejected, OutcomeValue<T>>
-    : T extends PromiseLike<infer A>
-      ? OutcomePromise<
-          Either<InferE<Awaited<A>> | Rejected, OutcomeValue<Awaited<A>>>
-        >
-      : Either<InferE<T> | Rejected, OutcomeValue<T>>
-
-  /** Await the promise and preserve an existing `Either` on fulfillment. */
-  <T>(
+    onReject?: (cause: unknown) => E,
+  ): CapturedWork<T, E>
+  /** Observe a pending operation. Only defects reach the optional mapper. */
+  <T, const E = never>(
     promise: PromiseLike<T>,
-  ): OutcomePromise<
-    Either<InferE<Awaited<T>> | Rejected, OutcomeValue<Awaited<T>>>
-  >
-
-  /** Wrap a plain value in `Right`. */
-  <const A>(value: A): Right<A>
+    onReject?: (cause: unknown) => E,
+  ): OutcomePromise<Captured<Awaited<T>, E>>
 }
 
 /**
  * Inspect work immediately without short-circuiting the caller.
- * A thunk runs once. Plain values become Right, existing outcomes pass
- * through unchanged and throws or rejections become Left<Rejected>.
+ * A thunk runs once. Its plain return value becomes Right. Existing outcomes
+ * pass through unchanged. Only throws and rejections reach onReject.
+ * Without a mapper, or if it throws, the failure is Rejected.
  * Await a promise input or an asynchronous thunk.
  *
  * @example
@@ -254,7 +252,10 @@ type Capture = {
  * ```
  */
 // oxlint-disable-next-line typescript/promise-function-async
-export const capture: Capture = ((input: unknown) => {
+export const capture: Capture = ((
+  input: unknown,
+  onReject?: (cause: unknown) => unknown,
+) => {
   let value: unknown
   try {
     value = typeof input === 'function' ? (input as () => unknown)() : input
@@ -266,8 +267,9 @@ export const capture: Capture = ((input: unknown) => {
     ) {
       const then = (value as { readonly then?: unknown }).then
       if (typeof then === 'function') {
+        const fail = onReject ? rejectionHandler(onReject) : toRejectedLeft
         if (then === Promise.prototype.then && nativePromise(value))
-          return delegable(value.then(finishCaptured, toRejectedLeft))
+          return delegable(value.then(finishCaptured, fail))
         // Assimilate a foreign thenable once, preserving its receiver and
         // the microtask boundary even when its getter is stateful.
         const { promise, resolve, reject } = Promise.withResolvers<unknown>()
@@ -278,28 +280,41 @@ export const capture: Capture = ((input: unknown) => {
             reject(cause)
           }
         })
-        return delegable(promise.then(finishCaptured, toRejectedLeft))
+        return delegable(promise.then(finishCaptured, fail))
       }
     }
 
     return right(value)
   } catch (cause) {
-    return toRejectedLeft(cause)
+    const failure = onReject
+      ? failureFrom(onReject, cause)
+      : toRejectedLeft(cause)
+    // A foreign promise can throw while reading its then getter.
+    return typeof input === 'function'
+      ? failure
+      : delegable(Promise.resolve(failure))
   }
 }) as Capture
+
+function rejectionHandler(map: (cause: unknown) => unknown) {
+  return (cause: unknown) => failureFrom(map, cause)
+}
 
 function finishCaptured(value: unknown): Either<unknown, unknown> {
   return isEither(value) ? value : right(value)
 }
 
-type TaskResult<E, A, Release = never> =
+type TaskBody<E, A, Release> =
   | Either<E, A>
-  | PromiseLike<Either<E, A>>
   | AsyncGenerator<
       Either<ExitError<E, unknown, unknown, Release>, unknown>,
       A | Exit<E, A, unknown, unknown, Release>,
       unknown
     >
+
+type TaskResult<E, A, Release = never> =
+  | TaskBody<E, A, Release>
+  | PromiseLike<TaskBody<E, A, Release>>
 
 /**
  * Work run in a child scope. Return an `Either` directly or in a promise,
@@ -400,17 +415,19 @@ export type ScopedExit<E, A> = Exit<
   ReleaseError<E>
 >
 
-type TaskErrors<R> =
+export type TaskErrors<T> = SettledTaskErrors<Awaited<T>>
+type SettledTaskErrors<R> =
   R extends AsyncGenerator<infer Eff, infer Ret, unknown>
     ? InferE<Eff> | InferE<Ret>
-    : InferE<Awaited<R>>
+    : InferE<R>
 type TaskError<R> = ScopeDomainError<TaskErrors<R>>
 type TaskRelease<R> = ReleaseError<TaskErrors<R>>
 
-type TaskValue<R> =
+export type TaskValue<T> = SettledTaskValue<Awaited<T>>
+type SettledTaskValue<R> =
   R extends AsyncGenerator<unknown, infer Ret, unknown>
     ? OutcomeValue<Ret>
-    : InferA<Awaited<R>>
+    : InferA<R>
 
 // Groups infer a tuple of callbacks. Reuse the same outcome inference as
 // fork, spawn and forkEach for each callback's return type.
@@ -420,6 +437,15 @@ type ScopeTaskError<T extends ScopeTask<any, any, any>> = TaskErrors<
 type ScopeTaskValue<T extends ScopeTask<any, any, any>> = TaskValue<
   ReturnType<T>
 >
+
+// A mapped tuple through a filtered generic is only known to be an array
+// once its task group has been inferred.
+type FailedGroup<T> = T extends readonly unknown[] ? AllFailed<T> : never
+/** Every candidate failed. The errors follow input order. */
+export type AllFailed<Errors extends readonly unknown[]> = {
+  readonly _tag: 'AllFailed'
+  readonly errors: Errors
+}
 
 type Tasks = readonly ScopeTask<any, any, any>[]
 type Group<T> = object & { [K in keyof T]: ScopeTask<any, any, any> }
@@ -583,12 +609,15 @@ export interface ScopeSignal extends AbortSignal {
   /**
    * Take the first success and cancel the remaining tasks. If every
    * task fails, return all failures in input order. An empty input
-   * fails with an empty tuple. Cleanup failures can override a win.
+   * fails with AllFailed and an empty errors tuple. Cleanup failures can override a win.
    */
   forkFirst<const T extends Group<T>>(
     tasks: T & Tasks,
   ): OutcomePromise<
-    Exit<ScopeTaskErrors<Extract<T, Tasks>>, ScopeTaskValue<Member<T>>>
+    Exit<
+      FailedGroup<ScopeTaskErrors<Extract<T, Tasks>>>,
+      ScopeTaskValue<Member<T>>
+    >
   >
 
   /**

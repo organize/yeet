@@ -67,15 +67,16 @@ Install Zod with `npm install zod@4`. Save the block above and this one
 together as `claim.mts`, then run `node claim.mts` or `bun claim.mts`.
 
 ```ts
-import { ensureNotNull } from '@big-time/yeet'
+import { ensure } from '@big-time/yeet'
 
 const accounts = new Map([['A17', 'Finance']])
 
 function findAccount(id: string) {
-  return ensureNotNull(accounts.get(id), () => ({
-    _tag: 'AccountNotFound',
-    id,
-  }))
+  return ensure(
+    accounts.get(id),
+    (account) => account !== undefined,
+    () => ({ _tag: 'AccountNotFound', id }),
+  )
 }
 
 const bank = {
@@ -120,8 +121,6 @@ ledger. The schema already checked the amount. Use `ensure` to apply
 the posting policy to a parsed claim.
 
 ```ts
-import { ensure } from '@big-time/yeet'
-
 type Claim = z.output<typeof claimSchema>
 
 function approve(claim: Claim) {

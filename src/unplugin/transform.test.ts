@@ -456,7 +456,17 @@ describe('yeet unplugin transform', () => {
       const outcome =
         runner === 'collect'
           ? { errors, values: [1] }
-          : { _tag: 'Left', error: runner === 'either' ? expected : errors }
+          : {
+              _tag: 'Left',
+              error:
+                runner === 'either'
+                  ? expected
+                  : {
+                      _tag:
+                        runner === 'validate' ? 'ChecksFailed' : 'AllFailed',
+                      errors,
+                    },
+            }
       expect(runtime).toMatchObject(outcome)
       expect(optimized).toMatchObject(outcome)
     }
@@ -547,7 +557,7 @@ describe('yeet unplugin transform', () => {
 
   it('unwraps promised payloads at async delegation sites, including discarded steps', async () => {
     const body = `
-      import { ensureNotNull } from ${JSON.stringify(YEET_SOURCE)}
+      import { ensure } from ${JSON.stringify(YEET_SOURCE)}
       function lookup() { return right(Promise.resolve(2)) }
       export function run(fail) {
         return either(async function* () {
@@ -555,7 +565,7 @@ describe('yeet unplugin transform', () => {
             if (fail) { yield* right(Promise.reject('failed')) }
             const a = yield* right(Promise.resolve(1))
             const b = yield* lookup()
-            const c = yield* ensureNotNull(Promise.resolve(3), () => 'missing')
+            const c = yield* ensure(Promise.resolve(3), item => item != null, () => 'missing')
             return a + b + c
           } catch (cause) { return cause }
         })
@@ -845,7 +855,7 @@ either(function* () { return 1 })`
 
   it('fuses yeet primitives consumed directly by yield*', async () => {
     const body = `
-      import { ensure, ensureNotNull } from ${JSON.stringify(YEET_SOURCE)}
+      import { ensure } from ${JSON.stringify(YEET_SOURCE)}
 
       export function run(input) {
         const events = []
@@ -862,8 +872,8 @@ either(function* () { return 1 })`
             input.allowed,
             (events.push('callback:evaluated'), errors.missing),
           )
-          const value = yield* ensureNotNull(
-            raw,
+          const value = yield* ensure(
+            raw, x => x != null,
             (
               events.push('null:callback:evaluated'),
               () => {
@@ -895,7 +905,7 @@ either(function* () { return 1 })`
       const { runtime, optimized, code } = await runBoth(body, [input])
       expect(simplify(optimized)).toEqual(simplify(runtime))
       expect(code).not.toContain('yield*')
-      expect(code).not.toMatch(/\b(?:ensure|ensureNotNull)\(/)
+      expect(code).not.toMatch(/\bensure\(/)
     }
   })
 
@@ -925,13 +935,13 @@ either(function* () { return 1 })`
         either,
         right as succeed,
         ensure as guard,
-        ensureNotNull as present,
+        ensure as present,
       } from '@big-time/yeet'
 
       export const result = either(function* () {
         const initial = yield* succeed(41)
         yield* guard(initial > 0, () => 'Invalid')
-        const value = yield* present(initial, () => 'Missing')
+        const value = yield* present(initial, x => x != null, () => 'Missing')
         return yield* succeed(value + 1)
       })
     `
@@ -1391,14 +1401,14 @@ either(function* () { return 1 })`
       "const saved = attempt(()=>left('missing')); yield* saved",
       "yield* ensure(false, () => 'no')",
       "yield* ensure(true, () => 'no'); mark(); return 2",
-      "yield* ensureNotNull(null, () => 'empty')",
+      "yield* ensure(null, item => item != null, () => 'empty')",
       'yield* right({ then(resolve) { mark(); resolve(3) } }); mark()',
       'try { yield* right(Promise.reject(42)) } catch { mark() }',
       "await using lease = {async [Symbol.asyncDispose](){mark(); await 1; mark()}}; yield* left('bad')",
       'using lease = {[Symbol.dispose](){mark()}}; return 42',
     ]) {
       const source = `
-        import {attempt,either,left,right,ensure,ensureNotNull} from ${JSON.stringify(YEET_SOURCE)}
+        import {attempt,either,left,right,ensure} from ${JSON.stringify(YEET_SOURCE)}
         import {parse} from ${JSON.stringify(new URL('../schema.ts', import.meta.url).href)}
         const schema={'~standard': {validate: value=>value ? {value} : {issues:[]}}}
         either(function* () { return 1 })
@@ -1836,7 +1846,10 @@ either(function* () { return 1 })`
     const invalid = await runBoth(body, [{ name: '', age: -1 }])
     expect(simplify(invalid.optimized)).toEqual(simplify(invalid.runtime))
     expect(simplify(invalid.optimized)).toEqual({
-      result: { _tag: 'Left', error: ['EmptyName', 'TooYoung'] },
+      result: {
+        _tag: 'Left',
+        error: { _tag: 'ChecksFailed', errors: ['EmptyName', 'TooYoung'] },
+      },
       events: ['after:undefined:undefined'],
     })
   })
@@ -1858,7 +1871,10 @@ either(function* () { return 1 })`
 
     expect(simplify(optimized)).toEqual(simplify(runtime))
     expect(simplify(optimized)).toEqual({
-      result: { _tag: 'Left', error: ['Bad'] },
+      result: {
+        _tag: 'Left',
+        error: { _tag: 'ChecksFailed', errors: ['Bad'] },
+      },
       events: ['return evaluated'],
     })
   })
@@ -1886,7 +1902,7 @@ either(function* () { return 1 })`
         _tag: 'Right',
         value: { _tag: 'Left', error: 'ReturnedLeft' },
       },
-      first: { _tag: 'Left', error: [] },
+      first: { _tag: 'Left', error: { _tag: 'AllFailed', errors: [] } },
     })
   })
 
@@ -2031,7 +2047,7 @@ either(function* () { return 1 })`
     expect(simplify(failed.optimized)).toEqual({
       result: {
         _tag: 'Left',
-        error: ['cache:failed', 'db:failed'],
+        error: { _tag: 'AllFailed', errors: ['cache:failed', 'db:failed'] },
       },
       events: ['attempt:cache', 'attempt:db', 'finally', 'return evaluated'],
     })

@@ -12,6 +12,7 @@ import {
   type Rejected,
   type Exit,
   type ExitError,
+  type AllFailed,
   type ScopeSignal,
   type OutcomePromise,
   type Selected,
@@ -34,7 +35,9 @@ it('accepts dynamic group selection without losing the tuple or race results', a
       () => right(1),
     ])
     expectTypeOf(first).toEqualTypeOf<
-      OutcomePromise<Exit<[ExitError<'empty'>, ExitError<never>], number>>
+      OutcomePromise<
+        Exit<AllFailed<[ExitError<'empty'>, ExitError<never>]>, number>
+      >
     >()
     const won = yield* first
     return { joined, won }

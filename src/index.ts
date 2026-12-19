@@ -20,6 +20,7 @@ export {
 
 export type {
   Aborted,
+  AllFailed,
   Exit,
   ExitError,
   ForkEachCompletion,
@@ -43,7 +44,7 @@ export {
   suppressed,
 } from './async.ts'
 
-export type { Collected, Check, AllInput } from './combinators.ts'
+export type { Collected, Check, ChecksFailed, AllInput } from './combinators.ts'
 export {
   either,
   scoped,
@@ -56,5 +57,4 @@ export {
   all,
   collectAll,
   ensure,
-  ensureNotNull,
 } from './combinators.ts'

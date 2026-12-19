@@ -53,16 +53,14 @@ An optimized sequential flow keeps its helpers on `/flow` when imported
 there. Consider a cache lookup with two guards.
 
 ```ts
-import {
-  capture,
-  either,
-  ensure,
-  ensureNotNull,
-  type Either,
-} from '@big-time/yeet'
+import { capture, either, ensure, type Either } from '@big-time/yeet'
 
 const result = either(function* () {
-  const id = yield* ensureNotNull(input.id, () => 'MissingId' as const)
+  const id = yield* ensure(
+    input.id,
+    (item) => item != null,
+    () => 'MissingId' as const,
+  )
   yield* ensure(id.length > 0, () => 'EmptyId' as const)
   const cached = capture(readCache(id))
   return { id, cached }
@@ -115,8 +113,8 @@ The following patterns qualify for lowering, with async cases requiring the opt-
 
 - direct `yield* someEither()` steps in `either`
 - immutable `const` aliases initialized from a proven Either-producing call
-- direct `yield* right(...)`, `yield* left(...)`, `yield* ensure(...)`, and
-  `yield* ensureNotNull(...)` steps, with unnecessary intermediate `Either`
+- direct `yield* right(...)`, `yield* left(...)` and both forms of
+  `yield* ensure(...)`, with unnecessary intermediate `Either`
   values fused away
 - local `capture(...)` outcome boundaries
 - direct `yield* await somePromiseReturningEither()` steps in async `either`,

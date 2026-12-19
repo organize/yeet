@@ -13,6 +13,7 @@ import {
   suppressed,
   type Exit,
   type ExitError,
+  type AllFailed,
   type ForkEachIterator,
   type ScopeSignal,
 } from './index.ts'
@@ -75,7 +76,7 @@ it('preserves tuple positions across ordinary and generator tasks', async () => 
     expectTypeOf(all).toEqualTypeOf<Exit<'Stopped', [1, 'ready']>>()
     const first = await signal.forkFirst(tasks)
     expectTypeOf(first).toEqualTypeOf<
-      Exit<[ExitError<never>, ExitError<'Stopped'>], 1 | 'ready'>
+      Exit<AllFailed<[ExitError<never>, ExitError<'Stopped'>]>, 1 | 'ready'>
     >()
     const race = await signal.forkRace(tasks)
     expectTypeOf(race).toEqualTypeOf<Exit<'Stopped', 1 | 'ready'>>()

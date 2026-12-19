@@ -1,5 +1,9 @@
 import {
   all,
+  collectAll,
+  firstOf,
+  validate,
+  ensure,
   deadline,
   resource,
   scoped,
@@ -291,3 +295,100 @@ if (sampled._tag !== 'Left' || sampled.error._tag !== 'Violation')
   throw new Error('Expected a minimized failure')
 sampled.error.input satisfies number
 assert(sampled.error.error.value === 1 && sampled.error.original?.input === 3)
+
+const missingAccount = (name: string | undefined) =>
+  ensure(
+    name,
+    (x) => x != null,
+    () => ({ _tag: 'Missing' }),
+  )
+const checks = validate(function* (check) {
+  yield* check(missingAccount(undefined))
+  return 42
+})
+assert(
+  match(checks, {
+    Right: () => false,
+    ChecksFailed: ({ errors }) => errors[0]?._tag === 'Missing',
+  }),
+)
+const choices = firstOf(function* () {
+  yield left('unavailable')
+})
+assert(
+  match(choices, {
+    Right: () => false,
+    AllFailed: ({ errors }) => errors[0] === 'unavailable',
+  }),
+)
+const mapped = capture(Promise.reject<number>('offline'), () => ({
+  _tag: 'Failed',
+}))
+export type AsyncInference = [
+  Check<Same<InferA<typeof mapped>, number>>,
+  Check<Same<InferE<typeof mapped>, { readonly _tag: 'Failed' } | Rejected>>,
+]
+assert((await mapped)._tag === 'Left')
+const consumeGroup = await scoped(async function* (s) {
+  return yield* s.broadcast(
+    async function* () {
+      yield 42
+    },
+    {
+      async *read(rows, child) {
+        const count = yield* child.acquire(
+          () => 1,
+          () => {},
+        )
+        for await (const n of rows) return n * count
+        return yield* left({ _tag: 'Empty' })
+      },
+    },
+    { maxLag: 1 },
+  )
+})
+export type StreamInference = Check<
+  Same<typeof consumeGroup, Exit<{ readonly _tag: 'Empty' }, { read: number }>>
+>
+assert(isRight(consumeGroup) && consumeGroup.value.read === 42)
+
+// Type-only consumer probes, never invoked by the smoke test.
+export function invalidCalls(start: () => Promise<Either<'Missing', number>>) {
+  // @ts-expect-error a throw can produce a synchronous Left
+  capture(start).then()
+  // @ts-expect-error no promise may have started
+  all([start]).then()
+  // @ts-expect-error a partition can settle synchronously
+  collectAll([start]).then()
+  // @ts-expect-error use right(value) for arbitrary data
+  capture(1)
+  // @ts-expect-error a thunk must take no arguments
+  capture((n: number) => n + 1)
+  // @ts-expect-error a raw delegated Left cannot be resumed safely
+  validate(function* () {
+    const value = yield* missingAccount(undefined)
+    return value.trim()
+  })
+  // @ts-expect-error return ordinary data, accumulate outcomes through check
+  validate(function* (check) {
+    yield* check(right(1))
+    return left('bad')
+  })
+}
+
+export async function invalidConsumer(
+  signal: import('@big-time/yeet').ScopeSignal,
+) {
+  return signal.broadcast(
+    async function* () {
+      yield 1
+    },
+    {
+      // @ts-expect-error a generator consumer delegates outcomes, not raw items
+      async *read(rows) {
+        for await (const n of rows) yield n
+      },
+    },
+    { maxLag: 1 },
+  )
+}

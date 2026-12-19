@@ -42,6 +42,10 @@ export function recordReleaseOutcome(
   ;(cleanup ??= new WeakMap()).set(result, { failures })
 }
 
+export function hasRecordedCleanup(outcome: Left<unknown>): boolean {
+  return !!cleanup?.get(outcome)?.failures.length
+}
+
 export function cleanupFailuresFromSettledChildren(
   settled: readonly PromiseSettledResult<Either<any, any>>[],
 ): Rejected[] {

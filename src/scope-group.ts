@@ -43,7 +43,7 @@ export function forkGroup(
       return delegable(Promise.resolve(right(keys ? {} : [])))
     const empty =
       mode === 'forkFirst'
-        ? left([])
+        ? left({ _tag: 'AllFailed', errors: [] })
         : toRejectedLeft(
             new TypeError('signal.forkRace() requires at least one task'),
           )
@@ -106,7 +106,7 @@ export function forkGroup(
           settled = true
           if (mode === 'forkAll')
             resolve(right(keys ? namedValues(keys, collected) : collected))
-          else resolve(left(collected))
+          else resolve(left({ _tag: 'AllFailed', errors: collected }))
           return
         }
 

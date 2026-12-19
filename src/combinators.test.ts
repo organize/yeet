@@ -4,6 +4,7 @@ import {
   type Aborted,
   type Exit,
   type ExitError,
+  type AllFailed,
   type ForkEachIterator,
   type Rejected,
   type ScopeSignal,
@@ -21,7 +22,6 @@ import {
   all,
   collectAll,
   ensure,
-  ensureNotNull,
 } from './combinators.ts'
 import { left, right, type Either, type Left } from './either.ts'
 import { exitSchema, type StandardSchemaV1 } from './schema.ts'
@@ -525,7 +525,10 @@ describe('scoped', () => {
       const tasks = [() => left('offline')] as const
       expectLeft(await signal.forkAll(tasks), 'offline')
       expectLeft(await signal.forkRace(tasks), 'offline')
-      expectLeft(await signal.forkFirst(tasks), ['offline'])
+      expectLeft(await signal.forkFirst(tasks), {
+        _tag: 'AllFailed',
+        errors: ['offline'],
+      })
       const upload = await signal.broadcast(
         async function* () {
           yield 1
@@ -671,11 +674,13 @@ describe('scoped', () => {
     })
     const typed: Promise<
       Exit<
-        [
-          ExitError<'FirstFailed'>,
-          ExitError<'SecondFailed'>,
-          ExitError<'ThirdFailed'>,
-        ],
+        AllFailed<
+          [
+            ExitError<'FirstFailed'>,
+            ExitError<'SecondFailed'>,
+            ExitError<'ThirdFailed'>,
+          ]
+        >,
         number | string | boolean
       >
     > = resultPromise
@@ -706,7 +711,10 @@ describe('scoped', () => {
     await flushAsyncWork()
     first.resolve(left('FirstFailed'))
 
-    expectLeft(await resultPromise, ['FirstFailed', 'SecondFailed'])
+    expectLeft(await resultPromise, {
+      _tag: 'AllFailed',
+      errors: ['FirstFailed', 'SecondFailed'],
+    })
   })
 
   it('round-trips ordered forkFirst failures through exitSchema', async () => {
@@ -741,10 +749,18 @@ describe('scoped', () => {
         version: 1,
         vendor: 'test',
         validate(value: unknown) {
-          if (!Array.isArray(value) || value.length !== 2)
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            !('_tag' in value) ||
+            value._tag !== 'AllFailed' ||
+            !('errors' in value) ||
+            !Array.isArray(value.errors) ||
+            value.errors.length !== 2
+          )
             return { issues: [{ message: 'Expected provider failure tuple' }] }
 
-          const [first, second] = value as [
+          const [first, second] = value.errors as [
             Partial<OpenAIFailure>,
             Partial<AnthropicFailure>,
           ]
@@ -752,11 +768,11 @@ describe('scoped', () => {
             typeof first.status === 'number' &&
             second._tag === 'AnthropicUnavailable' &&
             typeof second.requestId === 'string'
-            ? { value: value as ProviderFailures }
+            ? { value: value as AllFailed<ProviderFailures> }
             : { issues: [{ message: 'Expected provider failure tuple' }] }
         },
       },
-    } satisfies StandardSchemaV1<unknown, ProviderFailures>
+    } satisfies StandardSchemaV1<unknown, AllFailed<ProviderFailures>>
     const schema = exitSchema({
       error: providerFailuresSchema,
     })
@@ -765,10 +781,13 @@ describe('scoped', () => {
 
     expect(hydrated.issues).toBeUndefined()
     if (hydrated.issues !== undefined) return
-    expectLeft(hydrated.value, [
-      { _tag: 'OpenAIUnavailable', status: 503 },
-      { _tag: 'AnthropicUnavailable', requestId: 'req-2' },
-    ])
+    expectLeft(hydrated.value, {
+      _tag: 'AllFailed',
+      errors: [
+        { _tag: 'OpenAIUnavailable', status: 503 },
+        { _tag: 'AnthropicUnavailable', requestId: 'req-2' },
+      ],
+    })
   })
 
   it('widens forkFirst failures for dynamic task arrays', async () => {
@@ -780,7 +799,7 @@ describe('scoped', () => {
     const resultPromise = scoped(async function* (signal) {
       return yield* await signal.forkFirst(tasks)
     })
-    const typed: Promise<Exit<ExitError<'Unavailable'>[], number>> =
+    const typed: Promise<Exit<AllFailed<ExitError<'Unavailable'>[]>, number>> =
       resultPromise
 
     expect(typed).toBe(resultPromise)
@@ -883,31 +902,37 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result, [
-      {
-        _tag: 'Suppressed',
-        error: 'PrimaryFailed',
-        suppressed: [{ _tag: 'Rejected', cause }],
-      },
-      'OtherFailed',
-    ])
+    expectLeft(result, {
+      _tag: 'AllFailed',
+      errors: [
+        {
+          _tag: 'Suppressed',
+          error: 'PrimaryFailed',
+          suppressed: [{ _tag: 'Rejected', cause }],
+        },
+        'OtherFailed',
+      ],
+    })
   })
 
-  it('returns Left([]) for an empty forkFirst', async () => {
+  it('returns an empty AllFailed for an empty forkFirst', async () => {
     const resultPromise = scoped(async function* (signal) {
       return yield* await signal.forkFirst([] as const)
     })
-    const typed: Promise<Exit<[], never>> = resultPromise
+    const typed: Promise<Exit<AllFailed<[]>, never>> = resultPromise
 
     expect(typed).toBe(resultPromise)
-    expectLeft(await resultPromise, [])
+    expectLeft(await resultPromise, { _tag: 'AllFailed', errors: [] })
   })
 
   it('keeps an unpropagated forkFirst failure local', async () => {
     const result = await scoped(
       // oxlint-disable-next-line require-yield
       async function* (signal) {
-        expectLeft(await signal.forkFirst([] as const), [])
+        expectLeft(await signal.forkFirst([] as const), {
+          _tag: 'AllFailed',
+          errors: [],
+        })
         return 'continued' as const
       },
     )
@@ -3233,8 +3258,8 @@ describe('validate', () => {
 
     expect(result._tag).toBe('Left')
     if (result._tag !== 'Left') return
-    expect(result.error).toContain('TooYoung')
-    expect(result.error).toContain('Empty')
+    expect(result.error.errors).toContain('TooYoung')
+    expect(result.error.errors).toContain('Empty')
   })
 
   it('collects a single error when only one check fails', () => {
@@ -3244,7 +3269,7 @@ describe('validate', () => {
       return { age, name }
     })
 
-    expectLeft(result, ['TooOld'])
+    expectLeft(result, { _tag: 'ChecksFailed', errors: ['TooOld'] })
   })
 })
 
@@ -3269,7 +3294,7 @@ describe('firstOf', () => {
       yield fromDb()
     })
 
-    expectLeft(result, ['CacheMiss', 'DbError'])
+    expectLeft(result, { _tag: 'AllFailed', errors: ['CacheMiss', 'DbError'] })
   })
 
   it('returns Right immediately when the first attempt succeeds', () => {
@@ -3364,25 +3389,15 @@ describe('ensure', () => {
   })
 })
 
-describe('ensureNotNull', () => {
-  it('returns Right when value is present', () => {
-    expectRight(
-      ensureNotNull('hello', () => 'Missing'),
-      'hello',
+it('refines nullable inputs without discarding falsy values', () => {
+  function present(value: string | null | undefined) {
+    return ensure(
+      value,
+      (item) => item != null,
+      () => 'Missing',
     )
-  })
-
-  it('returns Left for null', () => {
-    expectLeft(
-      ensureNotNull(null, () => 'Missing'),
-      'Missing',
-    )
-  })
-
-  it('returns Left for undefined', () => {
-    expectLeft(
-      ensureNotNull(undefined, () => 'Missing'),
-      'Missing',
-    )
-  })
+  }
+  expectRight(present(''), '')
+  expectLeft(present(null), 'Missing')
+  expectLeft(present(undefined), 'Missing')
 })

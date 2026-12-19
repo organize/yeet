@@ -198,8 +198,9 @@ assert.equal(y.outcomeTag(await fare(null)), 'InvalidInput')
 `,
   checks: `
 import type {Either} from '@big-time/yeet'
-${checked(compose('function checkForm'), 'Form', 'typeof form')}
-assert.deepEqual(form, y.left(['InvalidAmount','MissingReceipt']))
+${checked(compose('function authorizePayment'), 'Payment', 'typeof payment')}
+assert.deepEqual(payment, y.left({_tag:'ChecksFailed',errors:['ApprovalRequired','OverBudget']}))
+assert.deepEqual(authorizePayment(true, 700, 700), y.right(700))
 `,
   guard: `
 ${compose('function filedBy')}

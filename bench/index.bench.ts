@@ -35,7 +35,6 @@ const BENCH_SOURCE = `
     firstOf,
     collect,
     ensure,
-    ensureNotNull,
     left,
     right,
   } from ${JSON.stringify(YEET_SOURCE)}
@@ -149,7 +148,7 @@ const BENCH_SOURCE = `
   export function eitherFusedGuardsSuccess(index) {
     const candidate = HIT_IDS[bit(index)]
     return either(function* () {
-      const id = yield* ensureNotNull(candidate, () => "MissingId")
+      const id = yield* ensure(candidate, item => item != null, () => "MissingId")
       yield* ensure(id.length > 0, () => "EmptyId")
       const normalized = yield* right(id.toUpperCase())
       return normalized.length
@@ -159,7 +158,7 @@ const BENCH_SOURCE = `
   export function eitherFusedGuardsLeft(index) {
     const candidate = EMPTY_IDS[bit(index)]
     return either(function* () {
-      const id = yield* ensureNotNull(candidate, () => "MissingId")
+      const id = yield* ensure(candidate, item => item != null, () => "MissingId")
       yield* ensure(id.length > 0, () => "EmptyId")
       return id.length
     })

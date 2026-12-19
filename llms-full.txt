@@ -240,7 +240,7 @@ acquisition remains on the unplugin runtime path.
 Prefer `yield* signal.forkAll([...])` for batches: it starts all child tasks,
 preserves tuple order, and cancels siblings on first failure. Prefer
 `yield* signal.forkFirst([...])` for concurrent first success: candidate
-failures do not stop siblings, and all-failed errors retain input order. Prefer
+failures do not stop siblings, and AllFailed.errors retains input order. Prefer
 `yield* signal.forkRace([...])` when the first child outcome wins; a
 winning `Right` aborts losers with `SiblingSettled` without poisoning the
 enclosing scope.
@@ -280,7 +280,7 @@ const answer = yield* signal.forkFirst([
   (signal) => askLocalModel(prompt, signal),
 ] as const)
 // inferred success: Completion
-// all-failed error: [ExitError<OpenAIError>, ExitError<AnthropicError>, ExitError<LocalModelError>]
+// AllFailed.errors: [ExitError<OpenAIError>, ExitError<AnthropicError>, ExitError<LocalModelError>]
 ```
 
 ## Streams and bytes
@@ -398,7 +398,7 @@ const result = either(function* () {
 // result: Either<Exclude<CacheError, 'CacheMiss'> | DatabaseError | Rejected, User>
 ```
 
-Pass a thunk or promise to capture thrown/rejected work. Raw successes become
+Pass a thunk or promise to `capture(work, onReject?)` to start once and optionally map defects. Use right(value) for plain data. Raw successes become
 `Right`, returned Eithers are flattened, and throws/rejections become
 `Left<Rejected>`. Do not `yield*` a captured outcome unless you deliberately
 want to propagate it.
@@ -412,33 +412,33 @@ and paths. A validator throw or rejection becomes Rejected. Parsing a valid
 serialized failure with eitherSchema returns Right(Left(error)).
 Use generator validation for independent domain errors, loops or dependent checks.
 
-Use the injected `check` helper. Failures don't stop the run; every check executes. Returns `Left<E[]>` if any failed, else `Right<Ret>`. `check(...)` returns `undefined` inside the generator when its input was a `Left`.
+Use the injected `check` helper. Failures don't stop the run; every check executes. Returns `Left<ChecksFailed<E>>` if any failed, else `Right<Ret>`. `check(...)` returns `undefined` inside the generator when its input was a `Left`.
 
 ```ts
-validate(fn: (check: Check) => Generator<...>): Either<(E | Rejected)[], Ret>
+validate(fn: (check: Check) => Generator<...>): Either<ChecksFailed<E | Rejected>, Ret>
 ```
 
 ```ts
 const result = validate(function* (check) {
-  const age  = yield* check(validateAge(input.age))   // undefined if Left
-  const name = yield* check(validateName(input.name)) // still runs
-  return { age, name }
+  yield* check(requireApproval(payment))
+  yield* check(reserveAllowed(payment, budget))
+  return payment
 })
-// Either<(Rejected | 'TooYoung' | 'TooOld' | 'Empty' | 'TooLong')[], { age: number | undefined; name: string | undefined }>
+// Either<ChecksFailed<Rejected | 'ApprovalRequired' | 'OverBudget'>, Payment>
 ```
 
 ## firstOf — first success wins
 
 Tries yielded `Either`s in order; returns the first `Right`. If all fail, returns
-`Left<E[]>` with every error. Use `signal.forkFirst` when the attempts should run
-concurrently under a scope. An empty firstOf returns Left([]). Only yield candidates, never return a default value.
+`Left<AllFailed<E[]>>` with every error. Use `signal.forkFirst` when the attempts should run
+concurrently under a scope. An empty firstOf returns AllFailed with empty errors. Only yield candidates, never return a default value.
 
 ```ts
 const user = firstOf(function* () {
   yield getUserFromCache(id)
   yield getUserFromReplica(id)
   yield getUserFromPrimary(id)
-}) // Either<(Error | Rejected)[], User>
+}) // Either<AllFailed<(Error | Rejected)[]>, User>
 ```
 
 ## collect — partition without short-circuiting
@@ -484,11 +484,11 @@ const { values, errors } = await collectAll(ids.map((id) => () => fetchUser(id))
 
 ```ts
 ensure<E>(cond: boolean, onFail: () => E): Either<E | Rejected, void>
-ensureNotNull<A, E>(value: A | null | undefined, onNull: () => E): Either<E | Rejected, NonNullable<A>>
+ensure<A, B extends A, E>(value: A, guard: (x: A) => x is B, onFail: (x: A) => E): Either<E | Rejected, B>
 ```
 
 ```ts
-const id = yield* ensureNotNull(input.userId, () => 'MissingUserId') // id: string
+const id = yield* ensure(input.userId, x => x != null, () => 'MissingUserId') // id: string
 yield* ensure(id.length > 0, () => 'EmptyUserId')
 ```
 
@@ -547,7 +547,7 @@ only with known Yeet operands and verify scheduling in the target workload.
 
 The optional unplugin lowers supported inline generators in `either`,
 `validate`, `firstOf` and `collect`. It can fuse constructors, both forms
-of `ensure`, `ensureNotNull` and asynchronous `attempt` steps. A local
+of `ensure` and asynchronous `attempt` steps. A local
 `capture(...)` still gives the caller an outcome to inspect.
 
 Static `recover` maps with literal keys and arrow handlers can lower to
@@ -585,7 +585,7 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 ```
 root: left right isLeft isRight isEither outcomeTag fromJSON isSerializedEither
       attempt capture recover match either scoped resource deadline retry validate firstOf
-      collect all collectAll ensure ensureNotNull siblingSettled forkEachStopped
+      collect all collectAll ensure siblingSettled forkEachStopped
       aborted rejected suppressed
 root types: Either OutcomePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
             Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource

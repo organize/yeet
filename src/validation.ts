@@ -1,6 +1,16 @@
 import { type Rejected, rejected } from './async.ts'
 import { type Either, type InferA, type InferE, left, right } from './either.ts'
 
+// Only check can yield a resumable step. A delegated Left from an ordinary
+// Either assumes it will never resume. Branding costs no runtime allocation.
+declare const checked: unique symbol
+type Checked<T> = T & { readonly [checked]: true }
+
+export type ChecksFailed<E> = {
+  readonly _tag: 'ChecksFailed'
+  readonly errors: E[]
+}
+
 /**
  * Yields an `Either` and unwraps the success value, for use inside a
  * {@link validate} generator. Unlike `yield*` inside {@link either}, a `Left`
@@ -14,7 +24,7 @@ import { type Either, type InferA, type InferE, left, right } from './either.ts'
 function check<T extends Either<unknown, unknown>>(
   e: T,
 ): Generator<
-  T,
+  Checked<T>,
   InferA<T> | ([InferE<T>] extends [never] ? never : undefined),
   undefined
 >
@@ -34,22 +44,27 @@ export type Check = typeof check
  *
  * Each `Either` should be yielded via the injected {@link check} helper, which
  * allows the generator to continue past failures. If any errors were collected,
- * returns `Left<E[]>`; otherwise returns `Right<Ret>`.
+ * returns `Left<ChecksFailed<E>>`; otherwise returns `Right<Ret>`.
  *
  * @param fn - A function that receives `check` and returns a generator.
  *
  * @example
  * ```ts
  * const result = validate(function* (check) {
- *   const age  = yield* check(validateAge(input.age))
- *   const name = yield* check(validateName(input.name))
- *   return { age, name }
+ *   yield* check(requireApproval(payment))
+ *   yield* check(reserveAllowed(payment, budget))
+ *   return payment
  * })
  * ```
  */
-export function validate<Eff extends Either<any, any>, Ret>(
-  fn: (check: Check) => Generator<Eff, Ret>,
-): Either<(InferE<Eff> | Rejected)[], Ret> {
+export function validate<Eff extends Checked<Either<any, any>>, Ret>(
+  fn: (
+    check: Check,
+  ) => Generator<Eff, Ret> &
+    ([Extract<Ret, Either<unknown, unknown>>] extends [never]
+      ? unknown
+      : never),
+): Either<ChecksFailed<InferE<Eff> | Rejected>, Ret> {
   let errors: (InferE<Eff> | Rejected)[] | undefined
   try {
     const gen = fn(check)
@@ -61,9 +76,11 @@ export function validate<Eff extends Either<any, any>, Ret>(
       next = gen.next()
     }
 
-    return errors === undefined ? right(next.value) : left(errors)
+    return errors === undefined
+      ? right(next.value)
+      : left({ _tag: 'ChecksFailed', errors })
   } catch (cause) {
     ;(errors ??= []).push(rejected(cause))
-    return left(errors)
+    return left({ _tag: 'ChecksFailed', errors })
   }
 }

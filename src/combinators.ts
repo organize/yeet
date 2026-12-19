@@ -1,4 +1,9 @@
-import { type Rejected, rejected, toRejectedLeft } from './async.ts'
+import {
+  type AllFailed,
+  type Rejected,
+  rejected,
+  toRejectedLeft,
+} from './async.ts'
 import {
   type Either,
   isEither,
@@ -18,13 +23,13 @@ import { delegable, type OutcomePromise } from './outcome-promise.ts'
 export { either } from './flow.ts'
 export { scoped } from './scope.ts'
 export { deadline, retry, type Timeout } from './scope-bounds.ts'
-export { validate, type Check } from './validation.ts'
+export { validate, type Check, type ChecksFailed } from './validation.ts'
 
 /**
  * Runs a generator as a "first success" computation. Yields are tried in
  * order; the first `Right` short-circuits and is returned. If every yielded
  * value fails, returns all errors in order. With no candidates the result is
- * `Left([])`. Only yielded outcomes participate.
+ * `Left<AllFailed<[]>>`. Only yielded outcomes participate.
  *
  * @param fn - A zero-argument function that returns a generator of `Either` values.
  *
@@ -39,7 +44,7 @@ export { validate, type Check } from './validation.ts'
  */
 export function firstOf<Eff extends Either<any, any>>(
   fn: () => Generator<Eff, void>,
-): Either<(InferE<Eff> | Rejected)[], InferA<Eff>> {
+): Either<AllFailed<(InferE<Eff> | Rejected)[]>, InferA<Eff>> {
   let errors: (InferE<Eff> | Rejected)[] | undefined
   try {
     const gen = fn()
@@ -55,10 +60,10 @@ export function firstOf<Eff extends Either<any, any>>(
       next = gen.next()
     }
 
-    return left(errors ?? [])
+    return left({ _tag: 'AllFailed', errors: errors ?? [] })
   } catch (cause) {
     ;(errors ??= []).push(rejected(cause))
-    return left(errors)
+    return left({ _tag: 'AllFailed', errors })
   }
 }
 
@@ -143,12 +148,12 @@ type AsyncResult<R> = [R] extends [Either<unknown, unknown>]
   : Promise<R>
 
 // An array or index signature may be empty. Only a required position
-// whose every alternative is async guarantees a promise.
+// that already holds a promise guarantees one. A thunk can throw on startup.
 type RequiredAsyncKeys<T> = keyof {
   [
     K in keyof T as {} extends Pick<T, K>
       ? never
-      : IsAsyncAllInput<T[K]> extends true
+      : T[K] extends PromiseLike<unknown>
         ? K
         : never
   ]: unknown
@@ -328,4 +333,4 @@ function finishCollectAll(results: Either<any, any>[]): Collected<any, any> {
   return { errors, values }
 }
 
-export { ensure, ensureNotNull } from './guards.ts'
+export { ensure } from './guards.ts'

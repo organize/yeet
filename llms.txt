@@ -109,8 +109,7 @@ results. Trace labels default to the keys. `all` also accepts records.
 For batches, prefer `yield* signal.forkAll([...])` over detached forks. It
 starts all child tasks, preserves tuple order, and cancels siblings on the first
 failure. Use `yield* signal.forkFirst([...])` when the first `Right` wins;
-candidate failures do not stop siblings, and all-failed errors are returned in
-input order. Use `yield* signal.forkRace([...])` when the first child
+candidate failures do not stop siblings, and `AllFailed.errors` preserves input order. Use `yield* signal.forkRace([...])` when the first child
 outcome wins; a winning `Right` aborts losers without poisoning the enclosing
 scope.
 
@@ -255,13 +254,13 @@ and paths. A validator throw or rejection becomes Rejected. Parsing a valid
 serialized failure with eitherSchema returns Right(Left(error)).
 Use generator validation for independent domain errors, loops or dependent checks.
 
-Use `capture(work)` to treat an outcome as local data without
+Use `capture(work, onReject?)` to start a thunk once and inspect its outcome without
 short-circuiting. Existing Eithers pass through by identity; thunks and promises
 flatten returned Eithers and convert throws/rejections to `Left<Rejected>`. Do
 not `yield*` the result unless you deliberately want to propagate it. Use `all`
 for concurrent tuple inputs,
 `collectAll` to partition concurrent inputs, `validate` to accumulate all
-errors, `firstOf` for first success, and `collect` to partition yielded values.
+errors in `ChecksFailed.errors`, `firstOf` for first success or `AllFailed`, and `collect` to partition yielded values.
 Use `suppressed(error, failures)` only when manually constructing the scoped
 cleanup-failure shape yeet normally creates for you.
 
@@ -297,7 +296,7 @@ only with known Yeet operands and verify scheduling in the target workload.
 
 Import a bundler adapter from `@big-time/yeet/unplugin/*`
 to lower supported inline generator calls at build time. Inside lowered
-`either`, direct `right`, `left`, `ensure`, and `ensureNotNull` steps
+`either`, direct `right`, `left`, and both forms of `ensure`
 are fused so they do not allocate an intermediate `Either`; immutable `const`
 aliases are also supported.
 

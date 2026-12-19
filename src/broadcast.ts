@@ -3,16 +3,11 @@ import {
   type ScopedExit,
   type ScopeSignal,
   type ScopeTask,
+  type TaskErrors,
+  type TaskValue,
   toRejectedLeft,
 } from './async.ts'
-import {
-  type Either,
-  type InferA,
-  type InferE,
-  Left,
-  Right,
-  right,
-} from './either.ts'
+import { type Either, type InferA, Left, Right, right } from './either.ts'
 import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
 import { type OutcomePromise } from './outcome-promise.ts'
 import { isCancellation } from './scope-cleanup.ts'
@@ -20,15 +15,29 @@ import { StreamCloseFailure } from './stream-close.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
 type Consumer<T> = (items: AsyncIterable<T>, child: ScopeSignal) => unknown
-type Value<R> = R extends Either<any, any> ? InferA<R> : R
+type Value<R> = R extends AsyncGenerator
+  ? TaskValue<R>
+  : R extends Either<any, any>
+    ? InferA<R>
+    : R
+
+// Infer each callback first so the check preserves contextual parameter types.
+// Ordinary values are data. A generator is a task and must yield outcomes.
+type ValidConsumer<F extends Consumer<any>> =
+  Exclude<
+    Extract<Awaited<ReturnType<F>>, AsyncGenerator>,
+    AsyncGenerator<Either<any, any>>
+  > extends never
+    ? unknown
+    : never
 
 export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
   source: (signal: AbortSignal) => AsyncIterable<T>,
-  consumers: C,
+  consumers: C & { [K in keyof C]: ValidConsumer<NoInfer<C[K]>> },
   options: { readonly maxLag: number },
 ) => OutcomePromise<
   ScopedExit<
-    InferE<Awaited<ReturnType<NamedMember<C>>>>,
+    TaskErrors<ReturnType<NamedMember<C>>>,
     { -readonly [K in keyof C]: Value<Awaited<ReturnType<NonNullable<C[K]>>>> }
   >
 >
@@ -108,14 +117,37 @@ export async function broadcast<T>(
         }
       }
       child.addEventListener('abort', retire, { once: true })
+      let delegated = false
       try {
         const result = await consumers[key]!(read(), child)
+        // Drive the consumer inside its existing forkAll child. Keep the
+        // branch registered through its last yield and finally block.
+        if (
+          result &&
+          typeof result === 'object' &&
+          Symbol.asyncIterator in result &&
+          'next' in result &&
+          typeof result.next === 'function' &&
+          'return' in result &&
+          typeof result.return === 'function' &&
+          'throw' in result &&
+          typeof result.throw === 'function'
+        ) {
+          delegated = true
+          return drive(
+            result as AsyncGenerator<Either<any, any>, unknown, unknown>,
+            child,
+            retire,
+          )
+        }
         return result instanceof Left || result instanceof Right
           ? result
           : right(result)
       } finally {
-        child.removeEventListener('abort', retire)
-        retire()
+        if (!delegated) {
+          child.removeEventListener('abort', retire)
+          retire()
+        }
       }
     },
   )
@@ -174,4 +206,17 @@ export async function broadcast<T>(
   const outcome = await scope.forkAll(tasks)
   if (outcome._tag === 'Left') return outcome
   return right(namedValues(keys, outcome.value))
+}
+
+async function* drive(
+  generator: AsyncGenerator<Either<any, any>, unknown, unknown>,
+  child: ScopeSignal,
+  retire: () => void,
+) {
+  try {
+    return yield* generator
+  } finally {
+    child.removeEventListener('abort', retire)
+    retire()
+  }
 }

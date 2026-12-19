@@ -1,4 +1,4 @@
-import type { Rejected } from './async.ts'
+import type { DirectError, Rejected } from './async.ts'
 
 /**
  * A value that is either an error `Left<E>` or a success `Right<A>`.
@@ -223,16 +223,19 @@ export function isSerializedEither(
 }
 
 /**
- * Extracts the error type `E` from a `Left<E>`, or `never` for any other type.
+ * Extracts the error type `E` from a `Left<E>` or a promise of it, or `never` for any other type.
  * @typeParam T - A type to inspect.
  */
-export type InferE<T> = T extends Left<infer E> ? E : never
+export type InferE<T> =
+  T extends PromiseLike<unknown> ? DirectError<Awaited<T>> : DirectError<T>
 
 /**
- * Extracts the success type `A` from a `Right<A>`, or `never` for any other type.
+ * Extracts the success type `A` from a `Right<A>` or a promise of it, or `never` for any other type.
  * @typeParam T - A type to inspect.
  */
-export type InferA<T> = T extends Right<infer A> ? A : never
+export type InferA<T> =
+  T extends PromiseLike<unknown> ? DirectValue<Awaited<T>> : DirectValue<T>
+type DirectValue<T> = T extends Right<infer A> ? A : never
 
 /**
  * Narrows an `Either<E, A>` to `Left<E>`.

@@ -478,7 +478,7 @@ function computeExpected(
 
       return {
         _tag: 'Left',
-        error: errors,
+        error: { _tag: 'AllFailed', errors },
         abortIds: new Set(),
         cleanupRejectIds: new Set(),
         terminalIndex: index,

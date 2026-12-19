@@ -47,15 +47,19 @@ it('infers only candidates, including conditional exhaustion and a real undefine
     })
   }
   expectTypeOf(search([])).toEqualTypeOf<
-    Either<('Miss' | Rejected)[], number>
+    Either<import('./index.ts').AllFailed<('Miss' | Rejected)[]>, number>
   >()
-  expect(search([])).toEqual(left([]))
-  expect(search([left('Miss')])).toEqual(left(['Miss']))
+  expect(search([])).toEqual(left({ _tag: 'AllFailed', errors: [] }))
+  expect(search([left('Miss')])).toEqual(
+    left({ _tag: 'AllFailed', errors: ['Miss'] }),
+  )
   expect(search([left('Miss'), right(7)])).toEqual(right(7))
   const found = firstOf(function* () {
     yield right(undefined)
   })
-  expectTypeOf(found).toEqualTypeOf<Either<Rejected[], undefined>>()
+  expectTypeOf(found).toEqualTypeOf<
+    Either<import('./index.ts').AllFailed<Rejected[]>, undefined>
+  >()
   expect(found).toEqual(right(undefined))
 })
 
@@ -67,9 +71,9 @@ it('preserves one-sided validation steps without inventing unknown errors or val
     return value
   })
   expectTypeOf(checked).toEqualTypeOf<
-    Either<('Missing' | Rejected)[], number>
+    Either<import('./index.ts').ChecksFailed<'Missing' | Rejected>, number>
   >()
-  expect(checked).toEqual(left(['Missing']))
+  expect(checked).toEqual(left({ _tag: 'ChecksFailed', errors: ['Missing'] }))
 })
 
 it('contains unreadable branch tags, payloads, labels and schema inputs', async () => {
@@ -323,7 +327,9 @@ it('settles a group when reading the completed child outcome fails', async () =>
   const broken = () => unreadable(right(4), 'value', 'unreadable')
   const result = await scoped(async function* (signal) {
     const first = await signal.forkFirst([broken])
-    expect(first).toEqual(left([rejected('unreadable')]))
+    expect(first).toEqual(
+      left({ _tag: 'AllFailed', errors: [rejected('unreadable')] }),
+    )
     return yield* await signal.forkAll([broken])
   })
   expect(result).toEqual(left(rejected('unreadable')))
