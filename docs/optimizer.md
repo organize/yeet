@@ -136,10 +136,12 @@ Callbacks that capture their generator parameters in a nested function, read
 lexical `this`, `arguments`, or `new.target`, or have control flow in a
 `finally` block that could override a short-circuit use the runtime driver.
 
-The optimizer also keeps delegation to a local generator declaration or
-generator expression on the runtime. For opaque calls such as imports,
-it assumes a supported outcome or step. Wrap a generator in `either` at its
-definition before exposing it as an outcome-returning helper.
+The optimizer follows known Yeet imports, immutable aliases and local
+functions whose return expressions produce supported steps. Generators,
+unrecognized imports, injected functions and method calls keep native
+delegation. This matters when an extracted helper opens a handle in its
+body and releases it in `finally`. Reading `_tag` would skip both.
+A catch that can intercept a cleanup failure also keeps the driver.
 
 ## Why a call stayed on the runtime
 
@@ -271,12 +273,10 @@ For `yield* await` of `recover`, `deadline`, `retry` or
 `scoped`, a known import guarantees a settled outcome. The optimizer
 keeps the `Left` check and awaits the success value. It leaves scope calls
 intact and skips the check for an `Attempt`. Aliased imports qualify.
-Shadowed functions and unknown wrappers retain the runtime check.
+Shadowed functions and unknown wrappers keep native delegation.
 
 Keep `yield* signal.acquire(...)` and `yield* signal.spawn(...)` inside a scoped generator. A nested sequential generator delegating to these methods also
-stays on the runtime path. The transform cannot infer arbitrary helpers'
-return types. Keep custom iterator delegation in a named generator outside
-the inline transform.
+stays on the runtime path. The transform leaves custom iterator delegation intact.
 [Measure async steps](benchmarks.md#more-workloads)
 
 ---

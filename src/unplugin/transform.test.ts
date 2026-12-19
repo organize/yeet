@@ -555,14 +555,98 @@ describe('yeet unplugin transform', () => {
     }
   })
 
-  it('preserves both scheduled answers when lowering direct choice delegation', async () => {
+  it('runs extracted helpers across module and wrapper boundaries', async () => {
+    const source = moduleUrl(`
+      import { left } from ${JSON.stringify(YEET_SOURCE)}
+      export function* read(events) {
+        try {
+          events.push('open')
+          return yield* left('missing')
+        } finally { events.push('close') }
+      }
+    `)
+    for (const call of [
+      'read(events)',
+      'alias(events)',
+      'wrap()',
+      'api.read(events)',
+      'injected(events)',
+    ]) {
+      const { runtime, optimized, code } = await runBoth(`
+        import { read } from ${JSON.stringify(source)}
+        export function run(injected = read) {
+          const events = []
+          const alias = read
+          const api = { read }
+          const wrap = () => read(events)
+          const result = either(function* () {
+            yield* ${call}
+            events.push('unreachable')
+          })
+          return either(function* () { return yield* right([result.error,events]) }).value
+        }`)
+      expect(code).toContain(`yield* ${call}`)
+      expect(runtime).toEqual(['missing', ['open', 'close']])
+      expect(optimized).toEqual(runtime)
+    }
+  })
+
+  it('keeps the original refusal when a local catch resumes during close', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      export function run(){
+        const result = either(function*(){
+          try {
+            try { return yield* left('primary') }
+            finally { throw 'jam' }
+          } catch { return 42 }
+        })
+        return either(function*(){return yield* right(result.error)}).value
+      }`)
+    expect(code).toContain('yield* left(')
+    expect(runtime).toBe('primary')
+    expect(optimized).toBe(runtime)
+  })
+
+  it('preserves a refusal when the first close throws or rejects', async () => {
+    for (const [prefix, body] of [
+      ['', "try { return yield* left('primary') } finally { throw 'jam' }"],
+      [
+        '',
+        "using h = { [Symbol.dispose]() { throw 'jam' } }; return yield* left('primary')",
+      ],
+      [
+        'async',
+        "await using h = { async [Symbol.asyncDispose]() { throw 'jam' } }; return yield* left('primary')",
+      ],
+    ] as const) {
+      const { runtime, optimized, code } = await runBoth(`
+        export function run() {
+          return either(${prefix} function* () { ${body} })
+        }`)
+      expect(code).not.toContain('function*')
+      expect(runtime).toMatchObject({
+        _tag: 'Left',
+        error: {
+          _tag: 'Rejected',
+          cause: {
+            _tag: 'Suppressed',
+            error: 'primary',
+            suppressed: [{ _tag: 'Rejected', cause: 'jam' }],
+          },
+        },
+      })
+      expect(optimized).toEqual(runtime)
+    }
+  })
+
+  it('retains iterator delegation to an injected choice function', async () => {
     const testing = new URL('../testing.ts', import.meta.url).href
-    const { runtime, optimized } = await runBoth(`
+    const { runtime, optimized, code } = await runBoth(`
       import { checkSchedules } from ${JSON.stringify(testing)}
       export async function run() {
         const answers = []
         const report = await checkSchedules(
-          async ({ choose }) => either(async function* () {
+          async ({ choose }) => await either(async function* () {
             const n = yield* choose(right(Promise.resolve(41)), left('busy'))
             return n + 1
           }),
@@ -573,6 +657,7 @@ describe('yeet unplugin transform', () => {
         )
         return [report.value.runs, answers]
       }`)
+    expect(code).toContain('yield* choose(')
     expect(runtime).toEqual([
       2,
       [
@@ -1485,6 +1570,7 @@ either(function* () { return 1 })`
       expect(mixed).toMatchObject({ optimized: 2, bailed: 1 })
       const runtime = await importCode(source)
       const lowered = transformYeet(source, 'unwind.ts', {
+        schemaModuleNames: [new URL('../schema.ts', import.meta.url).href],
         moduleNames: [YEET_SOURCE],
         experimentalAsync: true,
       })

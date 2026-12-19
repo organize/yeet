@@ -66,8 +66,11 @@ type HelperIds = {
 }
 
 type TransformState = {
+  readonly lowered: WeakSet<t.Node>
+  readonly steps: WeakMap<t.Node, boolean>
   readonly experimentalAsync: boolean
   readonly moduleNames: readonly string[]
+  readonly schemaModuleNames: readonly string[]
   readonly streamModuleNames: readonly string[]
   readonly helpers: Map<string, HelperIds>
   asyncStep?: t.Identifier
@@ -137,18 +140,20 @@ export function transformYeet(
   })
 
   const state: TransformState = {
+    lowered: new WeakSet(),
+    steps: new WeakMap(),
     experimentalAsync: options.experimentalAsync === true,
     moduleNames: options.moduleNames ?? DEFAULT_MODULE_NAMES,
+    schemaModuleNames: options.schemaModuleNames ?? [
+      '@big-time/yeet/schema',
+      'yeet/schema',
+    ],
     streamModuleNames: options.streamModuleNames ?? DEFAULT_STREAM_MODULE_NAMES,
     helpers: new Map(),
     optimized: 0,
     bailed: 0,
   }
 
-  const schemas = options.schemaModuleNames ?? [
-    '@big-time/yeet/schema',
-    'yeet/schema',
-  ]
   traverse(ast, {
     CallExpression(path) {
       const target = importedCall(path)
@@ -157,7 +162,7 @@ export function transformYeet(
       const root = state.moduleNames.includes(source)
       if (!root || !isCombinatorName(name)) {
         const observed =
-          (name === 'parse' && schemas.includes(source)) ||
+          (name === 'parse' && state.schemaModuleNames.includes(source)) ||
           (root &&
             (name === 'scoped' || name === 'retry' || name === 'deadline')) ||
           (state.streamModuleNames.includes(source) && DRAINS.has(name))
@@ -174,6 +179,7 @@ export function transformYeet(
       if (reason && name === 'either' && observeImmediately(path))
         state.optimized++
       if (reason === undefined) {
+        if (name !== 'collect') state.lowered.add(path.node)
         state.optimized++
         return
       }
@@ -393,9 +399,9 @@ function lowerCombinatorCall(
 
   switch (name) {
     case 'either': {
-      const reason = eitherYieldReason(fn, state.streamModuleNames)
+      const { reason, primary } = analyzeSteps(fn, state)
       if (reason) return reason
-      lowerEitherCall(callPath, fn, program, source, state)
+      lowerEitherCall(callPath, fn, program, source, state, primary)
       break
     }
     case 'validate': {
@@ -484,17 +490,56 @@ function aggregate(
 function captureDefects(
   path: NodePath<t.FunctionExpression>,
   left: t.Identifier | undefined,
-  errors?: t.Identifier,
-  values?: t.Identifier,
-  tag?: 'AllFailed' | 'ChecksFailed',
+  {
+    errors,
+    values,
+    tag,
+    primary,
+  }: {
+    errors?: t.Identifier
+    values?: t.Identifier
+    tag?: 'AllFailed' | 'ChecksFailed'
+    primary?: t.Identifier | undefined
+  },
 ): void {
   const cause = path.scope.generateUidIdentifier('cause')
   const defect = t.objectExpression([
     t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
     t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
   ])
+  // The driver has already seen a delegated Left before native cleanup.
+  // Preserve the very same defect shape if the generated return throws.
+  const failure = primary
+    ? t.conditionalExpression(
+        t.cloneNode(primary),
+        t.objectExpression([
+          t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
+          t.objectProperty(
+            t.identifier('cause'),
+            t.objectExpression([
+              t.objectProperty(
+                t.identifier('_tag'),
+                t.stringLiteral('Suppressed'),
+              ),
+              t.objectProperty(t.identifier('error'), member(primary, 'error')),
+              t.objectProperty(
+                t.identifier('suppressed'),
+                t.arrayExpression([t.cloneNode(defect)]),
+              ),
+            ]),
+          ),
+        ]),
+        defect,
+      )
+    : defect
   const body = path.node.body.body
   const statements = body.splice(0)
+  if (primary)
+    body.push(
+      t.variableDeclaration('let', [
+        t.variableDeclarator(t.cloneNode(primary)),
+      ]),
+    )
   const recovery: t.Statement[] = []
   if (errors) {
     const target = values
@@ -517,7 +562,7 @@ function captureDefects(
       values && errors
         ? collectedObject(errors, values)
         : t.callExpression(t.cloneNode(left!), [
-            errors && tag ? aggregate(tag, t.cloneNode(errors)) : defect,
+            errors && tag ? aggregate(tag, t.cloneNode(errors)) : failure,
           ]),
     ),
   )
@@ -535,6 +580,7 @@ function lowerEitherCall(
   programPath: NodePath<t.Program>,
   source: string,
   state: TransformState,
+  primary?: t.Identifier,
 ): void {
   const helper = (key: HelperKey) =>
     getHelper(ensureHelpers(programPath, source, state, [key]), key)
@@ -567,14 +613,14 @@ function lowerEitherCall(
       state[kind] = id
       return t.cloneNode(id)
     }
-    rewriteYieldExpressions(fnPath, source, helper, asyncHelper)
+    rewriteYieldExpressions(fnPath, source, helper, primary, asyncHelper)
     lowerAsyncBody(fnPath, helper)
   } else {
-    rewriteYieldExpressions(fnPath, source, helper)
+    rewriteYieldExpressions(fnPath, source, helper, primary)
     rewriteEitherReturns(fnPath, rightHelper, () => helper('isEither'))
     appendFallthroughReturn(fnPath, rightHelper)
   }
-  captureDefects(fnPath, helper('left'))
+  captureDefects(fnPath, helper('left'), { primary })
 
   const body = fnPath.node.body
   const iife = t.callExpression(
@@ -668,7 +714,7 @@ function lowerValidateCall(
     ),
   )
 
-  captureDefects(fnPath, leftHelper, errors, undefined, 'ChecksFailed')
+  captureDefects(fnPath, leftHelper, { errors, tag: 'ChecksFailed' })
   fnPath.node.body.body.unshift(
     t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
   )
@@ -702,7 +748,7 @@ function lowerFirstOfCall(
   rewriteFinalizingReturns(fnPath, exhausted)
   fnPath.node.body.body.push(t.returnStatement(exhausted()))
 
-  captureDefects(fnPath, leftHelper, errors, undefined, 'AllFailed')
+  captureDefects(fnPath, leftHelper, { errors, tag: 'AllFailed' })
   fnPath.node.body.body.unshift(
     t.variableDeclaration('let', [t.variableDeclarator(t.cloneNode(errors))]),
   )
@@ -721,7 +767,7 @@ function lowerCollectCall(
   rewriteCollectYields(fnPath, errors, values)
   rewriteCollectReturns(fnPath, errors, values)
   fnPath.node.body.body.push(t.returnStatement(collectedObject(errors, values)))
-  captureDefects(fnPath, undefined, errors, values)
+  captureDefects(fnPath, undefined, { errors, values })
 
   fnPath.node.body.body.unshift(
     t.variableDeclaration('const', [
@@ -736,23 +782,43 @@ function lowerCollectCall(
   )
 }
 
-function eitherYieldReason(
+function analyzeSteps(
   fnPath: NodePath<t.FunctionExpression>,
-  streamModuleNames: readonly string[],
-): Reason | undefined {
+  state: TransformState,
+) {
   let reason: Reason | undefined
-
+  let primary: t.Identifier | undefined
+  function cleanup(path: NodePath) {
+    // A catch surrounding cleanup can resume after the runner has already
+    // seen a refusal. Only the iterator driver can distinguish those exits.
+    if (
+      path.findParent(
+        (p) => p === fnPath || (p.isTryStatement() && !!p.node.handler),
+      ) !== fnPath
+    ) {
+      reason = 'finally'
+      path.stop()
+    }
+    primary ??= fnPath.scope.generateUidIdentifier('primary')
+  }
   fnPath.traverse({
-    Function(path: NodePath<t.Function>) {
-      if (path !== fnPath) path.skip()
+    Function(path) {
+      path.skip()
     },
-    YieldExpression(path: NodePath<t.YieldExpression>) {
-      reason = yieldReason(path, streamModuleNames)
+    TryStatement(path) {
+      if (path.node.finalizer) cleanup(path)
+    },
+    ForOfStatement: cleanup,
+    VariableDeclaration(path) {
+      if (path.node.kind === 'using' || path.node.kind === 'await using')
+        cleanup(path)
+    },
+    YieldExpression(path) {
+      reason = yieldReason(path, state)
       if (reason) path.stop()
     },
   })
-
-  return reason
+  return { reason, primary }
 }
 
 function isSafeValidateGenerator(
@@ -875,25 +941,24 @@ function isDirectYieldExpressionStatement(
 
 function yieldReason(
   path: NodePath<t.YieldExpression>,
-  streamModuleNames: readonly string[],
+  state: TransformState,
 ): Reason | undefined {
   const argument = path.node.argument
   if (!path.node.delegate || argument === null || argument === undefined) {
     return 'delegation'
   }
+  if (!isDirectLowerableYieldPosition(path, path.getStatementParent()))
+    return 'position'
   const argumentPath = path.get('argument')
   if (
     (!argumentPath.isExpression() ||
-      !isPlausibleEitherExpressionPath(argumentPath)) &&
-    !isProvenStreamItemYield(path, argument, streamModuleNames)
+      !isPlausibleEitherExpressionPath(argumentPath, state)) &&
+    !isProvenStreamItemYield(path, argument, state.streamModuleNames)
   ) {
     return 'operand'
   }
 
-  const statement = path.getStatementParent()
-  return isDirectLowerableYieldPosition(path, statement)
-    ? undefined
-    : 'position'
+  return undefined
 }
 
 function isPlausibleEitherExpression(node: t.Expression): boolean {
@@ -908,70 +973,103 @@ function isPlausibleEitherExpression(node: t.Expression): boolean {
   return false
 }
 
-// Scoped operations and local generators need the iterator protocol,
-// including return() when a nested finally suspends.
-function requiresIterator(path: NodePath, seen: Set<t.Identifier>): boolean {
-  // A TypeScript assertion can wrap the callee itself, not just its result.
+// An extracted helper may return an iterator. Its return slot is invisible
+// to code that only inspects _tag and value. Require evidence at each call.
+function producesStep(path: NodePath, state: TransformState): boolean {
   const callee = path.isExpression()
     ? skipTransparentExpressionPath(path)
     : path
-  if (callee.isFunctionExpression()) return callee.node.generator
-  if (callee.isMemberExpression()) {
-    const { computed, property } = callee.node
-    if (computed && !t.isStringLiteral(property)) return true
-    const name = t.isIdentifier(property)
-      ? property.name
-      : t.isStringLiteral(property)
-        ? property.value
-        : undefined
-    return name === 'acquire' || name === 'spawn'
+  if (callee.isIdentifier()) {
+    const binding = callee.scope.getBinding(callee.node.name)
+    if (!binding || (!binding.constant && binding.kind !== 'module'))
+      return false
+    const declaration = binding.path
+    if (
+      declaration.isImportSpecifier() &&
+      declaration.parentPath.isImportDeclaration()
+    ) {
+      const from = declaration.parentPath.node.source.value
+      const imported = declaration.node.imported
+      const name = t.isIdentifier(imported) ? imported.name : imported.value
+      if (state.schemaModuleNames.includes(from)) return name === 'parse'
+      if (state.streamModuleNames.includes(from)) return DRAINS.has(name)
+      if (from === '@big-time/yeet/result' || from === 'yeet/result')
+        return name === 'left' || name === 'right'
+      return (
+        state.moduleNames.includes(from) &&
+        (EITHER_INTRINSIC_NAMES.has(name as EitherIntrinsicName) ||
+          [
+            'capture',
+            'either',
+            'all',
+            'validate',
+            'firstOf',
+            'recover',
+            'scoped',
+            'deadline',
+            'retry',
+            'fromJSON',
+          ].includes(name))
+      )
+    }
+    const init = declaration.isFunctionDeclaration()
+      ? declaration
+      : getConstBindingInitializer(declaration)
+    const cached = state.steps.get(binding.path.node)
+    if (cached !== undefined) return cached
+    state.steps.set(binding.path.node, false)
+    const safe = !!init && producesStep(init, state)
+    state.steps.set(binding.path.node, safe)
+    return safe
   }
-  if (!callee.isIdentifier()) return false
-  const name = callee.node.name
-  if (name === 'acquire' || name === 'spawn') return true
-  const binding = callee.scope.getBinding(name)
-  if (binding?.path.isFunctionDeclaration()) return binding.path.node.generator
-  if (!binding?.path.isVariableDeclarator() || seen.has(binding.identifier))
-    return false
-  const declaration = binding.path
-  // A destructured callee can rename either operation. Avoid guessing
-  // which object supplied it or what its iterator protocol is.
-  if (t.isObjectPattern(declaration.node.id)) return true
-  seen.add(binding.identifier)
-  const init = getConstBindingInitializer(declaration)
-  return init !== undefined && requiresIterator(init, seen)
+  if (!callee.isFunction() || callee.node.generator) return false
+  const body = callee.get('body')
+  if (body.isExpression()) return isPlausibleEitherExpressionPath(body, state)
+  let safe = true
+  body.traverse({
+    Function(inner) {
+      inner.skip()
+    },
+    ReturnStatement(ret) {
+      const value = ret.get('argument')
+      if (
+        !value.isExpression() ||
+        !isPlausibleEitherExpressionPath(value, state)
+      ) {
+        safe = false
+        ret.stop()
+      }
+    },
+  })
+  return safe
 }
 
 function isPlausibleEitherExpressionPath(
   path: NodePath<t.Expression>,
-  seen: Set<t.Identifier> = new Set(),
+  state: TransformState,
 ): boolean {
   const expression = skipTransparentExpressionPath(path)
+  if (state.lowered.has(expression.node)) return true
   if (expression.isCallExpression())
-    return !requiresIterator(expression.get('callee'), seen)
-
-  if (expression.isAwaitExpression()) {
-    const argument = expression.get('argument')
-    if (!argument.isExpression()) return false
-    return isPlausibleEitherExpressionPath(argument, seen)
-  }
-
+    return producesStep(expression.get('callee'), state)
+  if (expression.isAwaitExpression())
+    return isPlausibleEitherExpressionPath(expression.get('argument'), state)
+  if (expression.isConditionalExpression())
+    return (
+      isPlausibleEitherExpressionPath(expression.get('consequent'), state) &&
+      isPlausibleEitherExpressionPath(expression.get('alternate'), state)
+    )
   if (!expression.isIdentifier()) return false
   const binding = expression.scope.getBinding(expression.node.name)
-  if (
-    binding === undefined ||
-    binding.kind !== 'const' ||
-    !binding.constant ||
-    seen.has(binding.identifier)
-  ) {
-    return false
-  }
-
+  if (!binding || (!binding.constant && binding.kind !== 'module')) return false
   const initializer = getConstBindingInitializer(binding.path)
-  if (initializer === undefined) return false
-
-  seen.add(binding.identifier)
-  return isPlausibleEitherExpressionPath(initializer, seen)
+  const cached = state.steps.get(binding.identifier)
+  if (cached !== undefined) return cached
+  state.steps.set(binding.identifier, false)
+  const safe =
+    !!initializer && isPlausibleEitherExpressionPath(initializer, state)
+  state.steps.set(binding.identifier, safe)
+  return safe
 }
 
 function getConstBindingInitializer(
@@ -1207,6 +1305,7 @@ function rewriteYieldExpressions(
   fnPath: NodePath<t.FunctionExpression>,
   source: string,
   helper: (key: HelperKey) => t.Identifier,
+  primary?: t.Identifier,
   asyncHelper?: AsyncHelper,
 ): void {
   const rewrites: YieldRewrite[] = []
@@ -1221,7 +1320,14 @@ function rewriteYieldExpressions(
       // oxlint-disable-next-line typescript/no-unnecessary-condition
       if (statement === null || argument === null) return
       rewrites.push(
-        buildEitherYieldRewrite(path, statement, source, helper, asyncHelper),
+        buildEitherYieldRewrite(
+          path,
+          statement,
+          source,
+          helper,
+          primary,
+          asyncHelper,
+        ),
       )
     },
   })
@@ -1281,6 +1387,7 @@ function buildEitherYieldRewrite(
   statement: NodePath<t.Statement>,
   source: string,
   helper: (key: HelperKey) => t.Identifier,
+  primary?: t.Identifier,
   asyncHelper?: AsyncHelper,
 ): YieldRewrite {
   const receive = (value: t.Expression) =>
@@ -1295,14 +1402,18 @@ function buildEitherYieldRewrite(
   const stop = (
     value: t.Expression,
     attempt: t.Expression = t.booleanLiteral(false),
-  ) =>
-    generatedReturn(
-      asyncHelper
-        ? t.awaitExpression(
-            t.callExpression(asyncHelper('unwind'), [value, attempt]),
-          )
-        : value,
+  ) => {
+    const result = asyncHelper
+      ? t.awaitExpression(
+          t.callExpression(asyncHelper('unwind'), [value, attempt]),
+        )
+      : value
+    return generatedReturn(
+      primary
+        ? t.assignmentExpression('=', t.cloneNode(primary), result)
+        : result,
     )
+  }
 
   const intrinsic = getEitherIntrinsicCall(path, source)
   if (intrinsic === undefined || intrinsic === 'settled') {
