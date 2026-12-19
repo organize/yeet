@@ -303,7 +303,7 @@ class Shared {
     scope: Scope,
     parent?: Pending,
   ): Promise<IteratorResult<Left<any>, unknown>> {
-    const cache = scope.sharedResources()
+    const cache = (scope.resourceStack().shared ??= new Map<object, Pending>())
     let node = cache.get(this)
     if (!node) {
       // Publish before entering user code, even for a synchronous builder.

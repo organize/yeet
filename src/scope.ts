@@ -265,9 +265,8 @@ export class Scope {
     if (--this.#opening === 0) this.#drained?.resolve()
   }
 
-  sharedResources(): Map<object, import('./resource.ts').Pending> {
-    this.#resources ??= new AsyncDisposableStack()
-    return (this.#resources.shared ??= new Map())
+  resourceStack(): ResourceStack {
+    return (this.#resources ??= new AsyncDisposableStack())
   }
 
   registerResource(
@@ -275,18 +274,12 @@ export class Scope {
     release?: ResourceRelease,
     acquisition?: TraceNode,
   ): void {
-    this.#resources ??= new AsyncDisposableStack()
+    const stack = this.resourceStack()
     if (release && typeof release !== 'function')
-      registerTypedRelease(
-        this.#resources,
-        resource,
-        release.release,
-        acquisition,
-      )
-    else if (acquisition)
-      acquisition.register(this.#resources, resource, release)
-    else if (release === undefined) this.#resources.use(resource as Disposable)
-    else this.#resources.adopt(resource, release)
+      registerTypedRelease(stack, resource, release.release, acquisition)
+    else if (acquisition) acquisition.register(stack, resource, release)
+    else if (release === undefined) stack.use(resource as Disposable)
+    else stack.adopt(resource, release)
   }
 
   appendCleanupFailures(cleanupFailures: readonly Rejected[]): void {
@@ -383,6 +376,12 @@ export class Scope {
     return failure
   }
 
+  // A dependent task can fail after its owner has handed out a resource.
+  // Keep the failure boundary distinct from cancellation and local guards.
+  failDependent(result: Left<unknown>, cause?: number): void {
+    this.fail(result, undefined, undefined, cause)
+  }
+
   async *#spawnScopedTask<E, A>(
     task: ScopeTask<E, A>,
   ): AsyncGenerator<Left<Aborted>, SpawnedTask<E, A>> {
@@ -392,12 +391,11 @@ export class Scope {
     const outcome = delegable(
       this.startScopedTask(task, trace).promise.then((result) => {
         try {
-          if (result._tag === 'Left')
-            this.fail(result, undefined, undefined, trace?.ended)
+          if (result._tag === 'Left') this.failDependent(result, trace?.ended)
           return result
         } catch (cause) {
           const failure = toRejectedLeft(cause)
-          this.fail(failure)
+          this.failDependent(failure, trace?.ended)
           return failure
         }
       }),

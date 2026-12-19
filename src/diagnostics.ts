@@ -4,6 +4,7 @@ import { bindClock, clockOf } from './clock.ts'
 import {
   context,
   type TraceNode,
+  type IndexedKind,
   type Branch,
   type SourceState,
 } from './trace-context.ts'
@@ -55,14 +56,10 @@ export type TraceKind =
   | 'scoped'
   | 'deadline'
   | 'retry'
-  | 'attempt'
+  | IndexedKind
   | 'backoff'
   | 'fork'
   | 'spawn'
-  | 'forkEach'
-  | 'forkAll'
-  | 'forkFirst'
-  | 'forkRace'
   | 'broadcast'
   | 'broadcast.consumer'
   | 'broadcast.producer'
@@ -71,9 +68,8 @@ export type TraceKind =
   | 'acquire'
   | 'release'
 
-type Indexed = 'attempt' | 'forkEach' | 'forkAll' | 'forkFirst' | 'forkRace'
 type Named = 'broadcast.consumer' | 'select.source'
-type Metadata<K> = K extends Indexed
+type Metadata<K> = K extends IndexedKind
   ? { readonly index: number; readonly name?: never }
   : K extends Named
     ? { readonly name: string; readonly index?: never }
@@ -360,7 +356,7 @@ class Operation implements TraceNode {
   #origins: WeakMap<object, number | undefined> | undefined
   #cancellation: number | undefined
   #closing: number | undefined
-  #releaseFailure: number | undefined
+  releaseFailure: number | undefined
   ended: number | undefined
 
   constructor(
@@ -572,14 +568,14 @@ class Operation implements TraceNode {
       from ??
         (this.#normalClose ? undefined : this.#cancellation) ??
         this.#origin(result) ??
-        (this.#bodyFailed ? this.#closing : this.#releaseFailure) ??
+        (this.#bodyFailed ? this.#closing : this.releaseFailure) ??
         this.#closing,
       phase === 'failure' ? tagOf(result) : undefined,
       result,
     )
     const parent = this.#parent
     if (phase === 'failure' && this.#kind === 'release' && parent)
-      parent.#releaseFailure ??= this.ended
+      parent.releaseFailure ??= this.ended
     if (parent && parent.#id && result && typeof result === 'object') {
       // Reusing an outcome makes its source ambiguous unless a winner
       // was identified explicitly by spawn or a group.
@@ -610,7 +606,7 @@ class Operation implements TraceNode {
   reject() {
     this.ended = this.#emit('failure', undefined, 'Rejected')
     if (this.#kind === 'release' && this.#parent)
-      this.#parent.#releaseFailure ??= this.ended
+      this.#parent.releaseFailure ??= this.ended
   }
 }
 

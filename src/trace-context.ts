@@ -21,7 +21,14 @@ export type Branch = {
 }
 export type SourceState = 'waiting' | 'ready' | 'consuming'
 
-type IndexedKind = 'attempt' | 'forkAll' | 'forkFirst' | 'forkEach' | 'forkRace'
+export type IndexedKind =
+  | 'resource.first'
+  | 'resource.candidate'
+  | 'attempt'
+  | 'forkAll'
+  | 'forkFirst'
+  | 'forkEach'
+  | 'forkRace'
 type PlainKind = Exclude<
   TraceKind,
   IndexedKind | 'select.source' | 'broadcast.consumer' | 'broadcast.producer'
@@ -37,6 +44,7 @@ export type TraceNode = {
   source: (key: PropertyKey, read: () => SourceState) => TraceNode
   bind: (signal: AbortSignal) => void
   ended: number | undefined
+  releaseFailure: number | undefined
   link(result: object, event: number): void
   task(
     kind: IndexedKind,

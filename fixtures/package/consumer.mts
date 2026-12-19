@@ -243,6 +243,13 @@ const connection = resource(
   () => right(42),
   () => {},
 )
+const replica = resource.first([connection, connection]).shared()
+const connected = await scoped(async function* (owner) {
+  return yield* owner.acquire(replica)
+})
+export type Connected = Check<Same<InferA<typeof connected>, number>>
+assert(isRight(connected) && connected.value === 42)
+
 const session = resource(function* () {
   const id = yield* connection
   return yield* resource(() => id, {

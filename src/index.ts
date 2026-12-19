@@ -1,6 +1,12 @@
+import { first } from './resource-first.ts'
+import { resource as describe } from './resource.ts'
+
+export const resource: typeof describe & { readonly first: typeof first } =
+  /* @__PURE__ */ Object.assign(describe, { first })
+
 export type { OutcomePromise } from './outcome-promise.ts'
 export { match } from './match.ts'
-export { resource, type Resource } from './resource.ts'
+export type { Resource } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
