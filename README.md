@@ -245,22 +245,21 @@ when separate builders need to acquire the same description independently.
 [The Second Evening Edition](docs/nightmare-press.md) shows why even a
 single working connection can publish the same job twice.
 
-## Choose an import
+## Read the batch in four questions
 
-| Import                         | Use it for                                                                                                             |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `@big-time/yeet/result`        | `left`, `right`, narrowing, and JSON envelopes                                                                         |
-| `@big-time/yeet/flow`          | Sequential sync or async generators, guards, and rejection capture                                                     |
-| `@big-time/yeet`               | Scoped concurrency, cancellation, resources, and composition helpers                                                   |
-| `@big-time/yeet/diagnostics`   | [Inspect pending work and trace cancellation](docs/diagnostics.md)                                                     |
-| `@big-time/yeet/stream`        | Bounded bodies, NDJSON, SSE, and incremental text                                                                      |
-| `@big-time/yeet/schema`        | [Parsing with a Standard Schema](docs/composition.md#parse-with-an-existing-schema) and validating serialized outcomes |
-| `@big-time/yeet/testing`       | [Explore timing, failures and gate orders](docs/testing.md#race-a-retry-against-a-deadline)                            |
-| `@big-time/yeet/unplugin/vite` | Compiling supported generators into ordinary branches. [Other adapters](docs/optimizer.md)                             |
+1. **Can this step refuse?** `approve` returns an `Either`. The worker
+   delegates it with `yield*`, so a claim under review never reaches the ledger.
+2. **Who owns the work?** `postBatch` owns the connection and the workers.
+   Extracting `postClaims` passes that lifetime along with the signal.
+3. **One answer or many?** `for await` takes completions one at a time.
+   Inside the loop, `yield* result` asks one worker for its answer.
+4. **What survived cleanup?** The caller sees the batch's `Exit` after
+   the ledger closes. [Follow one bad row](docs/README.md#follow-one-failure-through-an-import)
+   through shutdown, then replay it with a failing close.
 
-If bundle size matters, [measure the imports you use](docs/reference.md#bundle-size).
-A minified browser entry exporting only `either` weighs 1,124 bytes gzipped
-in the Bun fixture.
+Start with `@big-time/yeet`. Add [`/schema`](docs/composition.md#parse-with-an-existing-schema)
+when a claim crosses a trust boundary. The [reference](docs/reference.md)
+covers the other entry points and [bundle sizes](docs/reference.md#bundle-size).
 
 ## Where to go next
 

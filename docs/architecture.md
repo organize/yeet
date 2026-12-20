@@ -213,7 +213,7 @@ returned outcomes even when there is no visible cleanup in the body.
    allocation for ordinary calls. Parallel branches now skip the public
    cursor entirely. Compare the [ownership tests](../src/acquisition.test.ts)
    and [measurements](benchmarks.md#shared-acquisition-rules).
-5. **Teach by execution boundary.** A reader should be able to follow a
+5. **[Teach by execution boundary](surface.md).** A reader should be able to follow a
    refusal from a helper through a stream, scope and trace. Put the
    lifetime choice before the catalogue of methods. Keep the compiler
    optional and test the packed consumer, including inferred types.

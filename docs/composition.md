@@ -90,7 +90,7 @@ Async delegation waits for the success payload. Inspection preserves the
 original outcome. Synchronous delegation gives you the payload as stored.
 
 ```ts
-import { attempt, either, right } from '@big-time/yeet/flow'
+import { attempt, either, right } from '@big-time/yeet'
 
 const pending = Promise.resolve(42)
 const answer = right(pending)
@@ -139,7 +139,6 @@ function receipt(
 
 Each key narrows its handler's argument. The selected handler runs once.
 Its failures replace the handled tag and its successes join the result type.
-Both the root and `@big-time/yeet/flow` export `recover`.
 
 A replica can answer a missing lookup asynchronously. Delegate the
 recovered operation directly, even when the lookup returns a plain promise.
@@ -173,8 +172,7 @@ passes through unchanged. If a transaction failed to close after reporting
 ## Match every outcome
 
 `recover` lets the computation continue. At the boundary, `match` returns
-the selected handler's value directly. Both are available from the root
-and `@big-time/yeet/flow`. Here a missing receipt has already been handled,
+the selected handler's value directly. Here a missing receipt has already been handled,
 so the remaining handlers cover a success and an unexpected defect.
 
 ```ts
@@ -302,7 +300,7 @@ If a check should also narrow the value, pass the value and predicate to
 whether the clerk has signed this particular receipt.
 
 ```ts
-import { either, ensure } from '@big-time/yeet/flow'
+import { either, ensure } from '@big-time/yeet'
 
 type Receipt = { status: 'draft' } | { status: 'signed'; clerk: string }
 
@@ -335,7 +333,7 @@ throw or rejection stops the flow with `Rejected`. A second argument lets
 the caller name the failure.
 
 ```ts
-import { attempt, either } from '@big-time/yeet/flow'
+import { attempt, either } from '@big-time/yeet'
 
 function lookup(id: string, fetchUser: (id: string) => Promise<User>) {
   return either(async function* () {
@@ -382,7 +380,7 @@ A lookup might fail locally while the claim can still be approved. Suppose
 `readLedger(id)` returns `Either<'Offline', Policy>`.
 
 ```ts
-import { capture, either, left } from '@big-time/yeet/flow'
+import { capture, either, left } from '@big-time/yeet'
 
 function findPolicy(id: string) {
   return either(function* () {

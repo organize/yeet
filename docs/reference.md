@@ -41,6 +41,12 @@ need to verify the envelope and payloads.
 
 ## Core
 
+Use `result._tag === 'Left'` to narrow a known result. TypeScript also
+narrows arrays in `results.filter(item => item._tag === 'Right')`.
+The root exports `Left` and `Right` as types. Import the constructors for
+`instanceof`, the two branch predicates and `outcomeTag` from
+`@big-time/yeet/result`. [Migration notes and rationale](surface.md).
+
 | API                  | Description                                         |
 | -------------------- | --------------------------------------------------- |
 | `left(error)`        | Create a `Left<E>`                                  |
@@ -83,9 +89,8 @@ waits for that payload.
 | `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`    |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
-The sequential entry also exports `isEither`, `isLeft`, `isRight` and the
-types `Either`, `InferE`, `InferA` and `Rejected`. Use the same guards and
-payload types when switching between the two imports.
+The sequential entry also exports `left`, `right`, `isEither`, `ensure`,
+`capture`, `attempt`, `recover`, `match` and their supporting types.
 
 The `either` callback takes no arguments. In a sequential or scoped generator,
 return the success value and delegate any live outcome with `yield*`.
@@ -184,8 +189,8 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `capture(work, onReject?)`        | Inspect a settled outcome by identity, or start a thunk or observe a promise. Use `right(value)` for data. |
 | `aborted(reason)`                 | Create an `Aborted` error payload                                                                          |
 | `rejected(cause)`                 | Create a `Rejected` error payload                                                                          |
-| `siblingSettled()`                | Get the race-loser cancellation reason singleton                                                           |
-| `forkEachStopped()`               | Get the stopped-completion-stream reason singleton                                                         |
+| `siblingSettled`                  | Compare with `signal.reason` after a sibling wins                                                          |
+| `forkEachStopped`                 | Compare with `signal.reason` after early loop exit                                                         |
 | `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                                              |
 
 A [type guard](composition.md#narrow-a-value-with-a-guard) narrows the returned
@@ -201,8 +206,7 @@ and `InvalidInput` from `@big-time/yeet/schema`. The result is a
 `OutcomePromise<Either<InvalidInput | Rejected, Output>>` with the schema's
 inferred output. Delegate that same promise with `yield* parse(schema, input)`
 in an async generator. All schema constructors and their types live on `/schema`.
-Import serialized payload types from `/result`. The two JSON helpers
-below are available from the root and `/result`.
+Import serialized payload types, `fromJSON` and `isSerializedEither` from `/result`.
 
 | API                                | Description                                           |
 | ---------------------------------- | ----------------------------------------------------- |
@@ -265,8 +269,8 @@ and `smaller` for generated inputs, and `shrink: true` to minimize a violation.
 ## Bundle size
 
 With Bun 1.5.0, a minified browser bundle re-exporting only `either` from
-the root took 1,124 bytes gzipped. The same measurement for `scoped` was
-8,277 bytes. To compare imports in your own project, put one
+the root took 1,142 bytes gzipped. The same measurement for `scoped` was
+8,650 bytes. To compare imports in your own project, put one
 re-export in `entry.mjs` and measure the bundled consumer:
 
 ```js

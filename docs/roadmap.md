@@ -95,7 +95,7 @@ of the failure path. For shipped changes see the [release notes](https://github.
 
 [Experiments and restructuring order](architecture.md#restructuring-order)
 
-Keep the public surface fixed during the audit. Try removing a step,
+Try removing a step,
 using a language feature or improving inference before adding an operation.
 
 - [x] [Compare block and scope ownership](architecture.md#who-should-close-the-press).
@@ -129,3 +129,6 @@ using a language feature or improving inference before adding an operation.
       original handle and compare runtime and optimized rejection mapping.
 - [x] [Compare outcome selection and group ownership](concurrency.md#name-the-results)
       when a retryable refusal competes with a failed flush.
+
+- [x] [Review the public exports](surface.md). Check branch narrowing and
+      iterator visibility against the installed package on Node and Bun.
