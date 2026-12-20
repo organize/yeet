@@ -28,7 +28,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
     return yield* retry(
       { signal: worker, attempts: 2, on: ['OutOfRibbon'] },
       async function* () {
-        const count = (attempts.get(address) ?? 0) + 1
+        const count = attempts.getOrInsert(address, 0) + 1
         attempts.set(address, count)
         if (count === 1 && address.endsWith('/7'))
           return yield* left({ _tag: 'OutOfRibbon' })
