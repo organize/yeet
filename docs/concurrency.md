@@ -838,7 +838,30 @@ If cancellation or a yielded failure already won, a failing lexical
 disposer appears in `Suppressed.suppressed`. When several lexical disposers
 fail together, the rejection cause keeps JavaScript's native
 `SuppressedError` chain. A pending operation that rejects with the exact
-abort reason adds no second failure.
+abort reason adds no second failure. The same applies to a native
+`AbortError` whose `cause` is that reason. An independent rejection during
+shutdown stays visible under `Suppressed`, even when `attempt` or `capture`
+has already converted it to a failure value.
+
+For an operation that accepts a signal, pass it straight through. A race
+against a separate cancellation promise can leave the I/O running.
+
+```ts
+import { attempt, scoped } from '@big-time/yeet'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+function afterDelay(parent: AbortSignal) {
+  return scoped(parent, async function* (signal) {
+    return yield* attempt(() => sleep(1000, 42, { signal }))
+  })
+}
+```
+
+If shutdown itself is the event you need, [check the signal before
+listening](../examples/until-aborted.mts). The abort event only fires once.
+A wait that can also finish normally needs to detach its listener. The
+[ferry's stamp desk](../examples/nightmare-ferry.mts) uses `using` with
+`addAbortListener` to do that as soon as the stamp arrives.
 
 ## Broadcast one source to named consumers
 

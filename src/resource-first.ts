@@ -78,7 +78,7 @@ class Candidate extends Scope {
     this.fail(
       failure,
       undefined,
-      parent ? undefined : cleanupFailuresFromOutcome(result, true),
+      parent ? undefined : cleanupFailuresFromOutcome(result, 'cleanup'),
       cause,
     )
     if (!parent) return

@@ -14,6 +14,7 @@ import { type Either, Left, left } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
 import {
   cleanupFailuresFromOutcome,
+  isCancellation,
   transfer,
   withSuppressed,
 } from './scope-cleanup.ts'
@@ -53,22 +54,8 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       const next = await scope.waitForStep(pending)
       if (isScopeFailure(next)) {
         const settled = await pending
-        // A delegated scope can finish unwinding after cancellation won
-        // this step. Retain its cleanup defects without duplicating those
-        // already recorded by owned children.
         const late = settled.value
-        if (
-          late instanceof Left &&
-          late !== next &&
-          late !== scope.currentFailure()
-        ) {
-          const recorded = scope.currentCleanupFailures()
-          scope.appendCleanupFailures(
-            cleanupFailuresFromOutcome(late, true).filter(
-              (error) => !recorded.includes(error),
-            ),
-          )
-        }
+        if (late instanceof Left && late !== next) scope.recordInterrupted(late)
         result = next
         break
       }
@@ -100,7 +87,7 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       // An interrupted operation may reject with the signal's own reason.
       // Only a distinct failure adds a cleanup defect.
       result =
-        scope.signal.aborted && Object.is(cause, scope.signal.reason)
+        scope.signal.aborted && isCancellation(cause, scope.signal.reason)
           ? primary
           : withSuppressed(primary, [rejected(cause)])
     } else result = toRejectedLeft(cause)
@@ -192,7 +179,7 @@ function finishScopedTaskResult<E, A>(
   if (failure === result) return result
   if (result._tag === 'Right') return failure as Exit<E, A>
 
-  const cleanupFailures = cleanupFailuresFromOutcome(result)
+  const cleanupFailures = cleanupFailuresFromOutcome(result, childScope.signal)
   return cleanupFailures.length === 0
     ? (failure as Exit<E, A>)
     : (withSuppressed(failure, cleanupFailures) as Exit<E, A>)

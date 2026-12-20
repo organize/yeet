@@ -95,13 +95,18 @@ export function cleanupFailuresFromDispose(cause: unknown): Rejected[] {
 
 export function cleanupFailuresFromOutcome(
   outcome: Left<unknown>,
-  onlyCleanup = false,
+  mode?: 'cleanup' | AbortSignal,
 ): readonly Rejected[] {
   try {
     let entry = cleanup?.get(outcome)
     if (!entry) {
       const error = outcome.error
-      if (!onlyCleanup && isRejectedError(error)) return [error]
+      // A late rejection is a defect unless the operation merely echoed
+      // cancellation. Recorded releases above are never cancellation echoes.
+      if (mode !== 'cleanup' && isRejectedError(error))
+        return mode?.aborted && isCancellation(error.cause, mode.reason)
+          ? NO_CLEANUP_FAILURES
+          : [error]
       if (!isSuppressedError(error)) return NO_CLEANUP_FAILURES
       entry = { failures: error.suppressed }
       ;(cleanup ??= new WeakMap()).set(outcome, entry)

@@ -103,7 +103,7 @@ export function forkGroup(
         ) {
           // Only cleanup failures survive a later win or cancellation.
           if (failure) {
-            const errors = cleanupFailuresFromOutcome(failure, true)
+            const errors = cleanupFailuresFromOutcome(failure, 'cleanup')
             if (errors.length) (earlierCleanup ??= []).push(...errors)
           }
           collected ??= []
@@ -135,7 +135,8 @@ export function forkGroup(
             // cancellation and exclude late reports from the child observers.
             if (!owner.closing) {
               const recorded = owner.currentCleanupFailures()
-              const early = failure && cleanupFailuresFromOutcome(failure, true)
+              const early =
+                failure && cleanupFailuresFromOutcome(failure, 'cleanup')
               const failures = early?.length ? [...early, ...cleanup] : cleanup
               owner.appendCleanupFailures(
                 failures.filter((error) => !recorded.includes(error)),

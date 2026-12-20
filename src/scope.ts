@@ -315,6 +315,20 @@ export class Scope {
     this.#recordedCleanupFailures.push(...cleanupFailures)
   }
 
+  // The same child failure can arrive via its observer and a delegated
+  // step. Keep each cleanup once, even through a resource builder.
+  recordInterrupted(outcome: Left<unknown>): void {
+    if (outcome === this.#failure) return
+    const failures = cleanupFailuresFromOutcome(outcome, this.signal)
+    if (!failures.length) return
+    const recorded = this.#recordedCleanupFailures
+    this.appendCleanupFailures(
+      recorded
+        ? failures.filter((error) => !recorded.includes(error))
+        : failures,
+    )
+  }
+
   currentFailure(): Left<any> | undefined {
     return this.#failure
   }

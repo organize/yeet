@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
 
 import { createTrace, formatTrace, named, explain } from '../src/diagnostics.ts'
 import { deadline, left, retry, right, type ScopeSignal } from '../src/index.ts'
+import { untilAborted } from './until-aborted.mts'
 
 // The Office of Premature Congratulations
 //
@@ -25,7 +25,8 @@ async function shift(recount: Route | undefined, traced: boolean) {
   const attempts = new Map<string, number>()
   const returned: Route[] = []
 
-  function print(address: string, worker: ScopeSignal) {
+  function print(route: Route, number: number, worker: AbortSignal) {
+    const address = `${route}/${number}`
     return retry(
       { signal: worker, attempts: 2, on: ['OutOfRibbon'] },
       async function* () {
@@ -60,7 +61,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
       for await (const { result } of crew.forkEach(
         addresses,
         { concurrency: 3 },
-        (number, worker) => print(`${route}/${number}`, worker),
+        print.bind(null, route),
       )) {
         sack.add(yield* result)
         if (sack.size % 4 === 0) await setImmediate()
@@ -72,7 +73,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
 
       if (route === recount) return yield* left({ _tag: 'Recount', route })
       if (recount) {
-        if (!crew.aborted) await once(crew, 'abort')
+        await untilAborted(crew)
         return 0
       }
 

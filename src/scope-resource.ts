@@ -199,8 +199,10 @@ export async function driveAsyncBuilder(
           ? failedAcquisition(owner, cause).value
           : toRejectedLeft(cause),
     })
-    if (result instanceof Left)
+    if (result instanceof Left) {
+      if (owner.currentFailure()) owner.recordInterrupted(result)
       return { done: false, value: owner.currentFailure() ?? result }
+    }
     return deliver(owner, result.value)
   } catch (cause) {
     return failedAcquisition(owner, cause)
@@ -358,7 +360,8 @@ function settleAcquisition(
   if (result instanceof Left) {
     const dominant = dominantFailure(owner)
     trace?.end(result)
-    if (!dominant) owner.fail(result)
+    if (dominant) owner.recordInterrupted(result)
+    else owner.fail(result)
     return { done: false, value: dominant ?? result }
   }
   // Registration is mandatory even for a late success after cancellation.

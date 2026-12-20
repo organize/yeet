@@ -78,6 +78,8 @@ function runDeadline<Eff extends ScopedStep, Ret>(
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  // Announcing backoff can synchronously cancel the parent through onEvent.
+  if (signal?.aborted) return Promise.resolve()
   return new Promise<void>((resolve) => {
     function finish() {
       cancelTimer(timeout)
