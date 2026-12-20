@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
+import { addAbortListener } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
 import { z } from 'zod'
 
@@ -14,12 +14,11 @@ import {
   retry,
   right,
   suppressed,
-  type Aborted,
-  type Either,
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
-import { ndjson, sse, type StreamError } from '../src/stream.ts'
+import { ndjson, sse } from '../src/stream.ts'
+import { untilAborted } from './until-aborted.mts'
 
 // The Last Ferry to Yesterday
 //
@@ -116,7 +115,7 @@ function startShift(
     closed: [] as string[],
 
     lines,
-    copied: lines.map(() => Promise.withResolvers<void>()),
+    stamps: new Map<number, () => void>(),
     linesRead: 0,
     linesArchived: 0,
     peakLag: 0,
@@ -223,7 +222,7 @@ function bankConnection(shift: Shift, id: string, attemptNumber: number) {
   async function open(child: AbortSignal) {
     if (opensAfterAbort) {
       reportReady(shift, id)
-      await once(child, 'abort')
+      await untilAborted(child)
     }
 
     assert.ok(shift.officeOpen)
@@ -253,7 +252,7 @@ function bankConnection(shift: Shift, id: string, attemptNumber: number) {
   return { open, release, heldUntilAbort }
 }
 
-function pay(shift: Shift, ticket: Ticket, owner: ScopeSignal) {
+function pay(shift: Shift, ticket: Ticket, owner: AbortSignal) {
   let attemptNumber = 0
 
   return retry(
@@ -265,7 +264,7 @@ function pay(shift: Shift, ticket: Ticket, owner: ScopeSignal) {
 
       if (connection.heldUntilAbort) {
         reportReady(shift, ticket.id)
-        await once(signal, 'abort')
+        await untilAborted(signal)
       }
 
       signal.throwIfAborted()
@@ -308,7 +307,7 @@ async function archive(shift: Shift, rows: AsyncIterable<Buffer>) {
       }
 
       audit.update(row)
-      shift.copied[shift.linesArchived++]!.resolve()
+      shift.stamps.get(shift.linesArchived++)?.()
     }
 
     return audit.digest('hex')
@@ -317,67 +316,18 @@ async function archive(shift: Shift, rows: AsyncIterable<Buffer>) {
   }
 }
 
-// A refund requires a quote from either register and a stamped copy
-// of this exact row. The quay office is, regrettably, underwater.
-function quoteFare(registers: ScopeSignal, id: string) {
-  return registers.forkFirst([
-    () => left({ _tag: 'OfficeSubmerged' }),
-    () => right(expectedRefunds.get(id)),
-  ])
-}
+const stamped = right(undefined)
 
-async function waitForStamp(shift: Shift, index: number, signal: ScopeSignal) {
-  const stamp = shift.copied[index]!
-  signal.addEventListener('abort', () => stamp.resolve(), { once: true })
-
-  await stamp.promise
+// Only wait when the archive is behind. Waking a cancelled clerk doesn't
+// mark the row as copied.
+async function waitForStamp(shift: Shift, index: number, signal: AbortSignal) {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  using _stop = addAbortListener(signal, () => resolve())
+  shift.stamps.set(index, resolve)
+  await promise
+  shift.stamps.delete(index)
   signal.throwIfAborted()
-  return right(index)
-}
-
-type ManifestRow = Either<Aborted | StreamError, unknown>
-
-async function* processClaim(
-  shift: Shift,
-  row: ManifestRow,
-  signal: ScopeSignal,
-  index: number,
-) {
-  function quarantine(reason: string) {
-    shift.quarantined.push(reason)
-    return right(undefined)
-  }
-  const checked = row._tag === 'Left' ? row : parse(ticketSchema, row.value)
-  const ticket = yield* recover(checked, {
-    ParseError: () => quarantine('Syntax'),
-    InvalidInput: ({ issues }) =>
-      quarantine(issues.map((i) => i.message).join('+')),
-  })
-  if (!ticket) return undefined
-  if (shift.books.journal.has(ticket.id)) {
-    shift.skippedReceipts++
-    return undefined
-  }
-
-  shift.activeWorkers++
-  shift.peakWorkers = Math.max(shift.peakWorkers, shift.activeWorkers)
-
-  try {
-    const [quote] = yield* signal.forkAll([
-      (registers) => quoteFare(registers, ticket.id),
-      (owner) => waitForStamp(shift, index, owner),
-    ])
-
-    yield* ensure(quote === ticket.cents, () => ({
-      _tag: 'ForgedFare',
-      id: ticket.id,
-    }))
-
-    assert.ok(shift.linesArchived > index)
-    return yield* pay(shift, ticket, signal)
-  } finally {
-    shift.activeWorkers--
-  }
+  return stamped
 }
 
 async function* refundDesk(
@@ -398,11 +348,54 @@ async function* refundDesk(
   const jobs = signal.forkEach(
     claims,
     { concurrency: 3 },
-    (row, worker, index) => processClaim(shift, row, worker, index),
+    async function* processClaim(row, worker, index) {
+      const ticket = yield* parse(ticketSchema, yield* row)
+      if (shift.books.journal.has(ticket.id)) {
+        shift.skippedReceipts++
+        return undefined
+      }
+
+      shift.activeWorkers++
+      shift.peakWorkers = Math.max(shift.peakWorkers, shift.activeWorkers)
+
+      try {
+        // The quay office is underwater. The other register still needs a stamped copy.
+        const [quote] = yield* worker.forkAll([
+          (registers) =>
+            registers.forkFirst([
+              () => left({ _tag: 'OfficeSubmerged' }),
+              () => right(expectedRefunds.get(ticket.id)),
+            ]),
+          (owner) =>
+            index < shift.linesArchived
+              ? stamped
+              : waitForStamp(shift, index, owner),
+        ])
+
+        yield* ensure(quote === ticket.cents, () => ({
+          _tag: 'ForgedFare',
+          id: ticket.id,
+        }))
+
+        assert.ok(shift.linesArchived > index)
+        return yield* pay(shift, ticket, worker)
+      } finally {
+        shift.activeWorkers--
+      }
+    },
   )
 
+  function quarantine(reason: string) {
+    shift.quarantined.push(reason)
+    return right(undefined)
+  }
+
   for await (const { result } of jobs) {
-    const receipt = yield* result
+    const receipt = yield* recover(result, {
+      ParseError: () => quarantine('Syntax'),
+      InvalidInput: ({ issues }) =>
+        quarantine(issues.map((i) => i.message).join('+')),
+    })
     if (!receipt) continue
     assert.ok(shift.officeOpen)
     shift.books.journal.set(receipt.id, receipt.cents)
@@ -415,6 +408,7 @@ async function* refundDesk(
 // cancelling last year's sailing is still circulating on both.
 async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
   const { dispatchReady, request, closed } = shift
+  using _stop = addAbortListener(signal, () => dispatchReady.resolve())
   const liveChannel = stop === 'disconnect' ? 'fax' : 'radio'
 
   async function* wire(name: string, owner: AbortSignal) {
@@ -430,7 +424,7 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
         yield Buffer.from(`${stop}\n\n`)
       }
 
-      await once(owner, 'abort')
+      await untilAborted(owner)
     } finally {
       closed.push(name)
     }
@@ -462,7 +456,7 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
     if (message.data === 'silence') {
       // A real timer against a peer that can only wake on cancellation.
       return yield* deadline({ signal, ms: 1 }, async function* (clock) {
-        await once(clock, 'abort')
+        await untilAborted(clock)
         return yield* right(undefined)
       })
     }
@@ -475,15 +469,11 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
 
 // The purser closes the office last. Even the safe has an opinion.
 function runShift(shift: Shift) {
-  const { request, dispatchReady, incident } = shift
+  const { request, incident } = shift
 
   return deadline(
     { ms: 5_000, signal: request.signal },
     async function* (signal) {
-      signal.addEventListener('abort', () => dispatchReady.resolve(), {
-        once: true,
-      })
-
       yield* signal.acquire(
         () => shift.books.journal,
         () => {
@@ -505,8 +495,8 @@ function runShift(shift: Shift) {
       return yield* signal.broadcast(
         () => readManifest(shift),
         {
-          archive: (rows) => archive(shift, rows),
-          refunds: (rows, branch) => refundDesk(shift, rows, branch),
+          archive: archive.bind(null, shift),
+          refunds: refundDesk.bind(null, shift),
         },
         { maxLag: 2 },
       )
@@ -535,6 +525,7 @@ function checkShutdown(shift: Shift) {
 
   assert.equal(closed.at(-1), 'office')
   assert.equal(shift.activeWorkers, 0)
+  assert.equal(shift.stamps.size, 0)
   assert.ok(shift.peakWorkers <= 3)
   assert.ok(shift.peakLag <= 3)
   assert.deepEqual(shift.quarantined, ['Syntax', 'UnknownTicket+BadFare'])

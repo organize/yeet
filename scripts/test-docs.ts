@@ -408,6 +408,13 @@ ${checked(concurrency('const result = await deadline'), 'Timed', 'typeof result'
 assert.deepEqual(result,y.right({id:claimId}))
 assert.equal(calls,2)
 `,
+  cancelWait: `
+${concurrency('function afterDelay')}
+const parent = new AbortController()
+const pending = afterDelay(parent.signal)
+parent.abort('closed')
+assert.deepEqual(await pending, y.left(y.aborted('closed')))
+`,
   consumeRows: `
 import type {Either, Aborted} from '@big-time/yeet'
 import type {InvalidInput} from '@big-time/yeet/schema'
@@ -420,10 +427,17 @@ assert.equal(resultsAPI.outcomeTag(result), 'InvalidInput')
 assert.deepEqual([...ledger],[['first',12]])
 `,
   stream: `
-import type {StreamError} from '@big-time/yeet/stream'
-${checked(stream('function readClaims'), 'Feed', 'ReturnType<typeof readClaims>')}
-const feed = await readClaims(new Response('bad\\n42\\n'),new AbortController().signal)
-assert.deepEqual(feed,y.right({records:[42],malformed:1}))
+import type { StreamError, ParseError } from '@big-time/yeet/stream'
+import type { InvalidInput } from '@big-time/yeet/schema'
+${stream('function readClaims')}
+const feed = await readClaims(new Response('bad\\n42\\n{"cents":12}\\n'),new AbortController().signal)
+assert.deepEqual(feed,y.right({cents:12,skipped:2}))
+type Errors = y.InferE<ReturnType<typeof readClaims>>
+type Direct = Check<Same<Exclude<Errors,y.Aborted|y.Rejected|y.Suppressed>, Exclude<StreamError, ParseError>>>
+type Primary = Extract<Errors,y.Suppressed>['error']
+type StillVisible = Check<Same<Extract<Primary,ParseError|InvalidInput>,ParseError|InvalidInput>>
+const oversized = await readClaims(new Response('x'.repeat(1_000_001)), new AbortController().signal)
+assert.equal(resultsAPI.outcomeTag(oversized),'StreamTooLarge')
 `,
   serialization: `
 import type {Either} from '@big-time/yeet'

@@ -2,6 +2,8 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import {
   type Exit,
+  type InferE,
+  type Suppressed,
   type ScopeSignal,
   type Resource,
   either,
@@ -44,7 +46,37 @@ it('recovers a release only after its child closes', async () => {
     })
     return yield* recover(receipt, { Jammed: () => right('repair') })
   })
+  expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
   expect(result).toEqual(right('repair'))
+})
+
+it('removes handled worker tags only from direct failures', async () => {
+  const result = await scoped(async function* (s) {
+    const jobs = s.forkEach(
+      [1],
+      { concurrency: 1 },
+      async function* (_, child) {
+        yield* open(child)
+        return yield* left(recall)
+      },
+    )
+    for await (const { result } of jobs) {
+      yield* recover(result, {
+        Recalled: () => right(undefined),
+        Jammed: () => right(undefined),
+      })
+    }
+  })
+  type Failure = InferE<typeof result>
+  type Combined = Extract<Failure, Suppressed>
+  expectTypeOf<Extract<Failure, typeof recall | typeof jam>>().toBeNever()
+  expectTypeOf<Extract<Combined['error'], typeof recall>>().toEqualTypeOf<
+    typeof recall
+  >()
+  expectTypeOf<
+    Extract<Combined['suppressed'][number], typeof jam>
+  >().toEqualTypeOf<typeof jam>()
+  expect(result).toEqual(left(suppressed(recall, [jam])))
 })
 
 // These programs still run in JavaScript. Show exactly what a caller

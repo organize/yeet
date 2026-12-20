@@ -154,34 +154,46 @@ remain visible if a later record fails.
 
 ## Structured streams
 
-An expense feed can recover from a malformed record and still stop on a broken
-connection. Check the error before yielding the row:
+To skip both malformed JSON and invalid claims, give each row a worker.
+The inner `yield* row` propagates a syntax error before the schema runs.
+The outer `yield*` delivers the validated claim. The desk decides which
+failures to forgive after the worker closes.
 
 ```ts
-import { scoped } from '@big-time/yeet'
+import { recover, right, scoped } from '@big-time/yeet'
+import { parse } from '@big-time/yeet/schema'
 import { ndjson } from '@big-time/yeet/stream'
+import { z } from 'zod'
+
+const claim = z.object({ cents: z.number().int().positive() })
 
 function readClaims(response: Response, parent: AbortSignal) {
-  return scoped(parent, async function* (signal) {
-    const records: unknown[] = []
-    let malformed = 0
-    for await (const row of ndjson(response, { signal, maxBytes: 1_000_000 })) {
-      if (row._tag === 'Left') {
-        if (row.error._tag !== 'ParseError') return yield* row
-        malformed++
-        continue
-      }
-      records.push(row.value)
+  return scoped(parent, async function* (s) {
+    const rows = ndjson(response, { signal: s, maxBytes: 1_000_000 })
+    const jobs = s.forkEach(rows, { concurrency: 3 }, async function* (row) {
+      return yield* parse(claim, yield* row)
+    })
+
+    let cents = 0
+    let skipped = 0
+    for await (const { result } of jobs) {
+      const payment = yield* recover(result, {
+        ParseError: () => right(null),
+        InvalidInput: () => right(null),
+      })
+      if (payment === null) skipped++
+      else cents += payment.cents
     }
-    return { records, malformed }
+    return { cents, skipped }
   })
 }
-// readClaims(…) → OutcomePromise<Exit<StreamError, { records: unknown[]; malformed: number }>>
 ```
 
-A successful row has type `unknown`: valid JSON could just as easily be
-`42` as an expense. [Validate its fields](composition.md#parse-with-an-existing-schema) before passing it to the posting job.
-A byte limit, decoder failure, or source read error ends the stream.
+Workers finish in completion order. Use the completion's `index` if you
+need to restore input order. A byte limit, decoder failure or source read
+error still stops the import. If cleanup also fails, `Suppressed` retains
+the original refusal and the cleanup error together. Neither handler
+silently discards a failed release.
 
 For server-sent events, the provider can report an error inside a perfectly
 valid event. Here a broken stream and a provider refusal both stop the job,

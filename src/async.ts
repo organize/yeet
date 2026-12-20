@@ -191,9 +191,9 @@ export type ExitError<
   Reason = unknown,
   Cause = unknown,
   Release = never,
-> =
-  | E
-  | Release
+> = E | Release | ScopeFailure<E, Reason, Cause, Release>
+
+type ScopeFailure<E, Reason, Cause, Release> =
   | Aborted<Reason>
   | Rejected<Cause>
   | Suppressed<
@@ -462,12 +462,13 @@ export type ScopeDomainError<E> = E extends Aborted | Rejected
 // secondary slot records which errors can occur during cleanup.
 export type ReleaseError<E> =
   E extends Suppressed<unknown, infer S> ? Exclude<S, Rejected> : never
-export type ScopedExit<E, A> = Exit<
-  ScopeDomainError<E>,
-  A,
-  unknown,
-  unknown,
-  ReleaseError<E>
+
+// Recovery can remove a direct refusal while leaving that same tag inside
+// a suppressed failure. Only the latter needs the full set of primary tags.
+export type ScopedExit<E, A> = Either<
+  | Exclude<E, Aborted | Rejected | Suppressed>
+  | ScopeFailure<ScopeDomainError<E>, unknown, unknown, ReleaseError<E>>,
+  A
 >
 
 // A synchronous Left already establishes the error and has no success
@@ -508,6 +509,8 @@ export type AllFailed<Errors extends readonly unknown[]> = {
   readonly errors: Errors
 }
 
+// Give tuple siblings a contextual signal even when a preceding callback
+// needs its own context to infer the result of a nested group.
 type Tasks = readonly ScopeTask<any, unknown, any>[]
 type Group<T> = object & { [K in keyof T]: ScopeTask<any, unknown, any> }
 type Member<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
@@ -800,7 +803,9 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   forkAll<const T extends Group<T>>(
-    tasks: NamedInputs<T> & CheckedGroup<T>,
+    tasks: NamedInputs<T> &
+      (T extends Tasks ? Tasks : unknown) &
+      CheckedGroup<T>,
   ): OutcomePromise<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
 
   /**

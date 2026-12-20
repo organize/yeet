@@ -124,6 +124,31 @@ assert(
     Rejected: () => false,
   }),
 )
+// Waiting for the second task still needs a typed signal even when the
+// caller only takes the first value.
+async function stamp(signal: AbortSignal) {
+  signal.throwIfAborted()
+  return right(undefined)
+}
+const deskReads = scoped(async function* (owner) {
+  const jobs = owner.forkEach(
+    [7],
+    { concurrency: 1 },
+    async function* (id, worker) {
+      const [available] = yield* worker.forkAll([
+        (child) => child.forkFirst([() => left('missing'), () => right(id)]),
+        (child) => stamp(child),
+      ])
+      return available
+    },
+  )
+  for await (const { result } of jobs) return yield* result
+  return yield* left('Empty')
+})
+export type InferredDesk = Check<Same<InferA<typeof deskReads>, number>>
+const readResult = await deskReads
+assert(isRight(readResult) && readResult.value === 7)
+
 const namedGroup = await scoped(async function* (owner) {
   return yield* owner.forkAll({
     value: (child) => right(child.aborted ? 0 : 42),

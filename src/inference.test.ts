@@ -18,6 +18,41 @@ import {
   type Collected,
 } from './index.ts'
 
+it('infers every sibling in a worker even after a nested group', async () => {
+  async function* lease(s: ScopeSignal) {
+    return yield* s.acquire(() => 1, { release: () => left({ _tag: 'Jam' }) })
+  }
+  const exit = await scoped(async function* (s) {
+    const jobs = s.forkEach(
+      [7],
+      { concurrency: 1 },
+      async function* (id, worker) {
+        const [ticket, number] = yield* worker.forkAll([
+          (child) => child.forkFirst([() => left('missing'), () => right(id)]),
+          (child) => lease(child),
+        ])
+        expectTypeOf(number).toEqualTypeOf<1>()
+        return [ticket, number] as const
+      },
+    )
+    for await (const { result } of jobs) {
+      type Jam = { readonly _tag: 'Jam' }
+      expectTypeOf(result).toEqualTypeOf<
+        Exit<
+          AllFailed<[ExitError<'missing'>, ExitError<never>]> | Jam,
+          readonly [number, 1],
+          unknown,
+          unknown,
+          Jam
+        >
+      >()
+      return yield* result
+    }
+    return
+  })
+  expect(exit).toEqual(left({ _tag: 'Jam' }))
+})
+
 it('accepts dynamic group selection without losing the tuple or race results', async () => {
   async function* use(s: ScopeSignal) {
     const tasks = [() => right(1), () => right('x')] as const
