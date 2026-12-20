@@ -71,6 +71,12 @@ export async function broadcast<T>(
     wake = resolve
   }
   let ended = false
+  let cancelled = false
+  const running = () => active > 0 && !cancelled
+  function onAbort() {
+    cancelled = true
+    notify()
+  }
   function notify() {
     wake?.()
     wake = undefined
@@ -177,35 +183,40 @@ export async function broadcast<T>(
   tasks[keys.length] = async (child) => {
     const signal = AbortSignal.any([child, stopped.signal])
     if (trace) traceOf(child)?.bind(signal)
-    signal.addEventListener('abort', notify, { once: true })
+    if (!active || signal.aborted) return right(undefined)
+    signal.addEventListener('abort', onAbort, { once: true })
     try {
-      while (!signal.aborted) {
-        if (!active) break
+      // Publish the iterator for cleanup even when opening it aborts us.
+      iterator = source(signal)[Symbol.asyncIterator]()
+      while (running()) {
         if (full) {
           await (changed ??= new Promise<void>(wait))
           continue
         }
-        iterator ??= source(signal)[Symbol.asyncIterator]()
         const step = await iterator.next()
+        if (!running()) break
         if (step.done) {
           ended = true
           notify()
           break
         }
+        // Iterator results may expose a getter. All consumers own the same item.
+        if (!running()) break
+        const item = step.value
         for (const branch of branches) {
           if (!branch.active) continue
-          branch.queue.push(step.value)
+          branch.queue.push(item)
           if (branch.queue.length - branch.head === maxLag) full++
         }
         notify()
       }
       return right(undefined)
     } catch (cause) {
-      if (signal.aborted && isCancellation(cause, signal.reason))
+      if (cancelled && isCancellation(cause, signal.reason))
         return right(undefined)
       return toRejectedLeft(cause)
     } finally {
-      signal.removeEventListener('abort', notify)
+      signal.removeEventListener('abort', onAbort)
     }
   }
 

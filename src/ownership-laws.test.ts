@@ -549,3 +549,66 @@ it('stops reading an iterator result when its done getter closes selection', asy
   expect(result).toEqual(right(true))
   expect(events).toEqual(['close'])
 })
+
+it.each(['factory', 'iterator'] as const)(
+  'joins the broadcast source without pulling if its %s aborts',
+  async (point) => {
+    const parent = new AbortController()
+    const events: string[] = []
+    function source(): AsyncIterable<number> {
+      if (point === 'factory') parent.abort('stop')
+      return {
+        [Symbol.asyncIterator]() {
+          if (point === 'iterator') parent.abort('stop')
+          return {
+            async next() {
+              events.push('pull')
+              return { done: true, value: undefined }
+            },
+            async return() {
+              events.push('close')
+              return { done: true, value: undefined }
+            },
+          }
+        },
+      }
+    }
+    const outcome = await scoped(parent.signal, async function* (s) {
+      return yield* s.broadcast(source, { first }, { maxLag: 1 })
+    })
+    expect(outcome).toEqual(left(aborted('stop')))
+    expect(events).toEqual(['close'])
+  },
+)
+
+async function first<T>(items: AsyncIterable<T>) {
+  for await (const item of items) return item
+  return undefined
+}
+
+it('observes a broadcast value once and shares the same reference', async () => {
+  let reads = 0
+  function source(): AsyncIterable<{ id: number }> {
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            if (reads) return { done: true, value: undefined }
+            return {
+              done: false,
+              get value() {
+                return { id: ++reads }
+              },
+            }
+          },
+        }
+      },
+    }
+  }
+  const outcome = await scoped(async function* (s) {
+    return yield* s.broadcast(source, { a: first, b: first }, { maxLag: 1 })
+  })
+  expect(outcome).toEqual(right({ a: { id: 1 }, b: { id: 1 } }))
+  if (outcome._tag === 'Right') expect(outcome.value.a).toBe(outcome.value.b)
+  expect(reads).toBe(1)
+})
