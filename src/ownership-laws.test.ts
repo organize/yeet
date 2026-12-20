@@ -297,3 +297,117 @@ it('keeps a delegated refusal primary when buffered release and source close bot
     left(suppressed(busy, [rejected(flush(1)), rejected('reader')])),
   )
 })
+
+// A callback can request shutdown before returning the very operation
+// that shutdown must join. Hold that operation across an event loop turn.
+it.each(['factory', 'pull', 'done', 'value', 'worker'] as const)(
+  'owns work through reentrant forkEach shutdown from %s',
+  async (point) => {
+    const gate = Promise.withResolvers<void>()
+    const events: string[] = []
+    const job = scoped(async function* (s) {
+      const handle = yield* s.acquire(
+        (): { open: boolean } => ({ open: true }),
+        (h) => {
+          h.open = false
+          events.push('release')
+        },
+      )
+      let closing: Promise<unknown> | undefined
+      function stop() {
+        events.push('stop')
+        closing = workers.return!().then(() => events.push('closed'))
+      }
+      const source: AsyncIterable<number> = {
+        [Symbol.asyncIterator]() {
+          if (point === 'factory') stop()
+          return {
+            async next() {
+              events.push('pull')
+              if (point === 'pull') stop()
+              if (point === 'pull' || point === 'factory') await gate.promise
+              events.push('pulled')
+              return {
+                get done() {
+                  if (point === 'done') stop()
+                  return false as const
+                },
+                get value() {
+                  events.push('value')
+                  if (point === 'value') stop()
+                  return 1
+                },
+              }
+            },
+            async return() {
+              events.push('source closed')
+              return { done: true, value: undefined }
+            },
+          }
+        },
+      }
+      const workers = s.forkEach(
+        source,
+        { concurrency: 1 },
+        async (_, child) => {
+          events.push('worker')
+          child.addEventListener('abort', () => events.push('abort'))
+          if (point === 'worker') stop()
+          await gate.promise
+          events.push(handle.open ? 'joined' : 'used after release')
+          return right(1)
+        },
+      )
+      await workers.next()
+      await closing
+    })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const before = events.slice()
+    gate.resolve()
+    expect(await job).toEqual(right(undefined))
+    const end = ['source closed', 'closed', 'release']
+    if (point === 'factory') expect(events).toEqual(['stop', ...end])
+    if (point === 'pull') {
+      expect(before).toEqual(['pull', 'stop'])
+      expect(events).toEqual(['pull', 'stop', 'pulled', ...end])
+    }
+    if (point === 'done')
+      expect(events).toEqual(['pull', 'pulled', 'stop', ...end])
+    if (point === 'value')
+      expect(events).toEqual(['pull', 'pulled', 'value', 'stop', ...end])
+    if (point === 'worker') {
+      expect(before).toContain('abort')
+      expect(before).not.toContain('closed')
+      expect(events.slice(-3)).toEqual(['joined', 'closed', 'release'])
+    }
+  },
+)
+
+it.each(['throw', 'reject'] as const)(
+  'keeps one pull failure on reentrant abort and %s before source close',
+  async (mode) => {
+    const parent = new AbortController()
+    const source: AsyncIterable<number> = {
+      [Symbol.asyncIterator]() {
+        return {
+          // oxlint-disable-next-line typescript/promise-function-async -- exercise synchronous throw too
+          next() {
+            parent.abort('stop')
+            if (mode === 'throw') throw 'pull'
+            return Promise.reject('pull')
+          },
+          async return() {
+            throw 'close'
+          },
+        }
+      },
+    }
+    const result = await scoped(parent.signal, async function* (s) {
+      await s.forkEach(source, { concurrency: 1 }, () => right(1)).next()
+      return yield* right(undefined)
+    })
+    expect(result).toEqual(
+      left(suppressed(aborted('stop'), [rejected('pull'), rejected('close')])),
+    )
+  },
+)

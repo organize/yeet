@@ -42,26 +42,34 @@ export function forkEach<Input, E, A>(
   let nextIndex = 0
   let started = false
   let sourceDone = false
-  let closed = false
   let finished = false
   let pumping = false
+  let deferredClose:
+    | {
+        reason: unknown
+        resolve: (done: Promise<void>) => void
+        failure?: Rejected
+      }
+    | undefined
   let closePromise: Promise<void> | undefined
+
+  const isClosed = () => closePromise !== undefined
 
   const done: IteratorResult<Completion, undefined> = {
     done: true,
     value: undefined,
   }
 
-  const resolveDone = (): void => {
-    let waiter: Waiter | undefined
-    while ((waiter = waiters.shift()) !== undefined) waiter(done)
+  function enqueue(resolve: Waiter) {
+    waiters.push(resolve)
   }
 
   const finish = (): void => {
     if (finished) return
     finished = true
     owner.untrackReader(close)
-    resolveDone()
+    let waiter: Waiter | undefined
+    while ((waiter = waiters.shift()) !== undefined) waiter(done)
   }
 
   const maybeFinish = (): void => {
@@ -70,62 +78,52 @@ export function forkEach<Input, E, A>(
     }
   }
 
-  const acquireSource = (): SourceIterator => {
-    const asyncIterator = (items as AsyncIterable<Input>)[Symbol.asyncIterator]
-    if (typeof asyncIterator === 'function') return asyncIterator.call(items)
-    return (items as Iterable<Input>)[Symbol.iterator]()
-  }
-
-  const deliver = (completion: Completion): void => {
+  const deliver = (item: Input, index: number, result: Exit<E, A>): void => {
+    if (closePromise) return
+    active.delete(index)
+    const completion = { item, index, result }
     const waiter = waiters.shift()
     if (waiter === undefined) {
       completions.push(completion)
       return
     }
-
     waiter({ done: false, value: completion })
-    pump()
+    if (sourceDone) maybeFinish()
+    else if (!pumping) pump()
   }
 
-  const startTask = (item: Input, index: number): void => {
-    const handle = owner.startScopedTask(
-      task,
-      trace?.task('forkEach', task, index),
-      false,
-      item,
-      index,
-    )
+  // Both getters can stop the reader. Check again before reading
+  // the value and before handing it to a new worker.
+  const accept = (next: IteratorResult<Input, unknown>): void => {
+    if (closePromise) return
+    const exhausted = next.done
+    if (isClosed()) return
+    if (exhausted) {
+      sourceDone = true
+      maybeFinish()
+      return
+    }
+    const item = next.value
+    if (isClosed()) return
+    const index = nextIndex++
+    const operation = trace?.task('forkEach', task, index)
+    if (operation && isClosed()) {
+      operation.end()
+      return
+    }
+    const handle = owner.startScopedTask(task, operation, false, item, index)
     active.set(index, handle)
 
     void handle.promise.then(
-      (result) => {
-        if (closed) return
-        active.delete(index)
-        deliver({ item, index, result })
-        maybeFinish()
-      },
-      (cause) => {
-        if (closed) return
-        active.delete(index)
-        deliver({
-          item,
-          index,
-          result: toRejectedLeft(cause),
-        })
-        maybeFinish()
-      },
+      (result) => deliver(item, index, result),
+      (cause) => deliver(item, index, toRejectedLeft(cause)),
     )
-  }
-
-  const failFromSource = (cause: unknown): void => {
-    const failure = toRejectedLeft(cause)
-    void close(failure.error, failure)
   }
 
   const pump = (): void => {
     if (
       !pumping &&
-      !closed &&
+      !isClosed() &&
       !sourceDone &&
       active.size + completions.length < concurrency
     )
@@ -136,34 +134,40 @@ export function forkEach<Input, E, A>(
     pumping = true
 
     try {
-      while (
-        // oxlint-disable-next-line typescript/no-unnecessary-condition
-        !closed &&
-        !sourceDone &&
-        active.size + completions.length < concurrency
-      ) {
-        source ??= acquireSource()
+      if (source === undefined) {
+        const open = (items as AsyncIterable<Input>)[Symbol.asyncIterator]
+        source =
+          typeof open === 'function'
+            ? open.call(items)
+            : (items as Iterable<Input>)[Symbol.iterator]()
+        if (isClosed()) return
+      }
+      do {
         sourcePull = Promise.resolve(source.next())
+        if (closePromise) return
         const next = await sourcePull
         sourcePull = undefined
 
-        // oxlint-disable-next-line typescript/no-unnecessary-condition
-        if (closed) return
-        if (next.done) {
-          sourceDone = true
-          maybeFinish()
-          return
-        }
-
-        const index = nextIndex++
-        startTask(next.value, index)
-      }
+        accept(next)
+      } while (
+        !sourceDone &&
+        !isClosed() &&
+        active.size + completions.length < concurrency
+      )
     } catch (cause) {
       sourcePull = undefined
-      // oxlint-disable-next-line typescript/no-unnecessary-condition
-      if (!closed) failFromSource(cause)
+      if (!isClosed()) {
+        const primary = toRejectedLeft(cause)
+        void close(primary.error, primary)
+      } else if (deferredClose) deferredClose.failure = rejected(cause)
     } finally {
       pumping = false
+      if (deferredClose) {
+        deferredClose.resolve(
+          teardown(deferredClose.reason, undefined, deferredClose.failure),
+        )
+        deferredClose = undefined
+      }
     }
   }
 
@@ -172,7 +176,6 @@ export function forkEach<Input, E, A>(
     started = true
 
     if (!owner.trackReader(close)) {
-      closed = true
       finish()
       return
     }
@@ -188,18 +191,22 @@ export function forkEach<Input, E, A>(
     if (closePromise !== undefined) return closePromise
     if (finished) return Promise.resolve()
 
-    closed = true
-
     // Abort listeners can call iterator.return() synchronously.
     const closingIterator = Promise.withResolvers<void>()
     closePromise = closingIterator.promise
-    closingIterator.resolve(teardown(reason, primary))
+    // A synchronous callback still owns the stack. Let fill publish its
+    // source, pull or child before taking the teardown snapshot. A pull
+    // already suspended at await is published and can be joined directly.
+    if (pumping && sourcePull === undefined && primary === undefined) {
+      deferredClose = { reason, resolve: closingIterator.resolve }
+    } else closingIterator.resolve(teardown(reason, primary))
     return closePromise
   }
 
   const teardown = async (
     reason: unknown,
     primary?: Left<Rejected>,
+    sourcePullFailure?: Rejected,
   ): Promise<void> => {
     // Claim the source failure before abort handlers or async teardown can race it.
     if (primary !== undefined) owner.fail(primary, reason)
@@ -213,7 +220,6 @@ export function forkEach<Input, E, A>(
     }
 
     const cleanupFailures: Rejected[] = []
-    let sourcePullFailure: Rejected | undefined
 
     if (sourcePull !== undefined) {
       try {
@@ -253,7 +259,7 @@ export function forkEach<Input, E, A>(
     next() {
       start()
 
-      if (finished || closed) return Promise.resolve(done)
+      if (finished || isClosed()) return Promise.resolve(done)
       const completion = completions.shift()
       if (completion !== undefined) {
         maybeFinish()
@@ -261,11 +267,11 @@ export function forkEach<Input, E, A>(
         return Promise.resolve({ done: false as const, value: completion })
       }
 
-      const waiter =
-        Promise.withResolvers<IteratorResult<Completion, undefined>>()
-      waiters.push(waiter.resolve)
-      pump()
-      return waiter.promise
+      const pending = new Promise<IteratorResult<Completion, undefined>>(
+        enqueue,
+      )
+      if (!pumping) pump()
+      return pending
     },
     async return() {
       await close()
