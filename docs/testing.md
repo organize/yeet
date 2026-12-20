@@ -379,6 +379,24 @@ once as `Rejected` causes. The audit reports directly after cancellation.
 The interrupted join supplies the earlier ledger failure. If both closes
 finish before cancellation, the first failure stays primary.
 
+## Check ownership across a cancellation
+
+The [ownership tests](../src/ownership-laws.test.ts) and
+[acquisition matrix](../src/acquisition.test.ts) exercise three rules.
+
+- **Recognize cancellation by its cause.** A losing factory can reject
+  with its signal's reason without spoiling the winner. A distinct
+  rejection during cancellation must survive exactly once.
+- **Keep ownership across callbacks and awaits.** Cancel while a builder
+  waits for its final value or while a source opens. Release what opened,
+  even if cancellation prevents delivery. Start no further work.
+- **Read once, share the result.** Give a broadcast source a value getter
+  that creates a fresh object. Every reader must receive the same reference.
+
+```sh
+bun test src/ownership-laws.test.ts src/acquisition.test.ts
+```
+
 ## Close a worker pool during a callback
 
 **Once a callback starts work, the owner must be able to cancel and join
