@@ -1453,6 +1453,43 @@ either(function* () { return 1 })`
     ])
   })
 
+  it('preserves recovery after child cleanup across optimized owners', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import {scoped, recover, resource} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run() {
+        const events = []
+        async function* read(s) {
+          const child = s.fork(async function* (c) {
+            yield* c.acquire(() => 1, async () => { events.push('close') })
+            return yield* left({_tag:'Missing'})
+          })
+          return yield* recover(child, {Missing: () => {
+            events.push('recover')
+            return right('guest')
+          }})
+        }
+        const direct = await scoped(read)
+        const spawned = await scoped(async function* (s) {
+          const job = yield* s.spawn(read)
+          return yield* job.join()
+        })
+        const opened = await scoped(async function* (s) {
+          return yield* s.acquire(resource.scoped(read))
+        })
+        return [events, direct, spawned, opened]
+      }
+    `)
+    expect(code.match(/scoped\._observe/g)).toHaveLength(3)
+    const guest = { _tag: 'Right', value: 'guest' }
+    expect(runtime).toMatchObject([
+      ['close', 'recover', 'close', 'recover', 'close', 'recover'],
+      guest,
+      guest,
+      guest,
+    ])
+    expect(optimized).toEqual(runtime)
+  })
+
   it('skips the promise prototype only for immediate schema consumers', async () => {
     const schema = new URL('../schema.ts', import.meta.url).href
     const source = `

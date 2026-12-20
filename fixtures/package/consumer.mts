@@ -286,6 +286,38 @@ const replayed = await schedule(race, {
 })
 assert(replayed instanceof Right && replayed.value.outcome.join() === 'b,a')
 
+async function* readGuest(s: import('@big-time/yeet').ScopeSignal) {
+  return yield* recover(
+    s.fork(() => left({ _tag: 'Missing' })),
+    {
+      Missing: () => right('guest'),
+    },
+  )
+}
+
+const guests = await scoped(async function* (s) {
+  const job = yield* s.spawn(readGuest)
+  return [
+    yield* job.join(),
+    yield* s.acquire(resource.scoped(readGuest)),
+  ] as const
+})
+type GuestFailure = InferE<typeof guests>
+type MissingGuest = { _tag: 'Missing' }
+export type GuestChecks = [
+  Check<Same<Extract<GuestFailure, MissingGuest>, never>>,
+  Check<
+    Same<
+      Extract<
+        Extract<GuestFailure, import('@big-time/yeet').Suppressed>['error'],
+        MissingGuest
+      >,
+      MissingGuest
+    >
+  >,
+]
+assert(isRight(guests) && guests.value.join() === 'guest,guest')
+
 // Direct and composed dependencies keep identical success and error slots.
 export function checkAcquisitionTypes(s: import('@big-time/yeet').ScopeSignal) {
   const open = (): Either<'Busy', 42> => right(42 as const)

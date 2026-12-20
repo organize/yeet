@@ -171,6 +171,13 @@ not tossed into the tall grass. If a `forkFirst` or `forkRace` winner was a
 `Right` and a loser rejects during abort cleanup, the scoped operation returns
 that cleanup failure as `Left<Rejected>`.
 
+Suppose a helper recovers a child's `Missing` by returning a guest account.
+If the child's connection also fails to close, the helper receives
+`Suppressed` with `Missing` in `error`. The `Missing` handler only matches
+a direct failure. Moving that helper into `spawn`, a `forkEach` worker or
+`resource.scoped` preserves this distinction in the inferred type. A new
+release in the enclosing scope can still fail with its own `Missing`.
+
 Delegate a fork promise with `yield*` to include its failures in the enclosing
 generator's type. For work whose value you may never read, use `spawn`.
 
