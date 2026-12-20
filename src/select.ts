@@ -53,28 +53,34 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
   let closing: Promise<void> | undefined
   const isClosing = (): boolean => closing !== undefined
 
+  // TypeScript keeps closing narrowed across awaits and reentrant getters.
+  /* oxlint-disable typescript/no-unnecessary-condition */
   async function pull(reader: Reader): Promise<void> {
     // Install pending before invoking user code. The microtask also gives
     // other inputs a chance to publish completions before this refill.
     await nextTurn
-    if (isClosing()) return
+    if (closing) return
     try {
       const step = await reader.iterator!.next()
-      if (isClosing()) return
+      if (closing) return
       if (step.done) {
         reader.retired = true
         reader.iterator = undefined
         active--
         reader.trace?.end()
       } else {
-        reader.value = step.value
+        // The done and value getters can each close the selection.
+        if (closing) return
+        const value = step.value
+        if (closing) return
+        reader.value = value
         if (tail) tail.nextReady = reader
         else head = reader
         tail = reader
       }
       wake?.()
     } catch (cause) {
-      if (!isClosing()) {
+      if (!closing) {
         reader.failed = true
         owner.fail(toRejectedLeft(cause))
       } else {
@@ -85,6 +91,7 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
     }
   }
 
+  /* oxlint-enable typescript/no-unnecessary-condition */
   // oxlint-disable-next-line typescript/promise-function-async
   function stop(reason?: unknown): Promise<void> {
     if (closing) return closing
@@ -125,6 +132,10 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
       for (const key of Reflect.ownKeys(sources) as (keyof S)[]) {
         if (isClosing()) break
         if (!Object.prototype.propertyIsEnumerable.call(sources, key)) continue
+        // Both the descriptor trap and the property getter can stop us.
+        if (isClosing()) break
+        const open = sources[key]
+        if (isClosing()) break
         const reader: Reader = {
           key,
           controller: new AbortController(),
@@ -143,7 +154,9 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
           )
           reader.trace.bind(reader.controller.signal)
         }
-        const iterable = sources[key](reader.controller.signal)
+        const iterable = Reflect.apply(open, sources, [
+          reader.controller.signal,
+        ])
         reader.iterator = iterable[Symbol.asyncIterator]()
         opening = undefined
         active++

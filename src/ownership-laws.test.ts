@@ -485,3 +485,67 @@ it.each(['echo', 'defect'] as const)(
     )
   },
 )
+
+it.each(['descriptor', 'getter'] as const)(
+  'does not open a selected source after its %s stops selection',
+  async (point) => {
+    const events: string[] = []
+    const outcome = await scoped(async function* (s) {
+      const inputs = new Proxy(
+        {
+          get rows() {
+            events.push('get')
+            if (point === 'getter') void selection.return!()
+            return function open(): AsyncIterable<number> {
+              events.push('open')
+              throw new Error('opened after stop')
+            }
+          },
+        },
+        {
+          getOwnPropertyDescriptor(target, key) {
+            if (point === 'descriptor') void selection.return!()
+            return Reflect.getOwnPropertyDescriptor(target, key)
+          },
+        },
+      )
+      const selection = s.select(inputs)
+      return yield* right((await selection.next()).done)
+    })
+    expect(outcome).toEqual(right(true))
+    expect(events).toEqual(point === 'getter' ? ['get'] : [])
+  },
+)
+
+it('stops reading an iterator result when its done getter closes selection', async () => {
+  const events: string[] = []
+  const result = await scoped(async function* (s) {
+    const selection = s.select({
+      rows: (): AsyncIterable<number> => ({
+        [Symbol.asyncIterator]() {
+          return {
+            async next() {
+              return {
+                get done() {
+                  void selection.return!()
+                  return false as const
+                },
+                get value() {
+                  events.push('value')
+                  return 1
+                },
+              }
+            },
+            async return() {
+              events.push('close')
+              return { done: true, value: undefined }
+            },
+          }
+        },
+      }),
+    })
+    return yield* right((await selection.next()).done)
+  })
+  expect(result).toEqual(right(true))
+  expect(events).toEqual(['close'])
+})
