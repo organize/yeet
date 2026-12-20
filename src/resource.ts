@@ -6,8 +6,7 @@ import type {
   DirectError,
   DisposableResult,
   ScopeSignal,
-  ScopeDomainError,
-  ReleaseError,
+  ScopedResource,
 } from './async.ts'
 import type { Delegation, PlainReturn, ScopedStep } from './iteration.ts'
 import type { Scope } from './scope.ts'
@@ -451,8 +450,6 @@ export function resource(
       : { open: open as (signal: ScopeSignal) => unknown, close },
   )
 }
-
-type ScopedResource<E, A> = Resource<ScopeDomainError<E>, A, ReleaseError<E>>
 
 /**
  * Build a resource with asynchronous steps owned by the acquiring scope.

@@ -2,7 +2,7 @@ import type { ResourceStack } from './scope-resource.ts'
 
 import {
   type AllFailed,
-  type ExitError,
+  type ScopedError,
   siblingSettled,
   toRejectedLeft,
   aborted,
@@ -24,12 +24,7 @@ import { Scope } from './scope.ts'
 
 type Description = Resource<unknown, unknown, unknown>
 type Failures<T extends readonly Description[]> = {
-  -readonly [K in keyof T]: ExitError<
-    OpenError<T[K]>,
-    unknown,
-    unknown,
-    CloseError<T[K]>
-  >
+  -readonly [K in keyof T]: ScopedError<OpenError<T[K]>, CloseError<T[K]>>
 }
 type First<T extends readonly Description[]> = Resource<
   AllFailed<Failures<T>>,
