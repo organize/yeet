@@ -585,7 +585,7 @@ arrays of errors and successes use `collect([...])`.
 Use `signal.forkFirst` when all candidates start together and the first
 `Right` wins. A `Left` or rejection is recorded while viable siblings keep
 running. Once a `Right` arrives, unfinished candidates are aborted with
-`siblingSettled()` and awaited. If everything fails, the result is a
+`siblingSettled` and awaited. If everything fails, the result is a
 tagged `AllFailed` error. Its `errors` tuple preserves input order.
 
 A candidate's failed release survives even if it finishes before a sibling
@@ -641,7 +641,7 @@ A fast cache miss wins a race against a slow hit. If you want the hit, use
 `forkFirst` instead.
 
 Use `signal.forkRace` when the first typed outcome wins. A winning `Right`
-aborts the losers with `siblingSettled()` (`{ _tag: 'SiblingSettled' }`) without
+aborts the losers with `siblingSettled` (`{ _tag: 'SiblingSettled' }`) without
 failing the enclosing scope; a winning `Left` aborts the losers with that
 failure. Delegate the outcome to short-circuit the scope.
 
@@ -723,7 +723,7 @@ const result = await scoped(async function* (signal) {
 
 Breaking the loop, calling `.return()`, or disposing the iterator with
 `await using` closes the input and aborts unfinished children with
-`forkEachStopped()` (`{ _tag: 'ForkEachStopped' }`). Yeet waits for both source
+`forkEachStopped` (`{ _tag: 'ForkEachStopped' }`). Yeet waits for both source
 and child teardown before settling. A pending source pull or worker that ignores cancellation can keep the scope open.
 
 **Delivery transfers responsibility.** A completed worker can still be

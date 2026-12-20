@@ -842,7 +842,7 @@ describe('scoped', () => {
 
     expect(resultSettled).toBe(false)
     expect(events).toEqual(['loser:start', 'loser:cleanup:start'])
-    expect(reasons).toEqual([siblingSettled()])
+    expect(reasons).toEqual([siblingSettled])
 
     cleanup.resolve()
     expectRight(await resultPromise, 'winner')
@@ -1010,7 +1010,7 @@ describe('scoped', () => {
 
     expectRight(result, ['fast', 'after'])
     expect(events).toEqual(['slow:start', 'fast', 'slow:aborted'])
-    expect(reasons).toEqual([siblingSettled()])
+    expect(reasons).toEqual([siblingSettled])
   })
 
   it('returns Rejected when a forkRace loser rejects during abort cleanup', async () => {
@@ -1338,13 +1338,13 @@ describe('scoped', () => {
     winner.resolve(right('winner'))
     await abortObserved.promise
     expect(settled).toBe(false)
-    expect(reasons).toEqual([forkEachStopped(), forkEachStopped()])
+    expect(reasons).toEqual([forkEachStopped, forkEachStopped])
     expect(sourceReturned).toBe(true)
 
     cleanup.resolve()
     expectRight(await resultPromise, 'done')
     expect(sourceReturned).toBe(true)
-    expect(sourceReason).toBe(forkEachStopped())
+    expect(sourceReason).toBe(forkEachStopped)
   })
 
   it('lets yield* of a forkEach completion fail fast and stop pending work', async () => {
@@ -1370,7 +1370,7 @@ describe('scoped', () => {
     )
 
     expectLeft(result, 'BadItem')
-    expect(stopped).toEqual([forkEachStopped()])
+    expect(stopped).toEqual([forkEachStopped])
   })
 
   it('keeps every cleanup rejection beneath a fail-fast forkEach completion', async () => {
@@ -1514,7 +1514,7 @@ describe('scoped', () => {
 
     await nestedStarted.promise
     expectRight(await resultPromise, 'done')
-    expect(nestedReasons).toEqual([forkEachStopped()])
+    expect(nestedReasons).toEqual([forkEachStopped])
   })
 
   it('uses one teardown path for return and await using', async () => {
@@ -1542,7 +1542,7 @@ describe('scoped', () => {
     )
 
     expectRight(result, 'done')
-    expect(reasons).toEqual([forkEachStopped()])
+    expect(reasons).toEqual([forkEachStopped])
   })
 
   it('turns source failures into Rejected and suppresses ordered teardown failures', async () => {

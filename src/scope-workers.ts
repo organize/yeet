@@ -182,7 +182,7 @@ export function forkEach<Input, E, A>(
 
   // oxlint-disable-next-line typescript/promise-function-async
   const close = (
-    reason: unknown = forkEachStopped(),
+    reason: unknown = forkEachStopped,
     primary?: Left<Rejected>,
   ): Promise<void> => {
     if (closePromise !== undefined) return closePromise

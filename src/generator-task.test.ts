@@ -126,7 +126,7 @@ it('releases a late acquisition exactly once before an early break finishes', as
           async (owner) => {
             opening.resolve()
             await once(owner, 'abort')
-            expect(owner.reason).toBe(forkEachStopped())
+            expect(owner.reason).toBe(forkEachStopped)
             return 'late'
           },
           async (handle) => {
@@ -168,7 +168,7 @@ it('treats a stop during an attempt as cancellation and joins the losing worker'
     ])
   })
   expect(report).toEqual(right('winner'))
-  expect(reasons).toEqual([siblingSettled()])
+  expect(reasons).toEqual([siblingSettled])
 })
 
 it('reports release failures in the same order as an explicit inner scope', async () => {

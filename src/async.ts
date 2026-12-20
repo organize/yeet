@@ -108,14 +108,14 @@ export type SiblingSettled = {
   readonly _tag: 'SiblingSettled'
 }
 
-const SIBLING_SETTLED: SiblingSettled = { _tag: 'SiblingSettled' }
-
 /**
- * Return the shared reason for cancellation by a successful sibling.
+ * Shared reason for cancellation by a successful sibling.
  *
- * A losing task can check `signal.reason === siblingSettled()`.
+ * A losing task can check `signal.reason === siblingSettled`.
  */
-export const siblingSettled = (): SiblingSettled => SIBLING_SETTLED
+export const siblingSettled: SiblingSettled = /* @__PURE__ */ Object.freeze({
+  _tag: 'SiblingSettled',
+})
 
 /**
  * Cancellation reason sent to unfinished workers when their consumer
@@ -125,14 +125,14 @@ export type ForkEachStopped = {
   readonly _tag: 'ForkEachStopped'
 }
 
-const FORK_EACH_STOPPED: ForkEachStopped = { _tag: 'ForkEachStopped' }
-
 /**
- * Return the shared reason for early termination of a `forkEach` loop.
+ * Shared reason for early termination of a `forkEach` loop.
  *
- * A worker can check `signal.reason === forkEachStopped()`.
+ * A worker can check `signal.reason === forkEachStopped`.
  */
-export const forkEachStopped = (): ForkEachStopped => FORK_EACH_STOPPED
+export const forkEachStopped: ForkEachStopped = /* @__PURE__ */ Object.freeze({
+  _tag: 'ForkEachStopped',
+})
 
 /**
  * An operation stopped by cancellation.

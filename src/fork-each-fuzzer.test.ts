@@ -274,7 +274,7 @@ async function fuzzTeardown(seed: number): Promise<void> {
   const parentAbort = random(3) === 0
   const reason = parentAbort
     ? ({ _tag: 'ParentAbort', seed } as const)
-    : forkEachStopped()
+    : forkEachStopped
   if (parentAbort) controller.abort(reason)
   await iterator.return?.()
   release.resolve()

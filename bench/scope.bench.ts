@@ -507,7 +507,7 @@ async function* manualEachIterator(
       await refill()
     }
   } finally {
-    const reason = forkEachStopped()
+    const reason = forkEachStopped
     for (const { controller } of active.values()) controller.abort(reason)
     await Promise.allSettled(
       [...active.values()].map(
@@ -566,7 +566,7 @@ function manualFirst(
         const pending: Promise<Either<unknown, unknown>>[] = []
         for (let loser = 0; loser < tasks.length; loser++) {
           if (done[loser] === 1) continue
-          ;(controllers[loser] as AbortController).abort(siblingSettled())
+          ;(controllers[loser] as AbortController).abort(siblingSettled)
           pending.push(promises[loser] as Promise<Either<unknown, unknown>>)
         }
         if (pending.length > 0) await Promise.allSettled(pending)

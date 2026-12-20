@@ -141,7 +141,7 @@ async function race(
         search?.end()
         for (const other of candidates)
           if (other !== owner && !other.closing)
-            other.abort(siblingSettled(), search?.ended)
+            other.abort(siblingSettled, search?.ended)
         return
       }
       search?.end(failed)

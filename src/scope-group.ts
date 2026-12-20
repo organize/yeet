@@ -126,7 +126,7 @@ export function forkGroup(
         settled = true
         void abortAndCollectScopedTasks(
           handles,
-          failure ? payload : siblingSettled(),
+          failure ? payload : siblingSettled,
           winner,
         ).then((late) => {
           const cleanup = earlierCleanup ? [...earlierCleanup, ...late] : late
