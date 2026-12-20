@@ -10,7 +10,7 @@ import type {
 import type { Delegation, PlainReturn } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
-import { aborted, toRejectedLeft, rejected } from './async.ts'
+import { aborted, toRejectedLeft } from './async.ts'
 import { left, isEither, type Left, type Either } from './either.ts'
 import {
   inputKeys,
@@ -23,6 +23,7 @@ import {
   type Leaf,
   AcquisitionIterator,
   driveBuilder,
+  failedAcquisition,
   type Started,
   type ResourceRelease,
 } from './scope-resource.ts'
@@ -140,12 +141,7 @@ export class Resource<out E, out A, out R = never> {
       if (!result.done) scope.fail(result.value)
       return result
     } catch (cause) {
-      const failure = toRejectedLeft(cause)
-      if (scope.currentFailure()) {
-        if (!Object.is(scope.signal.reason, cause))
-          scope.appendCleanupFailures([rejected(cause)])
-      } else scope.fail(failure)
-      return { done: false, value: failure }
+      return failedAcquisition(scope, cause)
     }
   }
 }

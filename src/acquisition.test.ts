@@ -33,6 +33,7 @@ it.each([
   'rejected',
   'cancelled',
   'late rejection',
+  'echo',
 ] as const)(
   'agrees on ownership, inferred failures and trace events when %s',
   async (mode) => {
@@ -44,6 +45,10 @@ it.each([
         events.push('open')
         if (mode === 'refused') return left(busy)
         if (mode === 'thrown') throw 'broken'
+        if (mode === 'echo') {
+          abort.abort(busy)
+          return Promise.reject(busy)
+        }
         if (mode === 'cancelled' || mode === 'late rejection')
           abort.abort('stop')
         if (mode === 'rejected' || mode === 'late rejection')
@@ -95,6 +100,7 @@ it.each([
       refused: busy,
       thrown: rejected('broken'),
       rejected: rejected('broken'),
+      echo: aborted(busy),
       cancelled: suppressed(aborted('stop'), [flush]),
       'late rejection': suppressed(aborted('stop'), [rejected('broken')]),
     }

@@ -8,7 +8,9 @@ import {
   type ScopeSignal,
   left,
   rejected,
+  resource,
   retry,
+  siblingSettled,
   right,
   scoped,
   suppressed,
@@ -408,6 +410,78 @@ it.each(['throw', 'reject'] as const)(
     })
     expect(result).toEqual(
       left(suppressed(aborted('stop'), [rejected('pull'), rejected('close')])),
+    )
+  },
+)
+
+it.each(['success', 'echo', 'defect'] as const)(
+  'honors cancellation while waiting for a builder’s final %s',
+  async (mode) => {
+    const parent = new AbortController()
+    const pending = Promise.withResolvers<number>()
+    const started = Promise.withResolvers<void>()
+    const events: string[] = []
+    const handle = resource(
+      () => 1,
+      () => {
+        events.push('release')
+      },
+    )
+    const description = resource(function* () {
+      yield* handle
+      started.resolve()
+      return pending.promise
+    })
+    const job = scoped(parent.signal, async function* (s) {
+      const value = yield* s.acquire(description)
+      events.push('use')
+      return value
+    })
+    expectTypeOf<Awaited<typeof job>>().toEqualTypeOf<Exit<never, number>>()
+    await started.promise
+    parent.abort('stop')
+    if (mode === 'success') pending.resolve(42)
+    else pending.reject(mode === 'echo' ? 'stop' : 'broken')
+    const failure = aborted('stop')
+    expect(await job).toEqual(
+      left(
+        mode === 'defect' ? suppressed(failure, [rejected('broken')]) : failure,
+      ),
+    )
+    expect(events).toEqual(['release'])
+  },
+)
+
+it.each(['echo', 'defect'] as const)(
+  'handles a losing open that rejects with a cancellation %s',
+  async (mode) => {
+    const events: string[] = []
+    const defect = { ...siblingSettled }
+    const winner = resource(
+      () => 42,
+      () => {
+        events.push('release')
+      },
+    )
+    const loser = resource(
+      async (signal): Promise<number> => {
+        if (!signal.aborted)
+          await new Promise<void>((resolve) =>
+            signal.addEventListener('abort', () => resolve(), { once: true }),
+          )
+        events.push('cancel')
+        throw mode === 'echo' ? signal.reason : defect
+      },
+      () => {},
+    )
+    const result = await scoped(async function* (s) {
+      const value = yield* s.acquire(resource.first([winner, loser]))
+      events.push('use')
+      return value
+    })
+    expect(result).toEqual(mode === 'echo' ? right(42) : left(rejected(defect)))
+    expect(events).toEqual(
+      mode === 'echo' ? ['cancel', 'use', 'release'] : ['cancel', 'release'],
     )
   },
 )

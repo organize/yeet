@@ -12,7 +12,7 @@ import {
   stopped,
   stoppedResult,
 } from './resource.ts'
-import { transfer, withSuppressed } from './scope-cleanup.ts'
+import { isCancellation, transfer, withSuppressed } from './scope-cleanup.ts'
 
 type ReleaseResult = Either<unknown, void>
 type TypedRelease = (
@@ -224,9 +224,13 @@ export async function driveBuilder(
       value = value.value
     }
     // Preserve the asynchronous boundary for returned values and thenables.
-    return { done: true, value: await value }
+    return deliver(scope, await value)
   } catch (cause) {
-    return closeBuilder(iterator, toRejectedLeft(cause))
+    // An interrupted builder can still reject while the owner unwinds.
+    const failure = scope.currentFailure()
+      ? failedAcquisition(scope, cause).value
+      : toRejectedLeft(cause)
+    return closeBuilder(iterator, failure)
   }
 }
 
@@ -285,20 +289,23 @@ function invoke(input: Input, signal: ScopeSignal): unknown {
   }
 }
 
-function failedAcquisition(
+export function failedAcquisition(
   owner: Scope,
   cause: unknown,
   trace?: TraceNode,
 ): IteratorYieldResult<Left<unknown>> {
-  const failure = toRejectedLeft(cause)
-  if (!trace?.ended) trace?.end(failure)
   const dominant = dominantFailure(owner)
-  if (dominant) {
-    owner.appendCleanupFailures([failure.error])
+  // A losing factory can reject with the signal's reason. Recording that
+  // as failed cleanup would disqualify an otherwise healthy winner.
+  if (dominant && isCancellation(cause, owner.signal.reason)) {
+    if (!trace?.ended) trace?.end(dominant)
     return { done: false, value: dominant }
   }
-  owner.fail(failure)
-  return { done: false, value: failure }
+  const failure = toRejectedLeft(cause)
+  if (!trace?.ended) trace?.end(failure)
+  if (dominant) owner.appendCleanupFailures([failure.error])
+  else owner.fail(failure)
+  return { done: false, value: dominant ?? failure }
 }
 
 function settleAcquisition(
@@ -307,8 +314,8 @@ function settleAcquisition(
   release?: ResourceRelease,
   trace?: TraceNode,
 ): Result | Promise<unknown> {
-  const dominant = dominantFailure(owner)
   if (result instanceof Left) {
+    const dominant = dominantFailure(owner)
     trace?.end(result)
     if (!dominant) owner.fail(result)
     return { done: false, value: dominant ?? result }
