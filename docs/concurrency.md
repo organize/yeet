@@ -726,6 +726,11 @@ Breaking the loop, calling `.return()`, or disposing the iterator with
 `forkEachStopped` (`{ _tag: 'ForkEachStopped' }`). Yeet waits for both source
 and child teardown before settling. A pending source pull or worker that ignores cancellation can keep the scope open.
 
+A source or worker can [request shutdown from inside a callback](testing.md#close-a-worker-pool-during-a-callback).
+Request it with `void workers.return!()` and let the callback finish.
+Awaiting that shutdown inside the same pending pull or worker would make
+each wait for the other.
+
 **Delivery transfers responsibility.** A completed worker can still be
 waiting in the buffer. Until its completion reaches a reader, the iterator
 accounts for failed cleanup on early exit. A discarded domain refusal stays

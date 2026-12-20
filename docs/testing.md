@@ -379,6 +379,32 @@ once as `Rejected` causes. The audit reports directly after cancellation.
 The interrupted join supplies the earlier ledger failure. If both closes
 finish before cancellation, the first failure stays primary.
 
+## Close a worker pool during a callback
+
+**Once a callback starts work, the owner must be able to cancel and join
+it.** A callback can request shutdown before returning the iterator,
+promise or worker handle that shutdown needs. Stop accepting new work
+immediately. Finish registering the operation already in progress before
+taking the list of things to close.
+
+The [ownership tests](../src/ownership-laws.test.ts) exercise this with
+a real scope and a resource held across shutdown. The
+[TLA-ts model](../fixtures/fork-each.tla.ts) imports the same worker pool
+and substitutes a small owner for the host abort signal.
+
+```sh
+bun test src/ownership-laws.test.ts
+npx --yes --package=tla@0.0.23 tla fixtures/fork-each.tla.ts -noTE -continue
+```
+
+The model checks one item at concurrency one. It calls `.return()` in the
+source factory, during a pull, in either result getter, at worker startup
+or after registration. It checks that shutdown prevents further pulls and
+launches, joins pending work, aborts unfinished workers and closes the
+source once after the pull settles. The gate opens after a bounded number
+of microtasks. The check makes no progress guarantee for an operation
+that never settles.
+
 ## Replay a worker schedule
 
 The worker experiment uses [public shrinking](#shrink-a-failing-schedule).
