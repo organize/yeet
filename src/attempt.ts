@@ -7,7 +7,7 @@ import {
   type DirectError,
   type Rejected,
 } from './async.ts'
-import { isEither, right, type Either, type Left } from './either.ts'
+import { isEither, type Left } from './either.ts'
 import { pendingValue } from './outcome-promise.ts'
 
 type Work = (() => unknown) | PromiseLike<unknown>
@@ -46,12 +46,6 @@ class Attempt {
     } catch (cause) {
       return { done: false, value: failureFrom(this.#onReject, cause) }
     }
-  }
-
-  // Compatibility with previously lowered flows that call run() for aliases.
-  async run(): Promise<Either<unknown, unknown>> {
-    const step = await this.step()
-    return step.done ? right(step.value) : step.value
   }
 
   [Symbol.asyncIterator](): AsyncIterator<Left<unknown>, unknown> {

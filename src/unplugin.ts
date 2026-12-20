@@ -4,10 +4,9 @@ import {
   transformYeet,
   type YeetBailout,
   type YeetTransformOptions,
-  type YeetTransformResult,
 } from './unplugin/transform.ts'
 
-export type { YeetBailout, YeetTransformOptions, YeetTransformResult }
+export type { YeetBailout, YeetTransformOptions }
 export type YeetPluginAdapter = (options?: YeetTransformOptions) => any
 export type YeetUnplugin = {
   readonly vite: YeetPluginAdapter
@@ -21,20 +20,19 @@ export type YeetUnplugin = {
 
 const INCLUDE = /\.[cm]?[jt]sx?$/
 
-export const yeet: YeetUnplugin = createUnplugin<
-  YeetTransformOptions | undefined
->((options = {}) => ({
-  name: '@big-time/yeet',
-  enforce: 'pre',
-  transform: {
-    filter: { id: INCLUDE },
-    handler(code, id) {
-      const result = transformYeet(code, id, options)
-      if (result === null) return null
-      return { code: result.code, map: result.map as any }
+const yeet: YeetUnplugin = createUnplugin<YeetTransformOptions | undefined>(
+  (options = {}) => ({
+    name: '@big-time/yeet',
+    enforce: 'pre',
+    transform: {
+      filter: { id: INCLUDE },
+      handler(code, id) {
+        const result = transformYeet(code, id, options)
+        if (result === null) return null
+        return { code: result.code, map: result.map as any }
+      },
     },
-  },
-}))
+  }),
+)
 
-/** @alias yeet */
 export default yeet

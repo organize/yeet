@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import yeet, { type YeetTransformResult } from '../src/unplugin.ts'
+import type { YeetTransformResult } from '../src/unplugin/transform.ts'
+
+import yeet from '../src/unplugin.ts'
 
 const moduleName = new URL('../src/index.ts', import.meta.url).href
 const streamModuleName = new URL('../src/stream.ts', import.meta.url).href
