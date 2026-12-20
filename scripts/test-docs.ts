@@ -46,6 +46,7 @@ const stream = snippets('docs/streams.md')
 const schemas = snippets('docs/serialization.md')
 const concurrency = snippets('docs/concurrency.md')
 const release = snippets('docs/releases/v0.10.0.md')
+const edition = snippets('docs/releases/v0.13.0.md')
 
 const prelude = `
 import assert from 'node:assert/strict'
@@ -137,8 +138,35 @@ assert.equal(explain(again.value.snapshot).roots[0]?.failedReleases.length,1)
 const makePress = (site: string) => y.resource(() => ({ print: (name: string) => site + '/' + name }), () => {})
 const east = makePress('east')
 const west = makePress('west')
-${snippets('docs/releases/v0.13.0.md')('const press = resource.first')}
+${edition('const press = resource.first')}
 assert.ok(resultsAPI.isRight(edition) && ['east/evening','west/evening'].includes(edition.value))
+`,
+  monitoredPress: `
+const { resource } = y
+const live = new Set<string>()
+function open(site: string) { live.add(site); return site }
+function close(site: string) { assert.ok(live.delete(site)); return y.right(undefined) }
+function watch(site: string, child: AbortSignal) {
+  child.throwIfAborted()
+  assert.ok(live.has(site))
+  return y.right(undefined)
+}
+${edition('function pressAt')}
+const result = await y.scoped(async function* (s) {
+  const site = yield* s.acquire(presses)
+  assert.deepEqual([...live],[site])
+  return site
+})
+assert.ok(resultsAPI.isRight(result))
+assert.equal(live.size,0)
+`,
+  recoveredReader: `
+${edition('async function* read(')}
+type Missing = { readonly _tag: 'Missing' }
+type Failure = y.InferE<typeof reader>
+type Direct = Check<Same<Extract<Failure, Missing>, never>>
+type Primary = Check<Same<Extract<Extract<Failure, y.Suppressed>['error'], Missing>, Missing>>
+assert.deepEqual(reader, right('guest'))
 `,
   firstResource: `
 ${checked(concurrency('const database = resource.first'), 'Report', 'typeof report')}

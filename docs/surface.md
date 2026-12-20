@@ -7,7 +7,7 @@ If the next line needs the approved amount, delegate with `yield*`. Bring in
 a scope when someone has to keep the ledger open. The rest of the API
 should explain a choice the program actually has to make.
 
-## Migrating from 0.13
+## Migrating from 0.12
 
 | Previous use                                                 | Use now                                                                                                                                          |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |

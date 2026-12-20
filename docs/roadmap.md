@@ -91,7 +91,7 @@ of the failure path. For shipped changes see the [release notes](https://github.
       shared graphs and ordered failures. Check unused runners drop out of
       the [packed browser build](reference.md#bundle-size).
 
-## Next pass — Cohesion
+### Cohesion
 
 [Experiments and restructuring order](architecture.md#restructuring-order)
 
