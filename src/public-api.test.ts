@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import * as diagnostics from './diagnostics.ts'
 import * as result from './either.ts'
 import * as flow from './flow.ts'
 import * as yeet from './index.ts'
@@ -142,10 +143,10 @@ it('preserves explicitly typed tasks and ordinary outcome values', async () => {
 it('keeps the runtime entry points focused and shares constructor identities', () => {
   const names = (entry: object) => Object.keys(entry).sort().join(' ')
   expect(names(yeet)).toBe(
-    'Left Right aborted all attempt capture collect deadline either ensure firstOf forkEachStopped fromJSON isEither isLeft isRight isSerializedEither left match outcomeTag recover rejected resource retry right scoped siblingSettled suppressed validate',
+    'aborted all attempt capture collect deadline either ensure firstOf forkEachStopped isEither left match recover rejected resource retry right scoped siblingSettled suppressed validate',
   )
   expect(names(flow)).toBe(
-    'attempt capture either ensure isEither isLeft isRight left match recover right',
+    'attempt capture either ensure isEither left match recover right',
   )
   expect(names(result)).toBe(
     'Left Right fromJSON isEither isLeft isRight isSerializedEither left outcomeTag right',
@@ -153,14 +154,14 @@ it('keeps the runtime entry points focused and shares constructor identities', (
   expect(names(schema)).toBe(
     'eitherSchema exitErrorSchema exitSchema parse serializedEitherSchema serializedExitSchema',
   )
+  expect(names(diagnostics)).toBe('createTrace explain formatTrace named')
   expect(names(testing)).toBe('checkSchedules schedule')
   expect(names(stream)).toBe(
     'bytes chunks collectText consume json lines ndjson sse text',
   )
   expect(yeet.left).toBe(result.left)
   expect(flow.right).toBe(result.right)
-  expect(flow.isLeft).toBe(result.isLeft)
-  expect(flow.isRight).toBe(result.isRight)
+  expect(flow.isEither).toBe(result.isEither)
 })
 
 it('keeps detached signal methods bound to their original scope', async () => {
@@ -221,4 +222,9 @@ it('preserves native abort propagation and isolates lazily bound operations', as
     expect(signal.aborted).toBe(true)
     expect(signal.reason).toBe(reason)
   }
+})
+
+it('shares immutable cancellation reasons across scopes', () => {
+  expect(Object.isFrozen(yeet.siblingSettled)).toBe(true)
+  expect(Object.isFrozen(yeet.forkEachStopped)).toBe(true)
 })

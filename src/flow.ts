@@ -13,8 +13,6 @@ export { capture, type Rejected } from './async.ts'
 export { ensure } from './guards.ts'
 export {
   isEither,
-  isLeft,
-  isRight,
   left,
   right,
   type Either,

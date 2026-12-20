@@ -996,7 +996,7 @@ function producesStep(path: NodePath, state: TransformState): boolean {
       if (state.schemaModuleNames.includes(from)) return name === 'parse'
       if (state.streamModuleNames.includes(from)) return DRAINS.has(name)
       if (from === '@big-time/yeet/result' || from === 'yeet/result')
-        return name === 'left' || name === 'right'
+        return name === 'left' || name === 'right' || name === 'fromJSON'
       return (
         state.moduleNames.includes(from) &&
         (EITHER_INTRINSIC_NAMES.has(name as EitherIntrinsicName) ||
@@ -1010,7 +1010,6 @@ function producesStep(path: NodePath, state: TransformState): boolean {
             'scoped',
             'deadline',
             'retry',
-            'fromJSON',
           ].includes(name))
       )
     }

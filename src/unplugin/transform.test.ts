@@ -976,6 +976,17 @@ either(function* () { return 1 })`
     expect(transformed?.code).not.toMatch(/['"]@big-time\/yeet['"]/)
   })
 
+  it('recognizes trusted hydration from the result entry', () => {
+    const source = `
+      import { either } from '@big-time/yeet'
+      import { fromJSON as hydrate } from '@big-time/yeet/result'
+      export const run = envelope => either(function* () {
+        return yield* hydrate(envelope)
+      })
+    `
+    expect(transformYeet(source, 'fixture.ts')?.optimized).toBe(1)
+  })
+
   it('fuses result constructors imported from the package subpath', () => {
     const source = `
       import { either } from '@big-time/yeet'

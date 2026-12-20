@@ -2,18 +2,20 @@ import * as fc from 'fast-check'
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  fromJSON,
+  isLeft,
+  isRight,
+  isSerializedEither,
+  outcomeTag,
+} from './either.ts'
+import {
   all,
   attempt,
   capture,
   collect,
   either,
   firstOf,
-  fromJSON,
-  isLeft,
-  isRight,
-  isSerializedEither,
   left,
-  outcomeTag,
   rejected,
   retry,
   right,

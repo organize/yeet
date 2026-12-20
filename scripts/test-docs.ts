@@ -44,6 +44,7 @@ const release = snippets('docs/releases/v0.10.0.md')
 const prelude = `
 import assert from 'node:assert/strict'
 import * as y from '@big-time/yeet'
+import * as resultsAPI from '@big-time/yeet/result'
 import type { Rejected, Exit, Timeout, OutcomePromise } from '@big-time/yeet'
 type Check<T extends true> = T
 type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
@@ -131,11 +132,11 @@ const makePress = (site: string) => y.resource(() => ({ print: (name: string) =>
 const east = makePress('east')
 const west = makePress('west')
 ${snippets('docs/releases/v0.13.0.md')('const press = resource.first')}
-assert.ok(y.isRight(edition) && ['east/evening','west/evening'].includes(edition.value))
+assert.ok(resultsAPI.isRight(edition) && ['east/evening','west/evening'].includes(edition.value))
 `,
   firstResource: `
 ${checked(concurrency('const database = resource.first'), 'Report', 'typeof report')}
-assert.ok(y.isRight(report))
+assert.ok(resultsAPI.isRight(report))
 assert.match(report.value,/^(east|west) [(]1 open[)]$/)
 assert.equal(live.size,0)
 `,
@@ -312,7 +313,7 @@ import type {InvalidInput} from '@big-time/yeet/schema'
 ${checked(compose('const ticketSchema'), 'TicketResult', 'typeof ticket')}
 ${checked(compose('function fare'), 'Fare', 'ReturnType<typeof fare>')}
 assert.deepEqual(ticket, y.right({id:'17',cents:1201}))
-assert.equal(y.outcomeTag(await fare(null)), 'InvalidInput')
+assert.equal(resultsAPI.outcomeTag(await fare(null)), 'InvalidInput')
 `,
   checks: `
 ${checked(compose('function authorizePayment'), 'Payment', 'typeof payment')}
@@ -324,7 +325,7 @@ assert.deepEqual(authorizePayment(y.right({available:700}), true, 700), y.right(
 ${compose('function filedBy')}
 type Clerk = Check<Same<y.InferA<ReturnType<typeof filedBy>>, string>>
 assert.deepEqual(filedBy({status:'signed',clerk:'Ada'}), y.right('Ada'))
-assert.equal(y.outcomeTag(filedBy({status:'draft'})), 'Unsigned')
+assert.equal(resultsAPI.outcomeTag(filedBy({status:'draft'})), 'Unsigned')
 // @ts-expect-error signed receipts require the clerk
 if (false) filedBy({status:'signed'})
 `,
@@ -332,7 +333,7 @@ if (false) filedBy({status:'signed'})
 import type {Either} from '@big-time/yeet'
 type User = {id:string}
 ${compose('function lookup(id: string')}
-assert.equal(y.outcomeTag(await lookup('a', async () => { throw 'offline' })), 'UserUnavailable')
+assert.equal(resultsAPI.outcomeTag(await lookup('a', async () => { throw 'offline' })), 'UserUnavailable')
 type Ticket = { cents: number }
 type DisputedFare = { _tag:'DisputedFare' }
 type ReceiptLost = { _tag:'ReceiptLost' }
@@ -397,7 +398,7 @@ ${checked(stream('function importClaims'), 'ImportResult', 'ReturnType<typeof im
 const rows = [{id:'first', cents:12}, {id:'bad'}, {id:'last', cents:10}]
 const source = new Response(rows.map(row=>JSON.stringify(row)).join('\\n'))
 const result = await importClaims(source, new AbortController().signal)
-assert.equal(y.outcomeTag(result), 'InvalidInput')
+assert.equal(resultsAPI.outcomeTag(result), 'InvalidInput')
 assert.deepEqual([...ledger],[['first',12]])
 `,
   stream: `
@@ -413,12 +414,12 @@ const input: unknown = JSON.parse(JSON.stringify(y.right({id:'17',email:'a@examp
 ${schemas('const ApiError = z.object')}
 ${checked(schemas('const decoded = await parse'), 'Decoded', 'typeof decoded')}
 assert.deepEqual(decoded,y.right(y.left({code:'Denied',message:'Ask the account owner'})))
-assert.equal(y.outcomeTag(await parse(HydratedUserResult,{_tag:'Left',error:{code:'Denied'}})), 'InvalidInput')
+assert.equal(resultsAPI.outcomeTag(await parse(HydratedUserResult,{_tag:'Left',error:{code:'Denied'}})), 'InvalidInput')
 ${schemas('const parsed = await SerializedUserResult')}
 ${schemas('if (parsed.issues')}
 ${schemas('if (hydrated.issues')}
 ${schemas('const SerializedUserExit')}
-assert.ok(hydrated.issues === undefined && hydrated.value instanceof y.Right)
+assert.ok(hydrated.issues === undefined && hydrated.value instanceof resultsAPI.Right)
 `,
   release: `
 import type {Either} from '@big-time/yeet'

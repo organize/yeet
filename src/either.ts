@@ -126,7 +126,17 @@ export class Left<out E> {
  *
  * @typeParam A - The success type.
  */
-export class Right<out A> {
+export interface Right<out A> {
+  readonly _tag: 'Right'
+  readonly value: A
+  [Symbol.iterator](): Delegation & Iterator<never, A, unknown>
+  readonly [Symbol.toStringTag]: string
+  toJSON(): SerializedRight<SerializedPayload<A>>
+  [Symbol.toPrimitive](hint: 'string' | 'number' | 'default'): string | A
+}
+
+// Only the iterator protocol sees next and done. Reuse the outcome itself.
+export const Right: new <A>(value: A) => Right<A> = class Right<A> {
   readonly _tag = 'Right' as const
   readonly value: A
 

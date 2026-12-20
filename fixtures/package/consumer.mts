@@ -25,15 +25,13 @@ import {
   attempt,
   recover,
   either,
-  isLeft,
-  isRight,
   match,
   left,
   right,
   type InferA,
   type InferE,
 } from '@big-time/yeet/flow'
-import { Left, Right, fromJSON } from '@big-time/yeet/result'
+import { Left, Right, fromJSON, isLeft, isRight } from '@big-time/yeet/result'
 import { parse, eitherSchema } from '@big-time/yeet/schema'
 import { bytes, consume, type StreamError } from '@big-time/yeet/stream'
 import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
@@ -85,6 +83,11 @@ assert(isLeft(miss) && miss instanceof Left)
 assert(isRight(hit) && hit instanceof Right && hit.value === 42)
 assert(fromJSON(hit.toJSON()) instanceof Right)
 const read = (ok = true) => (ok ? hit : miss)
+const branches = [miss, hit]
+const successes = branches.filter((item) => item._tag === 'Right')
+const failures = branches.filter((item) => item._tag === 'Left')
+assert(successes.length === 1 && successes[0] === hit)
+assert(failures.length === 1 && failures[0] === miss)
 const flow = either(function* () {
   return yield* read()
 })
@@ -197,6 +200,24 @@ export type Contracts = [
         unknown,
         { readonly _tag: 'FlushFailed'; readonly id: number }
       >
+    >
+  >,
+  Check<Same<typeof successes, import('@big-time/yeet').Right<number>[]>>,
+  Check<Same<typeof failures, import('@big-time/yeet').Left<'Missing'>[]>>,
+  Check<Same<Extract<keyof typeof hit, 'done' | 'next'>, never>>,
+  Check<
+    Same<
+      Extract<
+        keyof typeof import('@big-time/yeet'),
+        | 'Left'
+        | 'Right'
+        | 'isLeft'
+        | 'isRight'
+        | 'fromJSON'
+        | 'outcomeTag'
+        | 'isSerializedEither'
+      >,
+      never
     >
   >,
   Check<Same<typeof miss, Left<'Missing'>>>,

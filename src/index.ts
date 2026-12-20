@@ -11,18 +11,7 @@ export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
 export type { Either, InferE, InferA } from './either.ts'
-export {
-  Left,
-  Right,
-  left,
-  right,
-  isEither,
-  isLeft,
-  isRight,
-  outcomeTag,
-  fromJSON,
-  isSerializedEither,
-} from './either.ts'
+export { type Left, type Right, left, right, isEither } from './either.ts'
 
 export type {
   Aborted,

@@ -1,7 +1,8 @@
 import { it, expect } from 'vitest'
 
+import { isLeft, outcomeTag } from './either.ts'
 // oxlint-disable typescript/no-unnecessary-condition
-import { type Either, scoped, left, isLeft, outcomeTag } from './index.ts'
+import { type Either, scoped, left } from './index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'

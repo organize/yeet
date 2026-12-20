@@ -211,7 +211,7 @@ describe('left / right constructors', () => {
     const iterator = value[Symbol.iterator]()
 
     expect(iterator.next()).toBe(value)
-    expect(value.done).toBe(true)
+    expect(iterator.next().done).toBe(true)
     expect(Object.keys(value)).toEqual(['_tag', 'value'])
   })
 })
