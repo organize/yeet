@@ -98,11 +98,33 @@ export type TextOptions = ByteOptions & {
 
 export type CollectTextOptions = StreamOptions & {
   readonly maxChars?: number | undefined
+  /**
+   * Observe each string as it is collected. An asynchronous observer finishes
+   * before collection continues.
+   *
+   * @param chunk - String being collected.
+   *
+   * @example
+   * ```ts
+   * const parts = async function* () { yield "abc" }
+   * await collectText(parts(), { tee: part => console.log(part.length) })
+   * ```
+   */
   readonly tee?: ((chunk: string) => void | Promise<void>) | undefined
 }
 
 type Consumed<E> = void | Either<E, unknown>
 export type ConsumeOptions<T, E = never> = StreamOptions & {
+  /**
+   * Handle one item at a time. Returning or delegating a Left ends consumption.
+   *
+   * @param chunk - Raw item or successful payload.
+   *
+   * @example
+   * ```ts
+   * await consume(lines(new Response("a")), { each: line => console.log(line) })
+   * ```
+   */
   readonly each: (
     chunk: T,
   ) =>
@@ -117,7 +139,21 @@ export type LineOptions = ByteOptions & {
   readonly fatal?: boolean | undefined
 }
 
-/** Native JSON.parse reviver. Unmodified primitive tokens have source text. */
+/**
+ * Transform parsed values from the leaves up, following `JSON.parse`.
+ * A primitive token may expose its original spelling through `context.source`.
+ *
+ * @param key - Property name or the empty string for the root.
+ * @param value - Parsed value after nested reviver calls.
+ * @param context - Optional source text for primitive tokens.
+ *
+ * @example
+ * ```ts
+ * const result = await json(new Response('{"id":"7"}'), {
+ *   reviver: (key, value) => key === "id" ? Number(value) : value,
+ * })
+ * ```
+ */
 export type JsonReviver = (
   this: unknown,
   key: string,
@@ -170,6 +206,18 @@ const CONTINUE_ON_MAPPED_LEFT: MapLinesBehavior = {
   continueOnMappedLeft: true,
 }
 
+/**
+ * Read the entire source into a single byte array. For incremental reads
+ * use `chunks` instead.
+ *
+ * @param source - Response or byte stream to read.
+ * @param options - Bound total bytes with `maxBytes` or cancel with `signal`.
+ *
+ * @example
+ * ```ts
+ * const payload = await bytes(new Response("abc"), { maxBytes: 512 })
+ * ```
+ */
 function bytes(
   source: ByteSource,
   options?: ByteOptions,
@@ -245,6 +293,17 @@ async function readBytes(
   }
 }
 
+/**
+ * Decode the complete source as UTF-8, including characters split across chunks.
+ *
+ * @param source - Response or byte stream to read.
+ * @param options - Set `maxBytes` before decoding or `fatal` to reject malformed UTF-8.
+ *
+ * @example
+ * ```ts
+ * const page = await text(new Response("café"), { fatal: true })
+ * ```
+ */
 function text(
   source: ByteSource,
   options?: TextOptions,
@@ -265,6 +324,18 @@ async function readText(
   }
 }
 
+/**
+ * Decode one JSON document. The success value is unknown until checked.
+ * Malformed JSON produces a `ParseError`.
+ *
+ * @param source - Response or byte stream to read.
+ * @param options - Limit input bytes, require strict UTF-8 or supply a JSON `reviver`.
+ *
+ * @example
+ * ```ts
+ * const data = await json(new Response("[1,2]"), { maxBytes: 1024 })
+ * ```
+ */
 function json(
   source: ByteSource,
   options?: JsonOptions,
@@ -285,6 +356,20 @@ async function readJson(
   }
 }
 
+/**
+ * Read bytes incrementally. Each pull delivers an outcome so the caller
+ * can inspect failures or propagate them with `yield*`.
+ *
+ * @param source - Response or byte stream to read.
+ * @param options - Bound total bytes with `maxBytes` or cancel with `signal`.
+ *
+ * @example
+ * ```ts
+ * for await (const chunk of chunks(new Response("abc"))) {
+ *   if (chunk._tag === "Right") console.log(chunk.value.byteLength)
+ * }
+ * ```
+ */
 export function chunks(
   source: ByteSource,
   options: ByteOptions = {},
@@ -393,20 +478,56 @@ async function* chunksGenerator(
   }
 }
 
-/** Drain an outcome stream. A source or callback Left stops consumption. */
+/**
+ * Drain an outcome stream, passing successes to `each`. A source or callback
+ * Left stops consumption and closes the stream.
+ *
+ * @param source - Asynchronous sequence of outcomes.
+ * @param options - Provide `each` for every item and an optional cancellation `signal`.
+ *
+ * @example
+ * ```ts
+ * const source = lines(new Response("a\nb"))
+ * const result = await consume(source, { each: line => console.log(line) })
+ * ```
+ */
 function consume<T = never, E = never, E2 = never>(
   source: AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
 ): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
 /**
- * Drain raw chunks without collecting them. A returned or delegated Left
- * stops consumption. Sync and async generators finish cleanup before the
- * next pull. Throws and rejections become StreamConsumerError.
+ * Process raw items sequentially without buffering the stream. A returned
+ * or delegated Left stops consumption. Callback throws and rejections
+ * become `StreamConsumerError`.
+ *
+ * @param source - Readable stream or asynchronous iterable.
+ * @param options - Provide `each` for every item and an optional cancellation `signal`.
+ *
+ * @example
+ * ```ts
+ * const source = async function* () { yield 1; yield 2 }
+ * const result = await consume(source(), { each: n => console.log(n) })
+ * ```
  */
 function consume<T, E = never>(
   source: StreamSource<T>,
   options: ConsumeOptions<T, E>,
 ): OutcomePromise<Either<Aborted | StreamError | E, void>>
+/**
+ * Drain a source that can produce raw items or outcomes. Each callback
+ * and its generator cleanup finish before the next pull.
+ *
+ * @param source - Stream to drain.
+ * @param options - Provide `each` for every item and an optional cancellation `signal`.
+ *
+ * @example
+ * ```ts
+ * const source = lines(new Response("a\nb"))
+ * const result = await consume(source, {
+ *   *each(line) { yield* ensure(line.length > 0, () => "Empty") },
+ * })
+ * ```
+ */
 function consume<T, E, E2 = never>(
   source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
@@ -493,6 +614,18 @@ async function readConsume<T, E, E2 = never>(
   }
 }
 
+/**
+ * Join string chunks in order. A failed chunk stops collection.
+ *
+ * @param source - Stream of strings or asynchronous sequence of string outcomes.
+ * @param options - Bound total length with `maxChars` or observe chunks with `tee`.
+ *
+ * @example
+ * ```ts
+ * const parts = async function* () { yield "ab"; yield "cd" }
+ * const result = await collectText(parts(), { maxChars: 4 }) // Right("abcd")
+ * ```
+ */
 function collectText<E = never>(
   source: StreamSource<string> | AsyncSequence<Either<E, string>>,
   options?: CollectTextOptions,
@@ -577,6 +710,20 @@ async function readCollectText<E = never>(
   }
 }
 
+/**
+ * Decode lines across chunk boundaries, stripping line endings. A final
+ * unterminated line is delivered too.
+ *
+ * @param source - Response or byte stream to read.
+ * @param options - Set `maxLineBytes` per line, `maxBytes` overall or `fatal` for strict UTF-8.
+ *
+ * @example
+ * ```ts
+ * for await (const row of lines(new Response("a\nb"))) {
+ *   if (row._tag === "Right") console.log(row.value)
+ * }
+ * ```
+ */
 export function lines(
   source: ByteSource,
   options: LineOptions = {},
@@ -588,6 +735,20 @@ export function lines(
   return mapLines(source, options, rightLine)
 }
 
+/**
+ * Parse newline-delimited JSON one record at a time. A malformed record
+ * yields a `ParseError` and the next record can still be read.
+ *
+ * @param source - Response or byte stream to read.
+ * @param options - Set `maxLineBytes` per line, `maxBytes` overall or `fatal` for strict UTF-8. A `reviver` applies per record.
+ *
+ * @example
+ * ```ts
+ * for await (const row of ndjson(new Response("1\nbad\n2"))) {
+ *   console.log(row._tag) // Right, Left, Right
+ * }
+ * ```
+ */
 export function ndjson(
   source: ByteSource,
   options: NdjsonOptions = {},
@@ -613,6 +774,21 @@ export function ndjson(
   )
 }
 
+/**
+ * Read server-sent events. Multiple data lines in one event are joined
+ * with a newline. Event data stays a string.
+ *
+ * @param source - Response or byte stream to read.
+ * @param options - Set `maxLineBytes` per line, `maxBytes` overall or `fatal` for strict UTF-8.
+ *
+ * @example
+ * ```ts
+ * const response = new Response("data: hello\n\n")
+ * for await (const event of sse(response)) {
+ *   if (event._tag === "Right") console.log(event.value.data)
+ * }
+ * ```
+ */
 export function sse(
   source: ByteSource,
   options: LineOptions = {},
@@ -1344,26 +1520,81 @@ function parseError(
 }
 
 // The optimizer uses these only for directly awaited drains.
+/**
+ * Collect a binary body into one byte array.
+ *
+ * @param source - Byte buffer, body or stream.
+ * @param options - Byte limit, cancellation signal or external error.
+ *
+ * @example
+ * ```ts
+ * const result = await bytes(new Blob(["abc"]))
+ * ```
+ */
 const bytesWithObserver: typeof bytes = /* @__PURE__ */ withObserver(
   bytes,
   readBytes,
 )
 export { bytesWithObserver as bytes }
+/**
+ * Read a complete UTF-8 body, preserving characters split across chunks.
+ *
+ * @param source - Byte buffer, body or stream.
+ * @param options - Byte limit, strict decoding, signal or external error.
+ *
+ * @example
+ * ```ts
+ * const result = await text(new Response("hello"), { maxBytes: 64 })
+ * ```
+ */
 const textWithObserver: typeof text = /* @__PURE__ */ withObserver(
   text,
   readText,
 )
 export { textWithObserver as text }
+/**
+ * Decode one UTF-8 JSON document into an unknown value. Check its shape before use.
+ *
+ * @param source - Byte buffer, body or stream.
+ * @param options - Decoding limits, cancellation and optional JSON reviver.
+ *
+ * @example
+ * ```ts
+ * const result = await json(new Response("42"))
+ * ```
+ */
 const jsonWithObserver: typeof json = /* @__PURE__ */ withObserver(
   json,
   readJson,
 )
 export { jsonWithObserver as json }
+/**
+ * Process a stream one item at a time. Stop on the first failure and wait for cleanup.
+ *
+ * @param source - Raw stream or asynchronous sequence of outcomes.
+ * @param options - Item handler `each` and optional cancellation or external failure.
+ *
+ * @example
+ * ```ts
+ * await consume(ndjson(new Response("1\n2")), { each: n => console.log(n) })
+ * ```
+ */
 const consumeWithObserver: typeof consume = /* @__PURE__ */ withObserver(
   consume,
   readConsume,
 )
 export { consumeWithObserver as consume }
+/**
+ * Combine strings in order, stopping on failure or a character limit.
+ *
+ * @param source - String stream or sequence of string outcomes.
+ * @param options - Character limit, optional observer and cancellation.
+ *
+ * @example
+ * ```ts
+ * const result = await collectText(lines(new Response("a\nb"))) // Right("ab")
+ * ```
+ */
 const collectTextWithObserver: typeof collectText =
   /* @__PURE__ */ withObserver(collectText, readCollectText)
 export { collectTextWithObserver as collectText }

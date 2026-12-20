@@ -1,5 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -372,6 +378,18 @@ assert.deepEqual(packet,y.right([{id}, {allowed:true}]))
 assert.deepEqual(values, [{id}])
 assert.deepEqual(errors, [])
 `,
+  ownedLease: `
+${concurrency('async function* openLease')}
+${concurrency('function press(watch')}
+assert.deepEqual(result, y.left({_tag:'Jammed'}))
+const lease = press(async () => y.right(undefined))
+const opened = await scoped(async function* (s) {
+  return yield* s.acquire(lease)
+})
+type Jam = {readonly _tag: 'Jammed'}
+type LeaseExit = Check<Same<typeof opened, Exit<'Expired' | Jam, 'east', unknown, unknown, Jam>>>
+assert.deepEqual(opened, result)
+`,
   releaseFailure: `
 ${checked(concurrency('const saved = await scoped'), 'Saved', 'typeof saved')}
 assert.deepEqual(saved,y.left({_tag:'FlushFailed',id:7}))
@@ -434,8 +452,46 @@ assert.deepEqual(await reimburse({id:'r',cents:'1201'}),y.right({id:'r'}))
 `,
 }
 
+// Type-check the examples as shipped, including declarations in shared chunks.
+// Each snippet has its own module. Only public package imports are supplied.
+function checkDeclarationExamples(cwd: string) {
+  const dist = join(root, 'dist')
+  const imports = `
+import { type Either, type ScopeTask, type ForkEachTask, aborted, all, attempt, capture, collect,
+  deadline, either, ensure, firstOf, isEither, left, match, recover, rejected,
+  resource, retry, right, scoped, suppressed, validate } from '@big-time/yeet'
+import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, outcomeTag } from '@big-time/yeet/result'
+import { parse, serializedEitherSchema, eitherSchema, exitSchema, serializedExitSchema, exitErrorSchema } from '@big-time/yeet/schema'
+import { bytes, chunks, collectText, consume, json, lines, ndjson, sse, text } from '@big-time/yeet/stream'
+import { named, createTrace, formatTrace, explain } from '@big-time/yeet/diagnostics'
+import { schedule, checkSchedules } from '@big-time/yeet/testing'
+`
+  let count = 0
+  for (const file of readdirSync(dist, { recursive: true, encoding: 'utf8' })) {
+    if (!file.endsWith('.d.mts')) continue
+    const source = readFileSync(join(dist, file), 'utf8')
+    for (const tag of source.matchAll(/^ *\* @example\b/gm)) {
+      const line = source.slice(0, tag.index).split('\n').length
+      const comment = source.slice(tag.index, source.indexOf('*/', tag.index))
+      const match = /```ts\r?\n([\s\S]*?)\r?\n *\* ```/.exec(comment)
+      if (!match)
+        throw new Error(`${file}:${line} expected a fenced TypeScript example`)
+      const code = match[1]!.replace(/^ *\* ?/gm, '')
+      writeFileSync(
+        join(cwd, `${file.replaceAll(/[\\/]/g, '-')}-${line}.mts`),
+        imports + code,
+      )
+      count++
+    }
+  }
+  if (!count)
+    throw new Error('No TSDoc examples found in the published declarations')
+  return count
+}
+
 const cwd = mkdtempSync(join(root, '.yeet-docs-'))
 try {
+  const count = checkDeclarationExamples(cwd)
   for (const [file, body] of Object.entries(examples)) {
     writeFileSync(join(cwd, `${file}.mts`), prelude + body)
   }
@@ -460,6 +516,7 @@ try {
     '-p',
     cwd,
   ])
+  console.log(`${count} TSDoc examples type-checked`)
   for (const runtime of ['node', 'bun']) {
     for (const file of Object.keys(examples)) run(runtime, [`${file}.mts`])
     console.log(

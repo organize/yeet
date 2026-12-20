@@ -40,6 +40,21 @@ type First<T extends readonly Description[]> = Resource<
 // A factory can launch work whose error isn't part of its return type.
 // Before selection that failure disqualifies this branch. Afterwards it
 // interrupts the owner, even while the losers are still unwinding.
+/**
+ * Isolate a speculative acquisition until selection. A subsequent child
+ * failure interrupts the owner of the winning branch.
+ *
+ * @param parent - Scope requesting the winner.
+ * @param path - Active shared dependencies.
+ * @param index - Original position in the candidate list.
+ *
+ * @example
+ * ```ts
+ * const local = resource(() => new DisposableStack())
+ * const remote = resource(() => new AsyncDisposableStack())
+ * const preferred = resource.first([local, remote])
+ * ```
+ */
 class Candidate extends Scope {
   readonly path: readonly object[]
   inherited?: unknown[]
@@ -92,6 +107,15 @@ function retainFailures(stack: ResourceStack, failures: readonly unknown[]) {
  * Open candidates concurrently in isolated scopes. Keep the first successful
  * graph alive in the caller and drain the others before returning its value.
  * Failed cleanup prevents delivery. If none opens, AllFailed preserves input order.
+ *
+ * @param choices - Candidates in the order used to report failures.
+ *
+ * @example
+ * ```ts
+ * const local = resource(() => new DisposableStack())
+ * const remote = resource(() => new AsyncDisposableStack())
+ * const preferred = resource.first([local, remote])
+ * ```
  */
 export function first<const T extends readonly Description[]>(
   choices: T,

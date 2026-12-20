@@ -13,7 +13,18 @@ import { pendingValue } from './outcome-promise.ts'
 type Work = (() => unknown) | PromiseLike<unknown>
 type Step = IteratorResult<Left<unknown>, unknown>
 
-/** A thunk runs per delegation. An eager operation shares one settled step. */
+/**
+ * Represent a fallible step. A thunk runs per delegation and an existing
+ * promise shares its settled result.
+ *
+ * @param work - Thunk or promise to observe.
+ * @param onReject - Failure mapper for thrown or rejected values.
+ *
+ * @example
+ * ```ts
+ * const step = attempt(() => new URL("https://example.org"))
+ * ```
+ */
 class Attempt {
   get _tag() {
     return 'Attempt' as const
@@ -26,7 +37,6 @@ class Attempt {
     this.#work = typeof work === 'function' ? work : this.#settle(work)
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
   step(): Promise<Step> {
     return typeof this.#work === 'function'
       ? this.#settle(this.#work)
@@ -54,6 +64,16 @@ class Attempt {
 }
 
 // Each delegation owns one cursor, even when two flows share a step.
+/**
+ * Track one delegation of an attempt independently of its other callers.
+ *
+ * @param attempt - Step being delegated.
+ *
+ * @example
+ * ```ts
+ * await either(async function* () { return yield* attempt(() => 1) })
+ * ```
+ */
 class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
   #attempt: Attempt | undefined
 
@@ -61,7 +81,6 @@ class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
     this.#attempt = attempt
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
   next(): Promise<Step> {
     const attempt = this.#attempt
     if (!attempt) return Promise.resolve({ done: true, value: undefined })
@@ -71,16 +90,19 @@ class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
 }
 
 /**
- * Delegate with yield* in an async generator to unwrap a possibly throwing
- * operation. A throw or rejection becomes Rejected or the mapped domain error.
- * Mapper defects become Rejected. A returned Left propagates without invoking
- * the mapper. A returned Right delivers its awaited payload. A rejected
- * payload goes through the same mapper. Use right(outcome) to
- * pass an outcome to the caller as data.
+ * Delegate a fallible operation. A returned Left propagates. A Right delivers
+ * its awaited payload. A throw or rejection becomes `Rejected`. Wrap an
+ * outcome in `right` to deliver it as data.
  *
- * A thunk runs once per delegation. An existing promise is observed
- * immediately and shares one outcome across delegations. Use a thunk
- * when starting the operation itself can throw.
+ * @param work - Thunk run once per delegation or a promise observed immediately and shared.
+ *
+ * @example
+ * ```ts
+ * const result = await either(async function* () {
+ *   const url = yield* attempt(() => new URL("invalid"))
+ *   return url.host
+ * })
+ * ```
  */
 export function attempt<T>(
   work: (() => T) | PromiseLike<T>,
@@ -89,6 +111,20 @@ export function attempt<T>(
     Left<Rejected | DirectError<Awaited<T>>>,
     DelegatedValue<Awaited<T>>
   >
+/**
+ * Map throws and rejections, including rejected Right payloads. An existing
+ * Left bypasses the mapper. A mapper that throws produces `Rejected`.
+ *
+ * @param work - Thunk run per delegation or an existing promise observed once.
+ * @param onReject - Converts an unexpected cause into a domain failure.
+ *
+ * @example
+ * ```ts
+ * const result = await either(async function* () {
+ *   return yield* attempt(() => new URL("invalid"), () => ({ _tag: "BadUrl" }))
+ * })
+ * ```
+ */
 export function attempt<T, const E>(
   work: (() => T) | PromiseLike<T>,
   onReject: (cause: unknown) => E,

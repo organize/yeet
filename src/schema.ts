@@ -32,6 +32,19 @@ export type StandardSchemaV1<Input = unknown, Output = Input> = {
   readonly '~standard': {
     readonly version: 1
     readonly vendor: string
+    /**
+     * Run the vendor validator directly. A successful result contains the
+     * transformed value. Use `parse` to get a Yeet outcome instead.
+     *
+     * @param value - Data to decode.
+     * @param options - Optional vendor-specific `libraryOptions`.
+     *
+     * @example
+     * ```ts
+     * const schema = eitherSchema()
+     * const result = await schema["~standard"].validate({ _tag: "Right", value: 1 })
+     * ```
+     */
     readonly validate: (
       value: unknown,
       options?: {
@@ -58,12 +71,15 @@ export type InvalidInput = {
  * or rejection from the validator yields `Left<Rejected>`. A decoded outcome
  * is itself data, so a valid error envelope becomes `Right(Left(error))`.
  *
+ * @param schema - Standard Schema validator providing the output type.
+ * @param input - Unknown data to decode.
+ *
  * @example
  * ```ts
- * const ticket = yield* parse(ticketSchema, row)
+ * import { z } from "zod"
+ * const count = await parse(z.coerce.number().int(), "42") // Right(42)
  * ```
  */
-// oxlint-disable-next-line typescript/promise-function-async
 function parse<Output>(
   schema: StandardSchemaV1<unknown, Output>,
   input: unknown,
@@ -72,6 +88,19 @@ function parse<Output>(
 }
 
 // Only the compiler can prove the caller never receives the promise.
+/**
+ * Decode unknown input with a Standard Schema. Invalid data retains the original
+ * issues. An unexpected validator failure becomes `Rejected`.
+ *
+ * @param schema - Validator supplying the inferred output type.
+ * @param input - Data to decode.
+ *
+ * @example
+ * ```ts
+ * import { z } from "zod"
+ * const result = await parse(z.string().trim(), "  Ada  ") // Right("Ada")
+ * ```
+ */
 const parseWithObserver: typeof parse = /* @__PURE__ */ withObserver(
   parse,
   validate,
@@ -101,7 +130,29 @@ export type StandardJSONSchemaV1<Input = unknown, Output = Input> = {
     readonly version: 1
     readonly vendor: string
     readonly jsonSchema: {
+      /**
+       * Describe the accepted input as JSON Schema.
+       *
+       * @param options - Target dialect and optional vendor settings.
+       *
+       * @example
+       * ```ts
+       * const wire = serializedEitherSchema()
+       * const schema = wire["~standard"].jsonSchema.input({ target: "draft-07" })
+       * ```
+       */
       readonly input: (options: StandardJSONSchemaOptions) => JsonSchema
+      /**
+       * Describe the validated output as JSON Schema.
+       *
+       * @param options - Target dialect and optional vendor settings.
+       *
+       * @example
+       * ```ts
+       * const wire = serializedEitherSchema()
+       * const schema = wire["~standard"].jsonSchema.output({ target: "draft-07" })
+       * ```
+       */
       readonly output: (options: StandardJSONSchemaOptions) => JsonSchema
     }
     readonly types?:
@@ -208,10 +259,19 @@ type SerializedCandidate = {
 }
 
 /**
- * Creates a Standard Schema for the serialized JSON representation of
- * {@link Either}.
+ * Validate a serialized outcome and keep the result as plain transport data.
+ * Use this form when forwarding an envelope or generating JSON Schema.
  *
- * Optional `error` and `value` schemas validate the nested payloads.
+ * @param options - Optional `error` and `value` schemas for the nested payloads.
+ *
+ * @see {@link eitherSchema}
+ *
+ * @example
+ * ```ts
+ * import { z } from "zod"
+ * const wire = serializedEitherSchema({ value: z.number() })
+ * const result = await parse(wire, { _tag: "Right", value: 3 })
+ * ```
  */
 export function serializedEitherSchema<E = unknown, A = unknown>(
   options: EitherSchemaOptions<E, A> = {},
@@ -238,11 +298,19 @@ export function serializedEitherSchema<E = unknown, A = unknown>(
 }
 
 /**
- * Creates a Standard Schema that validates serialized `Either` JSON and
- * rehydrates it into a {@link Left} or {@link Right} instance.
+ * Validate an envelope and restore a live outcome. A valid failure is
+ * successful decoding, so the result can be `Right(Left(error))`.
  *
- * Optional `error` and `value` schemas validate the nested payloads before
- * rehydration.
+ * @param options - Optional `error` and `value` schemas for the nested payloads.
+ *
+ * @see {@link serializedEitherSchema}
+ *
+ * @example
+ * ```ts
+ * import { z } from "zod"
+ * const schema = eitherSchema({ error: z.string() })
+ * const result = await parse(schema, { _tag: "Left", error: "Busy" })
+ * ```
  */
 export function eitherSchema<E = unknown, A = unknown>(
   options: EitherSchemaOptions<E, A> = {},
@@ -263,8 +331,15 @@ export function eitherSchema<E = unknown, A = unknown>(
 }
 
 /**
- * Creates a Standard Schema for yeet's scoped error surface:
- * domain errors, `Aborted`, and `Rejected`.
+ * Validate a scope failure on its own, including cancellation, rejection and
+ * failures reported during cleanup.
+ *
+ * @param options - Optional schemas for domain errors, cancellation reasons, rejection causes and suppressed failures.
+ *
+ * @example
+ * ```ts
+ * const result = await parse(exitErrorSchema(), aborted("closed"))
+ * ```
  */
 export function exitErrorSchema<
   E = never,
@@ -296,7 +371,17 @@ export function exitErrorSchema<
 }
 
 /**
- * Creates a Standard Schema for serialized `Exit` JSON.
+ * Validate a serialized scope exit while keeping the envelope as plain data.
+ *
+ * @param options - Schemas for the success value and individual scope error payloads.
+ *
+ * @see {@link exitSchema}
+ *
+ * @example
+ * ```ts
+ * const wire = serializedExitSchema()
+ * const result = await parse(wire, { _tag: "Left", error: aborted("closed") })
+ * ```
  */
 export function serializedExitSchema<
   E = never,
@@ -314,8 +399,18 @@ export function serializedExitSchema<
 }
 
 /**
- * Creates a Standard Schema that validates serialized `Exit` JSON and
- * rehydrates it into a {@link Left} or {@link Right} instance.
+ * Decode a serialized scope exit into a live outcome. Inspect the outer
+ * result for malformed input and the inner result for the original exit.
+ *
+ * @param options - Schemas for the success value and individual scope error payloads.
+ *
+ * @see {@link serializedExitSchema}
+ *
+ * @example
+ * ```ts
+ * const result = await parse(exitSchema(), { _tag: "Right", value: 42 })
+ * if (result._tag === "Right") console.log(result.value._tag) // Right
+ * ```
  */
 export function exitSchema<
   E = never,
@@ -475,7 +570,6 @@ function validateRejected<Cause>(
   return finishRejected(result)
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
 function validateCleanupList<E, Cause>(
   values: readonly unknown[],
   options: ExitErrorSchemaOptions<unknown, unknown, Cause, E>,

@@ -97,9 +97,19 @@ function summary(report: RootExplanation) {
   return lines.join('\n')
 }
 
-/** Explain visible roots without guessing from tag equality or event order.
- * A bounded recording may omit entire roots or the start of a causal chain.
- * Use `dropped` to distinguish a partial report from complete history.
+/**
+ * Summarize each root operation, tracing its outcome to observed causes,
+ * cancellations and release failures. Evicted history can leave gaps.
+ *
+ * @param snapshot - Recorded events and pending operations from `trace.snapshot()`.
+ *
+ * @example
+ * ```ts
+ * const trace = createTrace()
+ * await scoped(trace.signal, async function* () { return 1 })
+ * const report = explain(trace.snapshot())
+ * console.log(report.summary)
+ * ```
  */
 export function explain(snapshot: TraceSnapshot): TraceExplanation {
   // The recording is a contiguous suffix. The start event itself gives

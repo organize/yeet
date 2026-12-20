@@ -82,6 +82,28 @@ cleanup. A description's success parameter is the delivered value.
 A synchronous resource builder can delegate a promised dependency because
 the owning acquisition driver waits on its behalf.
 
+### What survives a successful return?
+
+**Handling an outcome does not discharge another lifetime's obligations.**
+Suppose a helper opens a lease on the caller's signal. The helper returns
+a handle. Later the lease jams on close. If an inner `either` could consume
+the acquisition and turn every opening failure into `Unavailable`, the
+outer scope could still report `Jammed`, even though TypeScript had erased
+it. A monitor started with `spawn` can outlive its helper the same way.
+
+The [ownership tests](../src/ownership-boundaries.test.ts) run those
+counterexamples and check the safe alternatives. A type-only marker on
+the yielded `Left` distinguishes steps that leave work with an owner.
+The same tag can occur in an already joined child and a live monitor.
+Keeping their yields distinct prevents TypeScript from merging away
+that distinction. The marker adds no field to a runtime outcome.
+
+This check identifies the kind of step. It cannot prove which signal a
+closure captured. Inside a child, acquire and spawn on the signal the
+child received. Explicit casts and manual iteration can also bypass
+the check. [Choose a lifetime](concurrency.md#keep-the-owner-visible)
+before deciding which failures to handle.
+
 ## Who should close the press?
 
 These probes run on Node and Bun in [native-ownership.test.ts](../src/native-ownership.test.ts).

@@ -141,6 +141,14 @@ Use `resource(open, close)` or `resource(open, { release })` for a lazy
 description. Compose with `resource(function* () { const db = yield* database; return yield* transaction(db) })`.
 Delegate with `yield* signal.acquire(description)`. Each use opens fresh resources.
 
+For a description with a monitor use `resource.scoped(async function* (owner) {
+  yield* owner.spawn(watch)
+  return yield* owner.acquire(open, close)
+})`. The acquiring scope owns the work. Delegate scoped helpers directly.
+Sequential `either` and generator callbacks in `consume` cannot own
+`acquire` or `spawn`. To observe cleanup locally, return data from a fork
+and inspect its joined outcome.
+
 For a release returning an Either, use `yield* signal.acquire(open, { release: close })`.
 A release failure can be primary or suppressed. In exit schemas, include
 the release tag in `error` and supply a `suppressed` schema for secondary

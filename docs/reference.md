@@ -166,6 +166,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `resource.first([a, b])`                               | [Keep the first successful resource](concurrency.md#keep-the-first-working-connection) and release the others           |
 | `description.shared()`                                 | Share one in-flight acquisition, value and release per owning scope                                                     |
 | `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
+| `resource.scoped(async function* (owner) { … })`       | [Start scoped work during acquisition](concurrency.md#keep-the-owner-visible) and retain it with the owner              |
 | `yield* signal.acquire(open, close)`                   | [Open a resource and register cleanup](concurrency.md#scoped-resources) before delivering its value                     |
 | `yield* signal.acquire(description)`                   | Open in the current scope or reuse its shared instance                                                                  |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |

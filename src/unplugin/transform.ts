@@ -41,7 +41,18 @@ export type YeetBailout = {
 export type YeetTransformOptions = {
   /** Opt into experimental async lowering. May change microtask ordering. */
   experimentalAsync?: boolean
-  /** Called even when no calls in the file can be lowered. */
+  /**
+   * Inspect an unsupported call that stays on the runtime path. Reports can
+   * arrive even when no calls in a file are optimized.
+   *
+   * @param diagnostic - Source location and reason for skipping the call.
+   *
+   * @example
+   * ```ts
+   * import yeet from "@big-time/yeet/unplugin/vite"
+   * const plugins = [yeet({ onBailout: diagnostic => console.warn(diagnostic) })]
+   * ```
+   */
   onBailout?: (diagnostic: YeetBailout) => void
   moduleNames?: readonly string[]
   streamModuleNames?: readonly string[]

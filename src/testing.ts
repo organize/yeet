@@ -31,12 +31,37 @@ type ReplayOptions<P> = Omit<ScheduleOptions, 'replay'> & {
 }
 type Scheduled<T> = OutcomePromise<Either<ScheduleError, Run<T>>>
 
-/** Run once or replay a saved path. */
+/**
+ * Run one scenario with controlled decisions. Only operations using the
+ * supplied controls participate in scheduling. Save the decisions to replay a run.
+ *
+ * @param scenario - Async operation receiving the scheduler controls.
+ * @param options - Replay decisions, cap their number with `limit` or enable `trace`.
+ *
+ * @example
+ * ```ts
+ * const run = await schedule(async ({ gate }) => {
+ *   await Promise.all([gate("read"), gate("write")])
+ *   return "finished"
+ * }, { trace: true })
+ * ```
+ */
 export function schedule<T>(
   scenario: Scenario<T>,
   options?: ScheduleOptions,
 ): Scheduled<T>
-/** Restore both the input and the path from a violation or its original example. */
+/**
+ * Replay a generated case with both its original input and its decisions.
+ *
+ * @param scenario - Same scenario used to produce the counterexample.
+ * @param options - Pass the saved counterexample as `replay`.
+ *
+ * @example
+ * ```ts
+ * const saved = { input: 2, replay: { decisions: [] } }
+ * const run = await schedule(async (_, n: number) => n * 2, { replay: saved })
+ * ```
+ */
 export function schedule<P, T>(
   scenario: (controls: Controls, input: P) => Promise<T>,
   options: ReplayOptions<P>,
@@ -99,7 +124,33 @@ export type CheckOptions = {
 
 export type GeneratedOptions<P> = CheckOptions & {
   readonly seed: number
+  /**
+   * Draw one input for a seeded run. Use the supplied random source so the
+   * same seed produces the same stream of inputs.
+   *
+   * @param random - Seeded draw in the interval from zero inclusive to one exclusive.
+   *
+   * @example
+   * ```ts
+   * await checkSchedules(async (_, n: number) => n, n => right(n), {
+   *   seed: 1, generate: random => Math.floor(random() * 10),
+   * })
+   * ```
+   */
   readonly generate: (random: () => number) => P
+  /**
+   * Offer simpler inputs for the failing invariant. Yield candidates lazily
+   * so shrinking can stop at the configured budget.
+   *
+   * @param input - Current failing case.
+   *
+   * @example
+   * ```ts
+   * await checkSchedules(async (_, n: number) => n, n => ensure(n < 2, () => "Large"), {
+   *   seed: 1, generate: () => 10, smaller: n => n > 0 ? [n - 1] : [],
+   * })
+   * ```
+   */
   readonly smaller?: (input: P) => Iterable<P>
 }
 
@@ -216,15 +267,44 @@ type Report<E, T, P = undefined> = OutcomePromise<
   Either<CheckError<E, T, P>, { readonly runs: number; readonly seed?: number }>
 >
 
-/** Generate a fresh input per seeded trial. The input is also available
- * to the invariant and retained alongside each replay. */
+/**
+ * Explore schedules with seeded inputs. A failed invariant produces a
+ * replayable counterexample. Supply `smaller` to shrink the input too.
+ *
+ * @param scenario - Recreates the operation for each input and schedule.
+ * @param check - Returns a Left when the outcome violates an invariant.
+ * @param options - Seed, input generator, optional shrinker and run limits.
+ *
+ * @example
+ * ```ts
+ * const report = await checkSchedules(
+ *   async ({ choose }, n: number) => n + await choose(0, 1),
+ *   value => ensure(value >= 0, () => "Negative"),
+ *   { seed: 13, generate: random => Math.floor(random() * 10) },
+ * )
+ * ```
+ */
 export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
   scenario: (controls: Controls, input: P) => Promise<T>,
   check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
   options: GeneratedOptions<P>,
 ): Report<InferE<C>, T, P>
-/** Exhaust the decision tree by default. With a seed, sample maxRuns schedules.
- * A scenario's Left is data. A check's Left reports a replayable violation. */
+/**
+ * Explore alternative decisions until an invariant fails or the run ends.
+ * A `Violation` carries the outcome, failed check and replay path.
+ *
+ * @param scenario - Creates a fresh operation for each run.
+ * @param check - Inspects the outcome and decisions. Return a Left to report a violation.
+ * @param options - Bound runs and decisions, set a seed or configure shrinking.
+ *
+ * @example
+ * ```ts
+ * const report = await checkSchedules(
+ *   async ({ choose }) => await choose(1, -1),
+ *   n => ensure(n > 0, () => "NonPositive"),
+ * ) // The second choice violates the check.
+ * ```
+ */
 export function checkSchedules<T, C extends Either<unknown, unknown>>(
   scenario: Scenario<T>,
   check: (outcome: T, schedule: Schedule) => Verdict<C>,

@@ -1,7 +1,19 @@
 import type { Either, InferA, InferE, Left } from './either.ts'
 import type { Delegation } from './iteration.ts'
 
-/** A native promise of an outcome. Await to inspect, delegate to propagate. */
+/**
+ * A native promise of an outcome. Await it to inspect both branches locally
+ * or delegate it inside an async generator to propagate failure.
+ *
+ * @typeParam T - Outcome observed by awaiting the promise.
+ *
+ * @example
+ * ```ts
+ * const pending = capture(Promise.resolve(42))
+ * const result = await pending
+ * const doubled = await either(async function* () { return (yield* pending) * 2 })
+ * ```
+ */
 export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
   Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
@@ -9,6 +21,17 @@ export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
 // Match the suspension points of yield* await outcome.
 // Async-from-sync awaits both the yielded Left and the iterator return.
 // A shared promise needs a fresh cursor for every consumer.
+/**
+ * Track a single delegation of a promise. Each caller has its own cursor.
+ *
+ * @param pending - Outcome promise being delegated.
+ *
+ * @example
+ * ```ts
+ * const pending = capture(Promise.resolve(1))
+ * await either(async function* () { return yield* pending })
+ * ```
+ */
 class Cursor<E, A> {
   #pending: Promise<Either<E, A>> | undefined
   constructor(pending: Promise<Either<E, A>>) {
@@ -56,7 +79,6 @@ function nativePromise(value: object): value is Promise<unknown> {
 
 // Keep ordinary payloads in the caller's frame. Inspect a foreign then
 // getter once, then invoke it with its receiver in a promise job.
-// oxlint-disable-next-line typescript/promise-function-async
 export function pendingValue(value: unknown): Promise<unknown> | undefined {
   if (
     value === null ||
@@ -69,7 +91,6 @@ export function pendingValue(value: unknown): Promise<unknown> | undefined {
   return assimilate(value, then)
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
 function assimilate(value: object, then: Function): Promise<unknown> {
   const { promise, resolve, reject } = Promise.withResolvers<unknown>()
   queueMicrotask(() => {
@@ -82,7 +103,6 @@ function assimilate(value: object, then: Function): Promise<unknown> {
   return promise
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
 export function delegable<T extends Either<unknown, unknown>>(
   owned: Promise<T>,
 ): OutcomePromise<T> {

@@ -77,9 +77,14 @@ function scan<E, A>(
  * AllFailed with errors in encounter order. An empty source has no errors.
  * Use a lazy iterator when later lookups should only run on a miss.
  *
+ * @param source - Iterable of outcomes or generator factory.
+ *
  * @example
  * ```ts
- * const result = firstOf(stores.values().map(store => store.read(id)))
+ * const result = firstOf(function* () {
+ *   yield left("cache miss")
+ *   yield right(42)
+ * })
  * ```
  */
 export function firstOf<Eff extends Either<any, any>>(
@@ -98,7 +103,17 @@ export function firstOf<Eff extends Either<any, any>>(
  */
 export type Collected<E, A> = { errors: E[]; values: A[] }
 
-/** Start independent inputs together and partition outcomes in input order. */
+/**
+ * Partition a batch into `values` and `errors` in input order. Pending inputs
+ * are observed concurrently. Throws and rejections join the errors as `Rejected`.
+ *
+ * @param inputs - Outcomes, promises of outcomes or thunks producing either.
+ *
+ * @example
+ * ```ts
+ * const { values, errors } = await collect([right(1), () => left("missing")])
+ * ```
+ */
 export function collect<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): Settled<T, Collected<AllError<T[number]> | Rejected, AllValue<T[number]>>>
@@ -106,9 +121,12 @@ export function collect<const T extends readonly AllInput<any, any>[]>(
  * Partition synchronous outcomes in one pass, retaining order in each list.
  * A producer defect ends the sequence and leaves earlier results intact.
  *
+ * @param source - Synchronous iterable of outcomes or generator factory.
+ *
  * @example
  * ```ts
- * const { errors, values } = collect(claims.values().map(approve))
+ * const items = new Set([right(1), left("missing")])
+ * const { values, errors } = collect(items)
  * ```
  */
 export function collect<Eff extends Either<any, any>>(
@@ -189,29 +207,36 @@ type Settled<T, R> = T extends unknown
   : never
 
 /**
- * Runs `Either` values and `Promise<Either>` values together, returning the
- * first `Left` by input order or all success values as a tuple or record.
+ * Wait for the whole batch. Return the first Left in input order or the
+ * successful tuple. Pending inputs run concurrently. Throws and rejections
+ * become `Rejected`.
  *
- * Async inputs are observed concurrently with `Promise.all`. Promise rejections
- * and defects reading inputs or invoking thunks become `Left<Rejected>`.
+ * @param inputs - Tuple of outcomes, promises of outcomes or thunks.
  *
- * @param inputs - Eithers, promises of Eithers, or thunks that produce them.
+ * @see {@link collect}
  *
  * @example
  * ```ts
- * const result = await either(async function* () {
- *   const [user, settings] = yield* all([
- *     fetchUser(id),
- *     fetchSettings(id),
- *   ])
- *
- *   return { user, settings }
- * })
+ * const result = await all([right(2), Promise.resolve(right("Inbox"))])
  * ```
  */
 export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): Settled<T, Either<AllError<T[number]> | Rejected, AllValues<T>>>
+/**
+ * Wait for the whole batch. Return the first Left in input order or the
+ * successful record. Pending inputs run concurrently. Throws and rejections
+ * become `Rejected`.
+ *
+ * @param inputs - Named group of outcomes, promises of outcomes or thunks.
+ *
+ * @see {@link collect}
+ *
+ * @example
+ * ```ts
+ * const result = await all({ count: right(2), title: () => right("Inbox") })
+ * ```
+ */
 export function all<
   const T extends object & { [K in keyof T]: AllInput<any, any> },
 >(

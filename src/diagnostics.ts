@@ -24,9 +24,18 @@ type NamedTask<F, Args extends unknown[]> = F extends Callback
   ? F
   : (...args: Args) => unknown
 
-/** Give a callback a trace label. The original task stays untouched and can
- * be reused with other labels. Calling the returned function forwards the
- * receiver, arguments and exact result without adding an await boundary.
+/**
+ * Label a task for diagnostics without changing the original callback. The
+ * returned callable preserves the task’s arguments and result.
+ *
+ * @param name - Label shown in the trace.
+ * @param task - Callback to wrap.
+ *
+ * @example
+ * ```ts
+ * const read = named("cache read", () => right("hit"))
+ * const result = await scoped(async function* (s) { return yield* s.fork(read) })
+ * ```
  */
 export function named<
   Args extends unknown[] = [ScopeSignal],
@@ -133,9 +142,27 @@ export type TraceSnapshot = {
 /** Pass the signal to scoped, deadline or retry. Inspect at any time. */
 export type Trace = {
   readonly signal: AbortSignal
-  /** Inspect only live work, independent of the history size. */
+  /**
+   * Inspect open operations without copying retained history.
+   *
+   * @example
+   * ```ts
+   * const trace = createTrace({ capacity: 0 })
+   * console.log(trace.pending())
+   * ```
+   */
   readonly pending: () => readonly PendingOperation[]
-  /** Copy retained history and live work at the same instant. */
+  /**
+   * Capture retained history and live work together. Earlier snapshots stay
+   * unchanged while recording continues.
+   *
+   * @example
+   * ```ts
+   * const trace = createTrace()
+   * await scoped(trace.signal, async function* () { return 1 })
+   * const snapshot = trace.snapshot()
+   * ```
+   */
   readonly snapshot: () => TraceSnapshot
 }
 
@@ -232,16 +259,36 @@ function registerLease(
   } as AsyncDisposable)
 }
 
-/** Record one operation tree or several related roots. The optional parent
+/**
+ * Record one operation tree or several related roots. The optional parent
  * signal retains control of cancellation. Events are immutable and delivered
  * synchronously in order. Observer exceptions and rejections are ignored.
  * Omit capacity for full history or set zero to stream without retaining history.
+ *
+ * @param options - Optional parent `signal`, history `capacity` and live `onEvent` callback.
+ *
+ * @example
+ * ```ts
+ * const trace = createTrace()
+ * await scoped(trace.signal, async function* () { return 1 })
+ * console.log(formatTrace(trace.snapshot()))
+ * ```
  */
 export function createTrace(
   options: {
     /** Maximum retained events. Invalid limits disable history. */
     readonly capacity?: number
     readonly signal?: AbortSignal
+    /**
+     * Observe transitions as they happen, even when history retention is disabled.
+     *
+     * @param event - Immutable transition in recording order.
+     *
+     * @example
+     * ```ts
+     * const trace = createTrace({ capacity: 0, onEvent: e => console.log(e.kind) })
+     * ```
+     */
     readonly onEvent?: (event: TraceEvent) => void
   } = {},
 ): Trace {
@@ -278,6 +325,20 @@ export function createTrace(
   }
 }
 
+/**
+ * Retain the event history and live operations for one trace.
+ *
+ * @param capacity - Maximum retained events.
+ * @param observer - Optional synchronous event sink.
+ * @param signal - Source of the clock for this recording.
+ *
+ * @example
+ * ```ts
+ * const trace = createTrace()
+ * await scoped(trace.signal, async function* () { return 1 })
+ * trace.snapshot()
+ * ```
+ */
 class Recording {
   readonly #events: TraceEvent[] = []
   readonly #active = new Map<number, Operation>()
@@ -340,6 +401,24 @@ type StreamView =
 
 type EventFields = { -readonly [K in keyof TraceEvent]: TraceEvent[K] }
 
+/**
+ * Track the lifetime of one node in a recording, from its start to its exit.
+ *
+ * @param recording - Event destination.
+ * @param parent - Owning operation, if any.
+ * @param kind - Operation category.
+ * @param index - Position of a worker or attempt.
+ * @param cause - Earlier event that triggered the operation.
+ * @param stream - Optional live reader state.
+ * @param name - Diagnostic label.
+ *
+ * @example
+ * ```ts
+ * const trace = createTrace()
+ * await scoped(trace.signal, async function* () { return 1 })
+ * trace.pending()
+ * ```
+ */
 class Operation implements TraceNode {
   readonly #recording: Recording
   readonly #parent: Operation | undefined
@@ -610,7 +689,18 @@ class Operation implements TraceNode {
   }
 }
 
-/** Render a chronological terminal timeline with ownership, causes and open work. */
+/**
+ * Render a chronological terminal timeline with ownership, causes and open work.
+ *
+ * @param snapshot - Recording captured with `trace.snapshot()`.
+ *
+ * @example
+ * ```ts
+ * const trace = createTrace()
+ * await scoped(trace.signal, async function* () { return 1 })
+ * console.log(formatTrace(trace.snapshot()))
+ * ```
+ */
 export function formatTrace(snapshot: TraceSnapshot): string {
   const label = (e: TraceEvent) =>
     `#${e.operation} ${e.label === undefined ? '' : `${JSON.stringify(e.label)} `}${e.kind}${e.name === undefined ? '' : `[${JSON.stringify(e.name)}]`}${e.index === undefined ? '' : `[${e.index}]`}`

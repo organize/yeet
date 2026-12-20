@@ -7,7 +7,22 @@ import { rejected, type Rejected, toRejectedLeft } from './async.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { drainSource, StreamCloseFailure } from './stream-close.ts'
 
-/** Opens one named input on first demand. */
+/**
+ * Open one named input on first demand. Use the signal to interrupt a
+ * pending read when the caller leaves the loop.
+ *
+ * @param signal - Cancelled when the reader stops.
+ *
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const ticks = async function* (signal: AbortSignal) {
+ *     if (!signal.aborted) yield 1
+ *   }
+ *   for await (const [, n] of s.select({ ticks })) console.log(n)
+ * })
+ * ```
+ */
 export type SelectSource = (signal: AbortSignal) => AsyncSequence<unknown>
 
 type Selection<K, V> = V extends (signal: AbortSignal) => AsyncIterable<infer T>
@@ -92,7 +107,6 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
   }
 
   /* oxlint-enable typescript/no-unnecessary-condition */
-  // oxlint-disable-next-line typescript/promise-function-async
   function stop(reason?: unknown): Promise<void> {
     if (closing) return closing
     if (reason === undefined)

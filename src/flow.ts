@@ -21,16 +21,35 @@ export {
 } from './either.ts'
 
 /**
- * Run sequential steps, stopping at the first delegated Left. Return an
- * ordinary value for success. Delegate an existing outcome with yield*.
- * Uncaught throws become Rejected.
+ * Run sequential steps until a delegated Left stops the generator. Return a
+ * plain value for success. Uncaught throws become `Rejected`.
+ *
+ * @param fn - Generator factory. Delegate outcomes with `yield*`.
+ *
+ * @example
+ * ```ts
+ * const result = either(function* () {
+ *   const count = yield* right(2)
+ *   return count * 3
+ * }) // Right(6)
+ * ```
  */
 function either<Eff extends Either<any, any>, Ret>(
   fn: () => Generator<Eff, Ret> & PlainReturn<Ret>,
 ): Either<Rejected | DirectError<Eff>, Ret>
 /**
- * Run asynchronous steps and wait for generator cleanup. Delegate
- * outcomes with yield*. Uncaught throws and rejections become Rejected.
+ * Run asynchronous steps and wait for generator cleanup. Uncaught throws
+ * and rejections become `Rejected`. Use `scoped` for resources and child tasks.
+ *
+ * @param fn - Async generator factory returning a plain success value.
+ *
+ * @example
+ * ```ts
+ * const result = await either(async function* () {
+ *   const url = yield* attempt(() => new URL("https://example.org"))
+ *   return url.hostname
+ * })
+ * ```
  */
 function either<Eff extends Either<any, any>, Ret>(
   fn: () => AsyncGenerator<Eff, Ret> & PlainReturn<Ret>,
@@ -57,6 +76,20 @@ function runEither(
 
 // Lowered async bodies already produce a native promise of a settled outcome.
 // Keep the optimizer hook off the public TypeScript surface.
+/**
+ * Sequence outcomes with `yield*`. The first delegated Left stops the flow.
+ * Return the success value directly. Async generators produce an awaitable outcome.
+ *
+ * @param fn - Synchronous or asynchronous generator factory.
+ *
+ * @example
+ * ```ts
+ * const total = either(function* () {
+ *   const price = yield* ensure(12, n => n > 0, () => "BadPrice")
+ *   return price * 2
+ * })
+ * ```
+ */
 const eitherWithObserver: typeof either =
   /* @__PURE__ */ Object.defineProperties(either, {
     _async: { value: delegable },

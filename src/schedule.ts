@@ -6,17 +6,82 @@ import { createTrace, formatTrace, type TraceSnapshot } from './diagnostics.ts'
 import { left, right, type Either } from './either.ts'
 import { ScheduleQueue, type Selection } from './schedule-queue.ts'
 
+/**
+ * Create a named scheduling boundary.
+ *
+ * @param label - Name used to identify the decision during replay.
+ *
+ * @example
+ * ```ts
+ * await schedule(async ({ gate }) => gate("before commit"))
+ * ```
+ */
 export type Gate = (label: string) => Promise<void>
 export type Controls = {
+  /**
+   * Pause at a named point until the scheduler releases it.
+   *
+   * @param label - Stable name used during replay.
+   *
+   * @example
+   * ```ts
+   * await schedule(async ({ gate }) => Promise.all([gate("A"), gate("B")]))
+   * ```
+   */
   readonly gate: Gate
+  /**
+   * Read virtual time in milliseconds.
+   *
+   * @example
+   * ```ts
+   * await schedule(async ({ now, sleep }) => {
+   *   const start = now()
+   *   await sleep(20)
+   *   return now() - start
+   * })
+   * ```
+   */
   readonly now: () => number
-  /** Wait in virtual milliseconds. An optional abort signal ends the wait early. */
+  /**
+   * Wait in virtual time. Aborting the optional signal ends the wait early.
+   *
+   * @param ms - Virtual delay in milliseconds.
+   * @param signal - Optional cancellation source.
+   *
+   * @example
+   * ```ts
+   * await schedule(async ({ sleep, signal }) => sleep(50, signal))
+   * ```
+   */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
-  /** The first value is the default. Delegate directly when every option is a live outcome. */
+  /**
+   * Expose alternatives to the scheduler. The first is the default. When every
+   * choice is a live outcome you can delegate directly with `yield*`.
+   *
+   * @param values - One or more candidates in stable replay order.
+   *
+   * @example
+   * ```ts
+   * await schedule(async ({ choose }) => await choose("hit", "miss"))
+   * ```
+   */
   readonly choose: <const V extends readonly [unknown, ...unknown[]]>(
     ...values: V
   ) => Selection<V[number]>
   readonly signal: AbortSignal
+  /**
+   * Cancel the scenario signal with a reason visible to linked scopes.
+   *
+   * @param reason - Cancellation reason.
+   *
+   * @example
+   * ```ts
+   * await schedule(async ({ signal, abort }) => {
+   *   abort("shutdown")
+   *   return signal.reason
+   * })
+   * ```
+   */
   readonly abort: (reason: unknown) => void
 }
 export type Decision = {
@@ -40,6 +105,21 @@ export type Run<T> = Schedule & {
   readonly snapshot?: TraceSnapshot
   readonly timeline: string
 }
+/**
+ * Create a fresh run for each set of scheduler decisions. Keep mutable state
+ * inside the scenario so replay starts from the same conditions.
+ *
+ * @param controls - Scheduling points, virtual clock and cancellation signal.
+ * @typeParam T - Value the invariant will inspect.
+ *
+ * @example
+ * ```ts
+ * await schedule(async ({ sleep, now }) => {
+ *   await sleep(5)
+ *   return now()
+ * })
+ * ```
+ */
 export type Scenario<T> = (controls: Controls) => Promise<T>
 export type Choose = (enabled: string[], index: number) => string
 

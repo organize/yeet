@@ -5,6 +5,17 @@ import { Left } from './either.ts'
 // IteratorClose discards the return value on a bare break. Owners that
 // explicitly join a reader can still account for its release failure.
 // Distinguish this from a user generator returning a Left as ordinary data.
+/**
+ * Mark a reader cleanup failure so an owner can distinguish it from a
+ * user generator returning a Left as data.
+ *
+ * @param error - Read error raised by the close operation.
+ *
+ * @example
+ * ```ts
+ * const result = await consume(lines(new Response("a")), { each: console.log })
+ * ```
+ */
 export class StreamCloseFailure extends Left<StreamReadError> {}
 
 // A source can yield inside finally. Keep returning through enclosing

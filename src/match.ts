@@ -7,8 +7,20 @@ type Cases<E extends Tagged, A> = {
   [K in E['_tag']]: (error: E & { readonly _tag: K }) => unknown
 }
 
-/** Eliminate a settled outcome with a closed set of tagged errors.
- * Like a switch, this returns the selected expression unchanged. */
+/**
+ * Handle every error tag and the success branch. The selected handler’s
+ * return value passes through unchanged.
+ *
+ * @param outcome - Outcome with tagged errors.
+ * @param handlers - One function per error tag plus `Right` for the success value.
+ *
+ * @example
+ * ```ts
+ * function label(result: Either<{ _tag: "Missing" }, number>) {
+ *   return match(result, { Missing: () => "none", Right: n => String(n) })
+ * }
+ * ```
+ */
 export function match<
   T extends Either<Tagged, unknown>,
   H extends Cases<InferE<T>, InferA<T>>,

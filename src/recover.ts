@@ -60,7 +60,19 @@ type Recovery<T, H, R extends Outcome = Recovered<T, H>> = [T] extends [
 
 type MapOfHandlers = Record<string, ((error: unknown) => Input) | undefined>
 
-/** Handle one domain failure. Only pending work suspends the caller. */
+/**
+ * Handle selected domain tags. Unhandled errors and successes pass through.
+ * Cancellation, defects and suppressed failures remain visible to the caller.
+ *
+ * @param outcome - Live outcome or promise of one.
+ * @param handlers - Map each recoverable tag to a function returning a replacement outcome.
+ *
+ * @example
+ * ```ts
+ * const lookup = left({ _tag: "Missing" })
+ * const result = recover(lookup, { Missing: () => right("guest") })
+ * ```
+ */
 export function recover<T extends Input, H extends Handlers<InferE<T>>>(
   outcome: T,
   handlers: H & NoInfer<Record<Exclude<keyof H, DomainTag<InferE<T>>>, never>>,

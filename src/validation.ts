@@ -14,14 +14,19 @@ export type ChecksFailed<E> = {
 }
 
 /**
- * Yields an `Either` and unwraps the success value, for use inside a
- * {@link validate} generator. Unlike `yield*` inside {@link either}, a `Left`
- * does **not** short-circuit: all checks run and errors are accumulated.
+ * Record one outcome inside `validate`. A Left adds its error and resumes
+ * with `undefined`. A known Right keeps its payload type.
  *
- * A known Right keeps its payload type. A step that can fail also
- * returns `undefined` when the result is a Left.
+ * @param e - Outcome to include in this validation pass.
  *
- * @param e - An `Either` value to check.
+ * @example
+ * ```ts
+ * validate(function* (check) {
+ *   const count = yield* check(right(3))
+ *   yield* check(ensure(count > 0, () => "Empty"))
+ *   return count
+ * })
+ * ```
  */
 function check<T extends Either<unknown, unknown>>(
   e: T,
@@ -41,22 +46,18 @@ function* check<E, A>(
 export type Check = typeof check
 
 /**
- * Runs a generator as a validation computation, accumulating **all** errors
- * rather than stopping at the first `Left`.
+ * Accumulate independent failures into `ChecksFailed` in encounter order.
+ * Delegate each outcome through `check`. Failed checks resume with `undefined`.
+ * The return value is used only when every check succeeds.
  *
- * Each `Either` should be yielded via the injected {@link check} helper, which
- * allows the generator to continue past failures. If any errors were collected,
- * returns `Left<ChecksFailed<E>>`; otherwise returns `Right<Ret>`.
- *
- * @param fn - A function that receives `check` and returns a generator.
+ * @param fn - Synchronous generator receiving the resumable `check` helper.
  *
  * @example
  * ```ts
  * const result = validate(function* (check) {
- *   yield* check(requireApproval(payment))
- *   yield* check(reserveAllowed(payment, budget))
- *   return payment
- * })
+ *   yield* check(ensure(false, () => "MissingName"))
+ *   yield* check(ensure(false, () => "MissingEmail"))
+ * }) // Both errors are retained.
  * ```
  */
 export function validate<Eff extends Checked<Either<any, any>>, Ret>(

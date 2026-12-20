@@ -14,6 +14,14 @@ type Choice = { count: number; resolve: (index: number) => void }
 
 // Gate names end in #n. Timer and fault names have distinct suffixes so
 // even a user label that looks like a timer cannot shadow a decision.
+/**
+ * Track pending gates, choices and timers for a single deterministic run.
+ *
+ * @example
+ * ```ts
+ * await schedule(async ({ gate }) => gate("commit"))
+ * ```
+ */
 export class ScheduleQueue implements Clock {
   now = 0
   #timers = new Map<string, Timer>()
@@ -70,7 +78,6 @@ export class ScheduleQueue implements Clock {
   }
 
   // The promise belongs to this queue. Never modify a supplied promise.
-  // oxlint-disable-next-line typescript/promise-function-async
   choose = <const V extends readonly [unknown, ...unknown[]]>(
     ...values: V
   ): Selection<V[number]> => {

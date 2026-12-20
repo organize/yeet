@@ -403,6 +403,67 @@ can be async. Delegate descriptions or synchronous `Either` checks with
 successful acquisition immediately and releases them in reverse order
 after children finish.
 
+### Keep the owner visible
+
+If a helper needs a live resource, pass the owning signal and delegate
+the helper. The lease below can fail after `openLease` returns.
+
+```ts
+import {
+  left,
+  resource,
+  scoped,
+  type Either,
+  type ScopeSignal,
+} from '@big-time/yeet'
+
+async function* openLease(s: ScopeSignal) {
+  return yield* s.acquire(() => 'east', {
+    release: () => left({ _tag: 'Jammed' }),
+  })
+}
+
+const result = await scoped(async function* (s) {
+  const lease = yield* openLease(s)
+  return lease.length
+})
+// Left({ _tag: 'Jammed' }) after the body succeeds.
+```
+
+**Migration.** Replace `await either(() => openLease(s))` with
+`yield* openLease(s)` when the caller needs the handle. To handle the
+release locally, run the work in `s.fork(async function* (child) { … })`,
+return data, and inspect the joined outcome with `await` or `recover`.
+Sequential `either` and generator callbacks in `consume` reject helpers
+that delegate `acquire` or `spawn`. Use a scoped `for await` loop when
+processing items needs the surrounding owner.
+
+For a reusable description with a background task, use `resource.scoped`.
+The builder runs on acquisition. Its caller owns both the lease and the
+monitor. Returning from the builder leaves them alive.
+
+```ts
+function press(watch: (s: ScopeSignal) => Promise<Either<'Expired', void>>) {
+  return resource.scoped(async function* (owner) {
+    yield* owner.spawn(watch)
+    return yield* openLease(owner)
+  })
+}
+```
+
+Use `yield* s.acquire(press(watch))` like any other description.
+A direct owner can see `Expired` and `Jammed`. When the press competes
+in [a search](#keep-the-first-working-connection), the winning monitor
+can interrupt the parent with `Rejected` carrying `Expired`.
+The [evening paper](../examples/nightmare-press.mts) exercises both
+expiry and a jam during the losing release.
+
+An ordinary `resource(function* () { … })` remains the small choice for
+delegating descriptions. With `resource.scoped`, use the supplied
+signal's `acquire` for dependencies, including after an `await`.
+A shared builder can receive a linked signal to track cycles between
+concurrent openings. Its identity can differ from the caller's signal.
+
 ### Share dependencies across parallel acquisitions
 
 The east and west desks each need a printer. They must issue tickets from
