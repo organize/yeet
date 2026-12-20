@@ -1225,7 +1225,6 @@ describe('scoped', () => {
         for await (const { index, result } of signal.forkEach(
           [0, 1, 2, 3],
           { concurrency: 4 },
-          // oxlint-disable-next-line typescript/promise-function-async
           (item) => {
             if (item === 0) return left('DomainFailure' as const)
             if (item === 1) throw thrown
@@ -3083,7 +3082,6 @@ it.each([true, false])(
     })
 
     // Drive the exact promise returned by next(), without extra await turns.
-    // oxlint-disable-next-line typescript/promise-function-async
     function asyncGeneratorNext() {
       return step.promise
     }

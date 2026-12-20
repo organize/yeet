@@ -1,3 +1,5 @@
+import type { ScopedStep } from './iteration.ts'
+
 import { rejected, suppressed, toRejectedLeft } from './async.ts'
 import { type Either, isEither, Left, right } from './either.ts'
 
@@ -38,7 +40,7 @@ export function runSync<Eff extends Either<any, any>, Ret>(
   return completion.finish(next.value)
 }
 
-export async function runAsync<Eff extends Either<any, any>, Ret>(
+export async function runAsync<Eff extends ScopedStep, Ret>(
   gen: AsyncGenerator<Eff, Ret, unknown>,
   completion: Completion = sequential,
 ): Promise<Either<any, any>> {
@@ -88,7 +90,7 @@ function drainSync(
 }
 
 export async function drainAsync(
-  gen: AsyncGenerator<Either<unknown, unknown>, unknown, unknown>,
+  gen: AsyncGenerator<ScopedStep<unknown, unknown>, unknown, unknown>,
   step: IteratorResult<Either<unknown, unknown>, unknown>,
 ): Promise<unknown[]> {
   const failures: unknown[] = []

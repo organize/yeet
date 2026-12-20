@@ -277,7 +277,7 @@ async function* runScopedMode(
   mode: Mode,
   signal: ScopeSignal,
   tasks: readonly FuzzTask[],
-): AsyncGenerator<Either<unknown, unknown>, unknown> {
+) {
   const scopedTasks = tasks.map((task) => task.task)
 
   if (mode === 'forkRace') {

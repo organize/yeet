@@ -56,7 +56,6 @@ describe('scoped resource ordering', () => {
       const outcome = scoped(controller.signal, async function* (signal) {
         const value = yield* signal.acquire(
           // Return the controlled promise itself so its resolution sets the boundary.
-          // oxlint-disable-next-line typescript/promise-function-async
           () => {
             started.resolve()
             return opened.promise

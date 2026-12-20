@@ -1,3 +1,4 @@
+import type { ScopedStep } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import {
@@ -17,11 +18,11 @@ import {
   withSuppressed,
 } from './scope-cleanup.ts'
 
-export type ScopeBody<Eff extends Either<any, any>, Ret> = (
+export type ScopeBody<Eff extends ScopedStep, Ret> = (
   signal: ScopeSignal,
 ) => AsyncGenerator<Eff, Ret, unknown>
 
-export async function runScoped<Eff extends Either<any, any>, Ret>(
+export async function runScoped<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret> | AsyncGenerator<Eff, Ret, unknown>,
   scope: Scope,
   ms?: number,

@@ -10,7 +10,6 @@ const workers = {
   generator: async function* (item) {
     return yield* right(item + 1)
   },
-  // oxlint-disable-next-line typescript/promise-function-async
   nested: (item, child) =>
     scoped(child, async function* () {
       return yield* right(item + 1)

@@ -392,7 +392,6 @@ it.each(['throw', 'reject'] as const)(
     const source: AsyncIterable<number> = {
       [Symbol.asyncIterator]() {
         return {
-          // oxlint-disable-next-line typescript/promise-function-async -- exercise synchronous throw too
           next() {
             parent.abort('stop')
             if (mode === 'throw') throw 'pull'

@@ -1,4 +1,4 @@
-import type { Either } from './either.ts'
+import type { Either, Left, Right } from './either.ts'
 
 // The success of a delegated step lives in the iterator return slot.
 // A sequence consumer discards that slot. Keep these protocols distinct
@@ -31,3 +31,8 @@ type Returned<T> =
 export type TaskReturn<T> = [Returned<Awaited<T>>] extends [never]
   ? unknown
   : ReturnError
+
+// Scoped drivers accept either kind of yield. Only a settled outcome
+// can pass through a sequential runner. Keep the two kinds disjoint:
+// otherwise TS drops a narrower yield when a joined child has the same error.
+export type ScopedStep<E = any, A = any> = Left<E, any> | Right<A>

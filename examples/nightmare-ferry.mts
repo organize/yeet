@@ -7,21 +7,19 @@ import { z } from 'zod'
 import {
   attempt,
   deadline,
-  either,
   ensure,
   left,
   recover,
   rejected,
   retry,
   right,
-  scoped,
   suppressed,
   type Aborted,
   type Either,
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
-import { consume, ndjson, sse, type StreamError } from '../src/stream.ts'
+import { ndjson, sse, type StreamError } from '../src/stream.ts'
 
 // The Last Ferry to Yesterday
 //
@@ -171,17 +169,10 @@ function issueCredit(books: Books, ticket: Ticket) {
 
 function reconcile(books: Books, ticket: Ticket) {
   return recover(issueCredit(books, ticket), {
-    AlreadyPaid: (prior) =>
-      either(function* () {
-        yield* ensure(prior.cents === ticket.cents, () => ({
-          _tag: 'DisputedFare',
-          id: prior.id,
-          paid: prior.cents,
-          due: ticket.cents,
-        }))
-
-        return ticket
-      }),
+    AlreadyPaid: ({ id, cents }) =>
+      cents === ticket.cents
+        ? right(ticket)
+        : left({ _tag: 'DisputedFare', id, paid: cents, due: ticket.cents }),
   })
 }
 
@@ -262,7 +253,6 @@ function bankConnection(shift: Shift, id: string, attemptNumber: number) {
   return { open, release, heldUntilAbort }
 }
 
-// oxlint-disable-next-line typescript/promise-function-async -- preserve retry's delegable result.
 function pay(shift: Shift, ticket: Ticket, owner: ScopeSignal) {
   let attemptNumber = 0
 
@@ -329,7 +319,7 @@ async function archive(shift: Shift, rows: AsyncIterable<Buffer>) {
 
 // A refund requires a quote from either register and a stamped copy
 // of this exact row. The quay office is, regrettably, underwater.
-async function quoteFare(registers: ScopeSignal, id: string) {
+function quoteFare(registers: ScopeSignal, id: string) {
   return registers.forkFirst([
     () => left({ _tag: 'OfficeSubmerged' }),
     () => right(expectedRefunds.get(id)),
@@ -353,23 +343,17 @@ async function* processClaim(
   signal: ScopeSignal,
   index: number,
 ) {
-  if (row._tag === 'Left') {
-    if (row.error._tag !== 'ParseError') return yield* row
-
-    shift.quarantined.push('Syntax')
-    return undefined
+  function quarantine(reason: string) {
+    shift.quarantined.push(reason)
+    return right(undefined)
   }
-
-  const checked = await parse(ticketSchema, row.value)
-  if (checked._tag === 'Left') {
-    if (checked.error._tag === 'Rejected') return yield* checked
-
-    const reasons = checked.error.issues.map((issue) => issue.message)
-    shift.quarantined.push(reasons.join('+'))
-    return undefined
-  }
-
-  const ticket = checked.value
+  const checked = row._tag === 'Left' ? row : parse(ticketSchema, row.value)
+  const ticket = yield* recover(checked, {
+    ParseError: () => quarantine('Syntax'),
+    InvalidInput: ({ issues }) =>
+      quarantine(issues.map((i) => i.message).join('+')),
+  })
+  if (!ticket) return undefined
   if (shift.books.journal.has(ticket.id)) {
     shift.skippedReceipts++
     return undefined
@@ -380,8 +364,8 @@ async function* processClaim(
 
   try {
     const [quote] = yield* signal.forkAll([
-      async (registers) => quoteFare(registers, ticket.id),
-      async (owner) => waitForStamp(shift, index, owner),
+      (registers) => quoteFare(registers, ticket.id),
+      (owner) => waitForStamp(shift, index, owner),
     ])
 
     yield* ensure(quote === ticket.cents, () => ({
@@ -396,43 +380,35 @@ async function* processClaim(
   }
 }
 
-async function refundDesk(
+async function* refundDesk(
   shift: Shift,
   rows: AsyncIterable<Buffer>,
-  branch: ScopeSignal,
+  signal: ScopeSignal,
 ) {
-  return scoped(branch, async function* (signal) {
-    const claims = ndjson(rows, {
-      signal,
-      fatal: true,
-      maxLineBytes: 128,
-      reviver(field, value, context) {
-        // The first two ticket numbers round to the same JavaScript number.
-        return field === 'id' ? context.source : value
-      },
-    })
-
-    const jobs = signal.forkEach(
-      claims,
-      { concurrency: 3 },
-      (row, worker, index) => processClaim(shift, row, worker, index),
-    )
-
-    yield* consume(jobs, {
-      signal,
-      *each({ result }) {
-        const receipt = yield* result
-        if (!receipt) return
-
-        assert.ok(shift.officeOpen)
-        shift.books.journal.set(receipt.id, receipt.cents)
-        if (receipt.id === ticketIds.filedReceipt)
-          reportReady(shift, receipt.id)
-      },
-    })
-
-    return shift.books.journal.size
+  const claims = ndjson(rows, {
+    signal,
+    fatal: true,
+    maxLineBytes: 128,
+    reviver(field, value, context) {
+      // The first two ticket numbers round to the same JavaScript number.
+      return field === 'id' ? context.source : value
+    },
   })
+
+  const jobs = signal.forkEach(
+    claims,
+    { concurrency: 3 },
+    (row, worker, index) => processClaim(shift, row, worker, index),
+  )
+
+  for await (const { result } of jobs) {
+    const receipt = yield* result
+    if (!receipt) continue
+    assert.ok(shift.officeOpen)
+    shift.books.journal.set(receipt.id, receipt.cents)
+    if (receipt.id === ticketIds.filedReceipt) reportReady(shift, receipt.id)
+  }
+  return shift.books.journal.size
 }
 
 // Dispatch has two independent wires. Both must get a turn. A bulletin
@@ -498,7 +474,7 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
 }
 
 // The purser closes the office last. Even the safe has an opinion.
-async function runShift(shift: Shift) {
+function runShift(shift: Shift) {
   const { request, dispatchReady, incident } = shift
 
   return deadline(
@@ -529,8 +505,8 @@ async function runShift(shift: Shift) {
       return yield* signal.broadcast(
         () => readManifest(shift),
         {
-          archive: async (rows) => archive(shift, rows),
-          refunds: async (rows, branch) => refundDesk(shift, rows, branch),
+          archive: (rows) => archive(shift, rows),
+          refunds: (rows, branch) => refundDesk(shift, rows, branch),
         },
         { maxLag: 2 },
       )

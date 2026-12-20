@@ -74,7 +74,6 @@ it('keeps generic tasks, overloads and explicit signatures intact', () => {
 it('forwards the same receiver and promise without modifying a frozen task', () => {
   const ready = Promise.resolve(right(1))
   // The promise identity is the assertion under test.
-  // oxlint-disable-next-line typescript/promise-function-async
   const original = Object.freeze(function (this: { ready: typeof ready }) {
     return this.ready
   })

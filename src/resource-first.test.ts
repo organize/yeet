@@ -8,7 +8,6 @@ import {
   type Either,
   type Resource,
   type ScopeSignal,
-  either,
   retry,
   aborted,
   left,
@@ -281,30 +280,30 @@ async function waitForAbort(s: AbortSignal) {
 async function connectionRace({ signal, gate }: Controls) {
   const order: string[] = []
   function open(id: string) {
-    return resource(
-      named(id, async (branch: ScopeSignal) =>
-        either(async function* () {
-          yield* branch.spawn(
-            named(`monitor ${id}`, async function* (child: ScopeSignal) {
-              yield* child.acquire(
-                () => id,
-                async () => {
-                  await gate(`join ${id}`)
-                  order.push(`join ${id}`)
-                },
-              )
-              await waitForAbort(child)
-            }),
+    return resource.scoped(async function* (branch) {
+      yield* branch.spawn(
+        named(`monitor ${id}`, async function* (child: ScopeSignal) {
+          yield* child.acquire(
+            () => id,
+            async () => {
+              await gate(`join ${id}`)
+              order.push(`join ${id}`)
+            },
           )
+          await waitForAbort(child)
+        }),
+      )
 
+      return yield* branch.acquire(
+        named(id, async () => {
           await gate(`open ${id}`)
           return id
         }),
-      ),
-      (id) => {
-        order.push(`release ${id}`)
-      },
-    )
+        (id) => {
+          order.push(`release ${id}`)
+        },
+      )
+    })
   }
   const result = await scoped(signal, async function* (parent) {
     const id = yield* parent.acquire(
@@ -364,20 +363,16 @@ it('propagates a retained monitor failure through nested winners with its origin
   const trace = createTrace()
   const lost = { _tag: 'LostLease' } as const
   const trigger = Promise.withResolvers<void>()
-  const connection = resource(
-    async (branch) =>
-      either(async function* () {
-        yield* branch.spawn(
-          named('heartbeat', async () => {
-            await trigger.promise
-            return left(lost)
-          }),
-        )
-
-        return 17
+  const connection = resource.scoped(async function* (branch) {
+    yield* branch.spawn(
+      named('heartbeat', async () => {
+        await trigger.promise
+        return left(lost)
       }),
-    () => {},
-  )
+    )
+
+    return 17
+  })
   const result = await scoped(trace.signal, async function* (s) {
     const value = yield* s.acquire(
       resource.first([resource.first([connection])]),
@@ -477,18 +472,14 @@ it('shows a live winner while loser cleanup blocks delivery', async () => {
 it('never delivers a winner whose monitor dies during loser cleanup', async () => {
   const dead = { _tag: 'Expired' } as const
   const trigger = Promise.withResolvers<void>()
-  const winner = resource(
-    async (s) =>
-      either(async function* () {
-        yield* s.spawn(async () => {
-          await trigger.promise
-          return left(dead)
-        })
+  const winner = resource.scoped(async function* (s) {
+    yield* s.spawn(async () => {
+      await trigger.promise
+      return left(dead)
+    })
 
-        return 42
-      }),
-    () => {},
-  )
+    return 42
+  })
   const used: number[] = []
   const result = await scoped(async function* (parent) {
     const loser = resource(
@@ -511,18 +502,14 @@ it('reports child failure during parent disposal once and keeps the original bod
   const lost = { _tag: 'Lost' } as const
   const trigger = Promise.withResolvers<void>()
   const result = await scoped(async function* (parent) {
-    const leaf = resource(
-      async (s) =>
-        either(async function* () {
-          yield* s.spawn(async () => {
-            await trigger.promise
-            return left(lost)
-          })
+    const leaf = resource.scoped(async function* (s) {
+      yield* s.spawn(async () => {
+        await trigger.promise
+        return left(lost)
+      })
 
-          return s
-        }),
-      () => {},
-    )
+      return s
+    })
     const branch = yield* parent.acquire(resource.first([leaf]))
     yield* parent.acquire(
       () => 1,
@@ -651,15 +638,11 @@ it('rejects a failed monitor locally while another connection can still win', as
   const run = await schedule(
     async ({ signal, gate }) =>
       scoped(signal, async function* (s) {
-        const east = resource(
-          async (branch) =>
-            either(async function* () {
-              yield* branch.spawn(() => left(failure))
-              await waitForAbort(branch)
-              return 'east'
-            }),
-          () => {},
-        )
+        const east = resource.scoped(async function* (branch) {
+          yield* branch.spawn(() => left(failure))
+          await waitForAbort(branch)
+          return 'east'
+        })
         const west = resource(
           async () => {
             await gate('west')

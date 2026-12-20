@@ -177,7 +177,6 @@ if (process.argv.includes('--sequences')) {
     })
   }
   // Keep the measured promise count free of harness wrappers.
-  /* oxlint-disable typescript/promise-function-async */
   for (const [name, run, expected] of [
     ['scoped', () => scoped(read), 1],
     ['deadline', () => deadline({ ms: 60000 }, read), 1],
@@ -187,7 +186,6 @@ if (process.argv.includes('--sequences')) {
     ['retry-exhausted', () => retry(policy, blocked), -1],
     ['deadline-retry-resource', () => deadline({ ms: 60000 }, lookup), 3],
   ] as const) {
-    /* oxlint-enable typescript/promise-function-async */
     await measure(
       name,
       async () => {

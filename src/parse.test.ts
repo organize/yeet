@@ -167,7 +167,6 @@ it('observes pending validations when a later cleanup validator throws', async (
       '~standard': {
         version: 1,
         vendor: 'example',
-        // oxlint-disable-next-line typescript/promise-function-async
         validate(value) {
           if (value === 'first') return pending.promise
           throw 'second'
@@ -215,7 +214,6 @@ it('keeps synchronous checks awaitable and observes thenables once', async () =>
       '~standard': {
         version: 1,
         vendor: 'foreign',
-        // oxlint-disable-next-line typescript/promise-function-async
         validate: () => thenable as Promise<{ value: number }>,
       },
     },

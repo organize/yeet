@@ -183,7 +183,6 @@ export function forkEach<Input, E, A>(
     pump()
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
   const close = (
     reason: unknown = forkEachStopped,
     primary?: Left<Rejected>,
@@ -255,7 +254,6 @@ export function forkEach<Input, E, A>(
     [Symbol.asyncIterator]() {
       return this
     },
-    // oxlint-disable-next-line typescript/promise-function-async
     next() {
       start()
 

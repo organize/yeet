@@ -43,20 +43,20 @@ function museum(policy: 'separate' | 'shared' | 'reserved', jammed = false) {
     function desk(name: string) {
       return resource(function* () {
         const tickets = yield* roll
-        return yield* resource(
+        yield* resource(
           async () => {
             await gate(`open ${name}`)
             events.push(`open ${name}`)
-            return async () => {
-              const ticket = await tickets.issue(name)
-              printed.push(ticket)
-              return right(ticket)
-            }
           },
           () => {
             events.push(`close ${name}`)
           },
         )
+        return async () => {
+          const ticket = await tickets.issue(name)
+          printed.push(ticket)
+          return right(ticket)
+        }
       })
     }
     const entrances = resource({ east: desk('east'), west: desk('west') })

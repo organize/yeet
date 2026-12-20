@@ -1,5 +1,6 @@
 import type {
   Delegation,
+  ScopedStep,
   ItemSource,
   TaskReturn,
   PlainReturn,
@@ -42,9 +43,14 @@ export type Rejected<out Cause = unknown> = {
 }
 
 /**
- * Build the error payload for a captured exception.
+ * Describe an unexpected throw or promise rejection.
  *
- * Use `left(rejected(cause))` to return a failed outcome from a task.
+ * @param cause - Original thrown value.
+ *
+ * @example
+ * ```ts
+ * left(rejected(new Error("offline")))
+ * ```
  */
 export const rejected = <const Cause>(cause: Cause): Rejected<Cause> => ({
   _tag: 'Rejected',
@@ -86,10 +92,15 @@ export type Suppressed<out Error = unknown, out SuppressedError = unknown> = {
 }
 
 /**
- * Attach secondary failures to a primary error in the supplied order.
+ * Keep the primary failure and the additional errors encountered during cleanup.
  *
- * @param error - The failure that determined the outcome.
- * @param suppressed - The additional failures to report alongside it.
+ * @param error - Primary failure.
+ * @param suppressed - Additional failures in observation order.
+ *
+ * @example
+ * ```ts
+ * left(suppressed("write failed", ["close failed"]))
+ * ```
  */
 export const suppressed = <const Error, const SuppressedError>(
   error: Error,
@@ -148,8 +159,14 @@ export type Aborted<out Reason = unknown> = {
 }
 
 /**
- * Build a cancellation payload from a reason such as `signal.reason`.
- * This helper leaves the signal unchanged.
+ * Describe cancellation while preserving its reason.
+ *
+ * @param reason - Value supplied when the signal was aborted.
+ *
+ * @example
+ * ```ts
+ * left(aborted("window closed"))
+ * ```
  */
 export const aborted = <const Reason>(reason: Reason): Aborted<Reason> => ({
   _tag: 'Aborted',
@@ -209,7 +226,7 @@ export type Exit<
 > = Either<ExitError<E, Reason, Cause, Release>, A>
 
 /** Inspect a synchronous return without awaiting promises held as data. */
-export type DirectError<T> = T extends Left<infer E> ? E : never
+export type DirectError<T> = T extends Left<any, boolean> ? T['error'] : never
 
 /** Unwrap one outcome layer, leaving ordinary values alone. */
 type OutcomeValue<T> =
@@ -229,14 +246,45 @@ type CapturedWork<T, E> = [Extract<T, PromiseLike<unknown>>] extends [never]
         : Captured<T, E>)
 
 type Capture = {
-  /** Keep an existing outcome and its exact branch by identity. */
+  /**
+   * Keep an existing outcome, including its exact branch, by identity.
+   *
+   * @param value - Live outcome.
+   *
+   * @example
+   * ```ts
+   * const hit = right(1)
+   * capture(hit) === hit
+   * ```
+   */
   <T extends Either<unknown, unknown>>(value: T): T
-  /** Start once now. A synchronous startup failure is a Left. */
+  /**
+   * Start work once now. A synchronous throw produces an immediate Left.
+   * Await the result when the operation may be asynchronous.
+   *
+   * @param work - Operation returning a value, outcome or promise.
+   * @param onReject - Maps throws and rejections. A throwing mapper produces `Rejected`.
+   *
+   * @example
+   * ```ts
+   * const url = capture(() => new URL("invalid"), () => "BadUrl")
+   * ```
+   */
   <T, const E = never>(
     work: () => T,
     onReject?: (cause: unknown) => E,
   ): CapturedWork<T, E>
-  /** Observe a pending operation. Only defects reach the optional mapper. */
+  /**
+   * Observe a pending operation. An existing Left bypasses the mapper.
+   *
+   * @param promise - Operation already in progress.
+   * @param onReject - Maps throws and rejections. A throwing mapper produces `Rejected`.
+   *
+   * @example
+   * ```ts
+   * const result = await capture(Promise.reject("offline"))
+   * ```
+   */
   <T, const E = never>(
     promise: PromiseLike<T>,
     onReject?: (cause: unknown) => E,
@@ -244,19 +292,15 @@ type Capture = {
 }
 
 /**
- * Inspect work immediately without short-circuiting the caller.
- * A thunk runs once. Its plain return value becomes Right. Existing outcomes
- * pass through unchanged. Only throws and rejections reach onReject.
- * Without a mapper, or if it throws, the failure is Rejected.
- * Await a promise input or an asynchronous thunk.
+ * Run once and inspect the outcome locally. Plain values become Right and
+ * existing outcomes pass through. Throws and rejections default to `Rejected`.
  *
  * @example
  * ```ts
- * const cached = await capture(() => cache.read(id))
- * if (cached._tag === 'Right') return cached.value
+ * const url = capture(() => new URL("invalid"))
+ * if (url._tag === "Left") console.log(url.error.cause)
  * ```
  */
-// oxlint-disable-next-line typescript/promise-function-async
 export const capture: Capture = ((
   input: unknown,
   onReject?: (cause: unknown) => unknown,
@@ -294,7 +338,7 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
 type TaskBody<E, A, Release> =
   | Either<E, A>
   | (AsyncGenerator<
-      Either<ExitError<E, unknown, unknown, Release>, unknown>,
+      ScopedStep<ExitError<E, unknown, unknown, Release>, unknown>,
       A,
       unknown
     > &
@@ -305,12 +349,18 @@ type TaskResult<E, A, Release = never> =
   | PromiseLike<TaskBody<E, A, Release>>
 
 /**
- * Work run in a child scope. Return an `Either` directly or in a promise,
- * or delegate steps in an async generator using the child's own signal.
- * The parent waits for the child's cleanup before releasing its resources.
+ * Run one operation in a child scope. Return an outcome or use an async
+ * generator to delegate steps. The parent joins the child before releasing resources.
  *
- * @param signal - The child's own signal. Pass it to pending I/O so that
- * cancellation can interrupt the work.
+ * @param signal - Child signal to pass to cancellable work.
+ *
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const read: ScopeTask<never, number> = () => right(42)
+ *   const count = yield* s.fork(read)
+ * })
+ * ```
  */
 export type ScopeTask<out E, out A, out Release = never> = (
   signal: ScopeSignal,
@@ -322,8 +372,16 @@ export type ScopeTask<out E, out A, out Release = never> = (
  */
 export type SpawnedTask<out E, out A, out Release = never> = {
   /**
-   * Wait for the child's outcome, including cleanup. Repeated calls
-   * observe the same promise and never restart the child.
+   * Wait for the child to finish and release its resources. Joining does not
+   * transfer responsibility for a failed child away from the owning scope.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const child = yield* s.spawn(() => right(42))
+   *   const answer = yield* child.join()
+   * })
+   * ```
    */
   readonly join: () => OutcomePromise<Exit<E, A, unknown, unknown, Release>>
 }
@@ -339,13 +397,22 @@ export type ForkEachOptions = {
 }
 
 /**
- * Process one item in a child scope. Return an outcome or use an async
- * generator to delegate steps. Resources belong to this item and close
- * before the consumer receives its completion.
+ * Process one item in a child scope. The child closes before the caller
+ * receives its completion.
  *
- * @param item - The input pulled from the source.
- * @param signal - The worker's signal, cancelled when the loop closes early.
+ * @param item - Input pulled from the source.
+ * @param signal - Child signal cancelled when the loop closes early.
  * @param index - Zero-based input position, independent of completion order.
+ *
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const scale: ForkEachTask<number, never, number> = n => right(2 * n)
+ *   for await (const job of s.forkEach([1, 2], { concurrency: 2 }, scale)) {
+ *     console.log(job.result)
+ *   }
+ * })
+ * ```
  */
 export type ForkEachTask<in Input, out E, out A, out Release = never> = (
   item: Input,
@@ -382,7 +449,7 @@ export type ForkEachIterator<
 
 // A joined child can already carry Suppressed<Domain | …>. Recover the
 // primary and release tags before Exit adds the outer cleanup envelope.
-type ScopeDomainError<E> = E extends Aborted | Rejected
+export type ScopeDomainError<E> = E extends Aborted | Rejected
   ? never
   : E extends Suppressed<infer Primary, infer Secondary>
     ? Exclude<
@@ -393,7 +460,7 @@ type ScopeDomainError<E> = E extends Aborted | Rejected
 
 // A returned release error may also be the primary failure. Only the
 // secondary slot records which errors can occur during cleanup.
-type ReleaseError<E> =
+export type ReleaseError<E> =
   E extends Suppressed<unknown, infer S> ? Exclude<S, Rejected> : never
 export type ScopedExit<E, A> = Exit<
   ScopeDomainError<E>,
@@ -473,9 +540,12 @@ export type DisposableResult =
   | Disposable
   | AsyncDisposable
   | Either<unknown, Disposable | AsyncDisposable>
+type OwnedLeft<E> = Left<E, true>
 type AcquisitionEffect<T, R = void> = Delegation &
   AsyncIterable<
-    Left<ExitError<AcquisitionError<T>, unknown, unknown, AcquisitionError<R>>>,
+    OwnedLeft<
+      ExitError<AcquisitionError<T>, unknown, unknown, AcquisitionError<R>>
+    >,
     DelegatedValue<Awaited<T>>,
     unknown
   >
@@ -484,10 +554,16 @@ type ReleaseResult = Either<unknown, void>
 
 /**
  * An `AbortSignal` that also owns child tasks, readers and resources.
+ * Pass it to cancellable I/O. Shutdown joins unfinished work before
+ * releasing resources in reverse order.
  *
- * Pass the signal to cancellable I/O. Closing the scope cancels unfinished
- * work, joins it and then releases acquired resources in reverse order.
- * A pending operation that ignores cancellation can delay scope exit.
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const response = yield* attempt(() => fetch("https://example.org", { signal: s }))
+ *   return response.status
+ * })
+ * ```
  */
 export interface ScopeSignal extends AbortSignal {
   /**
@@ -498,31 +574,83 @@ export interface ScopeSignal extends AbortSignal {
    * `maxLag` bounds unread items per consumer. An item already being
    * processed no longer occupies a slot. A failure stops the other
    * consumers. Success returns their results keyed by name.
+   *
+   * @param source - Opens one stream with a cancellation signal.
+   * @param consumers - Named readers, each with its own cursor and child scope.
+   * @param options - Set `maxLag` to bound each reader’s backlog.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const source = async function* () { yield 1; yield 2 }
+   *   const totals = yield* s.broadcast(source, {
+   *     async sum(items) {
+   *       let n = 0
+   *       for await (const item of items) n += item
+   *       return n
+   *     },
+   *     async first(items) { for await (const item of items) return item },
+   *   }, { maxLag: 2 })
+   * })
+   * ```
    */
   readonly broadcast: import('./broadcast.ts').Broadcast
 
-  /** Delegate a reusable resource description to this scope. */
+  /**
+   * Open a description on delegation. The scope owns cleanup until it closes.
+   *
+   * @param description - Lazy resource to open.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const lease = resource(() => new DisposableStack())
+   *   const stack = yield* s.acquire(lease)
+   * })
+   * ```
+   */
   acquire<E, A, R>(
     description: Resource<E, A, R>,
   ): Delegation &
-    AsyncIterable<Left<ExitError<E, unknown, unknown, R>>, A, unknown>
+    AsyncIterable<OwnedLeft<ExitError<E, unknown, unknown, R>>, A, unknown>
 
-  /** Preserve all possible values and failures when selecting a description dynamically. */
+  /**
+   * Open a dynamically chosen description, preserving the union of possible failures.
+   *
+   * @param description - One of several possible resources.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const lease = resource(() => new DisposableStack())
+   *   const other = resource(() => new AsyncDisposableStack())
+   *   const stack = yield* s.acquire(Math.random() < 0.5 ? lease : other)
+   * })
+   * ```
+   */
   acquire<D extends Resource<unknown, unknown, unknown>>(
     description: D,
   ): Delegation &
     AsyncIterable<
-      Left<ExitError<OpenError<D>, unknown, unknown, CloseError<D>>>,
+      OwnedLeft<ExitError<OpenError<D>, unknown, unknown, CloseError<D>>>,
       ResourceValue<D>,
       unknown
     >
 
   /**
-   * Open a disposable resource on `yield*`. The scope calls its async
-   * or synchronous disposer after child work has finished.
+   * Open a disposable on delegation. Children finish before the scope calls
+   * the async or synchronous disposer.
    *
-   * @param factory - Receives the scope signal and may return a resource,
-   * an `Either` or a promise of either.
+   * @param factory - Opens a disposable or returns a failed outcome.
+   * @param release - Leave undefined to use the native disposal method.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const stack = yield* s.acquire(() => new DisposableStack())
+   *   stack.defer(() => console.log("closed"))
+   * })
+   * ```
    */
   acquire<const T extends DisposableResult>(
     factory: (signal: ScopeSignal) => T | PromiseLike<T>,
@@ -530,77 +658,146 @@ export interface ScopeSignal extends AbortSignal {
   ): AcquisitionEffect<T>
 
   /**
-   * Open a resource on `yield*` and register its release before returning
-   * it to the caller. A failed factory short-circuits the scope. A resource
-   * that arrives after cancellation is released without reaching the caller.
+   * Register cleanup before delivering the value. A late success after
+   * cancellation is released without resuming the caller. For a promised
+   * Right payload, cleanup receives the original promise and delegation
+   * delivers its resolved value.
    *
-   * A promised Right payload is registered before awaiting it. Delegation
-   * receives its resolved value and cleanup receives the original payload.
+   * @param factory - Opens a value or returns an outcome, optionally asynchronously.
+   * @param release - Runs once on close. Use `{ release }` for typed failures.
    *
-   * @param factory - Opens the resource using the scope signal.
-   * @param release - Called with the unwrapped resource. Required for
-   * resources without a disposal method. Pass a callback for void cleanup
-   * or a release object when the callback returns a typed outcome.
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const controller = yield* s.acquire(() => new AbortController(), c => c.abort())
+   * })
+   * ```
    */
   acquire<const T>(
     factory: (signal: ScopeSignal) => T,
     release: (resource: AcquiredValue<T>) => void | PromiseLike<void>,
   ): AcquisitionEffect<T>
-  /** A returned Left becomes a primary or secondary release failure. */
+  /**
+   * Include cleanup failures in the scope exit. A release Left can be the
+   * primary failure or accompany one that already stopped the scope.
+   *
+   * @param factory - Opens the resource.
+   * @param options - Provide a `release` callback returning an outcome.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const id = yield* s.acquire(() => "lease", { release: () => left("Lost") })
+   * })
+   * ```
+   */
   acquire<const T, const R extends ReleaseResult | PromiseLike<ReleaseResult>>(
     factory: (signal: ScopeSignal) => T,
     options: { readonly release: (resource: AcquiredValue<T>) => R },
   ): AcquisitionEffect<T, R>
 
   /**
-   * Start an ordinary or async generator task on `yield*`.
-   * Its failure stops the owning scope even
-   * if the caller never joins the handle. Use this for work the parent
-   * depends on throughout its lifetime, such as a lease renewal.
+   * Start a child on delegation. Even without a join, a child failure stops
+   * the owner. Keep the handle when you also need its value.
+   *
+   * @param task - Child operation returning an outcome.
+   *
+   * @see {@link ScopeSignal.fork}
    *
    * @example
    * ```ts
-   * yield* signal.spawn(renewLease)
-   * const receipt = yield* await writeBatch(signal)
-   * return receipt
+   * await scoped(async function* (s) {
+   *   const child = yield* s.spawn(() => right(42))
+   *   const value = yield* child.join()
+   * })
    * ```
    */
-  // Synchronous outcomes need no generator check. Keep the two return
-  // signatures inline to avoid instantiating an extra type per child.
   spawn<R extends Either<unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
   ): Delegation &
     AsyncIterable<
-      Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
+      OwnedLeft<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
       SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
       unknown
     >
+  /**
+   * Start work whose failure must interrupt the owner. The owner joins the
+   * child before releasing its resources, even if you discard the handle.
+   *
+   * @param task - Operation running in its own child scope.
+   *
+   * @see {@link ScopeSignal.fork}
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   yield* s.spawn(async function* (child) {
+   *     yield* child.acquire(() => new DisposableStack())
+   *     return "ready"
+   *   })
+   * })
+   * ```
+   */
   spawn<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R & TaskReturn<R>,
   ): Delegation &
     AsyncIterable<
-      Left<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
+      OwnedLeft<ExitError<TaskError<R>, unknown, unknown, TaskRelease<R>>>,
       SpawnedTask<TaskError<R>, TaskValue<R>, TaskRelease<R>>,
       unknown
     >
 
   /**
-   * Start a child immediately and wait for cleanup. A generator can
-   * delegate steps directly to its child signal. Inspect the result
-   * locally or propagate it with `yield*`. Use `spawn` when a child
-   * failure must interrupt the parent without a join.
+   * Start a child immediately. Await its exit to handle failure locally or
+   * delegate with `yield*` to propagate it after child cleanup.
+   *
+   * @param task - Operation to run with a child signal.
+   *
+   * @see {@link ScopeSignal.spawn}
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const exit = await s.fork(() => left("Busy"))
+   *   if (exit._tag === "Left") console.log(exit.error)
+   * })
+   * ```
    */
   fork<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R & TaskReturn<R>,
   ): OutcomePromise<ScopedExit<TaskErrors<R>, TaskValue<R>>>
 
-  /** Supply explicit error and success types for a child task. */
+  /**
+   * Start a child immediately. Await its exit to handle failure locally or
+   * delegate with `yield*` to propagate it after child cleanup.
+   *
+   * @param task - Operation to run with a child signal.
+   *
+   * @see {@link ScopeSignal.spawn}
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const exit = await s.fork(() => left("Busy"))
+   *   if (exit._tag === "Left") console.log(exit.error)
+   * })
+   * ```
+   */
   fork<E, A>(task: ScopeTask<E, A>): OutcomePromise<Exit<E, A>>
 
   /**
    * Start all tasks together and return their values in input order.
    * The first failure cancels unfinished siblings and waits for their
    * cleanup. An empty input succeeds with an empty tuple.
+   *
+   * @param tasks - Tuple or named group of child tasks.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const { count } = yield* s.forkAll({ count: () => right(2) })
+   * })
+   * ```
    */
   forkAll<const T extends Group<T>>(
     tasks: NamedInputs<T> & CheckedGroup<T>,
@@ -610,6 +807,15 @@ export interface ScopeSignal extends AbortSignal {
    * Take the first success and cancel the remaining tasks. If every
    * task fails, return all failures in input order. An empty input
    * fails with AllFailed and an empty errors tuple. Cleanup failures can override a win.
+   *
+   * @param tasks - Candidates in the order used to report failures.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const value = yield* s.forkFirst([() => left("miss"), () => right(1)])
+   * })
+   * ```
    */
   forkFirst<const T extends Group<T>>(
     tasks: T & Tasks & CheckedGroup<T>,
@@ -624,6 +830,15 @@ export interface ScopeSignal extends AbortSignal {
    * Take the first outcome, success or failure. Cancel and join
    * unfinished siblings before returning. Cleanup failures can override
    * a success or accompany a failure. Empty input yields `Rejected`.
+   *
+   * @param tasks - Tasks competing to settle first.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const result = await s.forkRace([() => left("Busy"), () => right(1)])
+   * })
+   * ```
    */
   forkRace<const T extends Group<T>>(
     tasks: T & Tasks & CheckedGroup<T>,
@@ -637,26 +852,36 @@ export interface ScopeSignal extends AbortSignal {
    * data for the caller. A thrown read fails the scope.
    *
    * Leaving the loop cancels pending reads and joins the readers.
+   *
+   * @param sources - Named factories receiving a cancellation signal.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const events = s.select({ ticks: async function* () { yield 1 } })
+   *   for await (const [name, tick] of events) console.log(name, tick)
+   * })
+   * ```
    */
   select<const S extends { [K in keyof S]: SelectSource }>(
     sources: S,
   ): AsyncIterableIterator<Selected<S>, void> & AsyncDisposable
 
   /**
-   * Process a lazy input with bounded concurrency. Each completion
-   * contains the original item, its input index and the worker's exit.
-   * An async generator worker can delegate directly to its child signal.
-   * The scope closes before the completion is delivered.
-   * The caller decides which failures should stop the loop.
+   * Read lazily and deliver each worker’s exit after its child scope closes.
+   * A failed worker is an item for the caller to handle. Breaking the loop
+   * cancels outstanding workers and closes the source. A source failure stops the scope.
    *
-   * Breaking early cancels outstanding workers and closes the source.
-   * A source failure stops the scope.
+   * @param items - Synchronous or asynchronous input.
+   * @param options - Set `concurrency` to bound active workers.
+   * @param task - Receives the item, child signal and input index.
    *
    * @example
    * ```ts
-   * for await (const { result } of signal.forkEach(rows, { concurrency: 4 }, save)) {
-   *   receipts.push(yield* result)
-   * }
+   * await scoped(async function* (s) {
+   *   const jobs = s.forkEach([1, 2], { concurrency: 2 }, n => right(n * 2))
+   *   for await (const { index, result } of jobs) console.log(index, yield* result)
+   * })
    * ```
    */
   forkEach<Input, R extends TaskResult<unknown, unknown, unknown>>(
@@ -669,7 +894,23 @@ export interface ScopeSignal extends AbortSignal {
     ) => R & TaskReturn<R>,
   ): ForkEachIterator<Input, TaskError<R>, TaskValue<R>, TaskRelease<R>>
 
-  /** Supply explicit input, error and success types for a worker. */
+  /**
+   * Read lazily and deliver each worker’s exit after its child scope closes.
+   * A failed worker is an item for the caller to handle. Breaking the loop
+   * cancels outstanding workers and closes the source. A source failure stops the scope.
+   *
+   * @param items - Synchronous or asynchronous input.
+   * @param options - Set `concurrency` to bound active workers.
+   * @param task - Receives the item, child signal and input index.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const jobs = s.forkEach([1, 2], { concurrency: 2 }, n => right(n * 2))
+   *   for await (const { index, result } of jobs) console.log(index, yield* result)
+   * })
+   * ```
+   */
   forkEach<Input, E, A>(
     items: ItemSource<Input>,
     options: ForkEachOptions,

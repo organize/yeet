@@ -1,4 +1,3 @@
-/* oxlint-disable typescript/promise-function-async -- Check the exact return types without async wrappers. */
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {

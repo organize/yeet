@@ -159,7 +159,6 @@ it.each(['return', 'throw'] as const)(
       const gate = Promise.withResolvers<number>()
       const released: number[] = []
       const result = await scoped(async function* (s) {
-        // oxlint-disable-next-line typescript/promise-function-async -- return the controlled promise itself.
         const open = () => gate.promise
         const close = (id: number) => {
           released.push(id)

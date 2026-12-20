@@ -1,8 +1,24 @@
 import { first } from './resource-first.ts'
-import { resource as describe } from './resource.ts'
+import { resource as describe, scopedResource } from './resource.ts'
 
-export const resource: typeof describe & { readonly first: typeof first } =
-  /* @__PURE__ */ Object.assign(describe, { first })
+/**
+ * Describe a resource once and open it inside a scope. Compose dependencies
+ * with a generator, open independent resources together with a record, or
+ * use `resource.first` to keep the first successful candidate.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * const result = await scoped(async function* (s) {
+ *   const stack = yield* s.acquire(lease)
+ *   return stack.disposed
+ * })
+ * ```
+ */
+export const resource: typeof describe & {
+  readonly first: typeof first
+  readonly scoped: typeof scopedResource
+} = /* @__PURE__ */ Object.assign(describe, { first, scoped: scopedResource })
 
 export type { OutcomePromise } from './outcome-promise.ts'
 export { match } from './match.ts'

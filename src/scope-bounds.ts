@@ -1,4 +1,4 @@
-import type { PlainReturn } from './iteration.ts'
+import type { PlainReturn, ScopedStep } from './iteration.ts'
 
 import {
   type DirectError,
@@ -31,17 +31,29 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
   return undefined
 }
 
-/** Abort on expiry and wait for the scope to finish unwinding. */
-// oxlint-disable-next-line typescript/promise-function-async
-function deadline<Eff extends Either<any, any>, Ret>(
+/**
+ * Cancel a scope on expiry and wait for it to unwind. A timeout requests
+ * cooperative cancellation, so cleanup can take the total time past `ms`.
+ *
+ * @param options - Time budget in milliseconds and optional parent `signal`.
+ * @param body - Async generator receiving the scope’s cancellation signal.
+ *
+ * @example
+ * ```ts
+ * const exit = await deadline({ ms: 500 }, async function* (s) {
+ *   const response = yield* attempt(() => fetch("https://example.org", { signal: s }))
+ *   return response.status
+ * })
+ * ```
+ */
+function deadline<Eff extends ScopedStep, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
   return delegable(runDeadline(options, body))
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
-function runDeadline<Eff extends Either<any, any>, Ret>(
+function runDeadline<Eff extends ScopedStep, Ret>(
   options: { readonly ms: number; readonly signal?: AbortSignal },
   body: ScopeBody<Eff, Ret>,
 ): Promise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
@@ -65,7 +77,6 @@ function runDeadline<Eff extends Either<any, any>, Ret>(
   }
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
     function finish() {
@@ -94,16 +105,33 @@ type RetryOptions<Eff> = {
   readonly signal?: AbortSignal
 }
 
-/** Retry selected primary domain failures after each scope closes. */
-// oxlint-disable-next-line typescript/promise-function-async
-function retry<Eff extends Either<any, any>, Ret>(
+/**
+ * Retry selected primary domain failures. Each attempt gets a fresh scope
+ * and closes before the next one starts.
+ *
+ * @param options - Total `attempts`, retryable tags in `on`, optional `backoffMs` and parent `signal`.
+ * @param body - Async generator factory invoked once per attempt.
+ *
+ * @example
+ * ```ts
+ * let busy = true
+ * const exit = await retry({ attempts: 2, on: ["Busy"] }, async function* () {
+ *   if (busy) {
+ *     busy = false
+ *     yield* left({ _tag: "Busy" })
+ *   }
+ *   return "ready"
+ * })
+ * ```
+ */
+function retry<Eff extends ScopedStep, Ret>(
   options: RetryOptions<Eff>,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>> {
   return delegable(runRetry(options, body))
 }
 
-async function runRetry<Eff extends Either<any, any>, Ret>(
+async function runRetry<Eff extends ScopedStep, Ret>(
   options: RetryOptions<Eff>,
   body: ScopeBody<Eff, Ret>,
 ): Promise<ScopedExit<DirectError<Eff>, Ret>> {
@@ -162,11 +190,37 @@ async function runRetry<Eff extends Either<any, any>, Ret>(
   }
 }
 
+/**
+ * Request cancellation when the time budget expires. The exit waits for cleanup.
+ *
+ * @param options - Millisecond budget `ms` and optional parent `signal`.
+ * @param body - Async generator receiving the time-limited signal.
+ *
+ * @example
+ * ```ts
+ * const result = await deadline({ ms: 100 }, async function* (s) {
+ *   return yield* s.fork(() => right(1))
+ * })
+ * ```
+ */
 const deadlineWithObserver: typeof deadline = /* @__PURE__ */ withObserver(
   deadline,
   runDeadline,
 )
 export { deadlineWithObserver as deadline }
+/**
+ * Repeat a scope for selected error tags. Every attempt closes before the next starts.
+ *
+ * @param options - Total `attempts`, tags in `on`, optional `signal` and `backoffMs`.
+ * @param body - Generator factory run in each fresh scope.
+ *
+ * @example
+ * ```ts
+ * const result = await retry({ attempts: 3, on: ["Busy"] }, async function* () {
+ *   return yield* left({ _tag: "Busy" })
+ * })
+ * ```
+ */
 const retryWithObserver: typeof retry = /* @__PURE__ */ withObserver(
   retry,
   runRetry,

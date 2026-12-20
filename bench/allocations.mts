@@ -72,7 +72,7 @@ const failed = {
 const success = () => right(1)
 const jobs = [success, success, success, success] as const
 const ready = Promise.resolve(right(1))
-// oxlint-disable require-yield, typescript/promise-function-async
+// oxlint-disable require-yield
 async function* empty() {
   return 1
 }
@@ -138,6 +138,17 @@ async function* shared(signal: ScopeSignal) {
 async function* composed(signal: ScopeSignal) {
   return yield* signal.acquire(transaction)
 }
+const sharedTransaction = transaction.shared()
+async function* sharedBuilder(signal: ScopeSignal) {
+  return yield* signal.acquire(sharedTransaction)
+}
+const monitored = resource.scoped(async function* (owner) {
+  yield* owner.spawn(success)
+  return yield* owner.acquire(openTyped, typed)
+})
+async function* monitoredLease(signal: ScopeSignal) {
+  return yield* signal.acquire(monitored)
+}
 const nestedTransaction = resource(function* () {
   return yield* transaction
 })
@@ -176,6 +187,8 @@ for (const [name, run, expected] of [
   ['resource-delegated', () => scoped(delegated), 1],
   ['resource-nested', () => scoped(nested), 1],
   ['resource-composed', () => scoped(composed), 1],
+  ['resource-shared-builder', () => scoped(sharedBuilder), 1],
+  ['resource-monitored', () => scoped(monitoredLease), 1],
   ['lease-typed', () => scoped(leasedTyped), 1],
   ['resource-typed', () => scoped(composedTyped), 1],
   ['lease-async', () => scoped(leasedAsync), 1],
@@ -210,7 +223,7 @@ for (const [name, run, expected] of [
     iterations * expected,
   )
 }
-// oxlint-enable require-yield, typescript/promise-function-async
+// oxlint-enable require-yield
 for (const [name, input] of [
   ['parse', receipt],
   ['suppressed', failed],

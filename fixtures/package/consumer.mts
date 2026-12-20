@@ -498,7 +498,6 @@ export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
   s.forkEach(right(1), { concurrency: 1 }, () => right(1))
   // @ts-expect-error an acquisition must be delegated
   s.select({ bad: () => s.acquire(file) })
-  // oxlint-disable-next-line typescript/promise-function-async -- preserve the delegable promise.
   const source = () => job
   // @ts-expect-error promises of outcomes are not broadcast sources
   void s.broadcast(source, {}, { maxLag: 1 })
@@ -613,4 +612,56 @@ export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
     yield* launch
     return same
   }
+}
+
+export function ownershipChecks(s: import('@big-time/yeet').ScopeSignal) {
+  async function* lease() {
+    return yield* s.acquire(() => 1, { release: () => left('Jam') })
+  }
+  async function* monitor() {
+    yield* s.spawn(() => left('Expired'))
+  }
+  // @ts-expect-error a joined operation cannot hide the unjoined monitor
+  void either(async function* () {
+    yield* s.spawn(() => left('Lost'))
+    return yield* s.fork(() => left('Lost'))
+  })
+  // @ts-expect-error an acquire is still owned alongside identical unowned errors
+  void either(async function* () {
+    yield* s.fork(async function* (child) {
+      return yield* child.acquire(() => 1, { release: () => left('jam') })
+    })
+    return yield* s.acquire(() => 1, { release: () => left('jam') })
+  })
+  // @ts-expect-error a sequential runner cannot close a borrowed owner's lease
+  void either(lease)
+  // @ts-expect-error a monitor can fail after this helper returns
+  void either(monitor)
+  // @ts-expect-error combining steps cannot erase ownership
+  void either(async function* () {
+    if (s.aborted) return yield* left('Stopped')
+    yield* monitor()
+    return yield* lease()
+  })
+  async function* rows() {
+    yield 1
+  }
+  // @ts-expect-error a sequential consumer cannot join the monitor
+  void consume(rows(), { each: monitor })
+  // @ts-expect-error returning a live failure bypasses delegation
+  void resource.scoped(async function* (owner) {
+    yield* owner.spawn(() => left('Expired'))
+    return left('Miss')
+  })
+  const press = resource.scoped(async function* (owner) {
+    yield* owner.spawn(() => left('Expired'))
+    return yield* owner.acquire(() => 1, { release: () => left('Jam') })
+  })
+  const check: Check<
+    Same<
+      typeof press,
+      import('@big-time/yeet').Resource<'Expired' | 'Jam', 1, 'Jam'>
+    >
+  > = true
+  return check
 }

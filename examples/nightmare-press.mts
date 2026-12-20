@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { either, deadline, left, resource, retry, right } from '../src/index.ts'
+import { deadline, left, resource, retry, right } from '../src/index.ts'
 import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
 
 // Two presses can grant local leases. Only the wire service can see
@@ -21,35 +21,36 @@ function evening(key: 'lease' | 'edition') {
     let attempts = 0
 
     function press(name: string) {
-      return resource(
-        async (owner) =>
-          either(async function* () {
-            const lease = `${name}-${attempts}`
-            yield* owner.spawn(async (child) => {
-              await sleep(
-                incident === 'expiry' || incident === 'both' ? 2 : 100,
-                child,
-              )
-              if (child.aborted) return right(undefined)
-              log(`expire ${lease}`)
-              return left({ _tag: 'Expired', lease })
-            })
+      return resource.scoped(async function* (owner) {
+        const lease = `${name}-${attempts}`
+        yield* owner.spawn(async (child) => {
+          await sleep(
+            incident === 'expiry' || incident === 'both' ? 2 : 100,
+            child,
+          )
+          if (child.aborted) return right(undefined)
+          log(`expire ${lease}`)
+          return left({ _tag: 'Expired', lease })
+        })
+        return yield* owner.acquire(
+          async () => {
             live.add(lease)
             log(`open ${lease}`)
             await sleep(1)
             return lease
-          }),
-        {
-          release: async (lease) => {
-            await sleep(1)
-            assert.ok(live.delete(lease))
-            log(`close ${lease}`)
-            if (live.size && (incident === 'jam' || incident === 'both'))
-              return left({ _tag: 'Jammed', lease })
-            return right(undefined)
           },
-        },
-      )
+          {
+            release: async (lease) => {
+              await sleep(1)
+              assert.ok(live.delete(lease))
+              log(`close ${lease}`)
+              if (live.size && (incident === 'jam' || incident === 'both'))
+                return left({ _tag: 'Jammed', lease })
+              return right(undefined)
+            },
+          },
+        )
+      })
     }
 
     const lease = resource.first([press('east'), press('west')])

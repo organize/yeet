@@ -1,8 +1,10 @@
+import type { ScopedStep } from './iteration.ts'
 import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
 
 import { aborted, rejected, type ScopeSignal, toRejectedLeft } from './async.ts'
 import { isEither, type Either, Left, Right, left } from './either.ts'
+import { finishEither, runAsync } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
 import {
   Resource,
@@ -62,6 +64,20 @@ export type Started = { open: Factory; pending: unknown }
 type Result = IteratorResult<Left<unknown>, unknown>
 type Input = Factory | Leaf | Started
 
+/**
+ * Defer opening until the first pull and register cleanup with the owner.
+ *
+ * @param owner - Scope responsible for releasing the acquired value.
+ * @param factory - Opener or reusable description.
+ * @param release - Optional cleanup for a direct opener.
+ *
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const stack = yield* s.acquire(() => new DisposableStack())
+ * })
+ * ```
+ */
 export class AcquisitionIterator implements AsyncIterableIterator<
   Left<any>,
   any,
@@ -87,7 +103,6 @@ export class AcquisitionIterator implements AsyncIterableIterator<
     return this
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
   next(): Promise<IteratorResult<Left<any>, any>> {
     if (this.#state !== 'ready') {
       // A factory can pull its own cursor before the first next() has
@@ -120,7 +135,6 @@ export class AcquisitionIterator implements AsyncIterableIterator<
   }
 
   // Parallel branches have no public iterator to stop or resume.
-  // oxlint-disable-next-line typescript/promise-function-async -- reuse the builder or branch promise.
   static open(
     owner: Scope,
     description: Resource<unknown, unknown, unknown>,
@@ -165,6 +179,33 @@ export class AcquisitionIterator implements AsyncIterableIterator<
       if (cursor) cursor.#state = 'closed'
       endOpening(owner, trace)
     }
+  }
+}
+
+// A generator can start a dependent task and register handles on this
+// owner. Join the whole opening, including awaits outside acquire().
+export async function driveAsyncBuilder(
+  owner: Scope,
+  build: (signal: ScopeSignal) => AsyncGenerator<ScopedStep, unknown, unknown>,
+  parent?: Pending,
+): Promise<IteratorResult<Left<any>, unknown>> {
+  if (stopped(owner) || !owner.beginAcquisition()) return stoppedResult(owner)
+  try {
+    const iterator = build(parent ? owner.builderSignal(parent) : owner.signal)
+    const result = await runAsync(iterator, {
+      finish: finishEither,
+      defect: (cause) =>
+        owner.currentFailure()
+          ? failedAcquisition(owner, cause).value
+          : toRejectedLeft(cause),
+    })
+    if (result instanceof Left)
+      return { done: false, value: owner.currentFailure() ?? result }
+    return deliver(owner, result.value)
+  } catch (cause) {
+    return failedAcquisition(owner, cause)
+  } finally {
+    owner.endAcquisition()
   }
 }
 
@@ -386,4 +427,24 @@ export function acquireResource(
     }
   }
   return new AcquisitionIterator(owner, factory, release)
+}
+
+// Only a description opened inside a shared async builder needs this
+// edge. Ordinary acquisitions keep their original cursor and call path.
+export function acquireDependency(
+  owner: Scope,
+  parent: Pending,
+  input: Factory | Resource<any, any, any>,
+  release?: ResourceRelease,
+): AsyncIterableIterator<Left<any>, any> {
+  if (
+    typeof input === 'function' ||
+    release !== undefined ||
+    !(input instanceof Resource)
+  )
+    return acquireResource(owner, input, release)
+  const dependency = new Resource<unknown, unknown, unknown>({
+    acquire: (scope) => AcquisitionIterator.open(scope, input, parent),
+  })
+  return new AcquisitionIterator(owner, dependency)
 }

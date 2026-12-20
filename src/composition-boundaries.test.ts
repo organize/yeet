@@ -28,7 +28,6 @@ import {
 
 it('accounts for a synchronous failure before an async operation starts', async () => {
   const failure = new Error('offline')
-  // oxlint-disable-next-line typescript/promise-function-async -- simulate a synchronous startup defect.
   function start(): Promise<Either<'Missing', number>> {
     throw failure
   }

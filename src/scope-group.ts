@@ -19,7 +19,6 @@ import {
   withSuppressed,
 } from './scope-cleanup.ts'
 
-// oxlint-disable-next-line typescript/promise-function-async
 export function forkGroup(
   owner: Scope,
   mode: 'forkAll' | 'forkFirst' | 'forkRace',

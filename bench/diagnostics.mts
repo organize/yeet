@@ -46,7 +46,6 @@ async function cancel(traced: boolean) {
   const job = scoped(
     trace?.signal ?? controller.signal,
     async function* (owner) {
-      // oxlint-disable-next-line typescript/promise-function-async
       const tasks = inputs.map(() =>
         owner.fork(async (child) => {
           await new Promise<void>((resolve) =>

@@ -38,7 +38,19 @@ export type SerializedRight<out A> = {
 /** The JSON representation of an {@link Either}. */
 export type SerializedEither<E, A> = SerializedLeft<E> | SerializedRight<A>
 
-/** Recognize a live Yeet outcome. Serialized envelopes remain plain data. */
+/**
+ * Recognize a live Yeet outcome. Serialized envelopes remain plain data.
+ *
+ * @param value - Candidate outcome.
+ *
+ * @see {@link isSerializedEither}
+ *
+ * @example
+ * ```ts
+ * isEither(right(42)) // true
+ * isEither({ _tag: "Right", value: 42 }) // false
+ * ```
+ */
 export function isEither(value: unknown): value is Either<unknown, unknown> {
   if (typeof value !== 'object' || value === null) return false
   try {
@@ -59,14 +71,28 @@ type SerializedEitherCandidate = {
   readonly value?: unknown
 }
 
-class LeftIterator<E> implements Iterator<Left<E>, never, unknown> {
-  #left: Left<E> | undefined
+/**
+ * A single delegation of a failure. The first pull yields the original Left.
+ *
+ * @param left - Failure to propagate.
+ *
+ * @example
+ * ```ts
+ * either(function* () { return yield* left("closed") })
+ * ```
+ */
+class LeftIterator<E, O extends boolean> implements Iterator<
+  Left<E, O>,
+  never,
+  unknown
+> {
+  #left: Left<E, O> | undefined
 
-  constructor(left: Left<E>) {
+  constructor(left: Left<E, O>) {
     this.#left = left
   }
 
-  next(): IteratorResult<Left<E>, never> {
+  next(): IteratorResult<Left<E, O>, never> {
     const left = this.#left
     if (left === undefined) {
       return { done: true, value: undefined as never }
@@ -80,31 +106,57 @@ class LeftIterator<E> implements Iterator<Left<E>, never, unknown> {
     return { value, done: true }
   }
 
-  throw(e: unknown): IteratorResult<Left<E>, never> {
+  throw(e: unknown): IteratorResult<Left<E, O>, never> {
     this.#left = undefined
     throw e
   }
 
-  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Left<E, O>, never, unknown> {
     return this
   }
 }
 
 /**
- * The error branch of an {@link Either}. Delegate with `yield*` to stop
- * a sequential flow. Use `yield` to publish an item in a sequence.
+ * The failure branch of an {@link Either}. Delegating it stops the flow.
+ * Use `yield` to publish the failure as an item in a sequence.
  *
- * @typeParam E - The error type.
+ * @typeParam E - Failure payload.
+ * @typeParam Owned - Marks a step that needs an enclosing scope. Inferred by Yeet.
+ *
+ * @example
+ * ```ts
+ * const missing = new Left({ _tag: "Missing" } as const)
+ * missing.error._tag
+ * ```
  */
-export class Left<out E> {
+export class Left<out E, out Owned extends boolean = false> {
+  declare protected readonly ownership: Owned
   readonly _tag = 'Left' as const
   readonly error: E
 
+  /**
+   * Create a failure. The {@link left} helper also preserves literal tags.
+   *
+   * @param error - Failure to carry.
+   *
+   * @example
+   * ```ts
+   * new Left("missing")
+   * ```
+   */
   constructor(error: E) {
     this.error = error
   }
 
-  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
+  /**
+   * Delegate this failure to the enclosing generator. Each use gets its own iterator.
+   *
+   * @example
+   * ```ts
+   * either(function* () { return yield* left("missing") })
+   * ```
+   */
+  [Symbol.iterator](): Delegation & Iterator<Left<E, Owned>, never, unknown> {
     return new LeftIterator(this)
   }
 
@@ -112,30 +164,97 @@ export class Left<out E> {
     return 'Either.Left'
   }
 
+  /**
+   * Produce a plain envelope for JSON transport. Payloads with a `toJSON` method
+   * supply their own representation.
+   *
+   * @see {@link fromJSON}
+   *
+   * @example
+   * ```ts
+   * left("missing").toJSON() // { _tag: "Left", error: "missing" }
+   * ```
+   */
   toJSON(): SerializedLeft<SerializedPayload<E>> {
     return { _tag: 'Left', error: toSerializedPayload(this.error) }
   }
 
+  /**
+   * Use the error for string conversion and `NaN` for numeric or default conversion.
+   *
+   * @param hint - Conversion requested by JavaScript.
+   *
+   * @example
+   * ```ts
+   * String(left("missing")) // "missing"
+   * ```
+   */
   [Symbol.toPrimitive](hint: 'string' | 'number' | 'default'): string | number {
     return hint === 'string' ? String(this.error) : Number.NaN
   }
 }
 
 /**
- * The success branch of an {@link Either}.
+ * The success branch of an {@link Either}. Delegation delivers its value.
  *
- * @typeParam A - The success type.
+ * @typeParam A - Success payload.
+ *
+ * @example
+ * ```ts
+ * const count = right(2)
+ * count.value // 2
+ * ```
  */
 export interface Right<out A> {
   readonly _tag: 'Right'
   readonly value: A
+  /**
+   * Return the payload to `yield*` without emitting any items.
+   *
+   * @example
+   * ```ts
+   * either(function* () { return (yield* right(2)) + 1 })
+   * ```
+   */
   [Symbol.iterator](): Delegation & Iterator<never, A, unknown>
   readonly [Symbol.toStringTag]: string
+  /**
+   * Produce a plain envelope for JSON transport. Payloads with a `toJSON` method
+   * supply their own representation.
+   *
+   * @see {@link fromJSON}
+   *
+   * @example
+   * ```ts
+   * right(42).toJSON() // { _tag: "Right", value: 42 }
+   * ```
+   */
   toJSON(): SerializedRight<SerializedPayload<A>>
+  /**
+   * Convert the payload to text for a string hint. Other hints return the payload,
+   * which must be primitive for JavaScript coercion to succeed.
+   *
+   * @param hint - Conversion requested by JavaScript.
+   *
+   * @example
+   * ```ts
+   * String(right(42)) // "42"
+   * ```
+   */
   [Symbol.toPrimitive](hint: 'string' | 'number' | 'default'): string | A
 }
 
 // Only the iterator protocol sees next and done. Reuse the outcome itself.
+/**
+ * Create a success. The {@link right} helper constructs the same class.
+ *
+ * @param value - Payload to store without awaiting it.
+ *
+ * @example
+ * ```ts
+ * new Right(42).value // 42
+ * ```
+ */
 export const Right: new <A>(value: A) => Right<A> = class Right<A> {
   readonly _tag = 'Right' as const
   readonly value: A
@@ -171,27 +290,47 @@ export const Right: new <A>(value: A) => Right<A> = class Right<A> {
 }
 
 /**
- * Constructs a {@link Left} (error) value.
- * @param e - The error.
+ * Create a failure, preserving literal tags for narrowing and recovery.
+ *
+ * @param e - Failure payload.
+ *
+ * @example
+ * ```ts
+ * const denied = left({ _tag: "Denied", id: 7 })
+ * denied.error._tag // "Denied"
+ * ```
  */
 export function left<const E>(e: E): Left<E> {
   return new Left(e)
 }
 
 /**
- * Constructs a {@link Right} (success) value.
- * @param a - The success value.
+ * Wrap a success without awaiting promises or flattening nested outcomes.
+ *
+ * @param a - Value to store.
+ *
+ * @example
+ * ```ts
+ * const pending = Promise.resolve(7)
+ * right(pending).value === pending // true
+ * ```
  */
 export function right<A>(a: A): Right<A> {
   return new Right(a)
 }
 
 /**
- * Rehydrates a serialized {@link Either} into a {@link Left} or {@link Right}.
+ * Restore delegation to a trusted serialized outcome. Payloads stay as supplied.
+ * For untrusted input use `eitherSchema` from `@big-time/yeet/schema`.
  *
- * Use {@link eitherSchema} when the input comes from an untrusted source.
+ * @param value - Plain Left or Right envelope.
  *
- * @param value - The serialized either value to rehydrate.
+ * @see {@link isSerializedEither}
+ *
+ * @example
+ * ```ts
+ * const count = fromJSON({ _tag: "Right", value: 7 })
+ * ```
  */
 export function fromJSON<E = never, A = never>(
   value: SerializedEither<E, A>,
@@ -204,13 +343,17 @@ export function fromJSON<E = never, A = never>(
 }
 
 /**
- * Checks whether an unknown value is exactly the serialized {@link Either}
- * envelope.
+ * Check only the outer transport shape, including its exact set of keys.
+ * Validate the payload separately before relying on its contents.
  *
- * This intentionally validates only the outer transport shape. Use
- * {@link eitherSchema} to validate nested payloads too.
+ * @param value - Unknown input.
  *
- * @param value - The unknown value to test.
+ * @see {@link fromJSON}
+ *
+ * @example
+ * ```ts
+ * isSerializedEither({ _tag: "Left", error: "offline" }) // true
+ * ```
  */
 export function isSerializedEither(
   value: unknown,
@@ -248,8 +391,15 @@ export type InferA<T> =
 type DirectValue<T> = T extends Right<infer A> ? A : never
 
 /**
- * Narrows an `Either<E, A>` to `Left<E>`.
- * @param value - The value to test.
+ * Narrow an outcome to its failure branch.
+ *
+ * @param value - Live outcome to inspect.
+ *
+ * @example
+ * ```ts
+ * const results = [left("offline"), right(1)]
+ * results.filter(isLeft).map(r => r.error)
+ * ```
  */
 export function isLeft<E, A>(value: Either<E, A>): value is Left<E> {
   try {
@@ -260,8 +410,15 @@ export function isLeft<E, A>(value: Either<E, A>): value is Left<E> {
 }
 
 /**
- * Narrows an `Either<E, A>` to `Right<A>`.
- * @param value - The value to test.
+ * Narrow an outcome to its success branch.
+ *
+ * @param value - Live outcome to inspect.
+ *
+ * @example
+ * ```ts
+ * const results = [left("offline"), right(1)]
+ * results.filter(isRight).map(r => r.value)
+ * ```
  */
 export function isRight<E, A>(value: Either<E, A>): value is Right<A> {
   try {
@@ -272,8 +429,15 @@ export function isRight<E, A>(value: Either<E, A>): value is Right<A> {
 }
 
 /**
- * A display label for an outcome: "Right", the error's tag, or the error
- * converted to a string. Inspect the error itself for typed control flow.
+ * Get a display label for an outcome. Success yields `"Right"`. Failures use
+ * the error tag when available, falling back to a string representation.
+ *
+ * @param outcome - Result to label for logs or diagnostics.
+ *
+ * @example
+ * ```ts
+ * outcomeTag(left({ _tag: "Busy" })) // "Busy"
+ * ```
  */
 export function outcomeTag(outcome: Either<unknown, unknown>): string {
   try {

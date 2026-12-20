@@ -6,8 +6,10 @@ import type {
   DirectError,
   DisposableResult,
   ScopeSignal,
+  ScopeDomainError,
+  ReleaseError,
 } from './async.ts'
-import type { Delegation, PlainReturn } from './iteration.ts'
+import type { Delegation, PlainReturn, ScopedStep } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft } from './async.ts'
@@ -23,6 +25,7 @@ import {
   type Leaf,
   AcquisitionIterator,
   driveBuilder,
+  driveAsyncBuilder,
   failedAcquisition,
   type Started,
   type ResourceRelease,
@@ -76,6 +79,17 @@ function start<E, A, R>(
 
 // A leaf suspends once. Keep only the pending operation per delegation,
 // including when two scopes are opening the same resource concurrently.
+/**
+ * Suspend a resource builder once while its owner opens a dependency.
+ *
+ * @param open - Pending acquisition for this delegation.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * const nested = resource(function* () { return yield* lease })
+ * ```
+ */
 class LeafIterator<E, A, R> implements Iterator<Open<E, R> | Leaf, A, unknown> {
   #pending: Open<E, R> | Leaf | undefined
   constructor(open: Open<E, R> | Leaf) {
@@ -89,20 +103,58 @@ class LeafIterator<E, A, R> implements Iterator<Open<E, R> | Leaf, A, unknown> {
   }
 }
 
-/** A lazy description. Each delegation creates a fresh iterator. */
+/**
+ * A lazy description of how to open a value and release it. Create one with
+ * `resource` and delegate it inside a resource builder or pass it to `s.acquire`.
+ *
+ * @typeParam E - Opening failures.
+ * @typeParam A - Value delivered to the owner.
+ * @typeParam R - Failures reported by typed releases.
+ *
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const lease = resource(() => new DisposableStack())
+ *   const stack = yield* s.acquire(lease)
+ * })
+ * ```
+ */
 export class Resource<out E, out A, out R = never> {
   readonly #source: Build<E, A, R> | Open<E, R> | Leaf
   constructor(source: Build<E, A, R> | Open<E, R> | Leaf) {
     this.#source = source
   }
 
-  /** Open once per owning scope, including concurrent requests for this description. */
+  /**
+   * Reuse one acquisition within an owning scope, even for concurrent requests.
+   * Keep the returned description and pass that same instance to each dependent.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* (s) {
+   *   const common = resource(() => new DisposableStack()).shared()
+   *   const pair = resource({ reader: common, writer: common })
+   *   const { reader, writer } = yield* s.acquire(pair)
+   *   console.log(reader === writer) // true
+   * })
+   * ```
+   */
   shared(): Resource<E, A, R> {
     return this.#source instanceof Shared
       ? this
       : new Resource<E, A, R>(new Shared(this))
   }
 
+  /**
+   * Delegate this description inside a synchronous resource builder. Each
+   * delegation creates a fresh iterator.
+   *
+   * @example
+   * ```ts
+   * const lease = resource(() => new DisposableStack())
+   * const nested = resource(function* () { return yield* lease })
+   * ```
+   */
   [Symbol.iterator](): Delegation & Iterator<Step<E, R>, A, unknown> {
     return typeof this.#source === 'function'
       ? compose(this.#source)
@@ -197,6 +249,17 @@ function reaches(from: Pending, target: Pending): boolean {
   return false
 }
 
+/**
+ * Coordinate concurrent requests for the same description within one owner.
+ *
+ * @param source - Description whose acquisition is shared.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * const common = lease.shared()
+ * ```
+ */
 class Shared {
   readonly #source: Description
   constructor(source: Description) {
@@ -213,7 +276,6 @@ class Shared {
     return { done: true, value: result.value }
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async -- reuse the pending result.
   join(
     scope: Scope,
     parent?: Pending,
@@ -245,6 +307,17 @@ class Shared {
   }
 }
 
+/**
+ * Open a group under one owner and rebuild its tuple or named result.
+ *
+ * @param inputs - Group of resource descriptions.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * const pair = resource([lease, lease])
+ * ```
+ */
 class Parallel {
   readonly #inputs: object
   constructor(inputs: object) {
@@ -259,7 +332,6 @@ class Parallel {
       ? keys.map((k) => Reflect.get(inputs, k) as Description)
       : Array.from(inputs as Description[])
     const results = await Promise.all(
-      // oxlint-disable-next-line typescript/promise-function-async -- open already observes rejection.
       sources.map((source) => Resource.open(scope, source, parent)),
     )
     const failure = scope.currentFailure()
@@ -274,15 +346,51 @@ export type OpenError<D> = D extends Resource<infer E, any, any> ? E : never
 export type CloseError<D> = D extends Resource<any, any, infer R> ? R : never
 export type ResourceValue<D> = D extends Resource<any, infer A, any> ? A : never
 
-/** Combine descriptions and synchronous Either guards in acquisition order. */
+/**
+ * Build a description from dependent resources and synchronous outcomes.
+ * Delegate each dependency in order. The acquiring scope owns all releases.
+ *
+ * @param build - Generator returning the value to expose to the caller.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * const configured = resource(function* () {
+ *   const stack = yield* lease
+ *   stack.defer(() => console.log("finished"))
+ *   return stack
+ * })
+ * ```
+ */
 export function resource<S extends Step<any, any>, A>(
   build: (signal: ScopeSignal) => Generator<S, A, unknown> & PlainReturn<A>,
 ): Resource<Errors<S>, Awaited<A>, Releases<S>>
-/** Acquire a disposable lazily using the owning scope's disposal stack. */
+/**
+ * Describe a native disposable. The owner calls its async or synchronous
+ * disposal method when the scope closes.
+ *
+ * @param factory - Creates a disposable or returns a failed outcome on acquisition.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * ```
+ */
 export function resource<const T extends DisposableResult>(
   factory: (signal: ScopeSignal) => Exclude<T, Generator> | PromiseLike<T>,
 ): Resource<AcquisitionError<T>, DelegatedValue<Awaited<T>>>
-/** Open independent descriptions concurrently in the same scope. */
+/**
+ * Open independent dependencies concurrently under one owner. Success
+ * preserves the input keys or tuple positions.
+ *
+ * @param inputs - Tuple or named group of descriptions.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * const pair = resource({ input: lease, output: lease })
+ * ```
+ */
 export function resource<
   const T extends object & { [K in keyof T]: Description },
 >(
@@ -292,12 +400,34 @@ export function resource<
   { -readonly [K in keyof T]: ResourceValue<T[K]> },
   CloseError<Member<T>>
 >
-/** Describe an acquisition with ordinary void cleanup. */
+/**
+ * Pair an opener with cleanup. Opening is deferred until acquisition.
+ * Use the options overload if cleanup can return a typed failure.
+ *
+ * @param open - Creates a value or returns an outcome, optionally asynchronously.
+ * @param close - Releases the original successful payload once.
+ *
+ * @example
+ * ```ts
+ * const controller = resource(() => new AbortController(), c => c.abort())
+ * ```
+ */
 export function resource<const T>(
   open: (signal: ScopeSignal) => T,
   close: (value: AcquiredValue<T>) => void | PromiseLike<void>,
 ): Resource<AcquisitionError<T>, DelegatedValue<Awaited<T>>>
-/** Preserve a typed cleanup error separately from acquisition errors. */
+/**
+ * Keep typed release failures visible through composition. A failed release
+ * can fail an otherwise successful scope or accompany an earlier failure.
+ *
+ * @param open - Creates the resource or returns a failed outcome.
+ * @param options - Supply a `release` callback returning an outcome.
+ *
+ * @example
+ * ```ts
+ * const lock = resource(() => "lease", { release: () => left("Lost") })
+ * ```
+ */
 export function resource<
   const T,
   const R extends Either<unknown, void> | PromiseLike<Either<unknown, void>>,
@@ -320,4 +450,34 @@ export function resource(
       ? (open as Build<unknown, unknown, unknown>)
       : { open: open as (signal: ScopeSignal) => unknown, close },
   )
+}
+
+type ScopedResource<E, A> = Resource<ScopeDomainError<E>, A, ReleaseError<E>>
+
+/**
+ * Build a resource with asynchronous steps owned by the acquiring scope.
+ * A spawned child can still fail the owner after the builder returns.
+ *
+ * @param build - Async generator receiving the owner. Delegate acquisition and spawn here.
+ *
+ * @example
+ * ```ts
+ * const connection = resource.scoped(async function* (owner) {
+ *   const socket = yield* owner.acquire(() => new DisposableStack())
+ *   yield* owner.spawn(() => right("ready"))
+ *   return socket
+ * })
+ * ```
+ */
+export function scopedResource<Eff extends ScopedStep, A>(
+  build: (
+    owner: ScopeSignal,
+  ) => AsyncGenerator<Eff, A, unknown> & PlainReturn<A>,
+): ScopedResource<DirectError<Eff>, A>
+export function scopedResource(
+  build: (owner: ScopeSignal) => AsyncGenerator<ScopedStep, unknown, unknown>,
+): Description {
+  return new Resource<unknown, unknown, unknown>({
+    acquire: (owner, parent) => driveAsyncBuilder(owner, build, parent),
+  })
 }

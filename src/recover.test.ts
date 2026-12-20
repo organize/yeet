@@ -116,7 +116,6 @@ it('retains both possible errors when the handler map is chosen dynamically', ()
 })
 
 it('delegates pending recovery and infers handler failures without re-dispatch', async () => {
-  // oxlint-disable-next-line typescript/promise-function-async -- test inferred sync and delegable return types.
   function load(input: Promise<Input>) {
     return recover(input, {
       Missing: async ({ id }) => (id ? right(id) : left({ _tag: 'Offline' })),
@@ -152,7 +151,6 @@ it('delegates pending recovery and infers handler failures without re-dispatch',
 })
 
 it('only suspends when the selected handler starts pending work', async () => {
-  // oxlint-disable-next-line typescript/promise-function-async -- test inferred sync and delegable return types.
   function choose(input: Input) {
     return recover(input, { Missing: async ({ id }) => right(id) })
   }

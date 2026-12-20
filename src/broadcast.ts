@@ -1,4 +1,4 @@
-import type { AsyncSequence, TaskReturn } from './iteration.ts'
+import type { AsyncSequence, TaskReturn, ScopedStep } from './iteration.ts'
 
 import {
   type Exit,
@@ -28,7 +28,7 @@ type Value<R> = R extends AsyncGenerator
 type ValidConsumer<F extends Consumer<any>> =
   Exclude<
     Extract<Awaited<ReturnType<F>>, AsyncGenerator>,
-    AsyncGenerator<Either<any, any>>
+    AsyncGenerator<ScopedStep>
   > extends never
     ? TaskReturn<ReturnType<F>>
     : never
@@ -147,7 +147,7 @@ export async function broadcast<T>(
         ) {
           delegated = true
           return drive(
-            result as AsyncGenerator<Either<any, any>, unknown, unknown>,
+            result as AsyncGenerator<ScopedStep, unknown, unknown>,
             child,
             retire,
           )
@@ -178,7 +178,8 @@ export async function broadcast<T>(
     },
   )
   const acquired = await ownership[Symbol.asyncIterator]().next()
-  if (!acquired.done) return acquired.value
+  // This internal acquisition has void cleanup. Keep the original failure.
+  if (!acquired.done) return acquired.value as Left<unknown, any>
 
   tasks[keys.length] = async (child) => {
     const signal = AbortSignal.any([child, stopped.signal])
@@ -227,7 +228,7 @@ export async function broadcast<T>(
 }
 
 async function* drive(
-  generator: AsyncGenerator<Either<any, any>, unknown, unknown>,
+  generator: AsyncGenerator<ScopedStep, unknown, unknown>,
   child: ScopeSignal,
   retire: () => void,
 ) {

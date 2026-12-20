@@ -116,7 +116,6 @@ const asyncSourceEach: EachScenario = {
 const earlyBreakEach: EachScenario = {
   source: () => [0, 1, 2, 3, 4, 5, 6, 7],
   concurrency: 4,
-  // oxlint-disable-next-line typescript/promise-function-async
   task: (item, signal) => (item === 0 ? right(item) : waitForEachAbort(signal)),
   limit: 1,
 }
@@ -322,7 +321,6 @@ async function yeetResources(
     for (let index = 0; index < scenario.count; index++) {
       yield* signal.acquire(
         // Preserve the synchronous acquisition benchmark case.
-        // oxlint-disable-next-line typescript/promise-function-async
         () => openBenchResource(scenario.timing, index),
         releaseBenchResource,
       )
@@ -497,10 +495,7 @@ async function* manualEachIterator(
     await refill()
     while (active.size > 0) {
       const completion = await Promise.race(
-        [...active.values()].map(
-          // oxlint-disable-next-line typescript/promise-function-async
-          ({ promise }) => promise,
-        ),
+        [...active.values()].map(({ promise }) => promise),
       )
       active.delete(completion.index)
       yield completion
@@ -509,18 +504,12 @@ async function* manualEachIterator(
   } finally {
     const reason = forkEachStopped
     for (const { controller } of active.values()) controller.abort(reason)
-    await Promise.allSettled(
-      [...active.values()].map(
-        // oxlint-disable-next-line typescript/promise-function-async
-        ({ promise }) => promise,
-      ),
-    )
+    await Promise.allSettled([...active.values()].map(({ promise }) => promise))
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     if (!sourceDone) await source.return?.(reason)
   }
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
 function manualFirst(
   tasks: readonly Candidate[],
 ): Promise<Either<unknown, unknown>> {
@@ -576,7 +565,6 @@ function manualFirst(
   })
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
 function waitForAbort(
   signal: AbortSignal,
 ): Promise<Either<'Cancelled', never>> {
@@ -589,7 +577,6 @@ function waitForAbort(
   })
 }
 
-// oxlint-disable-next-line typescript/promise-function-async
 function waitForEachAbort(
   signal: AbortSignal,
 ): Promise<Either<'Cancelled', never>> {

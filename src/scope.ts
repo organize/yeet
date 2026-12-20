@@ -1,4 +1,5 @@
-import type { PlainReturn } from './iteration.ts'
+import type { PlainReturn, ScopedStep } from './iteration.ts'
+import type { Pending } from './resource.ts'
 
 import {
   type Aborted,
@@ -32,7 +33,11 @@ import {
   withSuppressed,
 } from './scope-cleanup.ts'
 import { forkGroup } from './scope-group.ts'
-import { acquireResource, type ResourceStack } from './scope-resource.ts'
+import {
+  acquireResource,
+  acquireDependency,
+  type ResourceStack,
+} from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
@@ -54,6 +59,17 @@ type OwnedSignal = AbortSignal & { [operation]?: (key: Operation) => unknown }
 
 // Use one hidden resolver per native signal. The shared getters bind only
 // the methods the caller reads and keep detached calls tied to their owner.
+/**
+ * Own the cancellation, child joins and release stack of one `scoped` call.
+ *
+ * @param parent - Optional source of cancellation.
+ * @param trace - Optional diagnostic operation for this scope.
+ *
+ * @example
+ * ```ts
+ * await scoped(async function* (s) { return yield* s.fork(() => right(1)) })
+ * ```
+ */
 export class Scope {
   static #signalPrototype: object | undefined
   #operations: BoundOperations | undefined
@@ -125,6 +141,23 @@ export class Scope {
     forkEach: (scope: Scope) => forkEach.bind(null, scope),
   } satisfies Record<Operation, (scope: Scope) => unknown>
 
+  // Each shared opening can wait on different dependencies after an
+  // await. Carry its place in the wait graph without ambient context.
+  builderSignal(parent: Pending): ScopeSignal {
+    const signal = AbortSignal.any([this.signal]) as ScopeSignal
+    const clock = clockOf(this.signal)
+    if (clock) bindClock(signal, clock)
+    this.trace?.bind(signal)
+    Object.defineProperty(signal, operation, {
+      value: this.#operation.bind(this),
+    })
+    Object.setPrototypeOf(signal, Scope.#signalPrototype!)
+    Object.defineProperty(signal, 'acquire', {
+      value: acquireDependency.bind(null, this, parent),
+    })
+    return signal
+  }
+
   #operation(key: Operation) {
     if (!Object.hasOwn(Scope.#bind, key)) return undefined
     this.#operations ??= Object.create(null) as BoundOperations
@@ -143,7 +176,6 @@ export class Scope {
     return Object.freeze(prototype)
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
   #broadcast(
     source: Parameters<typeof broadcast>[1],
     consumers: Parameters<typeof broadcast>[2],
@@ -152,7 +184,6 @@ export class Scope {
     const trace = this.trace?.child('broadcast')
     return delegable(
       this.startScopedTask(
-        // oxlint-disable-next-line typescript/promise-function-async
         (child: ScopeSignal) =>
           broadcast(child, source, consumers, options, trace),
         trace,
@@ -208,7 +239,6 @@ export class Scope {
   // The driver must join next() even if cancellation wins. Order its
   // settlement reaction against a single failure microtask, without
   // retaining a Promise.race reaction for every yield in a long-lived scope.
-  // oxlint-disable-next-line typescript/promise-function-async
   waitForStep<T>(pending: Promise<T>): Promise<T | Left<any>> {
     this.#observingStep = true
     const finish = (this.#finishStep ??= this.#settleStep.bind(this))
@@ -228,7 +258,6 @@ export class Scope {
     }
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
   close(): Promise<Left<any> | undefined> {
     if (this.#closePromise) return this.#closePromise
     this.closing = true
@@ -387,11 +416,9 @@ export class Scope {
         }
       }),
     )
-    // oxlint-disable-next-line typescript/promise-function-async
     return { join: () => outcome }
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async
   #forkScopedTask<E, A>(task: ScopeTask<E, A>): OutcomePromise<Exit<E, A>> {
     return delegable(
       this.startScopedTask(task, this.trace?.task('fork', task)).promise,
@@ -464,32 +491,77 @@ export class Scope {
   }
 }
 
-/** Run an async generator with child ownership, cancellation and joined cleanup.
- * Even a body with no yields can fail during selection or scope teardown.
+/**
+ * Run a generator that owns children and resources. The exit is available
+ * after unfinished children stop, all children join and cleanup runs in
+ * reverse order. Cleanup can turn success into failure.
+ *
+ * @param body - Async generator receiving the scope’s cancellation signal.
+ *
+ * @example
+ * ```ts
+ * const exit = await scoped(async function* (s) {
+ *   const stack = yield* s.acquire(() => new DisposableStack())
+ *   stack.defer(() => console.log("closed"))
+ *   return 42
+ * })
+ * ```
  */
-function scoped<Eff extends Either<any, any>, Ret>(
+function scoped<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
-function scoped<Eff extends Either<any, any>, Ret>(
+/**
+ * Link a scope to external cancellation. Aborting the parent requests
+ * shutdown. Work that ignores cancellation can delay the exit.
+ *
+ * @param parent - Signal whose cancellation stops this scope.
+ * @param body - Async generator receiving the scope’s cancellation signal.
+ *
+ * @example
+ * ```ts
+ * const parent = new AbortController()
+ * const pending = scoped(parent.signal, async function* (s) {
+ *   const stack = yield* s.acquire(() => new DisposableStack())
+ *   stack.defer(() => console.log("closed"))
+ *   return 42
+ * })
+ * parent.abort("closed")
+ * const exit = await pending
+ * ```
+ */
+function scoped<Eff extends ScopedStep, Ret>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
-// oxlint-disable-next-line typescript/promise-function-async
-function scoped<Eff extends Either<any, any>, Ret>(
+function scoped<Eff extends ScopedStep, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
 ): Promise<Either<any, any>> {
   return delegable(runScope(parentOrBody, body))
 }
 
+/**
+ * Own child tasks and resources for one async generator. The result includes
+ * failures from the body, children and cleanup.
+ *
+ * @param parent - Optional first argument linking cancellation to another signal.
+ * @param body - Async generator receiving the owner signal.
+ *
+ * @example
+ * ```ts
+ * const result = await scoped(async function* (s) {
+ *   const child = yield* s.spawn(() => right(3))
+ *   return yield* child.join()
+ * })
+ * ```
+ */
 const scopedWithObserver: typeof scoped = /* @__PURE__ */ withObserver(
   scoped,
   runScope,
 )
 export { scopedWithObserver as scoped }
 
-// oxlint-disable-next-line typescript/promise-function-async
-function runScope<Eff extends Either<any, any>, Ret>(
+function runScope<Eff extends ScopedStep, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
 ): Promise<Either<any, any>> {
