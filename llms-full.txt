@@ -145,7 +145,9 @@ Sequential `either` takes no context.
 Use `deadline({ ms, signal }, body)` for a budget and
 `retry({ attempts: 3, on: ['Busy'], signal }, body)` for a fresh scope per
 attempt. An expired deadline returns Timeout. Pass the deadline signal into
-retry to bound all attempts together.
+retry to bound all attempts together. Deadline `ms`, retry `backoffMs` and
+scheduled `sleep` accept milliseconds or a Temporal.Duration that totals
+whole milliseconds. Timeout.ms and virtual timestamps remain numbers.
 
 ```ts
 const result = await scoped(parent, async function* (signal) {
@@ -225,9 +227,9 @@ Sequential `either` and generator callbacks in `consume` cannot own
 and inspect its joined outcome.
 
 For a release returning an Either, use `yield* signal.acquire(open, { release: close })`.
-A release failure can be primary or suppressed. In exit schemas, include
-the release tag in `error` and supply a `suppressed` schema for secondary
-release errors. Keep the two-function form for void cleanup.
+A release failure can be primary or suppressed. Declare it once with
+`exitSchema({ error: DomainError, release: CloseFailed })`. The wire field
+stays `suppressed`. Keep the two-function form for void cleanup.
 
 Use `yield* signal.acquire(factory, release)` for resources owned by the
 remaining scope. The factory is lazy, receives the owning
@@ -529,8 +531,12 @@ const ExitValue  = exitSchema({ error: ApiError, value: User })             // -
 ```
 
 Nested schemas are optional; without them the outer `{ _tag, error | value }` envelope is validated and the payload stays `unknown`.
-For `Exit`, omitting the domain `error` schema accepts only yeet's built-in
+For `Exit`, omitting both `error` and `release` accepts only yeet's built-in
 `Aborted`, `Rejected`, and `Suppressed` error payloads.
+
+JSON omits undefined payloads. A tag-only Right decodes as right(undefined).
+An explicit null stays null. Supplied validators receive undefined for
+omitted payloads and can still require a value.
 
 ## Diagnostics
 
@@ -545,13 +551,19 @@ to follow primary failures and inspect failed releases per root.
 ## Testing
 
 Import schedule and checkSchedules from `@big-time/yeet/testing`.
-Pass an async scenario receiving { gate, signal, abort }. Create fresh
-state per run. checkSchedules(scenario, check) explores explicit gate
-orders. The check returns an Either or a promise of one. A violation
-carries error, outcome, runs and replay. Use schedule(scenario, { replay,
-trace: true }) for a timeline. Real timers and I/O are outside the model.
+Create fresh state per run. A scenario receives gate, choose, sleep, now,
+signal and abort. Only controlled work participates. Real timers and I/O
+are outside the model. checkSchedules(scenario, check) takes a check that
+returns an Either or a promise of one. A Left reports a violation.
+Unseeded search tries default decisions, single changes, pairs and so on.
+Choices are independent. maxFaults limits non-default choose answers only.
+Set maxFaults: 1 for the 0.13 answer budget. A partial search returns Limit.
 Add seed to sample schedules and shrink: true to minimize the first failure.
 With generate(random) and smaller(input), save both input and replay.
+Use schedule(scenario, { replay: violation, trace: true }) for strict replay.
+Set maxContrasts to spend extra runs looking for a passing alternative.
+Replay violation.contrast?.passing when present. Pass the two traced runs
+to formatTrace(failedRun, passedRun) to compare their timelines.
 
 ## Build-time transform
 

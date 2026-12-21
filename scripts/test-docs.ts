@@ -123,6 +123,11 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  childOwnership: `
+${snippets('docs/architecture.md')('const job = parent.fork')}
+type DirectJam = Check<Same<Extract<y.InferE<typeof answer>,{_tag:'Jammed'}>,never>>
+assert.deepEqual(answer,y.right(2))
+`,
   nativeOwnership: `
 import { attempt, scoped, either, type ScopeSignal } from '@big-time/yeet'
 const events: string[] = []

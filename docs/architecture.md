@@ -104,6 +104,40 @@ child received. Explicit casts and manual iteration can also bypass
 the check. [Choose a lifetime](concurrency.md#keep-the-owner-visible)
 before deciding which failures to handle.
 
+### Which signal owns the failure?
+
+A child can accidentally close over its parent's signal. The following
+experiment changes just the receiver of `acquire`. With the code as written,
+the child closes its lease before the recovery handler runs.
+
+```ts
+import { left, recover, right, scoped } from '@big-time/yeet'
+
+const answer = await scoped(async function* (parent) {
+  const job = parent.fork(async function* (child) {
+    yield* child.acquire(() => 1, { release: () => left({ _tag: 'Jammed' }) })
+    return 1
+  })
+  return yield* recover(job, { Jammed: () => right(2) })
+})
+```
+
+| Receiver inside the child | Order                                      | Parent result  |
+| ------------------------- | ------------------------------------------ | -------------- |
+| `child.acquire`           | Release fails, handler runs, parent gets 2 | `Right(2)`     |
+| `parent.acquire`          | Parent gets 1, then its own release fails  | `Left(Jammed)` |
+
+In 0.14 TypeScript excludes a **direct** `Jammed` from the parent's result
+in both versions. It can still occur inside `Suppressed`. The second row
+exposes a gap between the inferred type and the actual owner. Calling
+`parent.spawn` inside the child can likewise attach a monitor failure to
+the parent without its type reflecting that failure.
+
+For a child-owned lease, extract the task outside the parent closure and
+use the signal passed to the task. For a shared lease, acquire it in the
+parent body and pass the handle to the child. In both cases the generator
+that delegates acquisition also owns the eventual release.
+
 ## Who should close the press?
 
 These probes run on Node and Bun in [native-ownership.test.ts](../src/native-ownership.test.ts).
