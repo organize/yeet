@@ -110,9 +110,10 @@ signals cancellation and allows a bounded drain of cooperative work.
 Set `maxContrasts` to spend a separate budget on the first violation.
 The default is zero. After any shrinking, Yeet keeps the same input and
 tries changing one decision, starting at the end so the longest shared
-prefix wins. It checks the prefix strictly. After the change it follows
-each original selection at the same position if still enabled, falling
-back to the default. Later decisions can change or disappear.
+prefix wins. It checks the prefix strictly. After the change it prefers
+the earliest original selection still enabled, falling back to the default.
+If a detour adds a gate before a retry, the retry can still get its saved
+answer. A new call to `choose` can change the numbering of later answers.
 
 The first passing check gives you `contrast.passing`. Its `index` marks
 the fork. Pass the whole object to `schedule` as `replay` to trace that
@@ -265,7 +266,10 @@ input after its controls. The check can also read it as its third argument,
 after the outcome and schedule. Treat inputs as immutable. Pass a violation,
 its `original`, or just `{ input, replay }` to restore the case. Persist that
 pair when the input is JSON-safe. Replay checks timer deadlines as well as
-enabled choices. Shrinking can move a timer and records its new due time.
+enabled choices. When trying a smaller input, Yeet follows the same order
+of preferences as a passing comparison. A removed gate no longer blocks
+later preferences. A timer can move, so Yeet matches its occurrence and
+records the new due time for strict replay.
 
 `smaller` supplies simpler inputs, in preference order. The search retries
 inputs and schedule edits until none preserves the failure or it reaches

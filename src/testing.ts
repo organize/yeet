@@ -269,9 +269,34 @@ type Execute<E, T, P> = (
 ) => Promise<Trial<E, T, P>>
 
 // A smaller input can move a timer. Prefer the same timer occurrence,
-// then save the actual new timestamp for strict replay.
+// then save the actual new timestamp for strict replay. Keep the suffix
+// distinct from a gate named "sleep timer".
 function preference(name: string) {
-  return name.replace(/ at [0-9]+ms$/, '')
+  return name.replace(/ at [0-9]+ms$/, ' at')
+}
+
+function priorities(decisions: readonly Decision[]) {
+  const ranks = new Map<string, number>()
+  decisions.forEach(({ selected }, i) => ranks.set(preference(selected), i))
+  return ranks
+}
+
+// Prefer the earliest saved occurrence still enabled. One ranking serves
+// all trials, including each attempt to drop a single preference.
+function follow(ranks: ReadonlyMap<string, number>, omit = -1): Choose {
+  return (enabled) => {
+    if (enabled.length === 1) return enabled[0]!
+    let best = enabled[0]!
+    let rank = Infinity
+    for (const name of enabled) {
+      const position = ranks.get(preference(name))
+      if (position !== undefined && position !== omit && position < rank) {
+        best = name
+        rank = position
+      }
+    }
+    return best
+  }
 }
 
 // Delete preferences, never decisions. Each candidate rediscovers the gates
@@ -287,13 +312,16 @@ async function minimize<E, T, P>(
   let current = original
   let shrinkRuns = 0
   function* candidates() {
-    const choices = current.replay.decisions
-      .filter((d) => d.selected !== d.enabled[0])
-      .map((d) => preference(d.selected))
-    if (smaller)
-      for (const value of smaller(current.input)) yield { value, choices }
-    for (let i = 0; i < choices.length; i++)
-      yield { value: current.input, choices: choices.toSpliced(i, 1) }
+    const { decisions } = current.replay
+    if (smaller) {
+      const choose = follow(priorities(decisions))
+      for (const value of smaller(current.input)) yield { value, choose }
+    }
+    const choices = priorities(
+      decisions.filter((d) => d.selected !== d.enabled[0]),
+    )
+    for (let i = 0; i < choices.size; i++)
+      yield { value: current.input, choose: follow(choices, i) }
   }
   search: for (;;) {
     for (const candidate of candidates()) {
@@ -306,17 +334,7 @@ async function minimize<E, T, P>(
           shrinkLimitReached: true,
         }
       shrinkRuns++
-      let i = 0
-      const trial = await execute(candidate.value, (enabled) => {
-        const preferred = candidate.choices[i]
-        const match =
-          preferred && enabled.find((name) => preference(name) === preferred)
-        if (match) {
-          i++
-          return match
-        }
-        return enabled[0]!
-      })
+      const trial = await execute(candidate.value, candidate.choose)
       if (trial._tag === 'Left') {
         // Only a completed run can replace the known counterexample.
         if (trial.error._tag === 'Blocked' || trial.error._tag === 'Limit')
@@ -346,10 +364,7 @@ async function contrast<E, T, P>(
   budget: number,
 ): Promise<Contrast<T, P>> {
   let runs = 0
-  const follow: Choose = (enabled, i) => {
-    const previous = decisions[i]?.selected
-    return previous && enabled.includes(previous) ? previous : enabled[0]!
-  }
+  const choose = follow(priorities(decisions))
   for (let index = decisions.length - 1; index >= 0; index--) {
     const { enabled, selected } = decisions[index]!
     for (const other of enabled) {
@@ -358,7 +373,7 @@ async function contrast<E, T, P>(
       runs++
       const path = [...decisions.slice(0, index), { enabled, selected: other }]
       try {
-        const trial = await execute(input, follow, path)
+        const trial = await execute(input, choose, path)
         if (trial._tag === 'Left')
           return { runs, limitReached: false, stopped: trial.error }
         if (!('error' in trial.value))

@@ -462,3 +462,56 @@ it('keeps later non-default answers when an earlier choice changes', async () =>
     },
   })
 })
+
+it('keeps a later race when a smaller input removes an earlier preferred gate', async () => {
+  const scenario = async ({ gate }: Controls, extra: boolean) => {
+    if (extra) await Promise.all([gate('a'), gate('b')])
+    const order: string[] = []
+    await Promise.all(
+      ['read', 'write'].map(async (name) => {
+        await gate(name)
+        order.push(name)
+      }),
+    )
+    return order[0]
+  }
+  const found = await checkSchedules(
+    scenario,
+    (first) => (first === 'write' ? left('stale') : right(undefined)),
+    {
+      seed: 1,
+      maxShrinks: 1,
+      generate: () => true,
+      smaller: (extra) => (extra ? [false] : []),
+      shrink: true,
+      maxRuns: 1,
+    },
+  )
+  expect(found).toMatchObject({
+    error: {
+      _tag: 'Violation',
+      input: false,
+      original: { input: true },
+      outcome: 'write',
+    },
+  })
+})
+
+it('keeps a later answer when a contrast adds a gate before it', async () => {
+  const scenario = async ({ choose, gate }: Controls) => {
+    const fast = await choose(false, true)
+    if (!fast) await gate('detour')
+    return { fast, lost: await choose(false, true) }
+  }
+  const found = await checkSchedules(
+    scenario,
+    ({ fast, lost }) => (!fast && lost ? right(undefined) : left('miss')),
+    { seed: 5, maxRuns: 1, maxContrasts: 2 },
+  )
+  expect(found).toMatchObject({
+    error: {
+      outcome: { fast: true, lost: true },
+      contrast: { passing: { index: 0, outcome: { fast: false, lost: true } } },
+    },
+  })
+})

@@ -423,3 +423,31 @@ it('rejects invalid choice budgets before the scenario runs', async () => {
     })
   }
 })
+
+it('distinguishes a moving sleep timer from a gate with the same label', async () => {
+  const report = await checkSchedules(
+    async ({ gate, sleep, now }, ms) => {
+      const read = gate('sleep timer').then(now)
+      await sleep(ms)
+      return read
+    },
+    (at) => (at > 0 ? left('late') : right(undefined)),
+    {
+      seed: 5,
+      maxRuns: 1,
+      generate: () => 10,
+      smaller: (ms) => (ms > 1 ? [1] : []),
+      shrink: true,
+      maxContrasts: 1,
+    },
+  )
+  expect(report).toMatchObject({
+    error: {
+      _tag: 'Violation',
+      input: 1,
+      outcome: 1,
+      original: { input: 10, outcome: 10 },
+      contrast: { passing: { input: 1, outcome: 0, index: 0 } },
+    },
+  })
+})
