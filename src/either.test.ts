@@ -483,7 +483,7 @@ describe('serialization schemas', () => {
             _tag: { enum: ['Left'] },
             error: {},
           },
-          required: ['_tag', 'error'],
+          required: ['_tag'],
           additionalProperties: false,
         },
         {
@@ -505,7 +505,7 @@ describe('serialization schemas', () => {
             _tag: { enum: ['Left'] },
             error: {},
           },
-          required: ['_tag', 'error'],
+          required: ['_tag'],
           additionalProperties: false,
         },
         {

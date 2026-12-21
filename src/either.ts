@@ -35,8 +35,15 @@ export type SerializedRight<out A> = {
   readonly value: A
 }
 
-/** The JSON representation of an {@link Either}. */
-export type SerializedEither<E, A> = SerializedLeft<E> | SerializedRight<A>
+type EmptyLeft = { readonly _tag: 'Left'; readonly error?: never }
+type EmptyRight = { readonly _tag: 'Right'; readonly value?: never }
+
+/** JSON omits the payload key when the branch carries undefined or void. */
+export type SerializedEither<E, A> =
+  | SerializedLeft<E>
+  | SerializedRight<A>
+  | (undefined extends E ? EmptyLeft : never)
+  | (undefined extends A ? EmptyRight : never)
 
 /**
  * Recognize a live Yeet outcome. Serialized envelopes remain plain data.
@@ -319,8 +326,15 @@ export function right<A>(a: A): Right<A> {
   return new Right(a)
 }
 
+/** Restore a tag-only envelope produced by JSON.stringify. */
+export function fromJSON<T extends EmptyLeft | EmptyRight>(
+  value: T,
+): Either<
+  Rejected | (T extends EmptyLeft ? undefined : never),
+  T extends EmptyRight ? undefined : never
+>
 /**
- * Restore delegation to a trusted serialized outcome. Payloads stay as supplied.
+ * Restore delegation to a trusted serialized outcome. An omitted payload becomes `undefined`.
  * For untrusted input use `eitherSchema` from `@big-time/yeet/schema`.
  *
  * @param value - Plain Left or Right envelope.
@@ -334,16 +348,21 @@ export function right<A>(a: A): Right<A> {
  */
 export function fromJSON<E = never, A = never>(
   value: SerializedEither<E, A>,
-): Either<E | Rejected, A> {
+): Either<E | Rejected, A>
+export function fromJSON(
+  value: SerializedEither<unknown, unknown>,
+): Either<unknown, unknown> {
   try {
-    return value._tag === 'Left' ? left(value.error) : right(value.value)
+    return value._tag === 'Left'
+      ? left(Object.hasOwn(value, 'error') ? value.error : undefined)
+      : right(Object.hasOwn(value, 'value') ? value.value : undefined)
   } catch (cause) {
     return left({ _tag: 'Rejected', cause })
   }
 }
 
 /**
- * Check only the outer transport shape, including its exact set of keys.
+ * Check the tag and optional payload key, rejecting extra fields.
  * Validate the payload separately before relying on its contents.
  *
  * @param value - Unknown input.
@@ -513,9 +532,8 @@ function hasOnlySerializedKeys(
 ): boolean {
   const keys = Object.keys(value)
   return (
-    keys.length === 2 &&
-    Object.prototype.hasOwnProperty.call(value, '_tag') &&
-    Object.prototype.hasOwnProperty.call(value, payloadKey)
+    keys.includes('_tag') &&
+    (keys.length === 1 || (keys.length === 2 && keys.includes(payloadKey)))
   )
 }
 

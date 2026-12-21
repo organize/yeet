@@ -47,6 +47,24 @@ left(new NotFound('User not found')).toJSON()
 // inferred: SerializedLeft<{ _tag: "NotFound"; message: string }>
 ```
 
+### Sending a void result
+
+A successful write often returns `void`. JSON drops object properties whose
+value is `undefined`, so `JSON.stringify(right(undefined))` produces
+`{"_tag":"Right"}`. Decoding restores `right(undefined)`. An explicit
+`null` stays `null`. The same convention applies to `Left.error`,
+`Aborted.reason` and `Rejected.cause`, including nested cleanup failures.
+
+A payload schema receives `undefined` for an omitted field. It can accept
+that value, provide a default or reject it at the field's path. For example,
+`exitSchema({ value: z.void() })` accepts a tag-only success and
+`exitSchema({ value: z.number() })` rejects it. A domain failure in an exit
+still needs an `error` schema. The `suppressed` array remains required.
+
+Generated JSON Schema allows omitted unconstrained payloads. It conservatively
+requires fields with a supplied validator because Standard Schema doesn't
+declare whether a validator accepts `undefined`.
+
 ## Hydrating trusted JSON
 
 For trusted values that already have the serialized shape, `fromJSON` hydrates

@@ -457,14 +457,12 @@ function validateSerialized<E, A>(
   }
 
   if (value._tag === 'Left') {
-    if (!('error' in value)) return failure('Expected Left.error', ['error'])
-
     const unexpected = unexpectedProperty(value, 'error')
     if (unexpected !== undefined) {
       return failure('Unexpected serialized Either property', [unexpected])
     }
 
-    const result = validateInner(options.error, value.error, 'error')
+    const result = validateInner(options.error, value, 'error')
     if (hydrate) {
       if (isPromiseLike(result)) return result.then(finishLeftHydrated<E, A>)
       return finishLeftHydrated<E, A>(result)
@@ -475,14 +473,12 @@ function validateSerialized<E, A>(
   }
 
   if (value._tag === 'Right') {
-    if (!('value' in value)) return failure('Expected Right.value', ['value'])
-
     const unexpected = unexpectedProperty(value, 'value')
     if (unexpected !== undefined) {
       return failure('Unexpected serialized Either property', [unexpected])
     }
 
-    const result = validateInner(options.value, value.value, 'value')
+    const result = validateInner(options.value, value, 'value')
     if (hydrate) {
       if (isPromiseLike(result)) return result.then(finishRightHydrated<E, A>)
       return finishRightHydrated<E, A>(result)
@@ -502,15 +498,12 @@ function validateExitError<E, Reason, Cause, Release>(
   | StandardSchemaResult<ExitError<E, Reason, Cause, Release>>
   | Promise<StandardSchemaResult<ExitError<E, Reason, Cause, Release>>> {
   if (isSerializedCandidate(value) && value._tag === 'Aborted') {
-    if (!('reason' in value))
-      return failure('Expected Aborted.reason', ['reason'])
-
     const unexpected = unexpectedProperty(value, 'reason')
     if (unexpected !== undefined) {
       return failure('Unexpected Exit error property', [unexpected])
     }
 
-    const result = validateInner(options.reason, value.reason, 'reason')
+    const result = validateInner(options.reason, value, 'reason')
     if (isPromiseLike(result)) return result.then(finishAborted<Reason>)
     return finishAborted(result)
   }
@@ -520,9 +513,7 @@ function validateExitError<E, Reason, Cause, Release>(
   }
 
   if (isSerializedCandidate(value) && value._tag === 'Suppressed') {
-    if (!('error' in value))
-      return failure('Expected Suppressed.error', ['error'])
-    if (!('suppressed' in value)) {
+    if (!Object.hasOwn(value, 'suppressed')) {
       return failure('Expected Suppressed.suppressed', ['suppressed'])
     }
 
@@ -536,7 +527,10 @@ function validateExitError<E, Reason, Cause, Release>(
       return failure('Expected Suppressed.suppressed array', ['suppressed'])
     }
 
-    const primary = validateExitError(value.error, options)
+    const primary = validateExitError(
+      Object.hasOwn(value, 'error') ? value.error : undefined,
+      options,
+    )
     const suppressed = validateCleanupList(entries, options)
     if (isPromiseLike(primary) || isPromiseLike(suppressed)) {
       return Promise.all([primary, suppressed]).then(([error, suppressed]) =>
@@ -558,14 +552,12 @@ function validateRejected<Cause>(
 ):
   | StandardSchemaResult<Rejected<Cause>>
   | Promise<StandardSchemaResult<Rejected<Cause>>> {
-  if (!('cause' in value)) return failure('Expected Rejected.cause', ['cause'])
-
   const unexpected = unexpectedProperty(value, 'cause')
   if (unexpected !== undefined) {
     return failure('Unexpected Exit error property', [unexpected])
   }
 
-  const result = validateInner(options.cause, value.cause, 'cause')
+  const result = validateInner(options.cause, value, 'cause')
   if (isPromiseLike(result)) return result.then(finishRejected<Cause>)
   return finishRejected(result)
 }
@@ -609,9 +601,10 @@ function validateCleanupList<E, Cause>(
 
 function validateInner<T>(
   schema: StandardSchemaWithOptionalJSONSchemaV1<unknown, T> | undefined,
-  value: unknown,
-  path: PropertyKey,
+  envelope: SerializedCandidate,
+  path: 'value' | 'error' | 'reason' | 'cause',
 ): InnerResult<T> | Promise<InnerResult<T>> {
+  const value = Object.hasOwn(envelope, path) ? envelope[path] : undefined
   if (schema === undefined) return { value: value as T }
 
   const result = schema['~standard'].validate(value)
@@ -763,7 +756,7 @@ function eitherJsonSchema<E, A>(
           _tag: { enum: ['Left'] },
           error: jsonSchemaFor(options.error, direction, jsonSchemaOptions),
         },
-        required: ['_tag', 'error'],
+        required: options.error === undefined ? ['_tag'] : ['_tag', 'error'],
         additionalProperties: false,
       },
       {
@@ -772,7 +765,7 @@ function eitherJsonSchema<E, A>(
           _tag: { enum: ['Right'] },
           value: jsonSchemaFor(options.value, direction, jsonSchemaOptions),
         },
-        required: ['_tag', 'value'],
+        required: options.value === undefined ? ['_tag'] : ['_tag', 'value'],
         additionalProperties: false,
       },
     ],
@@ -793,7 +786,7 @@ function exitErrorJsonSchema<E, Reason, Cause, Release>(
       _tag: { enum: ['Rejected'] },
       cause: jsonSchemaFor(options.cause, direction, jsonSchemaOptions),
     },
-    required: ['_tag', 'cause'],
+    required: options.cause === undefined ? ['_tag'] : ['_tag', 'cause'],
     additionalProperties: false,
   }
   const variants: JsonSchema[] = [
@@ -803,7 +796,7 @@ function exitErrorJsonSchema<E, Reason, Cause, Release>(
         _tag: { enum: ['Aborted'] },
         reason: jsonSchemaFor(options.reason, direction, jsonSchemaOptions),
       },
-      required: ['_tag', 'reason'],
+      required: options.reason === undefined ? ['_tag'] : ['_tag', 'reason'],
       additionalProperties: false,
     },
     defect,
@@ -846,7 +839,9 @@ function jsonSchemaFor(
 }
 
 function isSerializedCandidate(value: unknown): value is SerializedCandidate {
-  return typeof value === 'object' && value !== null
+  return (
+    typeof value === 'object' && value !== null && Object.hasOwn(value, '_tag')
+  )
 }
 
 function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
