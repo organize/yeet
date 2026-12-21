@@ -3,10 +3,17 @@ import assert from 'node:assert/strict'
 import { deadline, left, resource, retry, right } from '../src/index.ts'
 import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
 
+const pressTime = Temporal.Duration.from({ milliseconds: 7 })
+const leaseChange = Temporal.Duration.from({ milliseconds: 1 })
+const shortLease = Temporal.Duration.from({ milliseconds: 2 })
+const fullLease = Temporal.Duration.from({ milliseconds: 100 })
+
 // Two presses can grant local leases. Only the wire service can see
 // whether it has already published the evening edition.
 function evening(key: 'lease' | 'edition') {
   return async ({ signal, choose, sleep, now }: Controls, delay: number) => {
+    // Keep the shrinker's input JSON-friendly across saved replays.
+    const receiptDelay = Temporal.Duration.from({ milliseconds: delay })
     const incident = await choose(
       'normal',
       'lost receipt',
@@ -25,7 +32,9 @@ function evening(key: 'lease' | 'edition') {
         const lease = `${name}-${attempts}`
         yield* owner.spawn(async (child) => {
           await sleep(
-            incident === 'expiry' || incident === 'both' ? 2 : 100,
+            incident === 'expiry' || incident === 'both'
+              ? shortLease
+              : fullLease,
             child,
           )
           if (child.aborted) return right(undefined)
@@ -36,12 +45,12 @@ function evening(key: 'lease' | 'edition') {
           async () => {
             live.add(lease)
             log(`open ${lease}`)
-            await sleep(1)
+            await sleep(leaseChange)
             return lease
           },
           {
             release: async (lease) => {
-              await sleep(1)
+              await sleep(leaseChange)
               assert.ok(live.delete(lease))
               log(`close ${lease}`)
               if (live.size && (incident === 'jam' || incident === 'both'))
@@ -54,25 +63,28 @@ function evening(key: 'lease' | 'edition') {
     }
 
     const lease = resource.first([press('east'), press('west')])
-    const result = await deadline({ signal, ms: 7 }, async function* (job) {
-      return yield* retry(
-        { signal: job, attempts: 2, on: ['NoReceipt'] },
-        async function* (attempt) {
-          assert.equal(live.size, 0)
-          attempts++
-          const id = yield* attempt.acquire(lease)
-          assert.deepEqual([...live], [id])
-          const token = key === 'lease' ? id : 'evening'
-          log((sent.has(token) ? 'duplicate ignored ' : 'publish ') + id)
-          sent.add(token)
-          await sleep(delay, attempt)
-          attempt.throwIfAborted()
-          if (incident === 'lost receipt' && attempts === 1)
-            return yield* left({ _tag: 'NoReceipt' })
-          return id
-        },
-      )
-    })
+    const result = await deadline(
+      { signal, ms: pressTime },
+      async function* (job) {
+        return yield* retry(
+          { signal: job, attempts: 2, on: ['NoReceipt'] },
+          async function* (attempt) {
+            assert.equal(live.size, 0)
+            attempts++
+            const id = yield* attempt.acquire(lease)
+            assert.deepEqual([...live], [id])
+            const token = key === 'lease' ? id : 'evening'
+            log((sent.has(token) ? 'duplicate ignored ' : 'publish ') + id)
+            sent.add(token)
+            await sleep(receiptDelay, attempt)
+            attempt.throwIfAborted()
+            if (incident === 'lost receipt' && attempts === 1)
+              return yield* left({ _tag: 'NoReceipt' })
+            return id
+          },
+        )
+      },
+    )
     assert.equal(live.size, 0)
     return { incident, events, copies: sent.size, attempts, result }
   }

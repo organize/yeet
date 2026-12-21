@@ -455,10 +455,13 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
 
     if (message.data === 'silence') {
       // A real timer against a peer that can only wake on cancellation.
-      return yield* deadline({ signal, ms: 1 }, async function* (clock) {
-        await untilAborted(clock)
-        return yield* right(undefined)
-      })
+      return yield* deadline(
+        { signal, ms: Temporal.Duration.from({ milliseconds: 1 }) },
+        async function* (clock) {
+          await untilAborted(clock)
+          return yield* right(undefined)
+        },
+      )
     }
 
     return yield* left({ _tag: 'SailingRecalled', sailing })
@@ -472,7 +475,7 @@ function runShift(shift: Shift) {
   const { request, incident } = shift
 
   return deadline(
-    { ms: 5_000, signal: request.signal },
+    { ms: Temporal.Duration.from({ seconds: 5 }), signal: request.signal },
     async function* (signal) {
       yield* signal.acquire(
         () => shift.books.journal,

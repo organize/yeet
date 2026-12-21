@@ -85,7 +85,10 @@ async function shift(recount: Route | undefined, traced: boolean) {
   }
 
   const job = deadline(
-    { ms: 5000, ...(trace && { signal: trace.signal }) },
+    {
+      ms: Temporal.Duration.from({ seconds: 5 }),
+      ...(trace && { signal: trace.signal }),
+    },
     async function* (office) {
       return yield* office.forkAll({
         Harbour: dispatch('Harbour'),

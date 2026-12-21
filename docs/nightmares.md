@@ -2,22 +2,26 @@
 
 # Nightmares
 
-Four incidents, each with a question you can answer by running the code.
-Start with a race that fits on one receipt. End with a ferry full of
-passengers who would quite reasonably like their money back.
+Six incidents, each with a question you can answer by running the code.
+Start with a race that fits on one receipt. Finish at midnight with an
+elf who needs both hands to wrap a pair of mittens.
 
-| When you arrive                             | What you know                              | What you have to prove                              |
-| ------------------------------------------- | ------------------------------------------ | --------------------------------------------------- |
-| [Before the next sale](nightmare-museum.md) | Two desks printed ticket #1                | The same race can't issue a duplicate after the fix |
-| [During a recount](nightmare-election.md)   | Three vans stopped, two sacks came back    | Which van is stuck and what stopped the convoy      |
-| [At press time](nightmare-press.md)         | Two editions printed under separate leases | A retry cannot publish the same edition twice       |
-| [After a restart](nightmare-ferry.md)       | Two refunds issued, one receipt filed      | Every passenger gets exactly one refund             |
+| When you arrive                                    | What you know                               | What you have to prove                              |
+| -------------------------------------------------- | ------------------------------------------- | --------------------------------------------------- |
+| [Before the next sale](nightmare-museum.md)        | Two desks printed ticket #1                 | The same race can't issue a duplicate after the fix |
+| [During a recount](nightmare-election.md)          | Three vans stopped, two sacks came back     | Which van is stuck and what stopped the convoy      |
+| [At press time](nightmare-press.md)                | Two editions printed under separate leases  | A retry cannot publish the same edition twice       |
+| [After a restart](nightmare-ferry.md)              | Two refunds issued, one receipt filed       | Every passenger gets exactly one refund             |
+| [Before Christmas dinner](nightmare-joulusauna.md) | The fire went out with someone still inside | The last bather leaves before the stove closes      |
+| [At midnight](nightmare-korvatunturi.md)           | The mittens are glued to a bench            | Every toy has a place when the sleigh leaves        |
 
 ## Run them
 
 From the repository root, run `bun install`. These programs import the
-local source. Each command runs on Node 26+ or with `bun` in place of
-`node`. Every case checks its own answers.
+local source. Use Node 26+ or a Bun version with native Temporal support.
+The timed examples pass `Temporal.Duration` to deadlines, backoffs and
+sleeps. Trace timestamps and timeout reports stay in milliseconds.
+Every case checks its own answers.
 
 ### The Museum of Unique Objects
 
@@ -64,3 +68,24 @@ that passenger through shutdown and restart. Drop the argument to run
 all 108 interruptions and compare every transfer with a clean shift.
 
 [Read the incident](nightmare-ferry.md) · [Inspect the program](../examples/nightmare-ferry.mts)
+
+### Joulusauna
+
+```sh
+node examples/nightmare-joulusauna.mts trace
+```
+
+A whistle ends the shift. Does the block or the sauna own the stove?
+
+[Read the incident](nightmare-joulusauna.md) · [Inspect the program](../examples/nightmare-joulusauna.mts)
+
+### The Night Shift at Korvatunturi
+
+```sh
+node examples/nightmare-korvatunturi.mts trace
+```
+
+A cloudy globe, wet glue and a forged letter can all arrive on one
+night. Follow the mittens through midnight and the report back home.
+
+[Read the incident](nightmare-korvatunturi.md) · [Inspect the program](../examples/nightmare-korvatunturi.mts)
