@@ -127,7 +127,8 @@ timer first. Here it finds a `Timeout` and stops at that violation.
 - `now()` reads virtual milliseconds since the start of this run. Pass
   the scenario signal to Yeet and forward child signals to nested work.
   Deadlines, backoffs and trace events use that same clock.
-- `sleep(ms)` waits for a nonnegative integer delay. `sleep(ms, signal)`
+- `sleep(ms)` waits for a nonnegative whole number of milliseconds or a
+  [Temporal duration](concurrency.md#deadlines-and-retries). `sleep(ms, signal)`
   also wakes on abort. Check the signal before performing a side effect.
   A release can use plain `sleep(ms)` to finish cleanup after cancellation.
 - Gates compete with the earliest timers. By default gates run first,

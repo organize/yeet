@@ -9,6 +9,7 @@ import {
   type Left,
   type OutcomePromise,
   type Exit,
+  type Timeout,
   type Right,
 } from './index.ts'
 import { schedule, checkSchedules, type Controls } from './testing.ts'
@@ -280,4 +281,63 @@ it('preserves ordinary, mixed and promised choices as plain native promises', as
       outcome: ['ready', left('no'), right(3), { _tag: 'Right', value: 1 }],
     },
   })
+})
+
+it('replays Temporal deadlines, backoffs and sleeps as the same millisecond timers', async () => {
+  function scenario(temporal: boolean) {
+    const budget = temporal ? Temporal.Duration.from('PT1.5S') : 1500
+    const delay = temporal
+      ? Temporal.Duration.from({ microseconds: 250_000 })
+      : 250
+    return async ({ signal, sleep }: Controls) =>
+      deadline({ signal, ms: budget }, async function* (owner) {
+        return yield* retry(
+          { signal: owner, attempts: 3, on: ['Busy'], backoffMs: delay },
+          async function* (child) {
+            await sleep(
+              temporal ? Temporal.Duration.from({ seconds: 1 }) : 1000,
+              child,
+            )
+            return yield* left({ _tag: 'Busy' })
+          },
+        )
+      })
+  }
+  const timed = await schedule(scenario(true))
+  if (timed._tag === 'Left') throw new Error(JSON.stringify(timed.error))
+  expect(timed.value.outcome).toEqual(left({ _tag: 'Timeout', ms: 1500 }))
+  expect(timed.value.decisions.map((d) => d.selected)).toEqual([
+    'sleep timer#1 at 1000ms',
+    'backoff timer#1 at 1250ms',
+    'deadline timer#1 at 1500ms',
+  ])
+  const numeric = await schedule(scenario(false), { replay: timed.value })
+  expect(numeric).toEqual(timed)
+})
+
+it('rejects invalid durations before work starts and never rounds a fractional timer', async () => {
+  let calls = 0
+  async function* body() {
+    calls++
+    return yield* right(1)
+  }
+  for (const iso of ['-PT1S', 'PT0.000001S', 'P1M', 'P1W', 'P25D']) {
+    const duration = Temporal.Duration.from(iso)
+    const expected = {
+      _tag: 'Left',
+      error: { _tag: 'Rejected', cause: expect.any(RangeError) },
+    }
+    expect(await deadline({ ms: duration }, body)).toMatchObject(expected)
+    expect(
+      await retry({ attempts: 1, on: [], backoffMs: duration }, body),
+    ).toMatchObject(expected)
+    if (iso !== 'P25D')
+      expect(await schedule(({ sleep }) => sleep(duration))).toMatchObject(
+        expected,
+      )
+  }
+  const zero = await deadline({ ms: Temporal.Duration.from('PT0S') }, body)
+  expectTypeOf(zero).toEqualTypeOf<Exit<Timeout, number>>()
+  expect(zero).toEqual(left({ _tag: 'Timeout', ms: 0 }))
+  expect(calls).toBe(0)
 })

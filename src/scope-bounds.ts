@@ -7,7 +7,7 @@ import {
   aborted,
   toRejectedLeft,
 } from './async.ts'
-import { cancelTimer, timer } from './clock.ts'
+import { cancelTimer, timer, milliseconds, type Delay } from './clock.ts'
 import { type Either, type Left, left } from './either.ts'
 import {
   delegable,
@@ -23,6 +23,8 @@ import { traceOf, type TraceNode } from './trace-context.ts'
 /** The scope's own time budget expired. */
 export type Timeout = { readonly _tag: 'Timeout'; readonly ms: number }
 
+type DeadlineOptions = { readonly ms: Delay; readonly signal?: AbortSignal }
+
 function checkDelay(ms: number): Left<Rejected> | undefined {
   if (!Number.isInteger(ms) || ms < 0 || ms > 2_147_483_647)
     return toRejectedLeft(
@@ -35,7 +37,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * Cancel a scope on expiry and wait for it to unwind. A timeout requests
  * cooperative cancellation, so cleanup can take the total time past `ms`.
  *
- * @param options - Time budget in milliseconds and optional parent `signal`.
+ * @param options - Time budget in milliseconds or a `Temporal.Duration` and optional parent `signal`.
  * @param body - Async generator receiving the scope’s cancellation signal.
  *
  * @example
@@ -47,18 +49,19 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * ```
  */
 function deadline<Eff extends ScopedStep, Ret>(
-  options: { readonly ms: number; readonly signal?: AbortSignal },
+  options: DeadlineOptions,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
   return delegable(runDeadline(options, body))
 }
 
 function runDeadline<Eff extends ScopedStep, Ret>(
-  options: { readonly ms: number; readonly signal?: AbortSignal },
+  options: DeadlineOptions,
   body: ScopeBody<Eff, Ret>,
 ): Promise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
   try {
-    const { ms, signal } = options
+    const { ms: budget, signal } = options
+    const ms = milliseconds(budget)
     const invalid = checkDelay(ms)
     if (invalid) return Promise.resolve(invalid)
     const trace = traceOf(signal)?.task('deadline', body)
@@ -103,7 +106,7 @@ type RetryTag<Eff> =
 type RetryOptions<Eff> = {
   readonly attempts: number
   readonly on: readonly RetryTag<Eff>[]
-  readonly backoffMs?: number
+  readonly backoffMs?: Delay
   readonly signal?: AbortSignal
 }
 
@@ -111,7 +114,7 @@ type RetryOptions<Eff> = {
  * Retry selected primary domain failures. Each attempt gets a fresh scope
  * and closes before the next one starts.
  *
- * @param options - Total `attempts`, retryable tags in `on`, optional `backoffMs` and parent `signal`.
+ * @param options - Total `attempts`, retryable tags in `on`, parent `signal` and optional `backoffMs` in milliseconds or a `Temporal.Duration`.
  * @param body - Async generator factory invoked once per attempt.
  *
  * @example
@@ -140,11 +143,12 @@ async function runRetry<Eff extends ScopedStep, Ret>(
   let trace: TraceNode | undefined
   let cause: number | undefined
   try {
-    const { attempts, on, backoffMs = 0, signal } = options
+    const { attempts, on, backoffMs: delay = 0, signal } = options
     if (!Number.isSafeInteger(attempts) || attempts < 1)
       return toRejectedLeft(
         new RangeError('Expected a positive safe integer number of attempts'),
       )
+    const backoffMs = milliseconds(delay)
     const invalid = checkDelay(backoffMs)
     if (invalid) return invalid
     const tags: readonly string[] = on
@@ -195,12 +199,12 @@ async function runRetry<Eff extends ScopedStep, Ret>(
 /**
  * Request cancellation when the time budget expires. The exit waits for cleanup.
  *
- * @param options - Millisecond budget `ms` and optional parent `signal`.
+ * @param options - Budget `ms` in milliseconds or a `Temporal.Duration` and optional parent `signal`.
  * @param body - Async generator receiving the time-limited signal.
  *
  * @example
  * ```ts
- * const result = await deadline({ ms: 100 }, async function* (s) {
+ * const result = await deadline({ ms: Temporal.Duration.from({ seconds: 1 }) }, async function* (s) {
  *   return yield* s.fork(() => right(1))
  * })
  * ```
@@ -213,7 +217,7 @@ export { deadlineWithObserver as deadline }
 /**
  * Repeat a scope for selected error tags. Every attempt closes before the next starts.
  *
- * @param options - Total `attempts`, tags in `on`, optional `signal` and `backoffMs`.
+ * @param options - Total `attempts`, tags in `on`, optional `signal` and `backoffMs` in milliseconds or a `Temporal.Duration`.
  * @param body - Generator factory run in each fresh scope.
  *
  * @example

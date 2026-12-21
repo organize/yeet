@@ -97,6 +97,14 @@ cooperates. Delays must be integer milliseconds from 0 to 2,147,483,647.
 The attempt count must be a positive safe integer. Invalid budgets return
 `Left<Rejected>` with a `RangeError` cause before the body starts.
 
+`ms`, `backoffMs` and the scheduler’s `sleep` also accept a native or
+polyfilled `Temporal.Duration`. For example, replace `ms: 1000` above with
+`ms: Temporal.Duration.from({ seconds: 1 })`. Yeet calls
+`.total('millisecond')` once per input. A day counts as 24 hours.
+Years, months and weeks need a calendar reference, so convert them
+relative to a date before passing a budget. Fractional milliseconds
+are rejected. `Timeout.ms`, traces and replay decisions stay numeric.
+
 [Run the receipt example](../examples/receipt-recovery.mts) to see a
 busy connection released before the second lookup and a missing receipt
 [recovered from cache](./composition.md#recover-selected-tags).

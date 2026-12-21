@@ -1,3 +1,11 @@
+// Accept native and polyfilled Temporal.Duration without requiring a
+// Temporal global or its ambient types in consumers.
+export type Delay = number | { total(unit: 'millisecond'): number }
+
+export function milliseconds(delay: Delay): number {
+  return typeof delay === 'number' ? delay : delay.total('millisecond')
+}
+
 // Only controlled signals carry a clock. Ordinary scopes never create one.
 const key: unique symbol = Symbol('Yeet clock')
 export type Clock = {

@@ -1,6 +1,6 @@
-import type { Clock } from './clock.ts'
 import type { Controls } from './schedule.ts'
 
+import { type Clock, milliseconds } from './clock.ts'
 import { isEither, type Either } from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 
@@ -67,7 +67,7 @@ export class ScheduleQueue implements Clock {
   sleep: Controls['sleep'] = async (ms, signal) => {
     if (signal?.aborted) return
     return new Promise<void>((resolve) => {
-      const cancel = this.set('sleep', ms, finish)
+      const cancel = this.set('sleep', milliseconds(ms), finish)
       function finish() {
         cancel()
         signal?.removeEventListener('abort', finish)

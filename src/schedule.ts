@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers/promises'
 
 import { toRejectedLeft, type Rejected } from './async.ts'
-import { bindClock } from './clock.ts'
+import { bindClock, type Delay } from './clock.ts'
 import { createTrace, formatTrace, type TraceSnapshot } from './diagnostics.ts'
 import { left, right, type Either } from './either.ts'
 import { ScheduleQueue, type Selection } from './schedule-queue.ts'
@@ -45,7 +45,7 @@ export type Controls = {
   /**
    * Wait in virtual time. Aborting the optional signal ends the wait early.
    *
-   * @param ms - Virtual delay in milliseconds.
+   * @param ms - Virtual delay in milliseconds or a `Temporal.Duration`.
    * @param signal - Optional cancellation source.
    *
    * @example
@@ -53,7 +53,7 @@ export type Controls = {
    * await schedule(async ({ sleep, signal }) => sleep(50, signal))
    * ```
    */
-  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  readonly sleep: (ms: Delay, signal?: AbortSignal) => Promise<void>
   /**
    * Expose alternatives to the scheduler. The first is the default. When every
    * choice is a live outcome you can delegate directly with `yield*`.
