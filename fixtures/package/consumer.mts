@@ -32,7 +32,12 @@ import {
   type InferE,
 } from '@big-time/yeet/flow'
 import { Left, Right, fromJSON, isLeft, isRight } from '@big-time/yeet/result'
-import { parse, eitherSchema } from '@big-time/yeet/schema'
+import {
+  parse,
+  eitherSchema,
+  exitSchema,
+  type StandardSchemaV1,
+} from '@big-time/yeet/schema'
 import { bytes, consume, type StreamError } from '@big-time/yeet/stream'
 import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
 import plugin, { type YeetBailout } from '@big-time/yeet/unplugin'
@@ -56,6 +61,41 @@ assert(
   flushed._tag === 'Left' &&
     flushed.error._tag === 'FlushFailed' &&
     flushed.error.id === 7,
+)
+
+const releaseSchema: StandardSchemaV1<unknown, 'FlushFailed'> = {
+  '~standard': {
+    version: 1,
+    vendor: 'consumer',
+    validate: (value) =>
+      value === 'FlushFailed'
+        ? { value }
+        : { issues: [{ message: 'Expected a flush failure' }] },
+  },
+}
+const wire = exitSchema({ release: releaseSchema })
+const direct = await parse(wire, left('FlushFailed').toJSON())
+const suppressed = await parse(
+  wire,
+  left({
+    _tag: 'Suppressed',
+    error: 'FlushFailed',
+    suppressed: ['FlushFailed'],
+  }).toJSON(),
+)
+if (
+  !isRight(direct) ||
+  !isLeft(direct.value) ||
+  direct.value.error !== 'FlushFailed' ||
+  !isRight(suppressed) ||
+  !isLeft(suppressed.value) ||
+  suppressed.value.error === 'FlushFailed' ||
+  suppressed.value.error._tag !== 'Suppressed'
+)
+  throw new Error('Expected typed release errors')
+assert(
+  suppressed.value.error.error === 'FlushFailed' &&
+    suppressed.value.error.suppressed[0] === 'FlushFailed',
 )
 
 const trace = createTrace({ capacity: 4 })
@@ -213,6 +253,12 @@ type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Check<T extends true> = T
 type BatchResult = Either<Rejected, number[]>
 export type Contracts = [
+  Check<
+    Same<
+      InferA<typeof direct>,
+      Exit<never, unknown, unknown, unknown, 'FlushFailed'>
+    >
+  >,
   Check<Same<typeof empty, BatchResult | OutcomePromise<BatchResult>>>,
   Check<Same<InferA<typeof dynamic>, [number, string] | number | string>>,
   Check<
@@ -388,23 +434,66 @@ export type Choice = Check<
 >
 assert(isRight(chosen) && chosen.value === 42)
 
+async function reserve({ signal, sleep, choose }: Controls, size: number) {
+  const tick = Temporal.Duration.from({ milliseconds: 1 })
+  return deadline(
+    { signal, ms: Temporal.Duration.from({ milliseconds: 4 }) },
+    async function* (owner) {
+      return yield* retry(
+        { signal: owner, attempts: 2, on: ['Busy'], backoffMs: tick },
+        async function* (attempt) {
+          await sleep(tick, attempt)
+          return yield* choose(left({ _tag: 'Busy' }), right(size))
+        },
+      )
+    },
+  )
+}
 const sampled = await checkSchedules(
-  async ({ gate }, size) => {
-    await gate('step')
-    return size + 1
-  },
-  (value) => left({ _tag: 'Failed', value }),
+  reserve,
+  (result) =>
+    result._tag === 'Left'
+      ? left({ _tag: 'Failed', cause: result.error })
+      : right(undefined),
   {
-    seed: 42,
+    seed: 0,
     shrink: true,
+    maxFaults: 1,
+    maxContrasts: 1,
     generate: () => 3,
     smaller: (size) => (size > 0 ? [size - 1] : []),
   },
 )
 if (sampled._tag !== 'Left' || sampled.error._tag !== 'Violation')
   throw new Error('Expected a minimized failure')
-sampled.error.input satisfies number
-assert(sampled.error.error.value === 1 && sampled.error.original?.input === 3)
+const failure = sampled.error
+const passing = failure.contrast?.passing
+if (!passing) throw new Error('Expected a passing retry')
+export type ReplayContracts = [
+  Check<Same<typeof failure.input, number>>,
+  Check<Same<typeof passing.input, number>>,
+  Check<Same<typeof passing.outcome, Awaited<ReturnType<typeof reserve>>>>,
+  Check<Same<InferA<typeof passing.outcome>, number>>,
+]
+assert(
+  failure.error.cause._tag === 'Busy' &&
+    failure.input === 0 &&
+    failure.original?.input === 3,
+)
+const failedRun = await schedule(reserve, { replay: failure, trace: true })
+const passedRun = await schedule(reserve, { replay: passing, trace: true })
+if (!isRight(failedRun) || !isRight(passedRun)) throw new Error('Replay failed')
+assert(
+  isLeft(failedRun.value.outcome) &&
+    isRight(passedRun.value.outcome) &&
+    passedRun.value.outcome.value === 0,
+)
+assert(passedRun.value.snapshot?.at === 3 && passedRun.value.maxFaults === 1)
+const diff = formatTrace(failedRun.value, passedRun.value)
+assert(
+  diff.includes('- choose choice#2[0]') &&
+    diff.includes('+ choose choice#2[1]'),
+)
 
 const missingAccount = (name: string | undefined) =>
   ensure(
