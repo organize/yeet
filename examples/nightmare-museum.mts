@@ -90,12 +90,25 @@ assert.equal(separate.value.outcome.rolls, 2)
 assert.deepEqual(separate.value.outcome.printed, [1, 1])
 
 const broken = museum('shared')
-const report = await checkSchedules(broken, unique, { shrink: true })
+const report = await checkSchedules(broken, unique, {
+  shrink: true,
+  maxContrasts: 8,
+})
 assert.equal(report._tag, 'Left')
 assert.equal(report.error._tag, 'Violation')
 assert.equal(report.error.error._tag, 'Duplicate')
 assert.ok(report.error.runs > 1)
-const replay = report.error.replay
+const { replay, contrast } = report.error
+const passing = contrast?.passing
+assert.ok(passing)
+assert.deepEqual(passing.outcome.printed, [1, 2])
+console.log(
+  'At the fork ·',
+  replay.decisions[passing.index]!.selected,
+  'duplicates ·',
+  passing.replay.decisions[passing.index]!.selected,
+  'passes',
+)
 const failure = await schedule(broken, { replay, trace: true })
 assert.equal(failure._tag, 'Right')
 assert.deepEqual(failure.value.outcome, report.error.outcome)

@@ -37,6 +37,18 @@ this sequence on a single shared roll.
 Even the closing count looks right. Two tickets used, next number three.
 The invariant has to inspect **the tickets that actually printed**.
 
+Before changing the code, ask for a passing run with `maxContrasts: 8`.
+Compare the two replays at `contrast.passing.index`. Both desks are open
+and East has read ticket one. Which gate opens next?
+
+| Next gate        | Printed tickets |
+| ---------------- | --------------- |
+| `reserve west#1` | 1, 1            |
+| `print east#1`   | 1, 2            |
+
+The printer decides when a number becomes unavailable. That belongs to
+the desk issuing the ticket.
+
 ## Move one line
 
 ```diff

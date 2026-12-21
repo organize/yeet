@@ -247,7 +247,11 @@ it('bounds a cyclic shrinker and distinguishes sampling from exhaustion', async 
       maxRuns: 1,
     }),
   ).toEqual(right({ seed: 0, runs: 1 }))
-  for (const options of [{ seed: Number.NaN }, { maxShrinks: 0 }])
+  for (const options of [
+    { seed: Number.NaN },
+    { maxShrinks: 0 },
+    { maxContrasts: -1 },
+  ])
     expect(
       await checkSchedules(repeated, () => right(undefined), options),
     ).toMatchObject({ error: { _tag: 'Rejected' } })
@@ -341,4 +345,120 @@ it('visits each conditional path once, including new branches and early exits', 
     'writeA2',
     'writeB2',
   ])
+})
+
+it('contrasts the smallest failing input and preserves subsequent choices for strict replay', async () => {
+  const scenario = async ({ choose }: Controls, input: number) => ({
+    input,
+    a: await choose(false, true),
+    b: await choose(false, true),
+  })
+  const report = await checkSchedules(
+    scenario,
+    ({ input, a, b }) => (input && a && b ? left('both') : right(undefined)),
+    {
+      seed: 12,
+      generate: () => 3,
+      smaller: (n) => [n - 1],
+      shrink: true,
+      maxFaults: 2,
+      maxContrasts: 1,
+    },
+  )
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+    throw new Error(JSON.stringify(report))
+  const { contrast, original, outcome } = report.error
+  expect(original?.input).toBe(3)
+  expect(outcome).toEqual({ input: 1, a: true, b: true })
+  const passing = contrast?.passing
+  if (!passing) throw new Error(JSON.stringify(contrast))
+  expectTypeOf(passing.input).toEqualTypeOf<number>()
+  expectTypeOf(passing.outcome).toEqualTypeOf<typeof outcome>()
+  expect(passing).toMatchObject({
+    index: 1,
+    input: 1,
+    outcome: { input: 1, a: true, b: false },
+    replay: { maxFaults: 2 },
+  })
+  expect(
+    await schedule(scenario, {
+      replay: JSON.parse(JSON.stringify(passing)),
+      trace: true,
+    }),
+  ).toMatchObject({
+    value: { outcome: passing.outcome, decisions: passing.replay.decisions },
+  })
+})
+
+it('bounds comparisons separately and requires an actual pass, even for undefined errors', async () => {
+  const scenario = async ({ choose }: Controls) => [
+    await choose('bad', 'good'),
+    await choose('one', 'two'),
+  ]
+  const check = ([a, b]: string[]) =>
+    a === 'good' ? right(1) : b === 'one' ? left(undefined) : left('different')
+  for (const [maxContrasts, expected] of [
+    [1, { runs: 1, limitReached: true }],
+    [
+      2,
+      {
+        runs: 2,
+        limitReached: false,
+        passing: expect.objectContaining({
+          index: 0,
+          outcome: ['good', 'one'],
+        }),
+      },
+    ],
+  ] as const) {
+    const report = await checkSchedules(scenario, check, {
+      maxRuns: 1,
+      maxContrasts,
+    })
+    if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+      throw new Error(JSON.stringify(report))
+    expect(report.error.runs).toBe(1)
+    expect(report.error.contrast).toEqual(expected)
+  }
+  expect(
+    await checkSchedules(repeated, () => left('always'), { maxContrasts: 1 }),
+  ).toMatchObject({
+    error: { contrast: { runs: 1, limitReached: false } },
+  })
+})
+
+it('keeps the original violation when the comparison stops', async () => {
+  const cause = new Error('invariant defect')
+  const result = await checkSchedules(
+    repeated,
+    (_, { decisions }) => {
+      if (decisions[0]?.selected === 'read#2') throw cause
+      return left('original')
+    },
+    { maxContrasts: 1 },
+  )
+  expect(result).toMatchObject({
+    error: {
+      _tag: 'Violation',
+      error: 'original',
+      contrast: { runs: 1, stopped: { _tag: 'Rejected', cause } },
+    },
+  })
+})
+
+it('keeps later non-default answers when an earlier choice changes', async () => {
+  const report = await checkSchedules(
+    async ({ choose }) => [
+      await choose(false, true),
+      await choose(false, true),
+    ],
+    ([a, b]) => (a ? left('bad') : b ? right(undefined) : left('other')),
+    { seed: 5, maxContrasts: 2 },
+  )
+  expect(report).toMatchObject({
+    error: {
+      outcome: [true, true],
+      contrast: { runs: 2, passing: { index: 0, outcome: [false, true] } },
+    },
+  })
 })

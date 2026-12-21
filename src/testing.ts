@@ -102,6 +102,15 @@ export type Counterexample<E, T, P = undefined> = Sample<T, P> & {
   readonly error: E
 }
 
+type Contrast<T, P> = {
+  readonly runs: number
+  readonly limitReached: boolean
+  /** First passing run and the zero-based decision where it branched. */
+  readonly passing?: Sample<T, P> & { readonly index: number }
+  /** A stopped comparison leaves the original violation intact. */
+  readonly stopped?: ScheduleError
+}
+
 export type Violation<E, T, P = undefined> = Counterexample<E, T, P> & {
   readonly _tag: 'Violation'
   readonly runs: number
@@ -110,6 +119,8 @@ export type Violation<E, T, P = undefined> = Counterexample<E, T, P> & {
   readonly original?: Counterexample<E, T, P>
   readonly shrinkRuns?: number
   readonly shrinkLimitReached?: boolean
+  /** Present when maxContrasts is positive. Pass contrast.passing to schedule as replay. */
+  readonly contrast?: Contrast<T, P>
 }
 
 export type CheckOptions = {
@@ -125,6 +136,8 @@ export type CheckOptions = {
   readonly shrink?: boolean
   /** Bound additional shrink trials, including cyclic inputs. Defaults to 256. */
   readonly maxShrinks?: number
+  /** Try this many alternative decisions after shrinking to find a passing run. Defaults to zero. */
+  readonly maxContrasts?: number
 }
 
 export type GeneratedOptions<P> = CheckOptions & {
@@ -289,6 +302,47 @@ async function minimize<E, T, P>(
   }
 }
 
+// Keep the longest common prefix first. After the fork, the same choices
+// may no longer exist (e.g. a different timer won). Record the real suffix.
+async function contrast<E, T, P>(
+  { input, replay: { decisions } }: Sample<T, P>,
+  execute: Execute<E, T, P>,
+  budget: number,
+): Promise<Contrast<T, P>> {
+  let runs = 0
+  const follow: Choose = (enabled, i) => {
+    const previous = decisions[i]?.selected
+    return previous && enabled.includes(previous) ? previous : enabled[0]!
+  }
+  for (let index = decisions.length - 1; index >= 0; index--) {
+    const { enabled, selected } = decisions[index]!
+    for (const other of enabled) {
+      if (other === selected) continue
+      if (runs === budget) return { runs, limitReached: true }
+      runs++
+      const path = [...decisions.slice(0, index), { enabled, selected: other }]
+      try {
+        const trial = await execute(input, follow, path)
+        if (trial._tag === 'Left')
+          return { runs, limitReached: false, stopped: trial.error }
+        if (!('error' in trial.value))
+          return {
+            runs,
+            limitReached: false,
+            passing: { ...trial.value, index },
+          }
+      } catch (cause) {
+        return {
+          runs,
+          limitReached: false,
+          stopped: toRejectedLeft(cause).error,
+        }
+      }
+    }
+  }
+  return { runs, limitReached: false }
+}
+
 type Verdict<C> = C | PromiseLike<C>
 type Report<E, T, P = undefined> = OutcomePromise<
   Either<CheckError<E, T, P>, { readonly runs: number; readonly seed?: number }>
@@ -319,7 +373,8 @@ export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
 /**
  * Explore alternative decisions until an invariant fails or the run ends.
  * Unseeded runs try the default order, then single changes, then pairs and so on.
- * A `Violation` carries the outcome, failed check and replay path.
+ * A `Violation` carries the outcome, failed check and replay path. Set
+ * `maxContrasts` to look for a passing alternative on the same input.
  *
  * @param scenario - Creates a fresh operation for each run.
  * @param check - Inspects the outcome and decisions. Return a Left to report a violation.
@@ -358,6 +413,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
     seed,
     shrink = false,
     maxShrinks = 256,
+    maxContrasts = 0,
     generate,
     smaller,
   } = options
@@ -366,6 +422,10 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
       return toRejectedLeft(
         new RangeError(`${name} must be a positive safe integer`),
       )
+  if (!Number.isSafeInteger(maxContrasts) || maxContrasts < 0)
+    return toRejectedLeft(
+      new RangeError('maxContrasts must be a non-negative safe integer'),
+    )
   if (
     (seed !== undefined && !Number.isSafeInteger(seed)) ||
     (generate && seed === undefined)
@@ -414,11 +474,14 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
           runs,
           ...(seed === undefined ? {} : { seed }),
         }
-        return left(
-          shrink
-            ? await minimize(failure, execute, maxShrinks, smaller)
-            : failure,
-        )
+        const result = shrink
+          ? await minimize(failure, execute, maxShrinks, smaller)
+          : failure
+        if (!maxContrasts || result._tag !== 'Violation') return left(result)
+        return left({
+          ...result,
+          contrast: await contrast(result, execute, maxContrasts),
+        })
       }
       prefix = nextPrefix?.(trial.value.replay.decisions, prefix?.length ?? 0)
     } while (random ? runs < maxRuns : prefix)

@@ -29,17 +29,27 @@ async function counter({ gate, signal }: Controls) {
   })
 }
 
-const report = await checkSchedules(counter, (result) => {
-  if (result._tag === 'Left') return result
-  return ensure(result.value === 2, () => ({
-    _tag: 'LostUpdate',
-    total: result.value,
-  }))
-})
+const report = await checkSchedules(
+  counter,
+  (result) => {
+    if (result._tag === 'Left') return result
+    return ensure(result.value === 2, () => ({
+      _tag: 'LostUpdate',
+      total: result.value,
+    }))
+  },
+  { maxContrasts: 8 },
+)
 
 if (report._tag === 'Left' && report.error._tag === 'Violation') {
-  const { error, replay } = report.error
+  const { error, replay, contrast } = report.error
   console.log(error)
+  const passing = contrast?.passing
+  if (passing) {
+    const i = passing.index
+    console.log('Lost update', replay.decisions[i]!.selected)
+    console.log('Both counted', passing.replay.decisions[i]!.selected)
+  }
   const run = await schedule(counter, { replay, trace: true })
   if (run._tag === 'Right') console.log(run.value.timeline)
 }
@@ -47,7 +57,7 @@ if (report._tag === 'Left' && report.error._tag === 'Violation') {
 
 The default order runs A then B. In the failing run B reads zero, then
 A reads zero before B can write. The check reports `LostUpdate` with
-`total: 1`.
+`total: 1`. In the passing comparison B writes before A reads.
 
 Replace the saved read and write with `total += 1` after the write gate,
 keeping both gates. All six orders now pass. Replay the old decisions
@@ -93,6 +103,25 @@ Both calls accept `limit` (default 256 decisions). `checkSchedules` also
 accepts `maxRuns` (default 1,000). Use positive safe integers. These bounds
 count choices and runs, not elapsed time. On a stopped run the scheduler
 signals cancellation and allows a bounded drain of cooperative work.
+
+### Compare a failure with a passing run
+
+Set `maxContrasts` to spend a separate budget on the first violation.
+The default is zero. After any shrinking, Yeet keeps the same input and
+tries changing one decision, starting at the end so the longest shared
+prefix wins. It checks the prefix strictly. After the change it follows
+each original selection at the same position if still enabled, falling
+back to the default. Later decisions can change or disappear.
+
+The first passing check gives you `contrast.passing`. Its `index` marks
+the fork. Pass the whole object to `schedule` as `replay` to trace that
+run with its input. [The museum](nightmare-museum.md) shows how comparing
+the two orders pinpoints a missing reservation.
+
+Each comparison repeats the scenario and check. Inspect `contrast.runs`
+for the cost. With no passing run, `limitReached` means candidates remain
+and `stopped` records a scheduling error or defect. Otherwise every
+single change tried still failed. Other combinations may still pass.
 
 ## Race a retry against a deadline
 
