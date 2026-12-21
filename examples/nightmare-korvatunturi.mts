@@ -373,6 +373,7 @@ const report = await checkSchedules(careless, firstLaw, {
   ...sample,
   seed: 1225,
   shrink: true,
+  maxContrasts: 8,
 })
 assert.equal(report._tag, 'Left')
 assert.equal(report.error._tag, 'Violation')
@@ -382,6 +383,22 @@ console.log(
   `Night ${broken.runs}, ${broken.outcome.incident} skies, bare hands: ` +
     `${broken.error.toys.join(', ')} left on a bench.`,
 )
+
+// The glue and midnight tie. What if the glue dries first?
+const passing = broken.contrast?.passing
+assert.ok(passing)
+const bell = broken.replay.decisions[passing.index]!
+const glue = passing.replay.decisions[passing.index]!
+assert.match(bell.selected, /^deadline timer#\d+ at 11ms$/)
+assert.match(glue.selected, /^sleep timer#\d+ at 11ms$/)
+const justInTime = await schedule(careless, { replay: passing, trace: true })
+assert.equal(justInTime._tag, 'Right')
+assert.deepEqual(justInTime.value.snapshot?.pending, [])
+assert.deepEqual(justInTime.value.outcome, passing.outcome)
+assert.equal(firstLaw(passing.outcome)._tag, 'Right')
+assert.equal(broken.outcome.where.get('mittens'), 'bench')
+assert.equal(passing.outcome.where.get('mittens'), 'sleigh')
+console.log('  11ms, same mittens. Midnight first: bench. Glue first: sleigh.')
 
 // Same letters, same weather, same wet glue. Only the grip changes.
 const careful = night('acquire')

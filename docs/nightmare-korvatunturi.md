@@ -56,6 +56,12 @@ nobody plans for. The last glue dries at 11 ms and midnight strikes at 11 ms,
 and midnight goes first. The shrinker then removes every fault it can.
 What remains is a clear night with no fault at all.
 
+Ask for a [passing comparison](testing.md#compare-a-failure-with-a-passing-run).
+The two replays agree right up to 11 ms. Let the glue dry first and the
+mittens reach Tuomas on the sleigh. Let midnight go first and they stay
+on the bench. Both shifts report success. The First Law catches the
+difference by checking where each toy actually ended up.
+
 The bare-handed elf takes the mittens from stock, waits for the glue and
 handles the failure it expected. Wet glue? Put the toy back. Midnight is
 not wet glue. The deadline cancels the elf mid-wait, its generator unwinds

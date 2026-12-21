@@ -200,6 +200,7 @@ const lastYear = evening('the block')
 const found = await checkSchedules(lastYear, saunatonttu, {
   ...evenings(2412),
   shrink: true,
+  maxContrasts: 8,
 })
 assert.equal(found._tag, 'Left')
 assert.equal(found.error._tag, 'Violation')
@@ -209,6 +210,18 @@ console.log(
   `Evening ${broken.runs}, ${broken.input} damper: ` +
     `${broken.error.who.join(', ')} left in a cold sauna.`,
 )
+
+// Same stove, same damper. Eero keeps quiet and the bath continues.
+const quiet = broken.contrast?.passing
+assert.ok(quiet)
+assert.equal(quiet.input, broken.input)
+const peaceful = await schedule(lastYear, { replay: quiet, trace: true })
+assert.equal(peaceful._tag, 'Right')
+assert.deepEqual(peaceful.value.snapshot?.pending, [])
+assert.deepEqual(peaceful.value.outcome, quiet.outcome)
+assert.deepEqual(quiet.outcome.result, right(elves.length))
+assert.equal(saunatonttu(quiet.outcome)._tag, 'Right')
+console.log('  Without the whistle all five elves make it to dinner.')
 
 // The same evening, the same whistle, kept by the sauna.
 const thisYear = evening('the sauna')
@@ -224,6 +237,26 @@ for (const keeper of [lastYear, thisYear]) {
   console.log(`  ${keeper === lastYear ? 'last year' : 'this year'}:`)
   console.log(`    ${outcome.log.slice(-4).join(' → ')}`)
   if (keeper === thisYear && process.argv[2] === 'trace') console.log(timeline)
+}
+
+// Replay both orders with a stuck damper. The whistle changes where
+// the release failure belongs. It must never silence it.
+const stuck = { _tag: 'DamperStuck' } as const
+const both = {
+  _tag: 'Suppressed',
+  error: { _tag: 'Whistled', elf: 'Eero' },
+  suppressed: [stuck],
+}
+for (const [night, failure] of [
+  [quiet, stuck],
+  [broken, both],
+] as const) {
+  const run = await schedule(thisYear, {
+    replay: { input: 'stuck', replay: night.replay },
+  })
+  assert.equal(run._tag, 'Right')
+  assert.equal(saunatonttu(run.value.outcome)._tag, 'Right')
+  assert.deepEqual(run.value.outcome.result, left(failure))
 }
 
 // Now every kind of evening, kept by the sauna. In the morning the

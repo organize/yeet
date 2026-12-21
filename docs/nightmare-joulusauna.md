@@ -14,6 +14,11 @@ out. Joulupukki was still on the top bench.
 node examples/nightmare-joulusauna.mts trace
 ```
 
+Ask for a [passing comparison](testing.md#compare-a-failure-with-a-passing-run).
+Keep the same damper and the same three elves on the benches. At 3 ms
+Eero stays quiet. All five elves bathe, Joulupukki leaves of his own
+accord at 7 ms and the fire goes out in an empty sauna.
+
 ## Two keepers, one stove
 
 The stove can close itself, so both versions use the same object.
@@ -57,6 +62,11 @@ whatever ended the evening first:
 | A stuck damper          | `mind the damper`            |
 | A whistle and a damper  | `Whistled, then DamperStuck` |
 | The ham and a damper    | `Timeout, then DamperStuck`  |
+
+Replay both evenings with the repaired keeper and a stuck damper.
+On the quiet evening the only failure is `DamperStuck`. On the other,
+Eero's whistle cancels the bath. The damper still sticks, this time in
+the list of suppressed failures. Both evenings pass the empty-bench check.
 
 The verdict is a `match` over the evening's `Exit`. Remove one handler and
 TypeScript names the case you forgot.
