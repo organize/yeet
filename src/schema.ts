@@ -202,8 +202,8 @@ export type ExitErrorSchemaOptions<
 > = {
   readonly error?: StandardSchemaWithOptionalJSONSchemaV1<unknown, E>
   readonly reason?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Reason>
-  /** Validate returned release errors in the secondary list. */
-  readonly suppressed?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Release>
+  /** Validate release failures on their own, as a primary error or during cleanup. */
+  readonly release?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Release>
   readonly cause?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Cause>
 }
 
@@ -334,7 +334,7 @@ export function eitherSchema<E = unknown, A = unknown>(
  * Validate a scope failure on its own, including cancellation, rejection and
  * failures reported during cleanup.
  *
- * @param options - Optional schemas for domain errors, cancellation reasons, rejection causes and suppressed failures.
+ * @param options - Optional schemas for domain errors, cancellation reasons, rejection causes and release failures.
  *
  * @example
  * ```ts
@@ -541,9 +541,30 @@ function validateExitError<E, Reason, Cause, Release>(
     return finishSuppressed(primary, suppressed)
   }
 
-  if (options.error === undefined) return failure('Expected Exit error')
+  const { error, release } = options
+  if (!error)
+    return release
+      ? release['~standard'].validate(value)
+      : failure('Expected Exit error')
+  const primary = error['~standard'].validate(value)
+  if (!release || Object.is(error, release)) return primary
 
-  return options.error['~standard'].validate(value)
+  // A release can be the first failure. Try the domain schema first so
+  // a successful transform runs once, even when both accept the input.
+  const fallback = (result: StandardSchemaResult<E>) => {
+    if (result.issues === undefined) return result
+    const issues = result.issues
+    const secondary = release['~standard'].validate(value)
+    function combine(next: StandardSchemaResult<Release>) {
+      return next.issues === undefined
+        ? next
+        : { issues: [...issues, ...next.issues] }
+    }
+    return isPromiseLike(secondary)
+      ? secondary.then(combine)
+      : combine(secondary)
+  }
+  return isPromiseLike(primary) ? primary.then(fallback) : fallback(primary)
 }
 
 function validateRejected<Cause>(
@@ -576,8 +597,8 @@ function validateCleanupList<E, Cause>(
       const result: Entry | Promise<Entry> =
         isSerializedCandidate(value) && value._tag === 'Rejected'
           ? validateRejected(value, options)
-          : options.suppressed
-            ? options.suppressed['~standard'].validate(value)
+          : options.release
+            ? options.release['~standard'].validate(value)
             : failure('Expected Rejected', [])
       results.push(
         isPromiseLike(result)
@@ -780,6 +801,11 @@ function exitErrorJsonSchema<E, Reason, Cause, Release>(
   const domain = options.error
     ? jsonSchemaFor(options.error, direction, jsonSchemaOptions)
     : undefined
+  const release = Object.is(options.release, options.error)
+    ? domain
+    : options.release
+      ? jsonSchemaFor(options.release, direction, jsonSchemaOptions)
+      : undefined
   const defect: JsonSchema = {
     type: 'object',
     properties: {
@@ -789,40 +815,38 @@ function exitErrorJsonSchema<E, Reason, Cause, Release>(
     required: options.cause === undefined ? ['_tag'] : ['_tag', 'cause'],
     additionalProperties: false,
   }
-  const variants: JsonSchema[] = [
-    {
-      type: 'object',
-      properties: {
-        _tag: { enum: ['Aborted'] },
-        reason: jsonSchemaFor(options.reason, direction, jsonSchemaOptions),
-      },
-      required: options.reason === undefined ? ['_tag'] : ['_tag', 'reason'],
-      additionalProperties: false,
-    },
-    defect,
-  ]
-  variants.push({
+  const aborted: JsonSchema = {
     type: 'object',
     properties: {
-      _tag: { enum: ['Suppressed'] },
-      error: {},
-      suppressed: {
-        type: 'array',
-        items: options.suppressed
-          ? {
-              anyOf: [
-                defect,
-                jsonSchemaFor(options.suppressed, direction, jsonSchemaOptions),
-              ],
-            }
-          : defect,
-      },
+      _tag: { enum: ['Aborted'] },
+      reason: jsonSchemaFor(options.reason, direction, jsonSchemaOptions),
     },
-    required: ['_tag', 'error', 'suppressed'],
+    required: options.reason === undefined ? ['_tag'] : ['_tag', 'reason'],
     additionalProperties: false,
-  })
+  }
+  const cleanup = {
+    type: 'array',
+    items: release ? { anyOf: [defect, release] } : defect,
+  }
+  function combined(error: JsonSchema): JsonSchema {
+    return {
+      type: 'object',
+      properties: {
+        _tag: { enum: ['Suppressed'] },
+        error,
+        suppressed: cleanup,
+      },
+      required: ['_tag', 'error', 'suppressed'],
+      additionalProperties: false,
+    }
+  }
 
-  if (domain) variants.push(domain)
+  // Match ExitError's nested Suppressed<unknown, ...> without a document-root
+  // reference, so this schema can also be embedded in a larger envelope.
+  const primary: JsonSchema[] = [aborted, defect]
+  if (domain) primary.push(domain)
+  if (release && release !== domain) primary.push(release)
+  const variants = [...primary, combined({ anyOf: [...primary, combined({})] })]
 
   return { anyOf: variants }
 }

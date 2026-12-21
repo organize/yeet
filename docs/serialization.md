@@ -59,7 +59,7 @@ A payload schema receives `undefined` for an omitted field. It can accept
 that value, provide a default or reject it at the field's path. For example,
 `exitSchema({ value: z.void() })` accepts a tag-only success and
 `exitSchema({ value: z.number() })` rejects it. A domain failure in an exit
-still needs an `error` schema. The `suppressed` array remains required.
+still needs an `error` or `release` schema. The `suppressed` array remains required.
 
 Generated JSON Schema allows omitted unconstrained payloads. It conservatively
 requires fields with a supplied validator because Standard Schema doesn't
@@ -207,15 +207,26 @@ const HydratedUserExit = exitSchema({
 // validates Left<ApiError | Aborted | Rejected | Suppressed> | Right<User>
 ```
 
-For typed releases, include the release errors in the primary `error`
-schema and supply `suppressed` for the release errors allowed in secondary
-positions. For example, use `{ error: z.union([InvalidData, FlushFailed]), suppressed: FlushFailed }`.
-Without `suppressed`, secondary entries must be `Rejected`. Those entries
-always use the `cause` schema.
+A failed release can be the only failure, the first failure during
+cleanup, or one of several later failures. Declare it once with
+`exitSchema({ error: InvalidData, release: FlushFailed })`. The same
+options work with `serializedExitSchema` and `exitErrorSchema`.
 
-If no domain `error` schema is provided, the Exit schemas accept only yeet's
-built-in `Aborted`, `Rejected`, and `Suppressed` error payloads. Add `reason` or
-`cause` schemas when those payloads need tighter validation too.
+| Position                              | Accepted failures                     |
+| ------------------------------------- | ------------------------------------- |
+| Direct failure or `Suppressed.error`  | Built-in exits, `error` and `release` |
+| Each entry of `Suppressed.suppressed` | `Rejected` and `release`              |
+
+Yeet recognizes built-in exits first. For other primary failures it tries
+`error` first, then `release` if validation reports issues. The first
+successful transform wins. If both fail, the issues retain their paths.
+A throwing or rejecting validator still reports a defect. Use `reason`
+and `cause` to validate cancellation and rejection payloads.
+
+**Migrating from 0.13.** Rename the schema option `suppressed` to
+`release` and remove the duplicate release branch from `error`. The JSON
+field stays `suppressed`. [The night shift](nightmare-korvatunturi.md)
+decodes tangled reins both alone and alongside a forged letter.
 
 ## Exporting JSON Schema
 

@@ -15,7 +15,12 @@ import {
   type Timeout,
   type Exit,
 } from './index.ts'
-import { exitSchema, parse } from './schema.ts'
+import {
+  exitErrorSchema,
+  exitSchema,
+  serializedExitSchema,
+  parse,
+} from './schema.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 const flush = { _tag: 'FlushFailed', id: 7 } as const
@@ -65,11 +70,8 @@ it('keeps acquisition, body and release failures in the inferred union', async (
   )
   expect(await run(false)).toEqual(left(unavailable))
   const schema = exitSchema({
-    suppressed: z.object({ _tag: z.literal('FlushFailed'), id: z.number() }),
-    error: z.discriminatedUnion('_tag', [
-      z.object({ _tag: z.literal('InvalidData') }),
-      z.object({ _tag: z.literal('FlushFailed'), id: z.number() }),
-    ]),
+    release: z.object({ _tag: z.literal('FlushFailed'), id: z.number() }),
+    error: z.object({ _tag: z.literal('InvalidData') }),
   })
   expect(await parse(schema, JSON.parse(JSON.stringify(failed)))).toEqual(
     right(failed),
@@ -195,8 +197,7 @@ it('reports multiple returned failures in acquisition order after a successful b
 
 it('points at the invalid release field when decoding a suppressed domain error', async () => {
   const schema = exitSchema({
-    suppressed: z.object({ _tag: z.literal('FlushFailed'), id: z.number() }),
-    error: z.object({ _tag: z.literal('FlushFailed'), id: z.number() }),
+    release: z.object({ _tag: z.literal('FlushFailed'), id: z.number() }),
   })
   const result = await parse(schema, {
     _tag: 'Left',
@@ -356,4 +357,72 @@ it('keeps domain-only decoding restricted to rejected secondary entries', async 
       readonly Rejected[]
     >()
   }
+})
+
+it('decodes one release schema in every failure position and keeps domain errors out of cleanup', async () => {
+  const options = {
+    error: z.object({ _tag: z.literal('InvalidData') }),
+    release: z.object({ _tag: z.literal('FlushFailed'), id: z.number() }),
+  }
+  const combined = {
+    _tag: 'Suppressed',
+    error: flush,
+    suppressed: [flush, rejected('late')],
+  } as const
+  for (const error of [flush, combined, { ...combined, error: combined }]) {
+    const wire = left(error).toJSON()
+    const result = await parse(exitSchema(options), wire)
+    expect(result).toEqual(right(left(error)))
+    expect(await parse(serializedExitSchema(options), wire)).toEqual(
+      right(wire),
+    )
+    expect(
+      await parse(exitErrorSchema({ release: options.release }), error),
+    ).toEqual(right(error))
+    if (result._tag === 'Right')
+      expectTypeOf(result.value).toEqualTypeOf<
+        Exit<
+          z.output<typeof options.error>,
+          unknown,
+          unknown,
+          unknown,
+          z.output<typeof options.release>
+        >
+      >()
+  }
+  const invalidList = { ...combined, suppressed: [invalid] }
+  expect(await parse(exitErrorSchema(options), invalidList)).toMatchObject({
+    error: {
+      _tag: 'InvalidInput',
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path: ['suppressed', 0, '_tag'] }),
+      ]),
+    },
+  })
+})
+
+it('tries async release transforms only after a domain miss, preserving both issue paths', async () => {
+  let calls = 0
+  const domain = z.object({ name: z.string() }).transform(async (x) => x.name)
+  const id = z.object({ id: z.number() }).transform((x) => x.id)
+  const release = {
+    '~standard': {
+      version: 1 as const,
+      vendor: 'test',
+      async validate(input: unknown) {
+        calls++
+        return id['~standard'].validate(input)
+      },
+    },
+  }
+  const schema = exitErrorSchema({ error: domain, release })
+  expect(await parse(schema, { name: 'first', id: 1 })).toEqual(right('first'))
+  expect(calls).toBe(0)
+  expect(await parse(schema, { id: 7 })).toEqual(right(7))
+  expect(calls).toBe(1)
+  expect(
+    await parse(schema, { _tag: 'Suppressed', error: {}, suppressed: [] }),
+  ).toMatchObject({
+    error: { issues: [{ path: ['error', 'name'] }, { path: ['error', 'id'] }] },
+  })
 })

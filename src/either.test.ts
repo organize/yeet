@@ -676,7 +676,7 @@ describe('serialization schemas', () => {
 
   it('ships a Standard JSON Schema for Exit errors', () => {
     const schema = serializedExitSchema({
-      suppressed: stringSchema,
+      release: numberSchema,
       error: stringSchema,
       value: numberSchema,
       reason: stringSchema,
@@ -687,6 +687,30 @@ describe('serialization schemas', () => {
       target: 'draft-2020-12',
     })
 
+    const aborted = {
+      type: 'object',
+      properties: { _tag: { enum: ['Aborted'] }, reason: { type: 'string' } },
+      required: ['_tag', 'reason'],
+      additionalProperties: false,
+    }
+    const rejected = {
+      type: 'object',
+      properties: { _tag: { enum: ['Rejected'] }, cause: { type: 'string' } },
+      required: ['_tag', 'cause'],
+      additionalProperties: false,
+    }
+    const domain = { type: 'string' }
+    const release = { type: 'number' }
+    const combined = (error: object) => ({
+      type: 'object',
+      properties: {
+        _tag: { enum: ['Suppressed'] },
+        error,
+        suppressed: { type: 'array', items: { anyOf: [rejected, release] } },
+      },
+      required: ['_tag', 'error', 'suppressed'],
+      additionalProperties: false,
+    })
     expect(jsonSchema).toEqual({
       oneOf: [
         {
@@ -695,51 +719,13 @@ describe('serialization schemas', () => {
             _tag: { enum: ['Left'] },
             error: {
               anyOf: [
-                {
-                  type: 'object',
-                  properties: {
-                    _tag: { enum: ['Aborted'] },
-                    reason: { type: 'string' },
-                  },
-                  required: ['_tag', 'reason'],
-                  additionalProperties: false,
-                },
-                {
-                  type: 'object',
-                  properties: {
-                    _tag: { enum: ['Rejected'] },
-                    cause: { type: 'string' },
-                  },
-                  required: ['_tag', 'cause'],
-                  additionalProperties: false,
-                },
-                {
-                  type: 'object',
-                  properties: {
-                    _tag: { enum: ['Suppressed'] },
-                    error: {},
-                    suppressed: {
-                      type: 'array',
-                      items: {
-                        anyOf: [
-                          {
-                            type: 'object',
-                            properties: {
-                              _tag: { enum: ['Rejected'] },
-                              cause: { type: 'string' },
-                            },
-                            required: ['_tag', 'cause'],
-                            additionalProperties: false,
-                          },
-                          { type: 'string' },
-                        ],
-                      },
-                    },
-                  },
-                  required: ['_tag', 'error', 'suppressed'],
-                  additionalProperties: false,
-                },
-                { type: 'string' },
+                aborted,
+                rejected,
+                domain,
+                release,
+                combined({
+                  anyOf: [aborted, rejected, domain, release, combined({})],
+                }),
               ],
             },
           },
