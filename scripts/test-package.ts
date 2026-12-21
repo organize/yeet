@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
@@ -73,6 +73,29 @@ try {
       stdio: 'inherit',
     })
     execFileSync(runtime, ['consumer.mts'], { cwd, stdio: 'inherit' })
+    // A type rejection alone would also pass if the editor went back to
+    // reporting every handler as never. Check what the consumer actually sees.
+    copyFileSync(
+      join(root, 'fixtures/package/erased-errors.mts'),
+      join(cwd, 'erased-errors.mts'),
+    )
+    const diagnostics = spawnSync(
+      process.execPath,
+      [compiler, '-p', cwd, '--pretty', 'false'],
+      {
+        cwd,
+        encoding: 'utf8',
+      },
+    )
+    if (diagnostics.error) throw diagnostics.error
+    const output = diagnostics.stdout
+    if (
+      diagnostics.status === 0 ||
+      !output.includes('Cannot infer recovery tags from unknown') ||
+      !output.includes('Preserve literal _tag values') ||
+      output.match(/error TS/g)?.length !== 2
+    )
+      throw new Error(output + diagnostics.stderr)
     if (runtime === 'bun') {
       // A runner's optimizer hooks must survive bundling without pulling
       // scope ownership into an application that only uses either.

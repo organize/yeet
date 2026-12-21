@@ -33,6 +33,20 @@ type Input = Outcome | PromiseLike<Outcome>
 type Handlers<E> = {
   [K in DomainTag<E>]?: (error: E & { readonly _tag: K }) => Input
 }
+// Unknown absorbs every other error in a union. An annotation on a
+// delegated input can therefore erase even a worker's own failure tags.
+type CheckHandlers<E, Keys extends PropertyKey> = [Keys] extends [DomainTag<E>]
+  ? unknown
+  : unknown extends E
+    ? {
+        readonly 'Cannot infer recovery tags from unknown. Check delegated outcomes or use a generic E in Either<E, A>.': never
+      }
+    : string extends Extract<E, { _tag: string }>['_tag']
+      ? {
+          readonly 'Cannot infer recovery tags from string. Preserve literal _tag values with as const.': never
+        }
+      : Record<Exclude<Keys, DomainTag<E>>, never>
+
 type Handled<H> = {
   [K in keyof H]-?: H[K] extends (...args: never[]) => unknown ? K : never
 }[keyof H]
@@ -63,6 +77,8 @@ type MapOfHandlers = Record<string, ((error: unknown) => Input) | undefined>
 /**
  * Handle selected domain tags. Unhandled errors and successes pass through.
  * Cancellation, defects and suppressed failures remain visible to the caller.
+ * Keep the error parameter of a delegated `Either<E, A>` generic when
+ * extracting a helper. Widening it to `unknown` erases the recoverable tags.
  *
  * @param outcome - Live outcome or promise of one.
  * @param handlers - Map each recoverable tag to a function returning a replacement outcome.
@@ -75,7 +91,7 @@ type MapOfHandlers = Record<string, ((error: unknown) => Input) | undefined>
  */
 export function recover<T extends Input, H extends Handlers<InferE<T>>>(
   outcome: T,
-  handlers: H & NoInfer<Record<Exclude<keyof H, DomainTag<InferE<T>>>, never>>,
+  handlers: H & NoInfer<CheckHandlers<InferE<T>, keyof H>>,
 ): Recovery<T, H>
 export function recover(outcome: Input, handlers: MapOfHandlers): Input {
   try {

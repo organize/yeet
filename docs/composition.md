@@ -140,6 +140,12 @@ function receipt(
 Each key narrows its handler's argument. The selected handler runs once.
 Its failures replace the handled tag and its successes join the result type.
 
+If TypeScript cannot infer recovery tags, check the inputs to each
+`yield*`. One `unknown` error absorbs the entire failure union. An
+[extracted worker](streams.md#structured-streams) can pass the source
+error through as a generic `E`. For a widened `_tag: string`, keep the
+literal tag by constructing the refusal with `left({ _tag: 'Missing' })`.
+
 A replica can answer a missing lookup asynchronously. Delegate the
 recovered operation directly, even when the lookup returns a plain promise.
 
