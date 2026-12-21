@@ -2,15 +2,31 @@
 
 # Benchmarks
 
-Start with the cost you can actually see in your application. If a job is
-waiting for a bank, [inspect the pending work](diagnostics.md). If it spends
-its time processing thousands of tiny results, measure a representative loop
-with and without the [optimizer](optimizer.md).
+**Compare results within a table.** These local measurements span several
+Yeet revisions, runtime versions and batch sizes. Even a repeated fixture
+name like `lease` can refer to a different experiment. Arrows read
+**before → after** on the same runtime. A slash separates measurements
+in the order named above the table.
 
-These are local samples on Node 26.8.1 and Bun 1.4.5. Run the commands from
-the repository root after `bun install`. Run one benchmark at a time.
-Compare like units and repeat the measurement on your deployment hardware.
-The bank in these tests has impeccable latency and no customers.
+| What are you investigating?          | Where to start                                    | What to compare                                          |
+| ------------------------------------ | ------------------------------------------------- | -------------------------------------------------------- |
+| A search that grows with each choice | [Schedule search](#schedule-search)               | Heap held during search and time for the same run budget |
+| A slow shutdown                      | [Reader shutdown](#reader-shutdown)               | Before and after the shutdown change for each reader     |
+| The cost of opening a dependency     | [Resource composition](#resource-composition)     | Direct, composed and shared acquisition                  |
+| The cost of recording work           | [Diagnostics under load](#diagnostics-under-load) | Tracing off and on for the same job and percentile       |
+| A slow dashboard                     | [Live inspection](#live-inspection)               | Reading pending work vs. copying history                 |
+| A slow editor                        | [Consumer type checking](#consumer-type-checking) | Same compiler, fixture and union width                   |
+
+**Allocated bytes** count everything V8 allocated during an operation,
+including objects already collected. **Retained bytes** measure heap
+growth between two post-GC samples. A fast run can allocate heavily and leave
+little behind. For timings and bytes, lower is better. For throughput,
+higher is better.
+
+Run commands from the repository root after `bun install`. Run one fixture
+at a time and repeat close comparisons on your deployment hardware. If a
+job is waiting for the bank, [inspect the pending work](diagnostics.md)
+first. The bank in these tests has impeccable latency and no customers.
 
 ## Scope and schema allocation costs
 
@@ -19,17 +35,17 @@ batch. Each row uses a fresh process, three warmups and the median of seven
 samples of 4,096 operations. Times are nanoseconds per operation. The worker
 row measures one item in a shared pool of eight workers.
 
-| Operation                                | Fixture      | Node ns | Bun ns | V8 bytes |
-| ---------------------------------------- | ------------ | ------: | -----: | -------: |
-| Empty scope                              | `scope`      |     517 |    332 |    1,904 |
-| Four immediate children                  | `group`      |   2,713 |  2,326 |   12,143 |
-| Acquire and release one resource         | `lease`      |     864 |    495 |    4,370 |
-| Three attempts returning Busy            | `retry`      |   1,238 |    925 |    6,203 |
-| One bounded worker                       | `worker`     |     697 |    607 |    3,487 |
-| Parse a successful exit                  | `parse`      |      73 |     57 |      692 |
-| Parse an exit with eight cleanup defects | `suppressed` |     298 |    226 |    2,662 |
-| Delegate a thunk                         | `attempt`    |     577 |    260 |    2,749 |
-| Delegate an existing promise             | `pending`    |     569 |    251 |    2,664 |
+| Operation                                | Fixture      | Node 26.8.1 ns | Bun 1.4.5 ns | V8 bytes |
+| ---------------------------------------- | ------------ | -------------: | -----------: | -------: |
+| Empty scope                              | `scope`      |            517 |          332 |    1,904 |
+| Four immediate children                  | `group`      |          2,713 |        2,326 |   12,143 |
+| Acquire and release one resource         | `lease`      |            864 |          495 |    4,370 |
+| Three attempts returning Busy            | `retry`      |          1,238 |          925 |    6,203 |
+| One bounded worker                       | `worker`     |            697 |          607 |    3,487 |
+| Parse a successful exit                  | `parse`      |             73 |           57 |      692 |
+| Parse an exit with eight cleanup defects | `suppressed` |            298 |          226 |    2,662 |
+| Delegate a thunk                         | `attempt`    |            577 |          260 |    2,749 |
+| Delegate an existing promise             | `pending`    |            569 |          251 |    2,664 |
 
 Replace `group` with any fixture name from the table. Omit the name to run
 the cases together, which can change JIT and garbage collection behavior.
@@ -40,7 +56,6 @@ bun bench/allocations.mts group
 node --expose-gc bench/allocations.mts retained
 ```
 
-V8 counts cumulative allocation, including objects already collected.
 To investigate retention, use the separate `retained` run. It holds weak
 references to sampled signals and reports how many remain live after GC.
 Bun does not expose the equivalent V8 allocation counter.
@@ -77,13 +92,13 @@ completions to merge cleanup failures in input order. The
 The [lease fixtures](../bench/allocations.mts) measure one acquisition with
 a synchronous or async void callback. Run `node bench/allocations.mts lease`
 and `node bench/allocations.mts lease-async`. On Node 26.14.0, nine paired
-fresh-process runs per fixture using the same benchmark on both revisions
-gave these medians of batch medians.
+fresh-process runs per fixture compared `4c73e20` with typed release support
+in `e1a6820`. These are medians of batch medians.
 
-| Release          | P0 (`4c73e20`) bytes | P1 bytes | P0 ns | P1 ns |
-| ---------------- | -------------------: | -------: | ----: | ----: |
-| Synchronous void |                4,357 |    4,329 |   840 |   823 |
-| Async void       |                4,408 |    4,384 |   840 |   826 |
+| Release          | V8 bytes before | V8 bytes after | ns before | ns after |
+| ---------------- | --------------: | -------------: | --------: | -------: |
+| Synchronous void |           4,357 |          4,329 |       840 |      823 |
+| Async void       |           4,408 |          4,384 |       840 |      826 |
 
 The initial typed release prototype allocated an extra 184 bytes on the
 synchronous path. Only explicit `{ release }` callbacks now need a result
@@ -93,7 +108,7 @@ needed. The small differences above are within the observed variation.
 ## Resource composition
 
 Run `node bench/allocations.mts resource-direct`, substituting any fixture
-in the first table, and repeat with Bun. Each column compares 0.12.0
+in the table below, and repeat with Bun. Each column compares 0.12.0
 (`be495d9`) with the original 0.13 driver. Figures are medians across seven fresh processes per
 fixture and version, alternating run order on Node 26.14.0 and Bun 1.4.5.
 Allocation figures come from V8 only.
@@ -114,6 +129,15 @@ driver opens leaves in its own loop and registers each release before
 resuming the builder. A single disposable description still costs 62 extra
 bytes. Direct acquisition was slightly slower on Bun and faster on Node. These small
 fixtures isolate protocol costs and omit application I/O.
+
+### Parallel and shared resources
+
+In the [0.12 → 0.13 comparison](#resource-composition), `resource-pair`
+opens two independent handles. `resource-shared` serves two parallel
+consumers with one open and one release. On Node 26.14.0 the original
+0.13 driver allocated 8,488 vs. 8,098 bytes per scope, a 390-byte premium
+for sharing. Use it when both consumers need the same instance or when
+avoiding the second open matters.
 
 ### Delegated payloads
 
@@ -218,9 +242,9 @@ the search left 128 signals live at every width, then zero after scope
 closure. At width 32 the sampled process heap during use fell from 11.64 to
 8.90 MB. Heap totals include the harness and vary with GC.
 
-Five paired processes compared ordinary paths before (`40759be`) and after
-adding selection. V8 allocation stayed within 18 bytes. Node shared
-acquisition was 3.6% slower in this sample. A separate 14-pair run
+On Node 26.14.0 and Bun 1.5.0, five paired processes compared ordinary
+paths before (`40759be`) and after adding selection. V8 allocation stayed
+within 18 bytes. Node shared acquisition was 3.6% slower in this sample. A separate 14-pair run
 alternating execution order gave medians of 1,378.5 and 1,368.5 ns.
 The median within-pair change was +1.9%. With that spread, the direction
 of the timing difference is inconclusive.
@@ -230,13 +254,6 @@ of the timing difference is inconclusive.
 | `lease`             | 4,334 → 4,316 |     929 → 928 | 479 → 471 |
 | `resource-composed` | 5,366 → 5,368 | 1,430 → 1,336 | 613 → 608 |
 | `resource-shared`   | 8,494 → 8,494 | 1,624 → 1,682 | 871 → 877 |
-
-### Parallel and shared resources
-
-`resource-pair` opens two independent handles. `resource-shared` serves two
-parallel consumers with one open and one release. Sharing costs 390 extra
-bytes here. Use it when consumers need the same instance or when avoiding
-the second open matters.
 
 ## Delegating parse
 
@@ -308,14 +325,14 @@ and on. The [fixture](../bench/diagnostics.mts) warms up 100 jobs and times
 The median describes a typical job. Look at p99 for the slowest few calls,
 where scheduling and garbage collection can dominate a single run.
 
-| Runtime | Workload      |             Off |            Traced |
-| ------- | ------------- | --------------: | ----------------: |
-| Node    | Burst         |   34 / 80 / 113 |    58 / 132 / 241 |
-| Node    | Slow consumer | 238 / 292 / 481 | 290 / 482 / 1,102 |
-| Node    | Cancel        |   25 / 69 / 136 |    57 / 119 / 212 |
-| Bun     | Burst         |   28 / 46 / 316 |     47 / 68 / 361 |
-| Bun     | Slow consumer |   45 / 65 / 304 |     63 / 80 / 349 |
-| Bun     | Cancel        |    22 / 40 / 50 |     42 / 69 / 368 |
+| Runtime     | Workload      |             Off |            Traced |
+| ----------- | ------------- | --------------: | ----------------: |
+| Node 26.8.1 | Burst         |   34 / 80 / 113 |    58 / 132 / 241 |
+| Node 26.8.1 | Slow consumer | 238 / 292 / 481 | 290 / 482 / 1,102 |
+| Node 26.8.1 | Cancel        |   25 / 69 / 136 |    57 / 119 / 212 |
+| Bun 1.4.5   | Burst         |   28 / 46 / 316 |     47 / 68 / 361 |
+| Bun 1.4.5   | Slow consumer |   45 / 65 / 304 |     63 / 80 / 349 |
+| Bun 1.4.5   | Cancel        |    22 / 40 / 50 |     42 / 69 / 368 |
 
 - **Burst** launches and joins 64 immediate children with `forkAll`.
 - **Slow consumer** drains 64 items with eight workers. The reader pauses
@@ -324,7 +341,7 @@ where scheduling and garbage collection can dominate a single run.
   It excludes launch and checks that every abort listener ran.
 
 Timing excludes snapshot inspection and formatting. The separate allocation
-measurement includes setup, assertions and the final snapshot. On Node the
+measurement includes setup, assertions and the final snapshot. On Node 26.8.1 the
 burst allocated 150,937 bytes without tracing and 214,300 bytes with tracing.
 
 ### Disabled diagnostics
@@ -344,7 +361,7 @@ its workers finish. Each cell compares **pending / snapshot in microseconds**
 over 101 reads after 20 warmups. Sub-microsecond readings approach timer
 resolution. Watch how the cost scales with retained events.
 
-| Workers | Events retained |         Node |          Bun |
+| Workers | Events retained |  Node 26.8.1 |    Bun 1.4.5 |
 | ------: | --------------: | -----------: | -----------: |
 |     100 |             301 |  0.29 / 0.33 |  0.33 / 0.50 |
 |  10,000 |          30,001 | 0.21 / 19.38 |  0.17 / 8.75 |
@@ -370,12 +387,12 @@ bun bench/recovery.mts
 Median nanoseconds per credit over 15 samples of 60,000 credits after four
 warmups. Lower is faster.
 
-| Stage                      |  Node |  Bun |
-| -------------------------- | ----: | ---: |
-| Interpreter                | 306.4 | 99.7 |
-| Generator lowering only    |  33.7 | 27.8 |
-| Add static dispatch        |  26.5 | 27.6 |
-| Inline the credit producer |  22.4 | 23.7 |
+| Stage                      | Node 26.8.1 | Bun 1.4.5 |
+| -------------------------- | ----------: | --------: |
+| Interpreter                |       306.4 |      99.7 |
+| Generator lowering only    |        33.7 |      27.8 |
+| Add static dispatch        |        26.5 |      27.6 |
+| Inline the credit producer |        22.4 |      23.7 |
 
 Generator lowering accounts for most of the difference. This fixture isolates
 a synchronous bank operation. [The whole ferry](nightmare-ferry.md) also pays for
@@ -452,6 +469,9 @@ through the public exports. The [script](../scripts/bench-types.ts) writes
 compiler and machine details, type instantiations and timing samples to
 `bench-results.types.json`. Compare the same compiler and union sizes when
 investigating slow editor feedback.
+
+The counts below come from separate changes. See [delegated payloads](#delegated-payloads)
+for a later run of the same compiler at width 256.
 
 The `first` fixture shares a speculative acquisition between two consumers.
 Each candidate fails with the same tag and a distinct literal ID. The
