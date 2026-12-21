@@ -271,6 +271,35 @@ went from 423 to 478 ns and 1,884 to 1,897 bytes. The four-task `group`
 went from 2,585 to 2,723 ns and 11,921 to 11,930 bytes. The allocation
 ranges overlapped for both fixtures.
 
+## Schedule search
+
+Run `node --expose-gc bench/schedules.mts` or `bun bench/schedules.mts`.
+The [fixture](../bench/schedules.mts) warms up once, measures retained
+heap during a search, then times a separate search without forced GC.
+These are medians from seven fresh process pairs per runtime, alternating
+order against `f09f102` with the same fixture.
+
+| Runtime      | Workload           | Retained bytes before → after | Search ms before → after |
+| ------------ | ------------------ | ----------------------------: | -----------------------: |
+| Node 26.14.0 | 12 binary answers  |            1,287,072 → 33,312 |          677.51 → 634.65 |
+| Node 26.14.0 | 64 binary answers  |          11,304,704 → 130,872 |          786.45 → 770.82 |
+| Node 26.14.0 | 8 concurrent gates |           1,104,896 → 478,840 |          114.57 → 110.27 |
+| Bun 1.5.0    | 12 binary answers  |           1,317,549 → 136,323 |            39.19 → 33.32 |
+| Bun 1.5.0    | 64 binary answers  |          12,538,449 → 163,031 |            39.21 → 37.62 |
+| Bun 1.5.0    | 8 concurrent gates |           1,152,146 → 414,986 |              7.60 → 7.38 |
+
+Retained bytes measure growth in process heap after collection between
+the first check and a later check while pending branches are still live.
+The 12-answer search samples at run 2,048 and finishes all 4,096 runs.
+The other two sample at run 1,000 and verify that the search returns
+`Limit`. These snapshots include runtime noise and can miss the peak.
+
+When changing one answer leaves all subsequent options intact, Yeet can
+keep the parent path and the one changed decision. Releasing a gate often
+changes which gates remain, so fewer decisions can be shared. The
+[reference search](../src/schedule-search.test.ts) checks complete paths
+and enabled sets against an independent depth-first traversal.
+
 ## Diagnostics under load
 
 Run `bun run bench:diagnostics` to compare the same jobs with tracing off

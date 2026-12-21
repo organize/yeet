@@ -87,8 +87,9 @@ points first within each parent path. A departure can be a different gate,
 timer or dependency answer. With twelve independent binary choices, the
 first 13 runs cover every single change and the first 79 cover every pair.
 A bug requiring the last two alternatives may take all 79 runs. The explorer
-keeps paths with pending branches in memory, so larger run budgets can
-cost more memory. It returns `Right({ runs })` only after exhausting the
+[shares matching decisions](benchmarks.md#schedule-search) across pending
+paths. Larger run budgets can still cost more memory, especially when
+different choices enable different work. It returns `Right({ runs })` only after exhausting the
 configured search.
 
 | Failure     | Meaning                                                                                         |

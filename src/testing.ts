@@ -4,6 +4,7 @@ import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import { mulberry32 } from './random.ts'
 import {
   runSchedule,
+  sameEnabled,
   type Controls,
   type Choose,
   type Decision,
@@ -180,31 +181,66 @@ export type CheckError<E, T, P = undefined> =
 // Each path has one parent: undo its last non-default decision. Only
 // branch in the parent's default suffix, including branches discovered
 // there for the first time. No visited set or duplicate runs are needed.
-function* alternatives(decisions: readonly Decision[], start: number) {
-  for (let i = start; i < decisions.length; i++) {
-    const { enabled } = decisions[i]!
-    for (let j = 1; j < enabled.length; j++)
-      yield [...decisions.slice(0, i), { enabled, selected: enabled[j]! }]
-  }
-}
+type Branch = { path: Decision[]; start: number; fork?: Decision }
 
-// Queue one lazy cursor per path, never the product of its alternatives.
 function frontier() {
-  let current: Generator<Decision[]>[] = []
-  let pending: Generator<Decision[]>[] = []
-  return (decisions: readonly Decision[], start: number) => {
-    if (decisions.some((d, i) => i >= start && d.enabled.length > 1))
-      pending.push(alternatives(decisions, start))
-    while (current.length || pending.length) {
+  let current: Branch[] = []
+  let pending: Branch[] = []
+  let path: Decision[] = []
+  let index = 0
+  let alternative = 1
+
+  return (decisions: readonly Decision[], prefix: Decision[] = []) => {
+    // Drop forced tails. Strict replay already verified the prefix. Both
+    // suffixes pick the first option, so if their enabled sets agree, the
+    // only difference is the fork. Save just that change until expansion.
+    const start = prefix.length
+    let end = decisions.length
+    while (end > start && decisions[end - 1]!.enabled.length === 1) end--
+    if (end > start) {
+      let shared = path.length === end
+      for (let i = start; i < end; i++) {
+        const previous = path[i]
+        const decision = decisions[i]!
+        if (previous && sameEnabled(previous.enabled, decision.enabled)) {
+          if (!shared) prefix.push(previous)
+        } else {
+          if (shared) {
+            for (let j = start; j < i; j++) prefix.push(path[j]!)
+            shared = false
+          }
+          prefix.push(decision)
+        }
+      }
+      pending.push(
+        shared
+          ? { path, start, fork: prefix[start - 1]! }
+          : { path: prefix, start },
+      )
+    }
+
+    for (;;) {
+      while (index < path.length) {
+        const { enabled } = path[index]!
+        if (alternative < enabled.length) {
+          const next = path.slice(0, index + 1)
+          next[index] = { enabled, selected: enabled[alternative++]! }
+          return next
+        }
+        alternative = 1
+        index++
+      }
       if (!current.length) {
+        if (!pending.length) return undefined
         current = pending.reverse()
         pending = []
       }
-      const next = current.at(-1)!.next()
-      if (!next.done) return next.value
-      current.pop()
+      const branch = current.pop()!
+      index = branch.start
+      path = branch.fork
+        ? branch.path.with(index - 1, branch.fork)
+        : branch.path
     }
-    return undefined
   }
 }
 
@@ -437,7 +473,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
     : undefined
   const nextPrefix = random ? undefined : frontier()
   let runs = 0
-  let prefix: readonly Decision[] | undefined
+  let prefix: Decision[] | undefined
   const execute: Execute<InferE<C>, T, P> = async (input, choose, path) => {
     const run = await runSchedule(
       async (c) => scenario(c, input),
@@ -483,7 +519,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
           contrast: await contrast(result, execute, maxContrasts),
         })
       }
-      prefix = nextPrefix?.(trial.value.replay.decisions, prefix?.length ?? 0)
+      prefix = nextPrefix?.(trial.value.replay.decisions, prefix)
     } while (random ? runs < maxRuns : prefix)
     return right(seed === undefined ? { runs } : { runs, seed })
   } catch (cause) {

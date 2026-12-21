@@ -136,6 +136,15 @@ export type ScheduleOptions = {
   readonly limit?: number
 }
 
+export function sameEnabled(
+  a: readonly string[],
+  b: readonly string[],
+): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
 export async function runSchedule<T>(
   scenario: Scenario<T>,
   options: ScheduleOptions & { readonly maxFaults?: number | undefined },
@@ -215,8 +224,7 @@ export async function runSchedule<T>(
       const mismatch = required
         ? !expected ||
           !Array.isArray(expected.enabled) ||
-          expected.enabled.length !== enabled.length ||
-          enabled.some((name, i) => expected.enabled[i] !== name)
+          !sameEnabled(expected.enabled, enabled)
         : replay !== undefined
       if (
         finished ||
