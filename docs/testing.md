@@ -137,8 +137,8 @@ timer first. Here it finds a `Timeout` and stops at that violation.
 - `await choose(normal, ...alternatives)` selects a value. When every
   argument is a live `Left` or `Right`, use `yield* choose(...)` to propagate
   the failure or read the success. Plain values, promises and mixed choices
-  use `await` and preserve the union of possible answers. The search
-  tries at most one non-default answer per run, across all calls.
+  use `await` and preserve the union of possible answers. Each call is
+  independent, including repeated calls inside a retry.
   Choices resolve in request order before the next gate or timer. Put
   gates before calls to vary that order. Arguments are evaluated eagerly,
   so pass data or functions for deferred work. Replay records positions,
@@ -151,6 +151,33 @@ Each run repeats the scenario's side effects.
 [The Second Evening Edition](nightmare-press.md) combines this clock with
 a speculative lease. It replays the same lost receipt against two retry
 policies and checks a monitor failure during release.
+
+### Bound combinations of dependency answers
+
+A cloudy globe and wet glue can now happen on the same night. With two
+binary calls to `choose`, exhaustive search checks all four combinations.
+The first argument is the default. Set `maxFaults` on `checkSchedules` to
+limit how many calls per run may select any other argument. The scheduler
+stops offering alternatives at the bound. Gates and timer orderings still
+compete, including when `maxFaults` is zero.
+
+| Ten binary choices in sequence | Complete runs |
+| ------------------------------ | ------------: |
+| `maxFaults: 0`                 |             1 |
+| `maxFaults: 1`                 |            11 |
+| `maxFaults: 2`                 |            56 |
+| `maxFaults: 3`                 |           176 |
+| Unrestricted                   |         1,024 |
+
+For the last row, set `maxRuns: 1024`. The default 1,000 runs would return
+`Limit` with combinations still unexplored. Use a seed to sample a larger
+space. A passing seeded run covers the sample only. See [the workshop](nightmare-korvatunturi.md)
+for independent weather, glue and incident choices.
+
+**Migrating from 0.13.** Set `maxFaults: 1` to restore the previous search.
+New replays store an explicit bound. For a saved 0.13 path that suppressed
+later alternatives, pass `replay: { ...oldPath, maxFaults: 1 }` to
+`schedule`. Keep the bound with the decisions when saving a path.
 
 ## Shrink a failing schedule
 

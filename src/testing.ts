@@ -110,6 +110,8 @@ export type Violation<E, T, P = undefined> = Counterexample<E, T, P> & {
 }
 
 export type CheckOptions = {
+  /** Cap non-default choose answers per run. Defaults to independent choices. */
+  readonly maxFaults?: number
   /** Maximum complete runs. Defaults to 1,000. */
   readonly maxRuns?: number
   /** Maximum decisions per run. Defaults to 256. */
@@ -325,6 +327,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
 ): Promise<Awaited<Report<InferE<C>, T, P>>> {
   const {
     maxRuns = 1000,
+    maxFaults,
     limit = 256,
     seed,
     shrink = false,
@@ -351,14 +354,15 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
   const execute: Execute<InferE<C>, T, P> = async (input, choose, path) => {
     const run = await runSchedule(
       async (c) => scenario(c, input),
-      { limit },
+      { limit, maxFaults },
       choose,
       path,
     )
     if (run._tag === 'Left') return run
     const { outcome, decisions } = run.value
     if (!choose) prefix = nextPrefix(decisions)
-    const replay = { decisions }
+    const replay =
+      maxFaults === undefined ? { decisions } : { decisions, maxFaults }
     const verdict = await check(outcome, replay, input)
     if (!isEither(verdict))
       return toRejectedLeft(

@@ -89,7 +89,7 @@ it('interrupts nested retry backoff at the outer deadline and traces virtual tim
   ).toEqual([0, 10, 10, 12])
 })
 
-it('explores each alternative once across concurrent requests, with at most one fault', async () => {
+it('explores the product of concurrent choices in request order', async () => {
   const results: string[] = []
   const report = await checkSchedules(
     async ({ choose }) => {
@@ -113,8 +113,15 @@ it('explores each alternative once across concurrent requests, with at most one 
       return right(undefined)
     },
   )
-  expect(report).toEqual(right({ runs: 4 }))
-  expect(results).toEqual(['ok/ok', 'ok/broken', 'Busy/ok', 'Missing/ok'])
+  expect(report).toEqual(right({ runs: 6 }))
+  expect(results).toEqual([
+    'ok/ok',
+    'ok/broken',
+    'Busy/ok',
+    'Busy/broken',
+    'Missing/ok',
+    'Missing/broken',
+  ])
 })
 
 async function incident(
@@ -340,4 +347,79 @@ it('rejects invalid durations before work starts and never rounds a fractional t
   expectTypeOf(zero).toEqualTypeOf<Exit<Timeout, number>>()
   expect(zero).toEqual(left({ _tag: 'Timeout', ms: 0 }))
   expect(calls).toBe(0)
+})
+
+it('prunes only choice answers, leaving gate and timer orders independent', async () => {
+  for (const [maxFaults, cases] of [
+    [0, 1],
+    [1, 9],
+    [2, 37],
+  ] as const) {
+    const seen = new Set<string>()
+    const result = await checkSchedules(
+      async ({ choose, gate, sleep, now }) => {
+        const bits = []
+        for (let i = 0; i < 8; i++) bits.push(await choose(0, 1))
+        const [at] = await Promise.all([gate('read').then(now), sleep(1)])
+        return `${bits.join('')}/${at}`
+      },
+      (value) => {
+        seen.add(value)
+        return right(undefined)
+      },
+      { maxFaults },
+    )
+    expect(result).toEqual(right({ runs: 2 * cases }))
+    expect(seen.size).toBe(2 * cases)
+  }
+})
+
+it('shrinks and replays two independent faults with the original budget', async () => {
+  async function night({ choose }: Controls) {
+    const sky = await choose('clear', 'cloudy')
+    const glue = await choose('dry', 'wet')
+    const stamp = await choose('ok', 'lost')
+    return { sky, glue, stamp }
+  }
+  const check = ({ sky, glue }: Awaited<ReturnType<typeof night>>) =>
+    sky === 'cloudy' && glue === 'wet' ? left('late') : right(undefined)
+  expect(await checkSchedules(night, check, { maxFaults: 1 })).toEqual(
+    right({ runs: 4 }),
+  )
+  expect(await checkSchedules(night, check, { maxRuns: 4 })).toEqual(
+    left({ _tag: 'Limit', runs: 4 }),
+  )
+  for (const options of [{}, { seed: 12 }, { maxFaults: 2, seed: 12 }]) {
+    const report = await checkSchedules(night, check, {
+      ...options,
+      shrink: true,
+    })
+    if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+      throw new Error(JSON.stringify(report))
+    const { outcome, replay } = report.error
+    if (options.seed && options.maxFaults === undefined)
+      expect(report.error.original?.outcome.stamp).toBe('lost')
+    expect(outcome).toEqual({ sky: 'cloudy', glue: 'wet', stamp: 'ok' })
+    const rerun = await schedule(night, {
+      replay: JSON.parse(JSON.stringify(replay)),
+    })
+    expect(rerun).toMatchObject({
+      value: { outcome, decisions: replay.decisions },
+    })
+  }
+})
+
+it('rejects invalid choice budgets before the scenario runs', async () => {
+  for (const maxFaults of [-1, 0.5, Infinity, Number.NaN]) {
+    const result = await checkSchedules(
+      async () => {
+        throw new Error('started')
+      },
+      () => right(undefined),
+      { maxFaults },
+    )
+    expect(result).toMatchObject({
+      error: { _tag: 'Rejected', cause: expect.any(RangeError) },
+    })
+  }
 })

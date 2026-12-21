@@ -29,8 +29,12 @@ export class ScheduleQueue implements Clock {
   #gates = new Map<string, () => void>()
   #choices = new Map<number, Choice>()
   #choiceId = 0
-  #faulted = false
+  #remaining: number
   #drain: number | undefined
+
+  constructor(maxFaults: number = Infinity) {
+    this.#remaining = maxFaults
+  }
 
   #name(label: string) {
     const n = (this.#counts.get(label) ?? 0) + 1
@@ -98,11 +102,11 @@ export class ScheduleQueue implements Clock {
   }
 
   // Resolve dependency answers in request order. Gates control ordering.
-  // Only one answer per run can differ from its default.
+  // Prune at the decision itself so search never runs a discarded branch.
   enabled(): string[] {
     for (const [id, choice] of this.#choices)
       return Array.from(
-        { length: this.#faulted ? 1 : choice.count },
+        { length: this.#remaining === 0 ? 1 : choice.count },
         (_, i) => `choice#${id}[${i}]`,
       )
     const names = [...this.#gates.keys()].sort()
@@ -116,7 +120,7 @@ export class ScheduleQueue implements Clock {
   release(name: string, index: number): void {
     for (const [id, choice] of this.#choices) {
       this.#choices.delete(id)
-      if (index) this.#faulted = true
+      if (index) this.#remaining--
       choice.resolve(index)
       return
     }

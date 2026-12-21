@@ -88,7 +88,11 @@ export type Decision = {
   readonly enabled: readonly string[]
   readonly selected: string
 }
-export type Schedule = { readonly decisions: readonly Decision[] }
+export type Schedule = {
+  readonly decisions: readonly Decision[]
+  /** Non-default answer budget, recorded for strict replay of bounded searches. */
+  readonly maxFaults?: number
+}
 type Stopped<Tag extends string> = {
   readonly _tag: Tag
   readonly index: number
@@ -134,12 +138,20 @@ export type ScheduleOptions = {
 
 export async function runSchedule<T>(
   scenario: Scenario<T>,
-  options: ScheduleOptions,
+  options: ScheduleOptions & { readonly maxFaults?: number | undefined },
   choose?: Choose,
   prefix?: readonly Decision[],
 ): Promise<Either<ScheduleError, Run<T>>> {
   const parent = new AbortController()
-  const queue = new ScheduleQueue()
+  const maxFaults = options.replay?.maxFaults ?? options.maxFaults
+  if (
+    maxFaults !== undefined &&
+    (!Number.isSafeInteger(maxFaults) || maxFaults < 0)
+  )
+    return toRejectedLeft(
+      new RangeError('maxFaults must be a non-negative safe integer'),
+    )
+  const queue = new ScheduleQueue(maxFaults)
   bindClock(parent.signal, queue)
   let events = 0
   const trace = options.trace
@@ -231,7 +243,9 @@ export async function runSchedule<T>(
       queue.release(selected, enabled.indexOf(selected))
     }
     const outcome = await task
-    if (!trace) return right({ outcome, decisions, timeline: '' })
+    const path =
+      maxFaults === undefined ? { decisions } : { decisions, maxFaults }
+    if (!trace) return right({ outcome, ...path, timeline: '' })
     const snapshot = trace.snapshot()
     const lines = formatTrace(snapshot).split('\n')
     // Offsets refer to the unmodified event list, including simultaneous events.
@@ -243,7 +257,7 @@ export async function runSchedule<T>(
         `choose ${selected} from [${enabled.join(', ')}]`,
       )
     }
-    return right({ outcome, decisions, snapshot, timeline: lines.join('\n') })
+    return right({ outcome, ...path, snapshot, timeline: lines.join('\n') })
   } catch (cause) {
     await stop()
     return toRejectedLeft(cause)
