@@ -47,7 +47,11 @@ export async function runAsync<Eff extends ScopedStep, Ret>(
   try {
     let next = await gen.next()
     while (!next.done) {
-      const eff = next.value
+      let eff: ScopedStep = next.value
+      if (eff._tag === 'Owned')
+        eff = toRejectedLeft(
+          new TypeError('Delegate acquire and spawn inside a scope'),
+        )
       if (eff._tag === 'Left') {
         let closed
         try {
@@ -91,7 +95,7 @@ function drainSync(
 
 export async function drainAsync(
   gen: AsyncGenerator<ScopedStep<unknown, unknown>, unknown, unknown>,
-  step: IteratorResult<Either<unknown, unknown>, unknown>,
+  step: IteratorResult<ScopedStep<unknown, unknown>, unknown>,
 ): Promise<unknown[]> {
   const failures: unknown[] = []
   try {

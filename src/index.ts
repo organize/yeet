@@ -1,3 +1,5 @@
+export { acquire } from './scope-resource.ts'
+export { spawn } from './request.ts'
 import { first } from './resource-first.ts'
 import { resource as describe, scopedResource } from './resource.ts'
 

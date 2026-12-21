@@ -1,5 +1,4 @@
 import type { PlainReturn, ScopedStep } from './iteration.ts'
-import type { Pending } from './resource.ts'
 
 import {
   type Aborted,
@@ -23,6 +22,7 @@ import {
   withObserver,
   type OutcomePromise,
 } from './outcome-promise.ts'
+import { spawn } from './request.ts'
 import {
   NO_CLEANUP_FAILURES,
   recordReleaseOutcome,
@@ -33,11 +33,7 @@ import {
   withSuppressed,
 } from './scope-cleanup.ts'
 import { forkGroup } from './scope-group.ts'
-import {
-  acquireResource,
-  acquireDependency,
-  type ResourceStack,
-} from './scope-resource.ts'
+import { acquire, type ResourceStack } from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
@@ -51,14 +47,15 @@ export type ScopedTaskHandle<E, A> = {
 
 type StopReader = (reason: unknown) => Promise<void>
 
-type Operation = Exclude<keyof ScopeSignal, keyof AbortSignal>
+type Operation = Exclude<
+  keyof ScopeSignal,
+  keyof AbortSignal | 'acquire' | 'spawn'
+>
 type BoundOperations = Partial<Record<Operation, unknown>>
 
 const operation = /* @__PURE__ */ Symbol('scope operation')
-type OwnedSignal = AbortSignal & { [operation]?: (key: Operation) => unknown }
+type OwnedSignal = AbortSignal & { [operation]?: Scope }
 
-// Use one hidden resolver per native signal. The shared getters bind only
-// the methods the caller reads and keep detached calls tied to their owner.
 /**
  * Own the cancellation, child joins and release stack of one `scoped` call.
  *
@@ -74,7 +71,6 @@ export class Scope {
   static #signalPrototype: object | undefined
   #operations: BoundOperations | undefined
   readonly #controller = new AbortController()
-  #finishStep: (<T>(value: T) => T | Left<any>) | undefined
   #stopReaders: (() => void) | undefined
   #observingStep = false
   #stepFailure: Left<any> | undefined
@@ -111,9 +107,7 @@ export class Scope {
         parent.addEventListener('abort', this.#onParentAbort, { once: true })
       }
     }
-    Object.defineProperty(this.signal, operation, {
-      value: this.#operation.bind(this),
-    })
+    Object.defineProperty(this.signal, operation, { value: this })
     Object.setPrototypeOf(
       this.signal,
       (Scope.#signalPrototype ??= Scope.#createPrototype()),
@@ -130,8 +124,6 @@ export class Scope {
   }
 
   static readonly #bind = {
-    acquire: (scope: Scope) => acquireResource.bind(null, scope),
-    spawn: (scope: Scope) => scope.#spawnScopedTask.bind(scope),
     fork: (scope: Scope) => scope.#forkScopedTask.bind(scope),
     forkAll: (scope: Scope) => forkGroup.bind(null, scope, 'forkAll'),
     forkFirst: (scope: Scope) => forkGroup.bind(null, scope, 'forkFirst'),
@@ -141,25 +133,7 @@ export class Scope {
     forkEach: (scope: Scope) => forkEach.bind(null, scope),
   } satisfies Record<Operation, (scope: Scope) => unknown>
 
-  // Each shared opening can wait on different dependencies after an
-  // await. Carry its place in the wait graph without ambient context.
-  builderSignal(parent: Pending): ScopeSignal {
-    const signal = AbortSignal.any([this.signal]) as ScopeSignal
-    const clock = clockOf(this.signal)
-    if (clock) bindClock(signal, clock)
-    this.trace?.bind(signal)
-    Object.defineProperty(signal, operation, {
-      value: this.#operation.bind(this),
-    })
-    Object.setPrototypeOf(signal, Scope.#signalPrototype!)
-    Object.defineProperty(signal, 'acquire', {
-      value: acquireDependency.bind(null, this, parent),
-    })
-    return signal
-  }
-
   #operation(key: Operation) {
-    if (!Object.hasOwn(Scope.#bind, key)) return undefined
     this.#operations ??= Object.create(null) as BoundOperations
     return (this.#operations[key] ??= Scope.#bind[key](this))
   }
@@ -169,10 +143,17 @@ export class Scope {
     for (const key of Object.keys(Scope.#bind) as Operation[]) {
       Object.defineProperty(prototype, key, {
         get(this: OwnedSignal) {
-          return this[operation]?.(key)
+          const scope = this[operation]
+          return scope && scope.#operation(key)
         },
       })
     }
+    // These two operations have no receiver. Only the driver of yield*
+    // knows the scope and the current shared resource dependency.
+    Object.defineProperties(prototype, {
+      acquire: { value: acquire },
+      spawn: { value: spawn },
+    })
     return Object.freeze(prototype)
   }
 
@@ -212,11 +193,6 @@ export class Scope {
     })
   }
 
-  #settleStep<T>(value: T): T | Left<any> {
-    this.#observingStep = false
-    return this.#stepFailure ?? value
-  }
-
   trackReader(stop: StopReader): boolean {
     if (this.closing || this.signal.aborted) return false
     if (!this.#readers?.size) {
@@ -236,15 +212,15 @@ export class Scope {
     if (errors?.length) (this.#lateFailures ??= []).push(...errors)
   }
 
-  // The driver must join next() even if cancellation wins. Order its
-  // settlement reaction against a single failure microtask, without
-  // retaining a Promise.race reaction for every yield in a long-lived scope.
-  waitForStep<T>(pending: Promise<T>): Promise<T | Left<any>> {
+  // Order cancellation against the driver's await without allocating a
+  // second promise for every yield. An abort inside next() is already known.
+  observe(): void {
     this.#observingStep = true
-    const finish = (this.#finishStep ??= this.#settleStep.bind(this))
-    const step = Promise.resolve(pending).then(finish<T>)
-    if (this.#failure) this.#queueStepFailure(this.#failure)
-    return step
+    if (this.#failure) this.#stepFailure = this.#failure
+  }
+  settled(): Left<any> | undefined {
+    this.#observingStep = false
+    return this.#stepFailure
   }
 
   abort(reason?: unknown, cause?: number): void {
@@ -412,11 +388,11 @@ export class Scope {
     this.fail(result, undefined, undefined, cause)
   }
 
-  async *#spawnScopedTask<E, A>(
+  startDependent<E, A>(
     task: ScopeTask<E, A>,
-  ): AsyncGenerator<Left<Aborted>, SpawnedTask<E, A>> {
+  ): IteratorResult<Left<Aborted>, SpawnedTask<E, A>> {
     if (this.closing || this.signal.aborted)
-      return yield* left(aborted(this.signal.reason))
+      return { done: false, value: left(aborted(this.signal.reason)) }
     const trace = this.trace?.task('spawn', task)
     const outcome = delegable(
       this.startScopedTask(task, trace).promise.then((result) => {
@@ -430,7 +406,7 @@ export class Scope {
         }
       }),
     )
-    return { join: () => outcome }
+    return { done: true, value: { join: () => outcome } }
   }
 
   #forkScopedTask<E, A>(task: ScopeTask<E, A>): OutcomePromise<Exit<E, A>> {

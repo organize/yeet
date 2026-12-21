@@ -1,4 +1,5 @@
 import type { ScopedStep } from './iteration.ts'
+import type { Result } from './request.ts'
 import type { Scope } from './scope.ts'
 
 import {
@@ -12,12 +13,24 @@ import {
 import { cancelTimer, timer } from './clock.ts'
 import { type Either, Left, left } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
+import { pendingValue } from './outcome-promise.ts'
+import { Spawn } from './request.ts'
+import { stopped, stoppedResult, type Pending } from './resource.ts'
 import {
   cleanupFailuresFromOutcome,
   isCancellation,
   transfer,
   withSuppressed,
 } from './scope-cleanup.ts'
+import {
+  Acquisition,
+  invoke,
+  beginOpening,
+  settleAcquisition,
+  deliver,
+  endOpening,
+  failedAcquisition,
+} from './scope-resource.ts'
 
 export type ScopeBody<Eff extends ScopedStep, Ret> = (
   signal: ScopeSignal,
@@ -27,7 +40,11 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret> | AsyncGenerator<Eff, Ret, unknown>,
   scope: Scope,
   ms?: number,
+  // Builders borrow the scope. A shared builder also carries its place
+  // in the dependency graph across every suspension.
+  builder?: Pending | null,
 ): Promise<Either<any, any>> {
+  const ownsScope = builder === undefined
   const trace = scope.trace
   let result: Either<any, any> | undefined
   let closeFailure: Left<any> | undefined
@@ -51,12 +68,14 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       }
 
       const pending = hasValue ? gen.next(value) : gen.next()
-      const next = await scope.waitForStep(pending)
-      if (isScopeFailure(next)) {
-        const settled = await pending
-        const late = settled.value
-        if (late instanceof Left && late !== next) scope.recordInterrupted(late)
-        result = next
+      if (ownsScope) scope.observe()
+      const next = await pending
+      const interrupted = ownsScope ? scope.settled() : scope.currentFailure()
+      if (interrupted) {
+        const late = next.value
+        if (late instanceof Left && late !== interrupted)
+          scope.recordInterrupted(late)
+        result = interrupted
         break
       }
 
@@ -71,7 +90,49 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
         result = eff
         break
       }
-      value = eff.value
+      if (eff._tag === 'Owned') {
+        let step: Result
+        // Keep the factory await in this frame, just as driveBuilder does
+        // for synchronous descriptions. Both use the same release registration.
+        if (eff instanceof Spawn) step = scope.startDependent(eff.task)
+        else if (!(eff instanceof Acquisition)) {
+          result = toRejectedLeft(new TypeError('Invalid scope step'))
+          break
+        } else if (typeof eff.factory !== 'function')
+          step = await Acquisition.open(
+            scope,
+            eff.factory,
+            builder ?? undefined,
+          )
+        else {
+          const trace = beginOpening(scope, eff.factory)
+          if (trace instanceof Left) {
+            result = trace
+            break
+          }
+          try {
+            const raw = invoke(eff.factory, scope.signal)
+            const opening = pendingValue(raw)
+            const opened = settleAcquisition(
+              scope,
+              opening ? await opening : raw,
+              eff.release,
+              trace,
+            )
+            step =
+              opened instanceof Promise ? deliver(scope, await opened) : opened
+          } catch (cause) {
+            step = failedAcquisition(scope, cause, trace)
+          } finally {
+            endOpening(scope, trace)
+          }
+        }
+        if (!step.done) {
+          result = step.value
+          break
+        }
+        value = step
+      } else value = eff.value
       hasValue = true
     }
     if (!completed && result._tag === 'Left') {
@@ -82,6 +143,8 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       }
     }
   } catch (cause) {
+    if (!ownsScope && scope.currentFailure())
+      return failedAcquisition(scope, cause).value
     const primary = result ?? scope.currentFailure()
     if (primary?._tag === 'Left') {
       // An interrupted operation may reject with the signal's own reason.
@@ -93,12 +156,37 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
     } else result = toRejectedLeft(cause)
   } finally {
     if (timeout !== undefined) cancelTimer(timeout)
-    trace?.close(result)
-    closeFailure = await scope.close()
+    if (ownsScope) {
+      trace?.close(result)
+      closeFailure = await scope.close()
+    }
   }
+  if (!ownsScope) return result
   const outcome = finishScope(scope, result, closeFailure)
   trace?.end(outcome)
   return outcome
+}
+
+// A generator can start a dependent task and register handles on this
+// owner. Join the whole opening, including awaits outside acquire().
+export async function driveAsyncBuilder(
+  owner: Scope,
+  build: (signal: ScopeSignal) => AsyncGenerator<ScopedStep, unknown, unknown>,
+  parent?: Pending,
+): Promise<IteratorResult<Left<any>, unknown>> {
+  if (stopped(owner) || !owner.beginAcquisition()) return stoppedResult(owner)
+  try {
+    const result = await runScoped(build, owner, undefined, parent ?? null)
+    if (result instanceof Left) {
+      if (owner.currentFailure()) owner.recordInterrupted(result)
+      return { done: false, value: owner.currentFailure() ?? result }
+    }
+    return deliver(owner, result.value)
+  } catch (cause) {
+    return failedAcquisition(owner, cause)
+  } finally {
+    owner.endAcquisition()
+  }
 }
 
 // A synchronous throw must cross the same await as an immediate outcome.
@@ -183,10 +271,4 @@ function finishScopedTaskResult<E, A>(
   return cleanupFailures.length === 0
     ? (failure as Exit<E, A>)
     : (withSuppressed(failure, cleanupFailures) as Exit<E, A>)
-}
-
-function isScopeFailure<Eff, Ret>(
-  result: IteratorResult<Eff, Ret> | Left<any>,
-): result is Left<any> {
-  return !('done' in result)
 }

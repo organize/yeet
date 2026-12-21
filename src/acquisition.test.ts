@@ -147,22 +147,25 @@ it.each(paths)(
       return yield* cursor
     })
     expect(result).toEqual(right(path === 'parallel' ? [1] : 1))
-    expect(await nested).toEqual({ done: true, value: undefined })
+    expect(await nested).toMatchObject({
+      done: false,
+      value: {
+        _tag: 'Left',
+        error: { _tag: 'Rejected', cause: expect.any(TypeError) },
+      },
+    })
     expect([opens, closes]).toEqual([1, 1])
   },
 )
 
 it.each(['return', 'throw'] as const)(
-  'joins a pending leaf on manual %s without exposing its handle',
+  'manual %s cannot start a leaf without a runner',
   async (stop) => {
     for (const direct of [true, false]) {
-      const gate = Promise.withResolvers<number>()
-      const released: number[] = []
+      let calls = 0
       const result = await scoped(async function* (s) {
-        const open = () => gate.promise
-        const close = (id: number) => {
-          released.push(id)
-        }
+        const open = () => ++calls
+        const close = () => {}
         const step = direct
           ? s.acquire(open, close)
           : s.acquire(resource(open, close))
@@ -171,17 +174,19 @@ it.each(['return', 'throw'] as const)(
         const interrupted =
           stop === 'return' ? cursor.return?.() : cursor.throw?.('stop')
         const second = cursor.next()
-        gate.resolve(42)
         const end = { done: true, value: undefined }
-        expect(await read).toEqual(end)
+        expect(await read).toMatchObject({
+          done: false,
+          value: { _tag: 'Owned' },
+        })
         expect(await second).toEqual(end)
         if (stop === 'return') expect(await interrupted).toEqual(end)
         else await expect(interrupted).rejects.toBe('stop')
-        expect(released).toEqual([])
+        expect(calls).toBe(0)
         return yield* right('finished')
       })
       expect(result).toEqual(right('finished'))
-      expect(released).toEqual([42])
+      expect(calls).toBe(0)
     }
   },
 )

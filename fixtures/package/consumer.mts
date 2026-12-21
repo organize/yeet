@@ -1,4 +1,6 @@
 import {
+  acquire,
+  spawn,
   all,
   collect,
   firstOf,
@@ -729,9 +731,9 @@ export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
   const options = {
     release: (raw: Promise<42>) => left({ _tag: 'Flush', raw }),
   }
-  const step = s.acquire(open, options)
+  const step = acquire(open, options)
   const leaf = resource(open, options)
-  const launch = s.spawn(() => left('Lost'))
+  const launch = spawn(() => left('Lost'))
   // @ts-expect-error a manual pull could hide Flush from the enclosing Exit
   void step.next()
   // @ts-expect-error descriptions have the same delegation-only contract
@@ -762,10 +764,10 @@ export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
 
 export function ownershipChecks(s: import('@big-time/yeet').ScopeSignal) {
   async function* lease() {
-    return yield* s.acquire(() => 1, { release: () => left('Jam') })
+    return yield* acquire(() => 1, { release: () => left('Jam') })
   }
   async function* monitor() {
-    yield* s.spawn(() => left('Expired'))
+    yield* spawn(() => left('Expired'))
   }
   // @ts-expect-error a joined operation cannot hide the unjoined monitor
   void either(async function* () {

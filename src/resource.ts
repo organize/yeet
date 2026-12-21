@@ -22,13 +22,13 @@ import {
 import { pendingValue } from './outcome-promise.ts'
 import {
   type Leaf,
-  AcquisitionIterator,
+  Acquisition,
   driveBuilder,
-  driveAsyncBuilder,
   failedAcquisition,
   type Started,
   type ResourceRelease,
 } from './scope-resource.ts'
+import { driveAsyncBuilder } from './scope-task.ts'
 
 // A synchronous description delegates leaves to the caller's existing
 // acquire operation. Composition itself never opens a nested scope.
@@ -188,7 +188,7 @@ export class Resource<out E, out A, out R = never> {
       const source = description.#source
       if (source instanceof Shared && !stopped(scope))
         return await source.join(scope, parent)
-      const result = await AcquisitionIterator.open(scope, description, parent)
+      const result = await Acquisition.open(scope, description, parent)
       if (!result.done) scope.fail(result.value)
       return result
     } catch (cause) {

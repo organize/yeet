@@ -32,7 +32,8 @@ export type TaskReturn<T> = [Returned<Awaited<T>>] extends [never]
   ? unknown
   : ReturnError
 
-// Scoped drivers accept either kind of yield. Only a settled outcome
-// can pass through a sequential runner. Keep the two kinds disjoint:
-// otherwise TS drops a narrower yield when a joined child has the same error.
-export type ScopedStep<E = any, A = any> = Left<E, any> | Right<A>
+// Keep the failure channel in the type without pretending a suspended
+// operation is a settled Left that a sequential runner could handle.
+declare const failure: unique symbol
+export type Owned<E> = { readonly _tag: 'Owned'; readonly [failure]: E }
+export type ScopedStep<E = any, A = any> = Left<E> | Right<A> | Owned<E>

@@ -162,7 +162,13 @@ async function runScenario(scenario: Scenario, traced: boolean) {
           return yield* runScopedMode(scenario.mode, signal, tasks)
         })
 
-  await flushAsyncWork()
+  // Each delegated spawn suspends the generator until its owner starts the child.
+  for (
+    let i = 0;
+    i < tasks.length && tasks.some((task) => !task.startCount);
+    i++
+  )
+    await flushAsyncWork()
   for (const task of tasks) {
     expect(task.startCount, taskLabel(scenario, task)).toBe(1)
   }

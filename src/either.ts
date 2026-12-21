@@ -88,18 +88,14 @@ type SerializedEitherCandidate = {
  * either(function* () { return yield* left("closed") })
  * ```
  */
-class LeftIterator<E, O extends boolean> implements Iterator<
-  Left<E, O>,
-  never,
-  unknown
-> {
-  #left: Left<E, O> | undefined
+class LeftIterator<E> implements Iterator<Left<E>, never, unknown> {
+  #left: Left<E> | undefined
 
-  constructor(left: Left<E, O>) {
+  constructor(left: Left<E>) {
     this.#left = left
   }
 
-  next(): IteratorResult<Left<E, O>, never> {
+  next(): IteratorResult<Left<E>, never> {
     const left = this.#left
     if (left === undefined) {
       return { done: true, value: undefined as never }
@@ -113,12 +109,12 @@ class LeftIterator<E, O extends boolean> implements Iterator<
     return { value, done: true }
   }
 
-  throw(e: unknown): IteratorResult<Left<E, O>, never> {
+  throw(e: unknown): IteratorResult<Left<E>, never> {
     this.#left = undefined
     throw e
   }
 
-  [Symbol.iterator](): Delegation & Iterator<Left<E, O>, never, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
     return this
   }
 }
@@ -128,7 +124,6 @@ class LeftIterator<E, O extends boolean> implements Iterator<
  * Use `yield` to publish the failure as an item in a sequence.
  *
  * @typeParam E - Failure payload.
- * @typeParam Owned - Marks a step that needs an enclosing scope. Inferred by Yeet.
  *
  * @example
  * ```ts
@@ -136,8 +131,7 @@ class LeftIterator<E, O extends boolean> implements Iterator<
  * missing.error._tag
  * ```
  */
-export class Left<out E, out Owned extends boolean = false> {
-  declare protected readonly ownership: Owned
+export class Left<out E> {
   readonly _tag = 'Left' as const
   readonly error: E
 
@@ -163,7 +157,7 @@ export class Left<out E, out Owned extends boolean = false> {
    * either(function* () { return yield* left("missing") })
    * ```
    */
-  [Symbol.iterator](): Delegation & Iterator<Left<E, Owned>, never, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
     return new LeftIterator(this)
   }
 

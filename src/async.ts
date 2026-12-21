@@ -1,5 +1,6 @@
 import type {
   Delegation,
+  Owned,
   ScopedStep,
   ItemSource,
   TaskReturn,
@@ -226,7 +227,8 @@ export type Exit<
 > = Either<ExitError<E, Reason, Cause, Release>, A>
 
 /** Inspect a synchronous return without awaiting promises held as data. */
-export type DirectError<T> = T extends Left<any, boolean> ? T['error'] : never
+export type DirectError<T> =
+  T extends Left<any> ? T['error'] : T extends Owned<infer E> ? E : never
 
 /** Unwrap one outcome layer, leaving ordinary values alone. */
 type OutcomeValue<T> =
@@ -557,7 +559,7 @@ export type DisposableResult =
   | AsyncDisposable
   | Either<unknown, Disposable | AsyncDisposable>
 type OwnedStep<Failure, A> = Delegation &
-  AsyncIterable<Left<Failure, true>, A, unknown>
+  AsyncIterable<Owned<Failure>, A, unknown>
 type AcquisitionEffect<T, R = void> = OwnedStep<
   ScopedError<AcquisitionError<T>, AcquisitionError<R>>,
   DelegatedValue<Awaited<T>>
@@ -570,7 +572,9 @@ type Spawn<R, Failure = ScopedError<TaskErrors<R>>> = OwnedStep<
 type ReleaseResult = Either<unknown, void>
 
 /**
- * An `AbortSignal` that also owns child tasks, readers and resources.
+ * An `AbortSignal` for starting child tasks and readers. The `acquire` and
+ * `spawn` methods are aliases for the standalone functions. The scope
+ * running `yield*` owns those operations, even across a closure.
  * Pass it to cancellable I/O. Shutdown joins unfinished work before
  * releasing resources in reverse order.
  *
@@ -627,6 +631,7 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   acquire<E, A, R>(
+    this: void,
     description: Resource<E, A, R>,
   ): OwnedStep<ScopedError<E, R>, A>
 
@@ -645,6 +650,7 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   acquire<D extends Resource<unknown, unknown, unknown>>(
+    this: void,
     description: D,
   ): OwnedStep<ScopedError<OpenError<D>, CloseError<D>>, ResourceValue<D>>
 
@@ -664,6 +670,7 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   acquire<const T extends DisposableResult>(
+    this: void,
     factory: (signal: ScopeSignal) => T | PromiseLike<T>,
     release?: undefined,
   ): AcquisitionEffect<T>
@@ -685,6 +692,7 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   acquire<const T>(
+    this: void,
     factory: (signal: ScopeSignal) => T,
     release: (resource: AcquiredValue<T>) => void | PromiseLike<void>,
   ): AcquisitionEffect<T>
@@ -703,6 +711,7 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   acquire<const T, const R extends ReleaseResult | PromiseLike<ReleaseResult>>(
+    this: void,
     factory: (signal: ScopeSignal) => T,
     options: { readonly release: (resource: AcquiredValue<T>) => R },
   ): AcquisitionEffect<T, R>
@@ -724,6 +733,7 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   spawn<R extends Either<unknown, unknown>>(
+    this: void,
     task: (signal: ScopeSignal) => R,
   ): Spawn<R>
   /**
@@ -745,6 +755,7 @@ export interface ScopeSignal extends AbortSignal {
    * ```
    */
   spawn<R extends TaskResult<unknown, unknown, unknown>>(
+    this: void,
     task: (signal: ScopeSignal) => R & TaskReturn<R>,
   ): Spawn<R>
 

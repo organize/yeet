@@ -1,11 +1,10 @@
-import type { ScopedStep } from './iteration.ts'
 import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
 
 import { aborted, rejected, type ScopeSignal, toRejectedLeft } from './async.ts'
 import { isEither, type Either, Left, Right, left } from './either.ts'
-import { finishEither, runAsync } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
+import { Request, type Result } from './request.ts'
 import {
   Resource,
   type Pending,
@@ -51,23 +50,15 @@ function registerTypedRelease(
   })
 }
 
-// A normal yield* completes on the first next(). Only manual readers
-// asking again or interrupting acquisition need an empty terminal result.
-function done(): IteratorReturnResult<undefined> {
-  return { done: true, value: undefined }
-}
-
 type Factory = (signal: ScopeSignal) => unknown
 export type Leaf = { open: Factory; close: ResourceRelease }
 export type Started = { open: Factory; pending: unknown }
 
-type Result = IteratorResult<Left<unknown>, unknown>
 type Input = Factory | Leaf | Started
 
 /**
- * Defer opening until the first pull and register cleanup with the owner.
+ * Defer opening until delegation and register cleanup with the owner.
  *
- * @param owner - Scope responsible for releasing the acquired value.
  * @param factory - Opener or reusable description.
  * @param release - Optional cleanup for a direct opener.
  *
@@ -78,82 +69,31 @@ type Input = Factory | Leaf | Started
  * })
  * ```
  */
-export class AcquisitionIterator implements AsyncIterableIterator<
-  Left<any>,
-  any,
-  unknown
-> {
-  #pending: Promise<Result> | undefined
-  #state: 'ready' | 'opening' | 'stopping' | 'closed' = 'ready'
-  readonly #owner: Scope
-  readonly #factory: Factory | Resource<unknown, unknown, unknown>
-  readonly #release: ResourceRelease | undefined
+export class Acquisition extends Request {
+  readonly factory: Factory | Resource<unknown, unknown, unknown>
+  readonly release: ResourceRelease | undefined
 
   constructor(
-    owner: Scope,
     factory: Factory | Resource<unknown, unknown, unknown>,
     release?: ResourceRelease,
   ) {
-    this.#owner = owner
-    this.#factory = factory
-    this.#release = release
+    super()
+    this.factory = factory
+    this.release = release
   }
 
-  [Symbol.asyncIterator](): this {
-    return this
-  }
-
-  next(): Promise<IteratorResult<Left<any>, any>> {
-    if (this.#state !== 'ready') {
-      // A factory can pull its own cursor before the first next() has
-      // returned a promise. Only an independent reader has work to join.
-      return this.#pending && this.#state !== 'closed'
-        ? this.#pending.then(done)
-        : Promise.resolve(done())
-    }
-    this.#state = 'opening'
-    const factory = this.#factory
-    this.#pending =
-      typeof factory === 'function'
-        ? AcquisitionIterator.#run(this.#owner, factory, this)
-        : AcquisitionIterator.open(this.#owner, factory, undefined, this)
-    return this.#pending
-  }
-
-  async return(value?: any): Promise<IteratorReturnResult<any>> {
-    this.#state = 'stopping'
-    if (this.#pending !== undefined) await this.#pending
-    this.#state = 'closed'
-    return { done: true, value }
-  }
-
-  async throw(cause?: unknown): Promise<IteratorResult<Left<any>, any>> {
-    this.#state = 'stopping'
-    if (this.#pending !== undefined) await this.#pending
-    this.#state = 'closed'
-    throw cause
-  }
-
-  // Parallel branches have no public iterator to stop or resume.
   static open(
     owner: Scope,
     description: Resource<unknown, unknown, unknown>,
     parent?: Pending,
-    cursor?: AcquisitionIterator,
   ): Promise<Result> {
     const opening = Resource.begin(owner, description, parent)
-    return 'open' in opening
-      ? AcquisitionIterator.#run(owner, opening, cursor)
-      : opening
+    return 'open' in opening ? Acquisition.#run(owner, opening) : opening
   }
 
-  static async #run(
-    owner: Scope,
-    input: Input,
-    cursor?: AcquisitionIterator,
-  ): Promise<Result> {
-    let release = cursor ? cursor.#release : undefined
-    if (typeof input !== 'function' && 'close' in input) {
+  static async #run(owner: Scope, input: Leaf | Started): Promise<Result> {
+    let release: ResourceRelease | undefined
+    if ('close' in input) {
       try {
         release = snapshotRelease(input.close)
       } catch (cause) {
@@ -170,44 +110,12 @@ export class AcquisitionIterator implements AsyncIterableIterator<
         trace,
       )
       if (result instanceof Promise) result = deliver(owner, await result)
-      return cursor && cursor.#state !== 'opening' && result.done
-        ? done()
-        : result
+      return result
     } catch (cause) {
       return failedAcquisition(owner, cause, trace)
     } finally {
-      if (cursor) cursor.#state = 'closed'
       endOpening(owner, trace)
     }
-  }
-}
-
-// A generator can start a dependent task and register handles on this
-// owner. Join the whole opening, including awaits outside acquire().
-export async function driveAsyncBuilder(
-  owner: Scope,
-  build: (signal: ScopeSignal) => AsyncGenerator<ScopedStep, unknown, unknown>,
-  parent?: Pending,
-): Promise<IteratorResult<Left<any>, unknown>> {
-  if (stopped(owner) || !owner.beginAcquisition()) return stoppedResult(owner)
-  try {
-    const iterator = build(parent ? owner.builderSignal(parent) : owner.signal)
-    const result = await runAsync(iterator, {
-      finish: finishEither,
-      defect: (cause) =>
-        owner.currentFailure()
-          ? failedAcquisition(owner, cause).value
-          : toRejectedLeft(cause),
-    })
-    if (result instanceof Left) {
-      if (owner.currentFailure()) owner.recordInterrupted(result)
-      return { done: false, value: owner.currentFailure() ?? result }
-    }
-    return deliver(owner, result.value)
-  } catch (cause) {
-    return failedAcquisition(owner, cause)
-  } finally {
-    owner.endAcquisition()
   }
 }
 
@@ -240,9 +148,11 @@ export async function driveBuilder(
         const trace = beginOpening(scope, input)
         if (trace && trace instanceof Left) return closeBuilder(iterator, trace)
         try {
+          const raw = invoke(input, scope.signal)
+          const opening = pendingValue(raw)
           result = settleAcquisition(
             scope,
-            await invoke(input, scope.signal),
+            opening ? await opening : raw,
             release,
             trace,
           )
@@ -266,8 +176,10 @@ export async function driveBuilder(
       if (value._tag === 'Left') return { done: false, value }
       value = value.value
     }
-    // Preserve the asynchronous boundary for returned values and thenables.
-    return deliver(scope, await value)
+    // The caller already awaits this builder. Only a promised handle
+    // needs an additional suspension before delivery.
+    const pending = pendingValue(value)
+    return deliver(scope, pending ? await pending : value)
   } catch (cause) {
     // An interrupted builder can still reject while the owner unwinds.
     const failure = scope.currentFailure()
@@ -300,7 +212,7 @@ function closeBuilder(
 
 // An already-started disposable may have triggered cancellation itself.
 // Only an unopened factory can be skipped. Both paths join late results.
-function beginOpening(
+export function beginOpening(
   owner: Scope,
   input: Input,
 ): TraceNode | Left<unknown> | undefined {
@@ -315,14 +227,14 @@ function beginOpening(
   )
 }
 
-function endOpening(owner: Scope, trace?: TraceNode): void {
+export function endOpening(owner: Scope, trace?: TraceNode): void {
   owner.endAcquisition()
   if (trace && !trace.ended) trace.reject()
 }
 
 // Keep direct and composed opens on the same error and registration paths.
 // A synchronous throw crosses the same await boundary as a rejection.
-function invoke(input: Input, signal: ScopeSignal): unknown {
+export function invoke(input: Input, signal: ScopeSignal): unknown {
   if (typeof input !== 'function' && 'pending' in input) return input.pending
   const open = typeof input === 'function' ? input : input.open
   try {
@@ -351,7 +263,7 @@ export function failedAcquisition(
   return { done: false, value: dominant ?? failure }
 }
 
-function settleAcquisition(
+export function settleAcquisition(
   owner: Scope,
   result: unknown,
   release?: ResourceRelease,
@@ -383,7 +295,7 @@ function settleAcquisition(
   return deliver(owner, resource)
 }
 
-function deliver(owner: Scope, resource: unknown): Result {
+export function deliver(owner: Scope, resource: unknown): Result {
   const after = dominantFailure(owner)
   return after ? { done: false, value: after } : { done: true, value: resource }
 }
@@ -407,15 +319,14 @@ function dominantFailure(owner: Scope): Left<any> | undefined {
   return owner.currentFailure() ?? cancellation
 }
 
-export function acquireResource(
-  owner: Scope,
+function acquireResource(
   factory: ((signal: ScopeSignal) => unknown) | Resource<any, any, any>,
   release?: ResourceRelease,
-): AsyncIterableIterator<Left<any>, any> {
+): Acquisition {
   if (typeof factory !== 'function') {
     if (factory instanceof Resource && release === undefined)
-      return new AcquisitionIterator(owner, factory)
-    return new AcquisitionIterator(owner, () =>
+      return new Acquisition(factory)
+    return new Acquisition(() =>
       toRejectedLeft(
         new TypeError('signal.acquire() requires a resource factory'),
       ),
@@ -426,28 +337,25 @@ export function acquireResource(
     try {
       release = snapshotRelease(release)
     } catch (cause) {
-      return new AcquisitionIterator(owner, () => toRejectedLeft(cause))
+      return new Acquisition(() => toRejectedLeft(cause))
     }
   }
-  return new AcquisitionIterator(owner, factory, release)
+  return new Acquisition(factory, release)
 }
 
-// Only a description opened inside a shared async builder needs this
-// edge. Ordinary acquisitions keep their original cursor and call path.
-export function acquireDependency(
-  owner: Scope,
-  parent: Pending,
-  input: Factory | Resource<any, any, any>,
-  release?: ResourceRelease,
-): AsyncIterableIterator<Left<any>, any> {
-  if (
-    typeof input === 'function' ||
-    release !== undefined ||
-    !(input instanceof Resource)
-  )
-    return acquireResource(owner, input, release)
-  const dependency = new Resource<unknown, unknown, unknown>({
-    acquire: (scope) => AcquisitionIterator.open(scope, input, parent),
-  })
-  return new AcquisitionIterator(owner, dependency)
-}
+/** Open a resource in the scope that delegates this step.
+ * Cleanup runs when that scope closes, even if the request was prepared elsewhere.
+ * Delegate once. Keep a resource description for repeated acquisitions.
+ *
+ * @param factory - A description or a function that opens the resource.
+ * @param release - Cleanup callback or an object with a typed release.
+ * @example
+ * ```ts
+ * await scoped(async function* () {
+ *   const stack = yield* acquire(() => new DisposableStack())
+ *   stack.defer(() => console.log("closed"))
+ * })
+ * ```
+ */
+export const acquire: ScopeSignal['acquire'] =
+  acquireResource as ScopeSignal['acquire']

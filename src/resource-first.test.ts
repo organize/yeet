@@ -581,13 +581,15 @@ it('rejects cycles across private caches but allows independent uses of the same
   ).toEqual(right([1, 2]))
 })
 
-it('keeps teardown joined if a manual acquisition outlives its caller', async () => {
+it('joins speculative teardown when its child outlives the caller', async () => {
   const events: string[] = []
   const run = await schedule(
     async ({ signal, gate }) =>
       scoped(signal, async function* (s) {
+        const started = Promise.withResolvers<void>()
         const db = resource(
           async () => {
+            started.resolve()
             await gate('open')
             return 1
           },
@@ -599,10 +601,10 @@ it('keeps teardown joined if a manual acquisition outlives its caller', async ()
             },
           },
         )
-        void s
-          .acquire(resource.first([db]))
-          [Symbol.asyncIterator]()
-          .next()
+        void s.fork(async function* (child) {
+          yield* child.acquire(resource.first([db]))
+        })
+        await started.promise
         return yield* right('done')
       }),
     { trace: true },
@@ -662,30 +664,27 @@ it('rejects a failed monitor locally while another connection can still win', as
 it('keeps monitor cleanup defects separate from declared resource releases', async () => {
   const flush = { _tag: 'Flush' } as const
   const lost = { _tag: 'MonitorClose' } as const
-  const lease = resource(
-    async (s) => {
-      await s
-        .spawn(async function* (child) {
-          yield* child.acquire(() => 1, { release: () => left(lost) })
-          await waitForAbort(child)
-        })
-        [Symbol.asyncIterator]()
-        .next()
-      return 17
-    },
-    { release: () => left(flush) },
-  )
+  const lease = resource.scoped(async function* (s) {
+    yield* s.spawn(async function* (child) {
+      yield* child.acquire(() => 1, { release: () => left(lost) })
+      await waitForAbort(child)
+    })
+    return yield* s.acquire(() => 17, { release: () => left(flush) })
+  })
   const result = await scoped(async function* (s) {
     yield* s.acquire(resource.first([lease]))
     return yield* left('primary')
   })
   expectTypeOf(result).toEqualTypeOf<
     Exit<
-      'primary' | AllFailed<[ExitError<never, unknown, unknown, typeof flush>]>,
+      | 'primary'
+      | AllFailed<
+          [ExitError<never, unknown, unknown, typeof flush | typeof lost>]
+        >,
       never,
       unknown,
       unknown,
-      typeof flush
+      typeof flush | typeof lost
     >
   >()
   expect(result).toEqual(left(suppressed('primary', [rejected(lost), flush])))

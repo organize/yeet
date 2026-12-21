@@ -1,7 +1,6 @@
 import type { AsyncSequence, TaskReturn, ScopedStep } from './iteration.ts'
 
 import {
-  type Exit,
   type ScopedExit,
   type ScopeSignal,
   type ScopeTask,
@@ -13,6 +12,7 @@ import { type Either, type InferA, Left, Right, right } from './either.ts'
 import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
 import { type OutcomePromise } from './outcome-promise.ts'
 import { isCancellation } from './scope-cleanup.ts'
+import { acquire } from './scope-resource.ts'
 import { drainSource, StreamCloseFailure } from './stream-close.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
@@ -44,15 +44,15 @@ export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
   >
 >
 
-export async function broadcast<T>(
+export async function* broadcast<T>(
   scope: ScopeSignal,
   source: (signal: AbortSignal) => AsyncSequence<T>,
   consumers: Record<PropertyKey, Consumer<T>>,
   { maxLag }: { maxLag: number },
   trace?: TraceNode,
-): Promise<Exit<unknown, Record<PropertyKey, unknown>>> {
+): AsyncGenerator<ScopedStep, Record<PropertyKey, unknown>, unknown> {
   if (!Number.isSafeInteger(maxLag) || maxLag < 1)
-    return toRejectedLeft(
+    return yield* toRejectedLeft(
       new RangeError('broadcast maxLag must be a positive safe integer'),
     )
 
@@ -166,7 +166,7 @@ export async function broadcast<T>(
 
   let iterator: AsyncIterator<T> | undefined
   // The broadcast scope releases the input after the producer and consumers join.
-  const ownership = scope.acquire(
+  yield* acquire(
     () => stopped,
     async () => {
       stopped.abort()
@@ -177,10 +177,6 @@ export async function broadcast<T>(
         return Promise.reject(closed.value.error.cause)
     },
   )
-  const acquired = await ownership[Symbol.asyncIterator]().next()
-  // This internal acquisition has void cleanup. Keep the original failure.
-  if (!acquired.done) return acquired.value as Left<unknown, any>
-
   tasks[keys.length] = async (child) => {
     const signal = AbortSignal.any([child, stopped.signal])
     if (trace) traceOf(child)?.bind(signal)
@@ -222,9 +218,7 @@ export async function broadcast<T>(
   }
 
   trace?.broadcast(keys, branches, maxLag, () => full > 0)
-  const outcome = await scope.forkAll(tasks)
-  if (outcome._tag === 'Left') return outcome
-  return right(namedValues(keys, outcome.value))
+  return namedValues(keys, yield* scope.forkAll(tasks))
 }
 
 async function* drive(

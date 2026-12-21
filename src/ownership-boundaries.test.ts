@@ -6,6 +6,8 @@ import {
   type Suppressed,
   type ScopeSignal,
   type Resource,
+  acquire,
+  spawn,
   either,
   left,
   right,
@@ -79,50 +81,143 @@ it('removes handled worker tags only from direct failures', async () => {
   expect(result).toEqual(left(suppressed(recall, [jam])))
 })
 
-// These programs still run in JavaScript. Show exactly what a caller
-// would miss if a sequential runner could hide the owner's obligations.
-it.each([false, true])(
-  'rejects hiding a release behind a handled open (recall %s)',
-  async (stop) => {
-    const result = await scoped(async function* (s) {
-      // @ts-expect-error a sequential outcome cannot discharge a scoped release
-      const pending = either(() => open(s))
-      const opened = await Promise.resolve(pending)
-      if (opened._tag === 'Left') return yield* left({ _tag: 'Unavailable' })
-      if (stop) return yield* left(recall)
-      return opened.value
+it.each(['captured', 'free'] as const)(
+  'owns %s acquisition at delegation',
+  async (mode) => {
+    const events: string[] = []
+    const result = await scoped(async function* (parent) {
+      const { acquire: prepare } = mode === 'captured' ? parent : { acquire }
+      const request = prepare(
+        (owner) => {
+          events.push('open')
+          return owner
+        },
+        {
+          release: () => {
+            events.push('close')
+            return left(jam)
+          },
+        },
+      )
+      async function* use() {
+        return yield* request
+      }
+      const job = parent.fork(async function* (child) {
+        expect(yield* use()).toBe(child)
+        return 1
+      })
+      expectTypeOf(await job).toEqualTypeOf<
+        Exit<never, number, unknown, unknown, typeof jam>
+      >()
+      return yield* recover(job, {
+        Jammed: () => {
+          events.push('repair')
+          return right(2)
+        },
+      })
     })
-    expect(result).toEqual(stop ? left(suppressed(recall, [jam])) : left(jam))
+    expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
+    expect(result).toEqual(right(2))
+    expect(events).toEqual(['open', 'close', 'repair'])
   },
 )
 
-it('rejects hiding a dependent failure behind a successful factory', async () => {
-  const gate = Promise.withResolvers<void>()
-  const lease = resource(
-    async (owner) => {
-      // @ts-expect-error a monitor can still fail after the factory returns
-      const pending = either(async function* () {
-        yield* owner.spawn(async () => {
-          await gate.promise
-          return left(expired)
-        })
-        return 'lease'
+it.each(['captured', 'free'] as const)(
+  'owns %s spawn at delegation',
+  async (mode) => {
+    const result = await scoped(async function* (parent) {
+      const { spawn: prepare } = mode === 'captured' ? parent : { spawn }
+      const request = prepare(() => left(expired))
+      const job = parent.fork(async function* () {
+        yield* request
+        return 1
       })
-      const result = await Promise.resolve(pending)
-      return result._tag === 'Left'
-        ? left({ _tag: 'Unavailable' })
-        : right(result.value)
-    },
-    () => {},
-  )
-  const result = await scoped(async function* (s) {
-    yield* s.acquire(lease)
-    gate.resolve()
-    await new Promise<void>((resolve) =>
-      s.addEventListener('abort', () => resolve(), { once: true }),
-    )
+      return yield* recover(job, { Expired: () => right(2) })
+    })
+    expectTypeOf<Extract<InferE<typeof result>, typeof expired>>().toBeNever()
+    expect(result).toEqual(right(2))
+  },
+)
+
+it('cancels a captured monitor and releases its lease before the child can be recovered', async () => {
+  const events: string[] = []
+  const result = await scoped(async function* (parent) {
+    const lease = parent.acquire(() => 1, {
+      release: () => {
+        events.push('release')
+        return left(jam)
+      },
+    })
+    const monitor = parent.spawn(async (signal) => {
+      await new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true }),
+      )
+      events.push('stop')
+      return right(undefined)
+    })
+    const job = parent.fork(async function* () {
+      yield* lease
+      yield* monitor
+      return 1
+    })
+    return yield* recover(job, {
+      Jammed: () => {
+        events.push('repair')
+        return right(2)
+      },
+    })
   })
-  expect(result).toEqual(left(expired))
+  expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
+  expect(result).toEqual(right(2))
+  expect(events).toEqual(['stop', 'release', 'repair'])
+})
+
+it('never returns an undefined handle when a request is delegated twice', async () => {
+  let starts = 0
+  for (const request of [
+    acquire(
+      () => ++starts,
+      () => {},
+    ),
+    spawn(() => right(++starts)),
+  ]) {
+    const first = await scoped(async function* () {
+      yield* request
+    })
+    const second = await scoped(async function* () {
+      return yield* request
+    })
+    expect(first).toEqual(right(undefined))
+    expect(second).toMatchObject(
+      left({ _tag: 'Rejected', cause: expect.any(TypeError) }),
+    )
+  }
+  expect(starts).toBe(2)
+})
+
+it('rejects owned requests in sequential runners before starting work', async () => {
+  const events: string[] = []
+  for (const request of [
+    acquire(
+      () => events.push('open'),
+      () => {},
+    ),
+    spawn(() => right(events.push('start'))),
+  ]) {
+    // @ts-expect-error a sequential runner cannot own cleanup or a dependent task
+    const pending = either(async function* () {
+      try {
+        yield* request
+      } finally {
+        events.push('finally')
+      }
+    })
+    expect(await Promise.resolve(pending)).toMatchObject({
+      _tag: 'Left',
+      error: { _tag: 'Rejected', cause: expect.any(TypeError) },
+    })
+  }
+  expect(events).toEqual(['finally', 'finally'])
 })
 
 it('retains a monitor and the typed release of a shared async builder', async () => {

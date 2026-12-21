@@ -1865,38 +1865,20 @@ describe('scoped', () => {
 })
 
 describe('signal.acquire', () => {
-  it('does not open a saved acquisition after its owner exits', async () => {
-    let calls = 0
-    const saved = await scoped(async function* (signal) {
-      yield* right(1)
-      return signal.acquire(
-        () => ++calls,
-        () => {},
-      )
-    })
-    if (saved._tag === 'Left') throw saved.error
-    const step = await saved.value[Symbol.asyncIterator]().next()
-    expect(step).toMatchObject({
-      done: false,
-      value: { _tag: 'Left', error: { _tag: 'Aborted' } },
-    })
-    expect(calls).toBe(0)
-  })
-
-  it('joins a pending manual acquisition in a child before disposing the parent', async () => {
+  it('joins a pending acquisition in a child before disposing the parent', async () => {
     const events: string[] = []
+    const started = Promise.withResolvers<void>()
     const result = await scoped(async function* (signal) {
       yield* signal.acquire(() => disposable('parent', events))
-      return yield* await signal.fork((child) => {
-        void child
-          .acquire(async (owner) => {
-            await abortAsLeft(owner, 'stop')
-            return disposable('late', events)
-          })
-          [Symbol.asyncIterator]()
-          .next()
-        return right(1)
+      void signal.fork(async function* (child) {
+        yield* child.acquire(async (owner) => {
+          started.resolve()
+          await abortAsLeft(owner, 'stop')
+          return disposable('late', events)
+        })
       })
+      await started.promise
+      return 1
     })
     expectRight(result, 1)
     expect(events).toEqual(['dispose late', 'dispose parent'])
@@ -1904,17 +1886,19 @@ describe('signal.acquire', () => {
 
   it('preserves a late detached acquisition rejection under a domain failure', async () => {
     const cause = new Error('open failed')
+    const started = Promise.withResolvers<void>()
     const result = await scoped(async function* (signal) {
-      void signal
-        .acquire(
+      void signal.fork(async function* (child) {
+        yield* child.acquire(
           async (owner) => {
+            started.resolve()
             await abortAsLeft(owner, 'stop')
             throw cause
           },
           () => {},
         )
-        [Symbol.asyncIterator]()
-        .next()
+      })
+      await started.promise
       return yield* left('stop')
     })
     expectLeft(result, {
@@ -2368,15 +2352,14 @@ describe('signal.acquire', () => {
     const resourceError = new Error('child resource cleanup failed')
 
     const result = await scoped(async function* (signal) {
-      return yield* await signal.fork(async (child) => {
-        const acquired = child.acquire(
+      return yield* await signal.fork(async function* (child) {
+        const acquired = yield* child.acquire(
           () => 'child resource',
           () => {
             throw resourceError
           },
         )
-        const step = await acquired[Symbol.asyncIterator]().next()
-        expect(step).toEqual({ done: true, value: 'child resource' })
+        expect(acquired).toBe('child resource')
         throw taskError
       })
     })
@@ -2409,7 +2392,7 @@ describe('signal.acquire', () => {
     })
   })
 
-  it('invokes the factory once under concurrent iterator consumption', async () => {
+  it('keeps concurrent manual pulls inert', async () => {
     let calls = 0
 
     const result = await scoped(
@@ -2427,14 +2410,14 @@ describe('signal.acquire', () => {
           acquisition.next(),
         ])
 
-        expect(first).toMatchObject({ done: true })
+        expect(first).toMatchObject({ done: false, value: { _tag: 'Owned' } })
         expect(second).toEqual({ done: true, value: undefined })
         return calls
       },
     )
 
-    expectRight(result, 1)
-    expect(calls).toBe(1)
+    expectRight(result, 0)
+    expect(calls).toBe(0)
   })
 
   it('cannot resurrect an acquisition closed before its first step', async () => {

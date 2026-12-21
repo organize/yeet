@@ -193,7 +193,7 @@ it('unwinds a description once on failure and catches a broken builder', async (
   expect(effects).toEqual(['finally', 'release', 'release'])
 })
 
-it('delegates outcomes and skips builders saved past scope exit', async () => {
+it('delegates a saved builder to a fresh owner after its creator exits', async () => {
   let builds = 0
   const item = resource(function* () {
     builds++
@@ -215,11 +215,13 @@ it('delegates outcomes and skips builders saved past scope exit', async () => {
     return s.acquire(item)
   })
   if (saved._tag === 'Left') throw new Error('Unexpected failure')
-  expect(await saved.value[Symbol.asyncIterator]().next()).toMatchObject({
-    done: false,
-    value: { _tag: 'Left', error: { _tag: 'Aborted' } },
-  })
   expect(builds).toBe(1)
+  expect(
+    await scoped(async function* () {
+      return yield* saved.value
+    }),
+  ).toEqual(left(busy))
+  expect(builds).toBe(2)
 })
 
 it('awaits the final value at the async acquisition boundary', async () => {
@@ -409,7 +411,7 @@ it('awaits a promise inside a successful description while cleanup receives the 
   expect(releases[1]).toBe(pending)
 })
 
-it('shares the handle while isolating each public iterator result', async () => {
+it('keeps a manually pulled request separate from the shared handle', async () => {
   let opened = 0
   const leaf = resource(
     () => ++opened,
@@ -417,7 +419,10 @@ it('shares the handle while isolating each public iterator result', async () => 
   ).shared()
   const result = await scoped(async function* (s) {
     const first = await s.acquire(leaf)[Symbol.asyncIterator]().next()
-    if (first.done) first.value = 42
+    expect(first.done).toBe(false)
+    expect(opened).toBe(0)
+    const handle = yield* s.acquire(leaf)
+    expect(handle).toBe(1)
     return yield* s.acquire(leaf)
   })
   expect(result).toEqual(right(1))

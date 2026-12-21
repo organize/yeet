@@ -544,7 +544,7 @@ assert.deepEqual(await reimburse({id:'r',cents:'1201'}),y.right({id:'r'}))
 function checkDeclarationExamples(cwd: string) {
   const dist = join(root, 'dist')
   const imports = `
-import { type Either, type ScopeTask, type ForkEachTask, aborted, all, attempt, capture, collect,
+import { type Either, type ScopeTask, type ForkEachTask, aborted, acquire, spawn, all, attempt, capture, collect,
   deadline, either, ensure, firstOf, isEither, left, match, recover, rejected,
   resource, retry, right, scoped, suppressed, validate } from '@big-time/yeet'
 import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, outcomeTag } from '@big-time/yeet/result'

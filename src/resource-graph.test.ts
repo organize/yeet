@@ -299,12 +299,9 @@ it('shares a composed value across concurrent acquire calls including a late rea
     return item
   })
   const result = await scoped(async function* (s) {
-    const [a, b] = await Promise.all([
-      s.acquire(bundle)[Symbol.asyncIterator]().next(),
-      s.acquire(outer)[Symbol.asyncIterator]().next(),
-    ])
+    const [a, b] = yield* s.acquire(resource([bundle, outer]))
     const c = yield* s.acquire(bundle)
-    return a.done && b.done && a.value === c && b.value === c
+    return a === c && b === c
   })
   expect(result).toEqual(right(true))
   expect(releases).toEqual([1])
