@@ -83,15 +83,18 @@ whole milliseconds. Timeout.ms and virtual timestamps remain numbers.
 Tasks for fork, spawn, forkAll, forkFirst, forkRace and forkEach can be
 async generators. Use `async function* (child) { … }` or, for forkEach,
 `async function* (item, child, index) { … }`. Delegate directly with
-`yield* child.acquire(open, close)`. The worker owns its own scope and
-releases resources before its result becomes visible. Ordinary callbacks
-must still return an Either or a promise of one.
+`yield* acquire(open, close)`. The worker releases resources before its
+result becomes visible. Ordinary callbacks must still return an Either
+or a promise of one.
 
-Use `yield* signal.spawn(task)` to start a child and include its failures in
-the parent’s error union. Keep the handle to `yield* handle.join()` later.
+Import `acquire` and `spawn` from `@big-time/yeet`. Their signal methods
+are aliases. The scope running `yield*` owns the work, even if a helper
+captured another signal. To share a lease, delegate in the parent and
+pass the handle to workers. Pulling an iterator manually starts nothing.
 
-Use `yield* signal.spawn(task)` for a child whose failure must cancel the
-parent. With `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast`,
+Use `const handle = yield* spawn(task)` for a child whose failure must
+cancel its owner. Read the value later with `yield* handle.join()`.
+With `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast`,
 inspect the outcome locally or propagate it with `yield*`. Groups
 still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary

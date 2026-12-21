@@ -234,7 +234,7 @@ and let up to four workers use it. Each write gets its worker's signal
 so cancellation can reach the database.
 
 ```ts
-import { scoped, type ScopeSignal } from '@big-time/yeet'
+import { acquire, scoped, type ScopeSignal } from '@big-time/yeet'
 
 type Ledger = {
   post(id: string, cents: number, signal: AbortSignal): Promise<void>
@@ -247,7 +247,7 @@ function postBatch(
   connect: (signal: AbortSignal) => Promise<Ledger>,
 ) {
   return scoped(parent, async function* (signal) {
-    const ledger = yield* signal.acquire(connect, (db) => db.close())
+    const ledger = yield* acquire(connect, (db) => db.close())
     return yield* postClaims(signal, ledger, claims)
   })
 }
@@ -277,8 +277,8 @@ async function* postClaims(
 // postBatch(…) → OutcomePromise<Exit<ReviewRequired | Rejected, number>>
 ```
 
-`postBatch` owns the connection. Extracting `postClaims` into a helper
-keeps that ownership intact. The `for await` loop takes one completion
+The scope running `yield* acquire(…)` owns the connection. Here that's
+`postBatch`, so all four workers can share it. The `for await` loop takes one completion
 at a time. Inside the loop, `yield* result` stops on the first failure.
 The scope waits for the remaining workers before closing the ledger.
 Completed writes stay posted.
@@ -326,7 +326,7 @@ function postWithReplicas(
 ) {
   const available = resource.first([replica(east), replica(west)])
   return scoped(parent, async function* (s) {
-    const ledger = yield* s.acquire(available)
+    const ledger = yield* acquire(available)
     return yield* postClaims(s, ledger, claims)
   })
 }

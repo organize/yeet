@@ -37,7 +37,7 @@ const result = await scoped(request.signal, async function* (signal) {
 
 The callback receives its own `ScopeSignal`. Pass it directly to I/O
 or use its methods to start child tasks. Yeet keeps the native signal
-and binds each operation on first access, so `const { fork } = signal`
+and binds eager operations on first access, so `const { fork } = signal`
 keeps the original owner. These methods are inherited, non-enumerable
 properties. Use `'fork' in signal` when testing for their presence.
 
@@ -246,13 +246,14 @@ const result = await scoped(async function* (signal) {
 // Exit<ConnectError | TransactionError | CheckoutError, Receipt>
 ```
 
-**Migration.** Replace `await signal.acquire(open, close).next()` with
-`const handle = yield* signal.acquire(open, close)`. Replace
-`await signal.spawn(task).next()` with `const child = yield* signal.spawn(task)`.
-Use `yield* child.join()` when you need its value. A manual pull could
-start work while leaving its failures out of the enclosing generator's
-type. Both steps now expose only the delegation protocol in TypeScript.
-Keep manual pulls for item readers like `forkEach` and `select`.
+**Migration from 0.14.** The root exports `acquire` and `spawn` are the same
+functions as `signal.acquire` and `signal.spawn`. The scope driving `yield*`
+owns the work, even if a callback captured a different signal. To give
+a lease or monitor to the parent, delegate there before starting the child.
+A manual iterator pull now produces an inert request. Use `yield* acquire(open, close)`
+or `const child = yield* spawn(task)` to start work. Delegate each request
+once. For repeated opens, keep a resource description. For repeated joins,
+keep the task handle. Reusing an exhausted request produces `Rejected`.
 
 The factory may return a raw value, an `Either`, a promise, or a promised
 `Either`. An already-aborted scope skips the factory. Throws during acquisition
@@ -329,8 +330,7 @@ settles can keep the scope waiting forever.
 ### Return a failure from release
 
 Use `acquire(open, close)` for a callback returning `void` or a promise of
-`void`. The scope passes the callback directly to the disposal stack when
-tracing is off. For a callback returning `Either<Release, void>` directly
+`void`. The scope awaits each callback in reverse acquisition order. For a callback returning `Either<Release, void>` directly
 or in a promise, use `acquire(open, { release: close })`. Here a writer
 accepts a record but fails to flush it.
 
@@ -420,34 +420,35 @@ after children finish.
 
 ### Keep the owner visible
 
-If a helper needs a live resource, pass the owning signal and delegate
-the helper. The lease below can fail after `openLease` returns.
+A helper can open a lease without taking a signal. Delegating the helper
+keeps the lease alive in the caller's scope, so a failed release still
+appears in its result.
 
 ```ts
 import {
+  acquire,
   left,
   resource,
   scoped,
+  spawn,
   type Either,
   type ScopeSignal,
 } from '@big-time/yeet'
 
-async function* openLease(s: ScopeSignal) {
-  return yield* s.acquire(() => 'east', {
+async function* openLease() {
+  return yield* acquire(() => 'east', {
     release: () => left({ _tag: 'Jammed' }),
   })
 }
 
-const result = await scoped(async function* (s) {
-  const lease = yield* openLease(s)
+const result = await scoped(async function* () {
+  const lease = yield* openLease()
   return lease.length
 })
 // Left({ _tag: 'Jammed' }) after the body succeeds.
 ```
 
-**Migration.** Replace `await either(() => openLease(s))` with
-`yield* openLease(s)` when the caller needs the handle. To handle the
-release locally, run the work in `s.fork(async function* (child) { … })`,
+To handle the release locally, delegate `openLease()` inside a fork,
 return data, and inspect the joined outcome with `await` or `recover`.
 Sequential `either` and generator callbacks in `consume` reject helpers
 that delegate `acquire` or `spawn`. Use a scoped `for await` loop when
@@ -459,9 +460,9 @@ monitor. Returning from the builder leaves them alive.
 
 ```ts
 function press(watch: (s: ScopeSignal) => Promise<Either<'Expired', void>>) {
-  return resource.scoped(async function* (owner) {
-    yield* owner.spawn(watch)
-    return yield* openLease(owner)
+  return resource.scoped(async function* () {
+    yield* spawn(watch)
+    return yield* openLease()
   })
 }
 ```
@@ -474,10 +475,10 @@ The [evening paper](../examples/nightmare-press.mts) exercises both
 expiry and a jam during the losing release.
 
 An ordinary `resource(function* () { … })` remains the small choice for
-delegating descriptions. With `resource.scoped`, use the supplied
-signal's `acquire` for dependencies, including after an `await`.
-A shared builder can receive a linked signal to track cycles between
-concurrent openings. Its identity can differ from the caller's signal.
+delegating descriptions. With `resource.scoped`, use `yield* acquire(description)`
+for dependencies. The driver tracks each shared builder's dependencies
+across awaits, so two concurrent openings can detect a cycle even when
+both use the same signal.
 
 ### Share dependencies across parallel acquisitions
 
