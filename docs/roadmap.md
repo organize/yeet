@@ -133,7 +133,7 @@ using a language feature or improving inference before adding an operation.
 - [x] [Review the public exports](surface.md). Check branch narrowing and
       iterator visibility against the installed package on Node and Bun.
 
-## [0.14 — Eleven milliseconds to midnight](releases/v0.14.0.md) (in progress)
+## [0.14 — Eleven milliseconds to midnight](releases/v0.14.0.md)
 
 - [x] [Find a failure and a nearby passing run](testing.md#compare-a-failure-with-a-passing-run).
       Explore independent answers, try single changes before pairs and

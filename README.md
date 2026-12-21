@@ -12,10 +12,10 @@ npm install @big-time/yeet
 
 ESM · TypeScript declarations · zero runtime dependencies · Node 26+ or Bun 1.4.5+
 
-These docs follow `main`. For an installed release, see its
-[matching tag](https://github.com/organize/yeet/tags). To try the [0.14
-preview](docs/releases/v0.14.0.md), run `bun install` and `bun run build` in this checkout and save
-the example in the repository root.
+[What's new in 0.14](docs/releases/v0.14.0.md) · [Migrating from 0.13](docs/releases/v0.14.0.md#moving-from-013)
+
+These docs follow `main`. See the [matching tag](https://github.com/organize/yeet/tags)
+for an installed release.
 
 ## Two desks sold ticket number one
 
