@@ -13,17 +13,16 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 
 // Compile inside the package so self-references resolve through the same
 // export map as an installed consumer. Never load src/ through a path alias.
-function snippets(file: string) {
+function snippets(file: string, language: 'ts' | 'diff' = 'ts') {
   const markdown = readFileSync(join(root, file), 'utf8')
-  const blocks = Array.from(
-    markdown.matchAll(/^```ts\n([\s\S]*?)^```/gm),
-    (m) => m[1]!,
-  )
+  const blocks = [...markdown.matchAll(/^```(ts|diff)\n([\s\S]*?)^```/gm)]
+    .filter((match) => match[1] === language)
+    .map((match) => match[2]!)
   return (marker: string) => {
     const matches = blocks.filter((code) => code.includes(marker))
     if (matches.length !== 1)
       throw new Error(
-        `${file}: expected one TypeScript example containing ${marker}`,
+        `${file}: expected one ${language} example containing ${marker}`,
       )
     return matches[0]!
   }
@@ -57,7 +56,48 @@ type Check<T extends true> = T
 type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
 `
 
+// Apply the reader-visible repair and check the displayed trace excerpt.
+const ticketExample = readme('function sales(')
+const diff = snippets('README.md', 'diff')
+const comparison = diff('- choose ').trimEnd().split('\n')
+const ticketPatch = diff('const ticket =').trimEnd().split('\n')
+function patchSide(omit: '+' | '-') {
+  return ticketPatch
+    .filter((line) => !line.startsWith(omit))
+    .map((line) => line.slice(1))
+    .join('\n')
+}
+const before = patchSide('+')
+if (!ticketExample.includes(before))
+  throw new Error('README repair no longer applies')
+const repairedSales = ticketExample.replace(before, patchSide('-'))
+const repairedFunction = repairedSales.slice(
+  repairedSales.indexOf('function sales('),
+  repairedSales.indexOf('const report ='),
+)
+
 const examples = {
+  ticketRace: `
+${ticketExample}
+${readme('const passing = failure.contrast')}
+assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')
+assert.deepEqual(report.error.error, {_tag:'Duplicate',ticket:1})
+const passing = report.error.contrast?.passing
+assert.ok(passing)
+const failed = await schedule(sales, { replay:report.error, trace:true })
+const passed = await schedule(sales, { replay:passing, trace:true })
+assert.ok(failed._tag === 'Right' && passed._tag === 'Right')
+const changes = formatTrace(failed.value, passed.value).split('\\n')
+assert.deepEqual(['- ', '+ '].map(mark => changes.find(line => line.startsWith(mark))), ${JSON.stringify(comparison)})
+${repairedFunction.replace('function sales(', 'function repaired(')}
+const replayed = await schedule(repaired, { replay: report.error })
+assert.ok(replayed._tag === 'Right')
+assert.deepEqual(replayed.value.outcome, right({east:1,west:2}))
+`,
+  ticketRepair: `
+${repairedSales}
+assert.deepEqual(report, right({runs:6}))
+`,
   delegation: `
 ${compose('const account = either(')}
 assert.equal(Promise.resolve(account),account)

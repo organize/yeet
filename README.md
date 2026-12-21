@@ -1,28 +1,127 @@
 # yeet
 
-Structured control flow for TypeScript. Delegate fallible steps with
-`yield*`, return failures as values and keep resources alive until the
-last child finishes.
+**Structured control flow for TypeScript.** Use `yield*` to get a value or
+propagate a typed failure. A scope waits for its children before releasing
+the resources they use. When the order matters, you can test it and replay it.
 
-A claim can need human review. A ledger can fail to close. On a particularly
-fine Tuesday, Finance gets both failures in the same batch.
-Yeet gives the caller a typed result and waits for cleanup before handing it over.
-
-[Guide](docs/README.md) · [API reference](docs/reference.md) · [Executable examples](docs/nightmares.md) · [Design](docs/architecture.md)
+[Quick start](#quick-start) · [Guide](docs/README.md) · [API](docs/reference.md) · [Nightmares](docs/nightmares.md) · [Design](docs/architecture.md)
 
 ```sh
 npm install @big-time/yeet
 ```
 
-ESM with TypeScript declarations and zero runtime dependencies. Use Node **26+**
-or Bun **1.4.5+**. These docs follow `main`. For the API in an installed release,
-choose its [matching tag](https://github.com/organize/yeet/tags).
+ESM · TypeScript declarations · zero runtime dependencies · Node 26+ or Bun 1.4.5+
+
+These docs follow `main`. For an installed release, see its
+[matching tag](https://github.com/organize/yeet/tags). To try the [0.14
+preview](docs/releases/v0.14.0.md), run `bun install` and `bun run build` in this checkout and save
+the example in the repository root.
+
+## Two desks sold ticket number one
+
+One visitor wants her umbrella back. The other insists he checked a grand
+piano. Both have a receipt for ticket **1**.
+
+The museum has two desks and one roll of tickets. Each desk reads the next
+number, waits for its printer, then advances the roll. Can you make both
+desks print the same number?
+
+Save this as `tickets.mts`. Each `gate` gives the test control over when
+a desk can continue. `forkAll` starts the two desks and returns their
+tickets by name, regardless of who finished first.
+
+```ts
+import { ensure, right, scoped } from '@big-time/yeet'
+import { checkSchedules, type Controls } from '@big-time/yeet/testing'
+
+function sales({ gate, signal }: Controls) {
+  let next = 1
+  const desk = (name: string) => async () => {
+    await gate(`reserve ${name}`)
+    const ticket = next
+    await gate(`print ${name}`)
+    next++
+    return right(ticket)
+  }
+
+  return scoped(signal, async function* (s) {
+    return yield* s.forkAll({ east: desk('east'), west: desk('west') })
+  })
+}
+
+const report = await checkSchedules(
+  sales,
+  (result) => {
+    if (result._tag === 'Left') return result
+    const { east, west } = result.value
+    return ensure(east !== west, () => ({ _tag: 'Duplicate', ticket: east }))
+  },
+  { maxContrasts: 8 },
+)
+
+if (report._tag === 'Right') console.log(report.value.runs, 'orders passed')
+else if (report.error._tag === 'Violation') console.log(report.error.error)
+else console.log(report.error)
+```
+
+Run `node tickets.mts` or `bun tickets.mts`. Both sales succeeded.
+**The check failed.** It reports `{ _tag: 'Duplicate', ticket: 1 }`.
+
+### What changed between a good sale and a bad one?
+
+`maxContrasts: 8` gives Yeet up to eight extra runs to find a passing
+order close to the failure. Append this to replay both with tracing on.
+
+```ts
+import { formatTrace } from '@big-time/yeet/diagnostics'
+import { schedule } from '@big-time/yeet/testing'
+
+if (report._tag === 'Left' && report.error._tag === 'Violation') {
+  const failure = report.error
+  const passing = failure.contrast?.passing
+  if (passing) {
+    const a = await schedule(sales, { replay: failure, trace: true })
+    const b = await schedule(sales, { replay: passing, trace: true })
+    if (a._tag === 'Right' && b._tag === 'Right')
+      console.log(formatTrace(a.value, b.value))
+  }
+}
+```
+
+The two timelines first differ here. The minus line is the duplicate
+sale and the plus line is the passing run.
+
+```diff
+- choose reserve west#1 from [print east#1, reserve west#1]
++ choose print east#1 from [print east#1, reserve west#1]
+```
+
+East has read 1. If West reads now, it gets 1 too. If East prints first,
+West gets 2. Why should the printer decide when a number is taken?
+
+### Repair the race
+
+Reserve the number before waiting for the printer.
+
+```diff
+-    const ticket = next
++    const ticket = next++
+     await gate(`print ${name}`)
+-    next++
+```
+
+Run the file again. Yeet reports **`6 orders passed`**. Those are all the ways to
+interleave four gates while each desk reserves before it prints.
+The test controls the boundaries you give it. Real printers, network
+traffic and arbitrary JavaScript scheduling remain outside the model.
+
+[Replay the original failure against the repair](docs/nightmare-museum.md) ·
+[Explore timers, cancellation and dependency failures](docs/testing.md)
 
 ## Quick start
 
-A reimbursement starts with an unknown payload. Check the claim, find the
-account on file for it, then ask the bank to pay. If any step fails, the
-remaining steps never run.
+One claim, one account, one payment. Inside a generator, `yield*` lets
+each step refuse the claim. If a step fails, the rest never run.
 
 ```ts
 import { attempt, either } from '@big-time/yeet'
@@ -38,35 +137,30 @@ function reimburse(input: unknown) {
   return either(async function* () {
     const claim = yield* parse(claimSchema, input)
     const account = yield* findAccount(claim.id)
-    const receipt = yield* attempt(() => bank.pay(account, claim.cents))
-    return receipt
+    return yield* attempt(() => bank.pay(account, claim.cents))
   })
 }
 // reimburse(input) → OutcomePromise<Either<InvalidInput | AccountNotFound | Rejected, string>>
 ```
 
-**Delegate each fallible step with `yield*`. Return the successful value
-normally.** A `Right` gives you its value. A `Left` ends the flow and carries
-its error to the caller. TypeScript infers the full error union.
+A `Right` gives `yield*` its value. A `Left` ends the flow and carries its
+error to the caller. TypeScript infers the union from the steps you use.
 
-`reimburse` returns an [outcome promise](docs/composition.md#delegate-or-inspect).
-Use `yield* reimburse(input)` inside another async flow or `await reimburse(input)`
-to inspect the result.
+| Step          | Value on success | What can go wrong                                       |
+| ------------- | ---------------- | ------------------------------------------------------- |
+| `parse`       | Validated claim  | `InvalidInput` with the schema's issues and field paths |
+| `findAccount` | Account name     | `AccountNotFound` with the claim ID                     |
+| `attempt`     | Payment receipt  | `Rejected` with the original cause                      |
 
-- `yield* parse(...)` checks the input and gives you the transformed claim.
-  Bad input gives you `InvalidInput` with the schema's issues and field paths.
-  Use `await parse(...)` to inspect the outcome yourself.
-- `findAccount` returns an `Either` immediately. A missing account gives
-  you `AccountNotFound` with the claim ID.
-- `attempt` calls the bank and awaits its promise. A throw or a rejected
-  promise becomes `Rejected` with the original cause. Unexpected throws
-  in the generator also become `Rejected`.
+A throw or rejection in the flow also becomes `Rejected`. Use
+`yield* reimburse(input)` to continue another async flow with the receipt,
+or `await reimburse(input)` to [inspect the outcome](docs/composition.md#delegate-or-inspect).
 
 ### Run it
 
-The example uses Zod 4. Yeet accepts [any Standard Schema v1 validator](docs/composition.md#parse-with-an-existing-schema).
-Install Zod with `npm install zod@4`. Save the block above and this one
-together as `claim.mts`, then run `node claim.mts` or `bun claim.mts`.
+Yeet accepts [Standard Schema v1](docs/composition.md#parse-with-an-existing-schema).
+This example uses Zod 4. Run `npm install zod@4`, save the reimbursement
+block and the one below as `claim.mts`, then run `node claim.mts` or `bun claim.mts`.
 
 ```ts
 import { ensure } from '@big-time/yeet'
@@ -92,15 +186,14 @@ console.log(JSON.stringify(decision))
 // {"_tag":"Right","value":"Paid 1200 cents to Finance"}
 ```
 
-Change `id` to `'B'` to see the lookup fail. Now set `cents` to `0` too.
-You'll get `InvalidInput` because the flow stops before the lookup.
+Try ID `'B'`. Now set `cents` to `0` too. You'll get `InvalidInput`
+because the flow stops before the lookup.
 
 ### Handle the result
 
-Read `Either<E, A>` as “a failure of type `E` or a success of type `A`”.
-Use `match` to turn the result into a message. TypeScript infers each
-handler's argument. Add a new failure to the flow and TypeScript asks
-for its handler here.
+An `Either<E, A>` holds a failure of type `E` or a success of type `A`.
+`match` infers each handler's argument. Add a failure to the flow and
+TypeScript asks for its handler here.
 
 ```ts
 import { match } from '@big-time/yeet'
@@ -118,9 +211,8 @@ async function receipt(input: unknown) {
 
 ## Add a business rule
 
-Finance reviews claims above 50,000 cents before posting them to the
-ledger. The schema already checked the amount. Use `ensure` to apply
-the posting policy to a parsed claim.
+The schema knows what a claim looks like. Finance decides which claims
+need review. Apply that policy to the parsed amount with `ensure`.
 
 ```ts
 type Claim = z.output<typeof claimSchema>
@@ -135,16 +227,11 @@ function approve(claim: Claim) {
 // approve(claim) → Either<ReviewRequired | Rejected, number>
 ```
 
-On success, `ensure` returns the amount in a `Right`. Only a failed check
-builds the `ReviewRequired` error. To apply the same policy before payment,
-add `const cents = yield* approve(claim)` after parsing and pass `cents` to
-the bank. The caller now has one more case to handle.
-
 ## Four workers, one ledger
 
-At night, Finance posts a feed of parsed claims. Open the ledger once, let
-up to four workers use it and close it after the last worker finishes. Pass each
-worker's own signal to its write so cancellation reaches the database.
+At night, Finance posts a feed of parsed claims. Open the ledger once
+and let up to four workers use it. Each write gets its worker's signal
+so cancellation can reach the database.
 
 ```ts
 import { scoped, type ScopeSignal } from '@big-time/yeet'
@@ -190,23 +277,32 @@ async function* postClaims(
 // postBatch(…) → OutcomePromise<Exit<ReviewRequired | Rejected, number>>
 ```
 
-`Exit<E, A>` is an `Either` that also accounts for cancellation and cleanup.
-If the request is cancelled, the caller can see `Aborted`.
+`postBatch` owns the connection. Extracting `postClaims` into a helper
+keeps that ownership intact. The `for await` loop takes one completion
+at a time. Inside the loop, `yield* result` stops on the first failure.
+The scope waits for the remaining workers before closing the ledger.
+Completed writes stay posted.
 
 ### When two things fail
 
-Suppose claim B needs review and the ledger also fails to close. The
-caller gets `Suppressed`. Its `error` is the original `ReviewRequired` for B,
-and `suppressed[0]` is the `Rejected` carrying the close failure.
+Claim B needs review. The ledger also fails to close. What survives?
 
-Here `yield* result` stops the batch on the first failed completion. The
-scope waits for the workers before closing the ledger. Completed writes
-stay posted. To finish the feed instead, inspect each `result._tag`, record
-failed claim IDs and keep going.
+```text
+Left
+└─ Suppressed
+   ├─ error          ReviewRequired { id: "B" }
+   └─ suppressed[0]  Rejected { cause: "close failed" }
+```
 
-[Choose a concurrency pattern](docs/concurrency.md) · [Read claims from NDJSON](docs/streams.md#structured-streams) · [Find a stuck release](docs/diagnostics.md)
+The caller receives the batch's `Exit` after cleanup. It's an `Either`
+that also accounts for cancellation and cleanup failures. To finish the
+feed despite a refusal, inspect each `result` and record failed claim IDs
+instead of delegating every result.
 
-### What if two ledgers can take the job?
+[Follow a rejected row through shutdown](docs/README.md#follow-one-failure-through-an-import) · [Find a stuck release](docs/diagnostics.md)
+
+<details>
+<summary>What if two ledgers can take the job?</summary>
 
 A receipt can leave a child scope. A live connection needs its owner.
 Use [`forkFirst`](docs/concurrency.md#take-the-first-success) to fetch a
@@ -236,36 +332,19 @@ function postWithReplicas(
 }
 ```
 
-The workers stay exactly as they were. The caller now has one more case
-to handle, `AllFailed`, with a failure for each replica in input order.
-Each batch acquires once, so every worker already uses the same ledger.
+The workers stay exactly as they were. The caller now handles `AllFailed`
+with a failure for each replica in input order. Each batch acquires once.
 Use [`.shared()`](docs/concurrency.md#share-dependencies-across-parallel-acquisitions)
 when separate builders need to acquire the same description independently.
 
-[The Second Evening Edition](docs/nightmare-press.md) shows why even a
-single working connection can publish the same job twice.
-
-## Read the batch in four questions
-
-1. **Can this step refuse?** `approve` returns an `Either`. The worker
-   delegates it with `yield*`, so a claim under review never reaches the ledger.
-2. **Who owns the work?** `postBatch` owns the connection and the workers.
-   Extracting `postClaims` passes that lifetime along with the signal.
-3. **One answer or many?** `for await` takes completions one at a time.
-   Inside the loop, `yield* result` asks one worker for its answer.
-4. **What survived cleanup?** The caller sees the batch's `Exit` after
-   the ledger closes. [Follow one bad row](docs/README.md#follow-one-failure-through-an-import)
-   through shutdown, then replay it with a failing close.
-
-Start with `@big-time/yeet`. Add [`/schema`](docs/composition.md#parse-with-an-existing-schema)
-when a claim crosses a trust boundary. The [reference](docs/reference.md)
-covers the other entry points and [bundle sizes](docs/reference.md#bundle-size).
+</details>
 
 ## Where to go next
 
-- [Choose how failures travel](docs/composition.md). Recover a missing receipt, collect every form error or try the next supplier.
+- [Choose how failures travel](docs/composition.md). Recover a missing receipt or try the next supplier.
+- [Read an NDJSON feed](docs/streams.md#structured-streams). Stop pulling when the owner cancels.
 - [Send a result over the wire](docs/serialization.md). Tell a valid refusal from a malformed response.
-- [Measure the cost](docs/benchmarks.md). Compare tracing on and off, or see what the optional optimizer removes.
-- [Run a Nightmare](docs/nightmares.md). Replay a duplicate ticket sale, find twelve missing telegrams or restart a refund desk after the bank has already paid.
+- [Measure the cost](docs/benchmarks.md). Compare tracing, resource ownership and schedule search.
+- [Run a Nightmare](docs/nightmares.md). Find twelve missing telegrams, recover a ferry refund or rescue a pair of mittens at midnight.
 
 [Documentation](docs/README.md) · [Testing and replay](docs/testing.md) · [MIT license](LICENSE)

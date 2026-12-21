@@ -132,3 +132,19 @@ using a language feature or improving inference before adding an operation.
 
 - [x] [Review the public exports](surface.md). Check branch narrowing and
       iterator visibility against the installed package on Node and Bun.
+
+## [0.14 — Eleven milliseconds to midnight](releases/v0.14.0.md) (in progress)
+
+- [x] [Find a failure and a nearby passing run](testing.md#compare-a-failure-with-a-passing-run).
+      Explore independent answers, try single changes before pairs and
+      compare the two timelines in [the museum](nightmare-museum.md).
+- [x] Check [complete paths](../src/schedule-search.test.ts) against a
+      depth-first traversal and [measure retained search memory](benchmarks.md#schedule-search).
+- [x] Use [Temporal durations](concurrency.md#deadlines-and-retries) at
+      the same boundaries as milliseconds. Replay the last tick of
+      [the night shift](nightmare-korvatunturi.md).
+- [x] [Round-trip void outcomes](serialization.md#sending-a-void-result)
+      and [declare each release failure once](serialization.md#scoped-results).
+      Follow a stuck damper through [two evenings](nightmare-joulusauna.md).
+- [x] Keep error tags visible in [extracted workers](streams.md#delegate-work-for-each-row).
+      Test recovery diagnostics and replay through the installed package.
