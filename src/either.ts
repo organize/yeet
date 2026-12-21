@@ -453,12 +453,18 @@ export function outcomeTag(outcome: Either<unknown, unknown>): string {
   }
 }
 
+function isError(value: unknown): value is Error {
+  // The neutral build also runs on engines predating Error.isError.
+  const errors: { isError?(value: unknown): boolean } = Error
+  return errors.isError?.(value) ?? value instanceof Error
+}
+
 function toSerializedPayload<T>(
   value: T,
   seen?: WeakSet<object>,
 ): SerializedPayload<T> {
   if (hasToJSON(value)) return value.toJSON() as SerializedPayload<T>
-  if (Error.isError(value))
+  if (isError(value))
     return serializeError(
       value,
       seen ?? new WeakSet<object>(),

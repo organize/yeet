@@ -268,6 +268,21 @@ describe('toJSON', () => {
     expect(serialized.error).not.toBeInstanceOf(Error)
   })
 
+  it('serializes ordinary data and local errors without Error.isError', () => {
+    const native = Object.getOwnPropertyDescriptor(Error, 'isError')
+    try {
+      Reflect.set(Error, 'isError', undefined)
+      expect(JSON.stringify(right(1))).toBe('{"_tag":"Right","value":1}')
+      expect(left(new Error('offline')).toJSON().error).toEqual({
+        name: 'Error',
+        message: 'offline',
+      })
+    } finally {
+      if (native) Object.defineProperty(Error, 'isError', native)
+      else Reflect.deleteProperty(Error, 'isError')
+    }
+  })
+
   it('preserves a foreign error and its nested cause on the wire', () => {
     const error: unknown = runInNewContext(
       "new TypeError('payment failed', { cause: new Error('offline') })",
