@@ -3,6 +3,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 import {
   all,
   collect,
+  recover,
   left,
   right,
   scoped,
@@ -141,4 +142,65 @@ it('distinguishes possibly asynchronous batches from guaranteed promises', async
     Either<Rejected, number[]> | OutcomePromise<Either<Rejected, number[]>>
   >()
   expect(empty).toEqual(right([]))
+})
+
+it('specializes an extracted worker for each source and retains its own failures', async () => {
+  const damaged = { _tag: 'Damaged', page: 2 } as const
+  const jam = { _tag: 'Jam' } as const
+  const blank = { _tag: 'Blank' } as const
+  async function* inspect<E = never>(
+    row: Either<E, number>,
+    child: ScopeSignal,
+  ) {
+    const n = yield* row
+    if (!n) return yield* left(blank)
+    return yield* child.acquire(() => n, {
+      release: () => (n === 3 ? left(jam) : right(undefined)),
+    })
+  }
+  const rows = [right(1), left(damaged), right(0), right(3)]
+  async function* feed() {
+    yield* rows
+  }
+  const result = await scoped(async function* (s) {
+    const options = { concurrency: 1 }
+    const inline = s.forkEach(rows, options, async function* (row, child) {
+      const n = yield* row
+      if (!n) return yield* left(blank)
+      return yield* child.acquire(() => n, {
+        release: () => (n === 3 ? left(jam) : right(undefined)),
+      })
+    })
+    const extracted = s.forkEach(feed(), options, inspect)
+    expectTypeOf(extracted).toEqualTypeOf<typeof inline>()
+    const answers: number[] = []
+    for await (const { result } of extracted) {
+      expect((await inline.next()).value?.result).toEqual(result)
+      expectTypeOf(result).toEqualTypeOf<
+        Exit<
+          typeof damaged | typeof jam | typeof blank,
+          number,
+          unknown,
+          unknown,
+          typeof jam
+        >
+      >()
+      answers.push(
+        yield* recover(result, {
+          Damaged: (error) => right(error.page),
+          Blank: () => right(0),
+          Jam: () => right(-1),
+        }),
+      )
+    }
+    expect((await inline.next()).done).toBe(true)
+    for await (const { result } of s.forkEach([right(4)], options, inspect)) {
+      expectTypeOf(result).toEqualTypeOf<
+        Exit<typeof blank | typeof jam, number, unknown, unknown, typeof jam>
+      >()
+      answers.push(yield* result)
+    }
+    return answers
+  })
+  expect(result).toEqual(right([1, 2, 0, -1, 4]))
 })

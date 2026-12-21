@@ -160,19 +160,21 @@ The outer `yield*` delivers the validated claim. The desk decides which
 failures to forgive after the worker closes.
 
 ```ts
-import { recover, right, scoped } from '@big-time/yeet'
+import { recover, right, scoped, type Either } from '@big-time/yeet'
 import { parse } from '@big-time/yeet/schema'
 import { ndjson } from '@big-time/yeet/stream'
 import { z } from 'zod'
 
 const claim = z.object({ cents: z.number().int().positive() })
 
+async function* readClaim<E = never>(row: Either<E, unknown>) {
+  return yield* parse(claim, yield* row)
+}
+
 function readClaims(response: Response, parent: AbortSignal) {
   return scoped(parent, async function* (s) {
     const rows = ndjson(response, { signal: s, maxBytes: 1_000_000 })
-    const jobs = s.forkEach(rows, { concurrency: 3 }, async function* (row) {
-      return yield* parse(claim, yield* row)
-    })
+    const jobs = s.forkEach(rows, { concurrency: 3 }, readClaim)
 
     let cents = 0
     let skipped = 0
@@ -188,6 +190,12 @@ function readClaims(response: Response, parent: AbortSignal) {
   })
 }
 ```
+
+`readClaim` only needs to know that a row can fail. TypeScript infers
+`E` from the source passed to `forkEach`. The default `never` covers an
+input of only `Right` values. Keep the payload `unknown` until the schema
+checks it. Writing `Either<unknown, unknown>` instead would absorb every
+worker failure into `unknown`, including `InvalidInput`.
 
 Workers finish in completion order. Use the completion's `index` if you
 need to restore input order. A byte limit, decoder failure or source read

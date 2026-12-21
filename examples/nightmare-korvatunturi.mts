@@ -11,12 +11,11 @@ import {
   retry,
   right,
   scoped,
-  type Aborted,
   type Either,
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
-import { ndjson, type StreamError } from '../src/stream.ts'
+import { ndjson } from '../src/stream.ts'
 import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
 
 // The Night Shift at Korvatunturi
@@ -210,8 +209,8 @@ function night(grip: Grip) {
 
       // One elf, one letter.
       // A row is whatever the sack produced, smudges included.
-      async function* elf(
-        row: Either<Aborted | StreamError, unknown>,
+      async function* elf<E = never>(
+        row: Either<E, unknown>,
         bench: ScopeSignal,
       ) {
         const letter = yield* parse(letterSchema, yield* row)

@@ -908,9 +908,14 @@ export interface ScopeSignal extends AbortSignal {
    *
    * @example
    * ```ts
+   * async function* double<E = never>(row: Either<E, number>) {
+   *   return 2 * (yield* row)
+   * }
    * await scoped(async function* (s) {
-   *   const jobs = s.forkEach([1, 2], { concurrency: 2 }, n => right(n * 2))
-   *   for await (const { index, result } of jobs) console.log(index, yield* result)
+   *   const rows = [right(1), left({ _tag: "Missing" })]
+   *   for await (const { result } of s.forkEach(rows, { concurrency: 2 }, double)) {
+   *     console.log(yield* recover(result, { Missing: () => right(0) }))
+   *   }
    * })
    * ```
    */
