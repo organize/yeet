@@ -92,11 +92,14 @@ async function observeSchedule<P, T>(
   }
 }
 
-export type Counterexample<E, T, P = undefined> = {
+type Sample<T, P> = {
   readonly input: P
-  readonly error: E
   readonly outcome: T
   readonly replay: Schedule
+}
+
+export type Counterexample<E, T, P = undefined> = Sample<T, P> & {
+  readonly error: E
 }
 
 export type Violation<E, T, P = undefined> = Counterexample<E, T, P> & {
@@ -161,16 +164,35 @@ export type CheckError<E, T, P = undefined> =
   | Violation<E, T, P>
   | { readonly _tag: 'Limit'; readonly runs: number }
 
-// Depth-first search needs only the last path. Revalidate the whole prefix
-// on each fresh run so drift cannot silently skip a branch.
-function nextPrefix(decisions: readonly Decision[]) {
-  for (let i = decisions.length - 1; i >= 0; i--) {
-    const { enabled, selected } = decisions[i]!
-    const next = enabled[enabled.indexOf(selected) + 1]
-    if (next !== undefined)
-      return [...decisions.slice(0, i), { enabled, selected: next }]
+// Each path has one parent: undo its last non-default decision. Only
+// branch in the parent's default suffix, including branches discovered
+// there for the first time. No visited set or duplicate runs are needed.
+function* alternatives(decisions: readonly Decision[], start: number) {
+  for (let i = start; i < decisions.length; i++) {
+    const { enabled } = decisions[i]!
+    for (let j = 1; j < enabled.length; j++)
+      yield [...decisions.slice(0, i), { enabled, selected: enabled[j]! }]
   }
-  return undefined
+}
+
+// Queue one lazy cursor per path, never the product of its alternatives.
+function frontier() {
+  let current: Generator<Decision[]>[] = []
+  let pending: Generator<Decision[]>[] = []
+  return (decisions: readonly Decision[], start: number) => {
+    if (decisions.some((d, i) => i >= start && d.enabled.length > 1))
+      pending.push(alternatives(decisions, start))
+    while (current.length || pending.length) {
+      if (!current.length) {
+        current = pending.reverse()
+        pending = []
+      }
+      const next = current.at(-1)!.next()
+      if (!next.done) return next.value
+      current.pop()
+    }
+    return undefined
+  }
 }
 
 function sameInvariant(first: unknown, next: unknown) {
@@ -187,7 +209,10 @@ function sameInvariant(first: unknown, next: unknown) {
   )
 }
 
-type Trial<E, T, P> = Either<ScheduleError, Counterexample<E, T, P> | undefined>
+type Trial<E, T, P> = Either<
+  ScheduleError,
+  Counterexample<E, T, P> | Sample<T, P>
+>
 type Execute<E, T, P> = (
   input: P,
   choose?: Choose,
@@ -249,7 +274,7 @@ async function minimize<E, T, P>(
           continue
         return trial.error
       }
-      if (trial.value && sameInvariant(error, trial.value.error)) {
+      if ('error' in trial.value && sameInvariant(error, trial.value.error)) {
         current = trial.value
         continue search
       }
@@ -293,6 +318,7 @@ export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
 ): Report<InferE<C>, T, P>
 /**
  * Explore alternative decisions until an invariant fails or the run ends.
+ * Unseeded runs try the default order, then single changes, then pairs and so on.
  * A `Violation` carries the outcome, failed check and replay path.
  *
  * @param scenario - Creates a fresh operation for each run.
@@ -349,6 +375,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
   const pick: Choose | undefined = random
     ? (enabled) => enabled[Math.floor(random() * enabled.length)]!
     : undefined
+  const nextPrefix = random ? undefined : frontier()
   let runs = 0
   let prefix: readonly Decision[] | undefined
   const execute: Execute<InferE<C>, T, P> = async (input, choose, path) => {
@@ -360,7 +387,6 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
     )
     if (run._tag === 'Left') return run
     const { outcome, decisions } = run.value
-    if (!choose) prefix = nextPrefix(decisions)
     const replay =
       maxFaults === undefined ? { decisions } : { decisions, maxFaults }
     const verdict = await check(outcome, replay, input)
@@ -371,7 +397,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
     return right(
       verdict._tag === 'Left'
         ? { input, error: verdict.error as InferE<C>, outcome, replay }
-        : undefined,
+        : { input, outcome, replay },
     )
   }
   try {
@@ -381,7 +407,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
       const trial = await execute(input, pick, prefix)
       if (trial._tag === 'Left') return trial
       runs++
-      if (trial.value) {
+      if ('error' in trial.value) {
         const failure: Violation<InferE<C>, T, P> = {
           _tag: 'Violation',
           ...trial.value,
@@ -394,6 +420,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
             : failure,
         )
       }
+      prefix = nextPrefix?.(trial.value.replay.decisions, prefix?.length ?? 0)
     } while (random ? runs < maxRuns : prefix)
     return right(seed === undefined ? { runs } : { runs, seed })
   } catch (cause) {

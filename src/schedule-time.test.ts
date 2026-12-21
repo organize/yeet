@@ -116,10 +116,10 @@ it('explores the product of concurrent choices in request order', async () => {
   expect(report).toEqual(right({ runs: 6 }))
   expect(results).toEqual([
     'ok/ok',
-    'ok/broken',
     'Busy/ok',
-    'Busy/broken',
     'Missing/ok',
+    'ok/broken',
+    'Busy/broken',
     'Missing/broken',
   ])
 })

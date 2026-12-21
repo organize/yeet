@@ -297,3 +297,48 @@ it('retains the violation when a smaller input exceeds the decision limit', asyn
     error: { _tag: 'Violation', input: 1, error: 'leak', shrinkRuns: 1 },
   })
 })
+
+it('tries every single deviation before pairs even with a long irrelevant suffix', async () => {
+  const scenario = async ({ choose }: Controls) =>
+    Promise.all(Array.from({ length: 12 }, () => choose(false, true)))
+  for (const [indices, runs] of [
+    [[0], 2],
+    [[11], 13],
+    [[0, 1], 14],
+    [[10, 11], 79],
+  ] as const) {
+    const report = await checkSchedules(
+      scenario,
+      (flags) =>
+        indices.every((i) => flags[i]) ? left('hit') : right(undefined),
+      { maxRuns: runs },
+    )
+    expect(report).toMatchObject({
+      error: { _tag: 'Violation', runs, error: 'hit' },
+    })
+  }
+})
+
+it('visits each conditional path once, including new branches and early exits', async () => {
+  const seen: string[] = []
+  const result = await checkSchedules(
+    async ({ choose }) => {
+      const mode = await choose('read', 'stop', 'write')
+      if (mode === 'stop') return mode
+      if (mode === 'read') return mode + (await choose(1, 2))
+      return mode + (await choose('A', 'B')) + (await choose(1, 2))
+    },
+    (value) => right(seen.push(value)),
+    { maxRuns: 7 },
+  )
+  expect(result).toEqual(right({ runs: 7 }))
+  expect(seen).toEqual([
+    'read1',
+    'stop',
+    'writeA1',
+    'read2',
+    'writeB1',
+    'writeA2',
+    'writeB2',
+  ])
+})

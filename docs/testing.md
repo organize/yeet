@@ -45,11 +45,13 @@ if (report._tag === 'Left' && report.error._tag === 'Violation') {
 }
 ```
 
-The first order runs A then B. The second lets B read before A writes.
-The check reports `LostUpdate` with `total: 1`. Replace the saved read and
-write with `total += 1` after the write gate, keeping both gates. All six
-orders now pass. Replay the old decisions against the repair to check that
-specific order again.
+The default order runs A then B. In the failing run B reads zero, then
+A reads zero before B can write. The check reports `LostUpdate` with
+`total: 1`.
+
+Replace the saved read and write with `total += 1` after the write gate,
+keeping both gates. All six orders now pass. Replay the old decisions
+against the repair to check that specific order again.
 
 A **scenario** is an async function. Each invocation gets a fresh parent
 signal, gates, a virtual clock, dependency choices and `abort(reason)`. Create fresh
@@ -69,8 +71,15 @@ decisions need to be serializable.
 For gate-only scenarios, `schedule` picks the first enabled gate in lexical order.
 Repeated names get occurrence numbers such as `read#1` and `read#2`.
 Replay checks the whole enabled set as well as the selected decision.
-`checkSchedules` starts with the same order and explores alternatives
-depth first. It returns `Right({ runs })` only after exhausting the search.
+Without a seed, `checkSchedules` tries the default order, then every
+single departure from it, then pairs and so on. It tries earlier decision
+points first within each parent path. A departure can be a different gate,
+timer or dependency answer. With twelve independent binary choices, the
+first 13 runs cover every single change and the first 79 cover every pair.
+A bug requiring the last two alternatives may take all 79 runs. The explorer
+keeps paths with pending branches in memory, so larger run budgets can
+cost more memory. It returns `Right({ runs })` only after exhausting the
+configured search.
 
 | Failure     | Meaning                                                                                         |
 | ----------- | ----------------------------------------------------------------------------------------------- |
@@ -174,7 +183,7 @@ For the last row, set `maxRuns: 1024`. The default 1,000 runs would return
 space. A passing seeded run covers the sample only. See [the workshop](nightmare-korvatunturi.md)
 for independent weather, glue and incident choices.
 
-**Migrating from 0.13.** Set `maxFaults: 1` to restore the previous search.
+**Migrating from 0.13.** Set `maxFaults: 1` to restore the previous answer bound. The traversal order has changed.
 New replays store an explicit bound. For a saved 0.13 path that suppressed
 later alternatives, pass `replay: { ...oldPath, maxFaults: 1 }` to
 `schedule`. Keep the bound with the decisions when saving a path.
