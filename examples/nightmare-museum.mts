@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+import { formatTrace } from '../src/diagnostics.ts'
 import { left, resource, right, scoped } from '../src/index.ts'
 import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
 
@@ -132,7 +133,11 @@ console.log(
   'Same decisions, reserved before printing · tickets',
   repaired.value.outcome.printed,
 )
-if (process.argv[2] === 'trace') console.log(failure.value.timeline)
+if (process.argv[2] === 'trace') {
+  const success = await schedule(broken, { replay: passing, trace: true })
+  assert.equal(success._tag, 'Right')
+  console.log(formatTrace(failure.value, success.value))
+}
 
 const checked = await checkSchedules(fixed, (outcome) => {
   const { events, result, rolls, printed, receipts } = outcome

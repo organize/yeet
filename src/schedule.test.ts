@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { formatTrace } from './diagnostics.ts'
 import { right, left, type Left } from './either.ts'
 import { checkSchedules, schedule, type Controls } from './testing.ts'
 
@@ -514,4 +515,41 @@ it('keeps a later answer when a contrast adds a gate before it', async () => {
       contrast: { passing: { index: 0, outcome: { fast: false, lost: true } } },
     },
   })
+})
+
+it('shows only the changed timeline between two decision-only runs', async () => {
+  const scenario = async ({ choose, gate }: Controls) => {
+    await gate('before')
+    const result = await choose(false, true)
+    await gate('after')
+    return result
+  }
+  const found = await checkSchedules(
+    scenario,
+    (ok) => (ok ? right(undefined) : left('missing')),
+    { maxContrasts: 1 },
+  )
+  if (
+    found._tag !== 'Left' ||
+    found.error._tag !== 'Violation' ||
+    !found.error.contrast?.passing
+  )
+    throw new Error('Expected a comparison')
+  const a = await schedule(scenario, { replay: found.error, trace: true })
+  const b = await schedule(scenario, {
+    replay: found.error.contrast.passing,
+    trace: true,
+  })
+  const plain = await schedule(scenario)
+  if (a._tag === 'Left' || b._tag === 'Left' || plain._tag === 'Left')
+    throw new Error('Expected strict replay')
+  expect(formatTrace(a.value)).toBe(a.value.timeline)
+  expect(formatTrace(a.value, b.value)).toBe(
+    [
+      'From line 2',
+      '- choose choice#1[0] from [choice#1[0], choice#1[1]]',
+      '+ choose choice#1[1] from [choice#1[0], choice#1[1]]',
+    ].join('\n'),
+  )
+  expect(formatTrace(a.value, plain.value)).toContain('trace: true')
 })

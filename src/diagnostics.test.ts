@@ -262,3 +262,29 @@ it('does not attribute a cached failure to an arbitrary sibling', async () => {
   expect(events.at(-2)).toMatchObject({ kind: 'scoped', phase: 'closing' })
   expect(events.at(-2)?.cause).toBeUndefined()
 })
+
+it('compares live and settled snapshots without repeating the shared history', async () => {
+  const trace = createTrace()
+  const started = Promise.withResolvers<void>()
+  const done = Promise.withResolvers<void>()
+  const job = scoped(trace.signal, async function* () {
+    started.resolve()
+    await done.promise
+    return yield* right(1)
+  })
+  await started.promise
+  const live = trace.snapshot()
+  done.resolve()
+  await job
+  const settled = trace.snapshot()
+  const comparison = formatTrace(live, settled)
+  expect(comparison).not.toContain('scoped start')
+  expect(comparison).toContain('- Pending (1)')
+  expect(comparison).toContain('scoped success')
+  expect(comparison).toContain('+ Pending (0)')
+  expect(formatTrace(live, live)).toBe('Identical timelines')
+  expect([live, settled].map(formatTrace)).toEqual([
+    formatTrace(live),
+    formatTrace(settled),
+  ])
+})

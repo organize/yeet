@@ -42,7 +42,9 @@ console.log(formatTrace(live))
 flushed.resolve()
 const outcome = await job
 // outcome: Exit<{ readonly _tag: 'Declined' }, never>
-const report = JSON.stringify(trace.snapshot())
+const finished = trace.snapshot()
+console.log(formatTrace(live, finished))
+const report = JSON.stringify(finished)
 ```
 
 Look at the last two lines first. The fork has finished. The release is still
@@ -65,6 +67,14 @@ Pending (2)
 Event #7 points back to the failure in #6. The release in #8 points to the
 acquisition that registered it in #3. Once the flush finishes, the final
 snapshot has no pending work. The earlier snapshot stays unchanged.
+
+`formatTrace(live, finished)` skips matching lines at the start and end.
+The `-` block shows the first recording and the `+` block shows the second.
+Everything between the first and last differences is included, even lines
+that occur in both blocks. Timestamps and operation IDs count, so virtual
+time helps when comparing separate executions. For a [scheduled race](testing.md#compare-a-failure-with-a-passing-run),
+pass the two runs captured with `trace: true` to include gate and timer
+decisions alongside the scope events.
 
 ## Following the work
 

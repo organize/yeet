@@ -11,6 +11,7 @@ and run `node counter.mts` or `bun counter.mts`.
 
 ```ts
 import { ensure, right, scoped } from '@big-time/yeet'
+import { formatTrace } from '@big-time/yeet/diagnostics'
 import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
 
 async function counter({ gate, signal }: Controls) {
@@ -42,16 +43,15 @@ const report = await checkSchedules(
 )
 
 if (report._tag === 'Left' && report.error._tag === 'Violation') {
-  const { error, replay, contrast } = report.error
-  console.log(error)
-  const passing = contrast?.passing
+  const failure = report.error
+  console.log(failure.error)
+  const passing = failure.contrast?.passing
   if (passing) {
-    const i = passing.index
-    console.log('Lost update', replay.decisions[i]!.selected)
-    console.log('Both counted', passing.replay.decisions[i]!.selected)
+    const a = await schedule(counter, { replay: failure, trace: true })
+    const b = await schedule(counter, { replay: passing, trace: true })
+    if (a._tag === 'Right' && b._tag === 'Right')
+      console.log(formatTrace(a.value, b.value))
   }
-  const run = await schedule(counter, { replay, trace: true })
-  if (run._tag === 'Right') console.log(run.value.timeline)
 }
 ```
 
@@ -117,7 +117,9 @@ answer. A new call to `choose` can change the numbering of later answers.
 
 The first passing check gives you `contrast.passing`. Its `index` marks
 the fork. Pass the whole object to `schedule` as `replay` to trace that
-run with its input. [The museum](nightmare-museum.md) shows how comparing
+run with its input. Pass both traced runs to `formatTrace` to see the
+first difference and the events that follow. Comparing only the snapshots
+would leave out the scheduler decisions. [The museum](nightmare-museum.md) shows how comparing
 the two orders pinpoints a missing reservation.
 
 Each comparison repeats the scenario and check. Inspect `contrast.runs`

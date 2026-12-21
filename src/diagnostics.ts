@@ -689,10 +689,29 @@ class Operation implements TraceNode {
   }
 }
 
+type TraceInput = TraceSnapshot | { readonly timeline: string }
+
+/**
+ * Compare two snapshots or traced schedule runs. The first changed line
+ * starts the comparison. Minus marks the first recording and plus the second.
+ * Timestamps and operation IDs count as differences.
+ *
+ * @param first - Original snapshot or run captured with `trace: true`.
+ * @param second - Snapshot or traced run to compare with the first.
+ *
+ * @example
+ * ```ts
+ * const trace = createTrace()
+ * const before = trace.snapshot()
+ * await scoped(trace.signal, async function* () { return 1 })
+ * console.log(formatTrace(before, trace.snapshot()))
+ * ```
+ */
+export function formatTrace(first: TraceInput, second: TraceInput): string
 /**
  * Render a chronological terminal timeline with ownership, causes and open work.
  *
- * @param snapshot - Recording captured with `trace.snapshot()`.
+ * @param first - Snapshot from `trace.snapshot()` or a traced schedule run.
  *
  * @example
  * ```ts
@@ -701,7 +720,34 @@ class Operation implements TraceNode {
  * console.log(formatTrace(trace.snapshot()))
  * ```
  */
-export function formatTrace(snapshot: TraceSnapshot): string {
+export function formatTrace(first: TraceInput): string
+export function formatTrace(first: TraceInput, second?: TraceInput): string {
+  const before = render(first)
+  // Array.map also supplies a numeric index to a unary formatter.
+  if (typeof second !== 'object') return before
+  const after = render(second)
+  if (!before || !after)
+    return 'Missing timeline. Run both schedules with trace: true.'
+  if (before === after) return 'Identical timelines'
+  const a = before.split('\n')
+  const b = after.split('\n')
+  let start = 0
+  while (a[start] === b[start]) start++
+  let endA = a.length
+  let endB = b.length
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--
+    endB--
+  }
+  return [
+    `From line ${start + 1}`,
+    ...a.slice(start, endA).map((line) => `- ${line}`),
+    ...b.slice(start, endB).map((line) => `+ ${line}`),
+  ].join('\n')
+}
+
+function render(snapshot: TraceInput) {
+  if ('timeline' in snapshot) return snapshot.timeline
   const label = (e: TraceEvent) =>
     `#${e.operation} ${e.label === undefined ? '' : `${JSON.stringify(e.label)} `}${e.kind}${e.name === undefined ? '' : `[${JSON.stringify(e.name)}]`}${e.index === undefined ? '' : `[${e.index}]`}`
   const lines = snapshot.events.map((e) => {
