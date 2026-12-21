@@ -203,26 +203,32 @@ it('does not read error getters or turn observer errors into domain failures', a
   expect(trace.snapshot().events.at(-1)?.tag).toBeUndefined()
 })
 
-it('keeps disposal on the same turn relative to a competing worker', async () => {
-  for (let turns = 0; turns < 16; turns++) {
-    async function* body(scope: ScopeSignal) {
-      return yield* await scope.forkRace([
-        async function* (child) {
-          yield* child.acquire(
-            () => right(1),
-            async () => {},
-          )
-          return 1
-        },
-        async () => {
-          for (let i = 0; i < turns; i++) await Promise.resolve()
-          return right(2)
-        },
-      ])
+it.each([1, 4])(
+  'keeps %i releases on the same turns relative to a competing worker',
+  async (count) => {
+    for (let turns = 0; turns < 40; turns++) {
+      async function* body(scope: ScopeSignal) {
+        return yield* await scope.forkRace([
+          async function* (child) {
+            for (let index = 0; index < count; index++)
+              yield* child.acquire(
+                () => right(1),
+                index % 2 ? () => {} : async () => {},
+              )
+            return 1
+          },
+          async () => {
+            for (let i = 0; i < turns; i++) await Promise.resolve()
+            return right(2)
+          },
+        ])
+      }
+      expect(await scoped(createTrace().signal, body)).toEqual(
+        await scoped(body),
+      )
     }
-    expect(await scoped(createTrace().signal, body)).toEqual(await scoped(body))
-  }
-})
+  },
+)
 
 it('keeps recording if observer setup fails and respects an unreadable parent', async () => {
   const trace = createTrace({

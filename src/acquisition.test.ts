@@ -190,3 +190,97 @@ it.each(['return', 'throw'] as const)(
     }
   },
 )
+
+it.each([false, true])(
+  'preserves release order across mixed registrations (traced %s)',
+  async (traced) => {
+    const events: string[] = []
+    const run = async function* (s: ScopeSignal) {
+      yield* s.acquire(
+        () => 1,
+        async (id) => {
+          await Promise.resolve()
+          events.push(String(id))
+        },
+      )
+      yield* s.acquire(
+        () => 2,
+        (id) => {
+          events.push(String(id))
+        },
+      )
+      yield* s.acquire(() => 3, {
+        release: (id) => {
+          events.push(String(id))
+          return left(flush)
+        },
+      })
+      yield* s.acquire(() => ({
+        [Symbol.dispose]() {
+          events.push('4')
+        },
+      }))
+      yield* s.acquire(
+        () => 5,
+        (id) => {
+          events.push(String(id))
+        },
+      )
+      return yield* left(busy)
+    }
+    const outcome = traced
+      ? await scoped(createTrace().signal, run)
+      : await scoped(run)
+    expectTypeOf(outcome).toEqualTypeOf<
+      Exit<typeof busy, never, unknown, unknown, typeof flush>
+    >()
+    expect(events).toEqual(['5', '4', '3', '2', '1'])
+    expect(outcome).toEqual(left(suppressed(busy, [flush])))
+  },
+)
+
+it.each([false, true])(
+  'joins every callback after throws and rejections (traced %s)',
+  async (traced) => {
+    const events: number[] = []
+    const run = async function* (s: ScopeSignal) {
+      yield* s.acquire(
+        () => 1,
+        (id) => {
+          events.push(id)
+          throw 'first'
+        },
+      )
+      yield* s.acquire(
+        () => 2,
+        async (id) => {
+          await Promise.resolve()
+          events.push(id)
+          throw 'second'
+        },
+      )
+      yield* s.acquire(
+        () => 3,
+        (id) => {
+          events.push(id)
+          throw undefined
+        },
+      )
+      return yield* left(busy)
+    }
+    const outcome = traced
+      ? await scoped(createTrace().signal, run)
+      : await scoped(run)
+    expectTypeOf(outcome).toEqualTypeOf<Exit<typeof busy, never>>()
+    expect(events).toEqual([3, 2, 1])
+    expect(outcome).toEqual(
+      left(
+        suppressed(busy, [
+          rejected('first'),
+          rejected('second'),
+          rejected(undefined),
+        ]),
+      ),
+    )
+  },
+)

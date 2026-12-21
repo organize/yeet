@@ -87,6 +87,30 @@ Closing a worker iterator with buffered results also sorts the undelivered
 completions to merge cleanup failures in input order. The
 [ownership tests](../src/ownership-laws.test.ts) exercise those paths.
 
+### Repeated delegation
+
+Run `node bench/allocations.mts lease-loop --long` and repeat with
+`resource-loop`. Both open and release 64 leases per scope, using the
+same already-resolved promise. The first delegates each acquisition
+directly. The second delegates one synchronous resource builder that
+opens the same leaves in sequence. Both report **per lease**, including
+the amortized cost of opening and closing the scope.
+
+On Node 26.14.0, five paired fresh-process runs compared 0.14
+(`523bfe3`, running the same fixtures) with delegation-owned requests
+and direct callback cleanup. Each cell shows the median of batch medians.
+
+| 64 leases per scope | ns per lease | V8 bytes per lease |
+| ------------------- | -----------: | -----------------: |
+| `lease-loop`        |    274 → 203 |        1,227 → 963 |
+| `resource-loop`     |    222 → 102 |          621 → 384 |
+
+The direct loop suspends the async generator for each lease. With the
+old cleanup path that cost 345 ns and 1,211 bytes per lease. The savings
+come from awaiting ordinary release callbacks directly in reverse order.
+Tracing, typed releases, native disposables and shared resources use the
+native stack. The figures include cleanup and do not isolate opening time.
+
 ### Void release allocation
 
 The [lease fixtures](../bench/allocations.mts) measure one acquisition with

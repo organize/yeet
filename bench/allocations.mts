@@ -224,6 +224,44 @@ for (const [name, run, expected] of [
   )
 }
 // oxlint-enable require-yield
+
+// Amortize the scope and disposal stack. Both fixtures report per lease,
+// so a faster scope cannot mask the cost of each additional delegation.
+const loopSize = 64
+const closeLease = () => {}
+async function* repeated(signal: ScopeSignal) {
+  let total = 0
+  for (let i = 0; i < loopSize; i++)
+    total += yield* signal.acquire(openTyped, closeLease)
+  return total
+}
+const single = resource(openTyped, closeLease)
+const batch = resource(function* () {
+  let total = 0
+  for (let i = 0; i < loopSize; i++) total += yield* single
+  return total
+})
+async function* repeatedBuilder(signal: ScopeSignal) {
+  return yield* signal.acquire(batch)
+}
+for (const [name, body] of [
+  ['lease-loop', repeated],
+  ['resource-loop', repeatedBuilder],
+] as const) {
+  await measure(
+    name,
+    async () => {
+      let n = 0
+      for (let i = 0; i < iterations / loopSize; i++) {
+        const outcome = await scoped(body)
+        n += outcome._tag === 'Right' ? outcome.value : -1
+      }
+      return n
+    },
+    iterations,
+  )
+}
+
 for (const [name, input] of [
   ['parse', receipt],
   ['suppressed', failed],

@@ -19,9 +19,8 @@ type ReleaseResult = Either<unknown, void>
 type TypedRelease = (
   resource: any,
 ) => ReleaseResult | PromiseLike<ReleaseResult>
-export type ResourceRelease =
-  | ((resource: any) => void | PromiseLike<void>)
-  | { readonly release: TypedRelease }
+export type VoidRelease = (resource: any) => void | PromiseLike<void>
+export type ResourceRelease = VoidRelease | { readonly release: TypedRelease }
 export type ResourceStack = AsyncDisposableStack & {
   shared?: Map<object, Pending>
   returnedFailures?: unknown[]
@@ -279,12 +278,14 @@ export function settleAcquisition(
   // Registration is mandatory even for a late success after cancellation.
   const wrapped = result instanceof Right
   const resource = wrapped ? result.value : result
-  const stack = owner.resourceStack()
-  if (release && typeof release !== 'function')
-    registerTypedRelease(stack, resource, release.release, trace)
-  else if (trace) trace.register(stack, resource, release)
-  else if (release === undefined) stack.use(resource as Disposable)
-  else stack.adopt(resource, release)
+  if (typeof release === 'function' && !trace) owner.adopt(resource, release)
+  else {
+    const stack = owner.resourceStack()
+    if (release && typeof release !== 'function')
+      registerTypedRelease(stack, resource, release.release, trace)
+    else if (trace) trace.register(stack, resource, release)
+    else stack.use(resource as Disposable)
+  }
   trace?.end()
   // Cleanup owns the original payload, even when cancellation wins
   // before the handle is ready. Keep the opening joined until it settles.

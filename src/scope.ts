@@ -33,7 +33,11 @@ import {
   withSuppressed,
 } from './scope-cleanup.ts'
 import { forkGroup } from './scope-group.ts'
-import { acquire, type ResourceStack } from './scope-resource.ts'
+import {
+  acquire,
+  type ResourceStack,
+  type VoidRelease,
+} from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
@@ -44,6 +48,8 @@ export type ScopedTaskHandle<E, A> = {
   readonly promise: Promise<Exit<E, A>>
   readonly scope: Scope | undefined
 }
+
+type Callback = { value: unknown; release: VoidRelease }
 
 type StopReader = (reason: unknown) => Promise<void>
 
@@ -80,7 +86,7 @@ export class Scope {
   #opening = 0
   #drained: ReturnType<typeof Promise.withResolvers<void>> | undefined
   #lateFailures: Rejected[] | undefined
-  #resources: ResourceStack | undefined
+  #resources: ResourceStack | Callback[] | undefined
   #failure: Left<any> | undefined
   closing = false
   #closePromise: Promise<Left<any> | undefined> | undefined
@@ -270,8 +276,22 @@ export class Scope {
     if (--this.#opening === 0) this.#drained?.resolve()
   }
 
+  // Scopes with only ordinary callbacks can await them directly. The first
+  // disposable, typed release or shared cache moves all earlier entries
+  // onto the native stack in registration order. Never split the LIFO order.
+  adopt(value: unknown, release: VoidRelease): void {
+    const resources = (this.#resources ??= [])
+    if (Array.isArray(resources)) resources.push({ value, release })
+    else resources.adopt(value, release)
+  }
+
   resourceStack(): ResourceStack {
-    return (this.#resources ??= new AsyncDisposableStack())
+    const resources = this.#resources
+    if (resources && !Array.isArray(resources)) return resources
+    const stack = new AsyncDisposableStack()
+    if (resources)
+      for (const { value, release } of resources) stack.adopt(value, release)
+    return (this.#resources = stack)
   }
 
   appendCleanupFailures(cleanupFailures: readonly Rejected[]): void {
@@ -349,26 +369,48 @@ export class Scope {
       ;(cleanupFailures ??= []).push(...this.#lateFailures)
     }
 
-    if (this.#resources !== undefined) {
+    const resources = this.#resources
+    let returned: unknown[] | undefined
+    if (resources) {
       try {
-        this.#resources.shared?.clear()
-        await this.#resources.disposeAsync()
+        if (Array.isArray(resources)) {
+          let failed = false
+          let failure: unknown
+          while (resources.length) {
+            const { value, release } = resources.pop()!
+            try {
+              await release(value)
+            } catch (cause) {
+              failure = failed ? new SuppressedError(cause, failure) : cause
+              failed = true
+            }
+          }
+          // Match the final await of disposeAsync below. Otherwise
+          // turning on tracing could change the winner of a forkRace.
+          await CLOSED
+          if (failed) throw failure
+        } else {
+          resources.shared?.clear()
+          await resources.disposeAsync()
+        }
       } catch (cause) {
         const resourceFailures = cleanupFailuresFromDispose(cause)
         if (cleanupFailures === undefined) cleanupFailures = resourceFailures
         else cleanupFailures.push(...resourceFailures)
       }
+      if (!Array.isArray(resources)) returned = resources.returnedFailures
     }
 
-    if (!cleanupFailures && !this.#resources?.returnedFailures)
-      return this.#failure
-    return this.#finishCleanup(cleanupFailures ?? [])
+    if (!cleanupFailures && !returned) return this.#failure
+    return this.#finishCleanup(cleanupFailures ?? [], returned)
   }
 
-  #finishCleanup(cleanupFailures: unknown[]): Left<any> | undefined {
+  #finishCleanup(
+    cleanupFailures: unknown[],
+    returned?: unknown[],
+  ): Left<any> | undefined {
     // Native stack defects take precedence. Within each set, report
     // failures in acquisition order, matching SuppressedError unwinding.
-    const returned = this.#resources?.returnedFailures
     if (returned) {
       cleanupFailures.push(...returned.reverse())
     }
