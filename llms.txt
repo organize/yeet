@@ -87,8 +87,7 @@ async generators. Use `async function* (child) { … }` or, for forkEach,
 result becomes visible. Ordinary callbacks must still return an Either
 or a promise of one.
 
-Import `acquire` and `spawn` from `@big-time/yeet`. Their signal methods
-are aliases. The scope running `yield*` owns the work, even if a helper
+Import `acquire` and `spawn` from `@big-time/yeet`. The scope running `yield*` owns the work, even if a helper
 captured another signal. To share a lease, delegate in the parent and
 pass the handle to workers. Pulling an iterator manually starts nothing.
 
@@ -157,12 +156,12 @@ Sequential `either` and generator callbacks in `consume` cannot own
 `acquire` or `spawn`. To observe cleanup locally, return data from a fork
 and inspect its joined outcome.
 
-For a release returning an Either, use `yield* signal.acquire(open, { release: close })`.
+For a release returning an Either, use `yield* acquire(open, { release: close })`.
 A release failure can be primary or suppressed. Declare it once with
 `exitSchema({ error: DomainError, release: CloseFailed })`. The wire field
 stays `suppressed`. Keep the two-function form for void cleanup.
 
-Use `yield* signal.acquire(factory, release)` for a resource owned by the
+Use `yield* acquire(factory, release)` for a resource owned by the
 remaining scope. The factory is lazy, receives the owning
 `ScopeSignal`, and may return a raw value, `Either`, promise, or promised
 `Either`. Do not pass an already-started promise: `acquire` is factory-only so
@@ -173,8 +172,8 @@ parent resources in LIFO order. Cleanup failures become `Rejected` /
 native `using` / `await using` for lexical rather than scope lifetime.
 
 ```ts
-const result = await scoped(async function* (signal) {
-  const conn = yield* signal.acquire(
+const result = await scoped(async function* () {
+  const conn = yield* acquire(
     (signal) => pool.connect({ signal }),
     (conn) => conn.release(),
   )

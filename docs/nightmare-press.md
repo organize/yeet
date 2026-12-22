@@ -55,9 +55,8 @@ watcher stays with its lease until the attempt closes.
 ## Change one key
 
 ```ts
-const lease = resource.first([press('east'), press('west')])
-async function* publicationKey() {
-  const id = yield* lease
+async function* publicationKey(key: 'lease' | 'edition') {
+  const id = yield* presses
   return key === 'lease' ? id : 'evening'
 }
 ```

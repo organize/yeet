@@ -63,6 +63,30 @@ Now the read and increment happen in one synchronous turn. The program
 replays the exact failing decisions against both versions. East and West
 print **1, 1** before the change and **1, 2** afterwards.
 
+Here is the repaired sale with the clock left out. A desk returns a function
+that reserves a number when called. Both functions borrow the same roll
+until the two print jobs finish.
+
+```ts
+import { resource, scoped } from '@big-time/yeet'
+
+const roll = resource(loadRoll, { release: unload }).shared()
+
+function desk(name: string) {
+  return resource(function* () {
+    const paper = yield* roll
+    return () => printTicket(name, paper.next++)
+  })
+}
+
+const entrances = resource({ east: desk('east'), west: desk('west') })
+
+const sales = await scoped(async function* (s) {
+  const printers = yield* entrances
+  return yield* s.forkAll(printers)
+})
+```
+
 Two desk opening orders times six ways to interleave two reservations
 and their prints give **12 schedules**. The check allows the second
 ticket to print first. It requires both printed numbers and both receipts

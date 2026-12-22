@@ -160,7 +160,7 @@ const result = await scoped(parent, async function* (signal) {
 
 `ScopeSignal` is a real `AbortSignal` plus scoped child work:
 
-Pass it directly to I/O. Use `signal.acquire` for resources, `signal.select`
+Pass it directly to I/O. Use `acquire` for resources, `signal.select`
 for named sources, and `signal.forkEach` to bound the number of active jobs
 and unread completions. A `forkAll` success preserves tuple positions.
 An unsuccessful `forkFirst` reports each failure in task order.
@@ -173,8 +173,7 @@ async generators. Use `async function* (child) { … }` or, for forkEach,
 result becomes visible. Ordinary callbacks must still return an Either
 or a promise of one.
 
-Import `acquire` and `spawn` from `@big-time/yeet`. Their signal methods
-are aliases. The scope running `yield*` owns the work, even if a helper
+Import `acquire` and `spawn` from `@big-time/yeet`. The scope running `yield*` owns the work, even if a helper
 captured another signal. To share a lease, delegate in the parent and
 pass the handle to workers. Pulling an iterator manually starts nothing.
 
@@ -231,12 +230,12 @@ Sequential `either` and generator callbacks in `consume` cannot own
 `acquire` or `spawn`. To observe cleanup locally, return data from a fork
 and inspect its joined outcome.
 
-For a release returning an Either, use `yield* signal.acquire(open, { release: close })`.
+For a release returning an Either, use `yield* acquire(open, { release: close })`.
 A release failure can be primary or suppressed. Declare it once with
 `exitSchema({ error: DomainError, release: CloseFailed })`. The wire field
 stays `suppressed`. Keep the two-function form for void cleanup.
 
-Use `yield* signal.acquire(factory, release)` for resources owned by the
+Use `yield* acquire(factory, release)` for resources owned by the
 remaining scope. The factory is lazy, receives the owning
 `ScopeSignal`, and may return a raw value, `Either`, promise, or promised
 `Either`. It is factory-only: do not pass an already-started promise or resource.
@@ -244,8 +243,8 @@ The release callback is optional when the value implements `Disposable` or
 `AsyncDisposable`.
 
 ```ts
-const result = await scoped(async function* (signal) {
-  const conn = yield* signal.acquire(
+const result = await scoped(async function* () {
+  const conn = yield* acquire(
     (signal) => pool.connect({ signal }),
     (conn) => conn.release(),
   )
@@ -602,7 +601,7 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 - Use `return yield* left(error)` for typed early exit in generator helpers.
 - Don't annotate the error type — it is inferred. The constructor preserves literal errors in `return yield* left('Inactive')`.
 - Async: `const x = yield* await fetchThing()` where `fetchThing` returns `Promise<Either>`. Wrap raw promises and throwing starts with `attempt(() => work())` so rejections/throws become `Left<Rejected>`.
-- Scoped resources and child work: inside `scoped`, use `yield* signal.acquire(factory, release?)`, `signal.fork((signal) => task(signal))`, `yield* signal.forkAll([...])`, `yield* signal.forkFirst([...])`, `yield* signal.forkRace([...])`, or `signal.forkEach(items, { concurrency }, task)`. `acquire` owns resources for the scope; the fork helpers own child work.
+- Scoped resources and child work: inside `scoped`, use `yield* acquire(factory, release?)`, `signal.fork((signal) => task(signal))`, `yield* signal.forkAll([...])`, `yield* signal.forkFirst([...])`, `yield* signal.forkRace([...])`, or `signal.forkEach(items, { concurrency }, task)`. `acquire` owns resources for the scope; the fork helpers own child work.
 - Streams: import helpers from `@big-time/yeet/stream`, not the root. Use `collectText` / `consume` for hot text-delta drains, and `for await (const next of ndjson(...) | sse(...)) { const item = yield* next }` for structured streams.
 - Optimizer: stream helpers in non-abortable `either(async function* ...)` compose with the transform (`yield* json(...)`, `yield* collectText(...)`, and `yield* next` where `next` is a `const` item from yeet `ndjson` / `sse` / `lines` / `chunks`). Abortable `scoped(signal, ...)` stays on the runtime driver.
 - Check results with `isLeft` / `isRight` or `result._tag === 'Left'`.

@@ -34,9 +34,9 @@ Calling `acquire(open, close)` or `spawn(task)` prepares a step.
 makes the scope responsible for closing it. With `const child = yield* spawn(task)`,
 the scope owns the child from launch. Use `await child.join()` to inspect
 its outcome or `yield* child.join()` to get its value. A failed child
-stops its owner even if you never join it. The signal methods `s.acquire`
-and `s.spawn` are aliases. [The scope running the generator](architecture.md#which-signal-owns-the-failure)
-owns the work in either spelling.
+stops its owner even if you never join it.
+[The scope running the generator](architecture.md#which-signal-owns-the-failure)
+owns the work. Pass its signal only when the helper needs cancellation or a bound operation such as `fork`.
 
 If a success [contains a promise](composition.md#when-a-success-contains-a-promise),
 async delegation waits for that value. Inspecting the outcome keeps the
@@ -145,7 +145,7 @@ one line of application code while keeping the same decisions.
 | ---------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | A value                      | [`either`](composition.md#delegate-or-inspect) | [`all`](composition.md#independent-inputs-with-all-and-collect)                              | [`firstOf`](composition.md#ordered-fallback-with-firstof) tries synchronous alternatives in order |
 | Child work with cancellation | [`s.fork`](concurrency.md#scoped-forks)        | [`s.forkAll`](concurrency.md#require-every-result)                                           | [`s.forkFirst`](concurrency.md#take-the-first-success) closes children before delivery            |
-| A handle you still need      | [`s.acquire`](concurrency.md#scoped-resources) | [`resource({ east, west })`](concurrency.md#share-dependencies-across-parallel-acquisitions) | [`resource.first`](concurrency.md#keep-the-first-working-connection) keeps the winner open        |
+| A handle you still need      | [`acquire`](concurrency.md#scoped-resources)   | [`resource({ east, west })`](concurrency.md#share-dependencies-across-parallel-acquisitions) | [`resource.first`](concurrency.md#keep-the-first-working-connection) keeps the winner open        |
 
 Pass an acquired handle to workers when one caller already owns it.
 Use `.shared()` when independent builders need the same dependency in one

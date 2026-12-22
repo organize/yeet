@@ -75,7 +75,7 @@ resumes the generator with the result. The [packed consumer](../fixtures/package
 checks that the public types require delegation.
 
 The [payload tests](../src/payload.test.ts) exercise a different extraction.
-Moving `open` from `s.acquire(open, close)` to `resource(open, close)`
+Moving `open` from `acquire(open, close)` to `resource(open, close)`
 preserves the value delivered to the caller and the identity passed to
 cleanup. A description's success parameter is the delivered value.
 A synchronous resource builder can delegate a promised dependency because
@@ -113,16 +113,33 @@ const answer = await scoped(async function* (parent) {
 // Right(2)
 ```
 
-Even `parent.acquire(…)` prepares the same request. The child releases
+The parent prepares the request. The child releases
 the lease before `recover` runs. The handler removes direct `Jammed`
 failures from the parent's inferred exit. Likewise, a monitor started
-with `yield* parent.spawn(…)` inside the child interrupts that child.
+with `yield* spawn(…)` inside the child interrupts that child.
 
 This changes the behaviour of captured methods in 0.14, where the parent
 could fail after recovery. To share a lease, delegate in the parent and
 pass the handle to the child. `parent.fork(…)` still starts immediately
 on the named parent. [Choose a lifetime](concurrency.md#keep-the-owner-visible)
 before deciding which failures to handle.
+
+### What if the last line starts a child?
+
+```ts
+import { left, scoped, spawn } from '@big-time/yeet'
+
+const evening = await scoped(async function* () {
+  yield* spawn(() => left({ _tag: 'Expired' }))
+})
+// Left({ _tag: 'Expired' })
+```
+
+The child can finish its work before the parent returns and still be
+closing when the parent starts joining children. A successful body must
+wait for that exit. Adding `return 42` above must leave the failure intact.
+If a child is still working, normal shutdown asks it to stop. Use
+`yield* handle.join()` when the parent needs it to finish the job.
 
 ## Who should close the press?
 
@@ -150,8 +167,8 @@ read its ticket on cancellation after the parent failed.
 | Owner                                         | Observed order                          |
 | --------------------------------------------- | --------------------------------------- |
 | `await using t = ticket()` in the parent body | Close ticket, child sees closed         |
-| `const t = yield* s.acquire(ticket)`          | Child sees ticket, close ticket         |
-| `await using t = yield* s.acquire(ticket)`    | Two owners call the same disposer twice |
+| `const t = yield* acquire(ticket)`            | Child sees ticket, close ticket         |
+| `await using t = yield* acquire(ticket)`      | Two owners call the same disposer twice |
 
 A native disposable is an excellent way to **describe how to close**.
 The scope can call that same method **after the last child**. The first
@@ -164,11 +181,11 @@ The method is [`AsyncDisposableStack.prototype.move()`](https://developer.mozill
 The stack transfers its registered disposers, leaving the source spent.
 
 ```ts
-async function* assemble(s: ScopeSignal) {
+async function* assemble() {
   await using stage = new AsyncDisposableStack()
   const file = stage.use(yield* attempt(openFile))
   const index = stage.use(yield* attempt(() => openIndex(file)))
-  yield* s.acquire(() => stage.move())
+  yield* acquire(() => stage.move())
   return index
 }
 ```
@@ -181,7 +198,7 @@ would leave a gap if the receiver never called the factory.
 We observed local rollback on failure, reverse disposal on cancellation
 before transfer, and a live handle in the caller after transfer. This is
 a useful alternative to a resource builder for one-off assembly. Often
-two direct `s.acquire` calls are even simpler. Staging earns its keep
+two direct `acquire` calls are even simpler. Staging earns its keep
 when rollback should occur on leaving the helper block.
 
 **What moves?** Disposal callbacks. A child monitor, its cancellation

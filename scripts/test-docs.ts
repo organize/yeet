@@ -128,8 +128,12 @@ ${snippets('docs/architecture.md')('const job = parent.fork')}
 type DirectJam = Check<Same<Extract<y.InferE<typeof answer>,{_tag:'Jammed'}>,never>>
 assert.deepEqual(answer,y.right(2))
 `,
+  finalSpawn: `
+${snippets('docs/architecture.md')('const evening = await scoped')}
+assert.deepEqual(evening, y.left({_tag:'Expired'}))
+`,
   nativeOwnership: `
-import { attempt, scoped, either, type ScopeSignal } from '@big-time/yeet'
+import { acquire, attempt, scoped, either } from '@big-time/yeet'
 const events: string[] = []
 function openFile() {
   return {
@@ -148,8 +152,8 @@ ${snippets('docs/architecture.md')('async function* assemble(')}
 assert.deepEqual(await either(readEdition), y.right('evening'))
 assert.deepEqual(events, ['close file'])
 events.length = 0
-const result = await scoped(async function* (s) {
-  const index = yield* assemble(s)
+const result = await scoped(async function* () {
+  const index = yield* assemble()
   events.push(index.read())
 })
 assert.deepEqual(result, y.right(undefined))
@@ -179,13 +183,6 @@ assert.deepEqual(again.value.outcome, y.left(y.suppressed(result.error, [y.rejec
 assert.deepEqual(events, expected)
 assert.equal(explain(again.value.snapshot).roots[0]?.failedReleases.length,1)
 `,
-  eveningEdition: `
-const makePress = (site: string) => y.resource(() => ({ print: (name: string) => site + '/' + name }), () => {})
-const east = makePress('east')
-const west = makePress('west')
-${edition('const press = resource.first')}
-assert.ok(resultsAPI.isRight(edition) && ['east/evening','west/evening'].includes(edition.value))
-`,
   monitoredPress: `
 const watched = new Set<string>()
 const live = new Set<string>()
@@ -197,8 +194,12 @@ function watch(site: string, child: AbortSignal) {
   return y.right(undefined)
 }
 ${snippets('docs/nightmare-press.md')('function pressAt')}
+${snippets('docs/nightmare-press.md')('function* publicationKey')}
+const edition = await y.scoped(() => publicationKey('edition'))
+assert.deepEqual(edition, y.right('evening'))
+assert.equal(live.size,0)
 const result = await y.scoped(async function* () {
-  const site = yield* presses
+  const site = yield* publicationKey('lease')
   assert.deepEqual([...live],[site])
   return site
 })
@@ -248,7 +249,7 @@ assert.ok(original && original.input > input)
 assert.deepEqual((await schedule(batch,{replay:checked.error}))._tag,'Right')
 assert.deepEqual(checked.error.outcome,checked.error.error._tag==='OutOfOrder' ? checked.error.error.order : [])
 `,
-  release012: `
+  sharedTicketRoll: `
 let opened = 0
 let closed = 0
 async function loadRoll() { opened++; return {next:1} }
@@ -258,7 +259,7 @@ function unload(paper:{next:number}) {
   return y.right(undefined)
 }
 async function printTicket(_name:string, number:number) { return y.right(number) }
-${snippets('docs/releases/v0.12.0.md')('const roll = resource')}
+${snippets('docs/nightmare-museum.md')('const roll = resource')}
 type Sales = Check<Same<y.InferA<typeof sales>, {east:number;west:number}>>
 assert.deepEqual(sales,y.right({east:1,west:2}))
 assert.equal(opened,1)

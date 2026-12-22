@@ -282,7 +282,7 @@ keeps the `Left` check and awaits the success value. It leaves scope calls
 intact and skips the check for an `Attempt`. Aliased imports qualify.
 Shadowed functions and unknown wrappers keep native delegation.
 
-Keep `yield* signal.acquire(...)` and `yield* signal.spawn(...)` inside a scoped generator. A nested sequential generator delegating to these methods also
+Keep `yield* acquire(...)` and `yield* spawn(...)` inside a scoped generator. A nested sequential generator delegating to these functions also
 stays on the runtime path. The transform leaves custom iterator delegation intact.
 [Measure async steps](benchmarks.md#more-workloads)
 

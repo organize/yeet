@@ -148,3 +148,17 @@ using a language feature or improving inference before adding an operation.
       Follow a stuck damper through [two evenings](nightmare-joulusauna.md).
 - [x] Keep error tags visible in [extracted workers](streams.md#delegate-work-for-each-row).
       Test recovery diagnostics and replay through the installed package.
+
+## 0.15 — In progress
+
+- [x] [Choose the owner at delegation](architecture.md#which-signal-owns-the-failure).
+      Prepare a request in one scope and run it in another. Check that release
+      failures and failed monitors reach the scope that started the work.
+- [x] [Delegate resource descriptions directly](concurrency.md#compose-reusable-resources).
+      Use the same builder entry point for synchronous and asynchronous
+      generators. Exercise shared dependencies in [the museum](nightmare-museum.md)
+      and competing leases in [the newsroom](nightmare-press.md).
+- [x] [Remove the signal receiver from acquisition and spawn](concurrency.md#scoped-resources).
+      Check the [installed declarations](../fixtures/package/consumer.mts)
+      and keep a [child's published failure](../src/ownership-boundaries.test.ts)
+      through the parent's final step, shutdown and typed release.

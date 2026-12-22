@@ -16,7 +16,7 @@ returned? A scope waits for its resources, too. Take a snapshot while the
 job is stuck and another after it settles.
 
 ```ts
-import { left, right, scoped } from '@big-time/yeet'
+import { acquire, left, right, scoped } from '@big-time/yeet'
 import { createTrace, formatTrace } from '@big-time/yeet/diagnostics'
 
 const trace = createTrace()
@@ -24,7 +24,7 @@ const flushing = Promise.withResolvers<void>()
 const flushed = Promise.withResolvers<void>()
 
 const job = scoped(trace.signal, async function* (scope) {
-  yield* scope.acquire(
+  yield* acquire(
     () => right('ledger'),
     async () => {
       flushing.resolve()
@@ -106,7 +106,7 @@ A card charge fails, then closing the ledger fails too. Give the callbacks
 labels so that the incident report can identify both pieces of work.
 
 ```ts
-import { left, right, scoped } from '@big-time/yeet'
+import { acquire, left, right, scoped } from '@big-time/yeet'
 import { createTrace, explain, named } from '@big-time/yeet/diagnostics'
 
 const recording = createTrace()
@@ -115,7 +115,7 @@ const charge = named('charge-card', () => left({ _tag: 'Declined' }))
 const payment = await scoped(
   recording.signal,
   named('checkout', async function* (owner) {
-    yield* owner.acquire(
+    yield* acquire(
       named('ledger', () => right('open')),
       async () => Promise.reject('disk offline'),
     )

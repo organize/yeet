@@ -136,7 +136,7 @@ Use a generator when the child needs several steps or owns a resource.
 ```ts
 const result = await scoped(async function* (signal) {
   const request = signal.fork(async function* (child) {
-    const db = yield* child.acquire(connect, (db) => db.close())
+    const db = yield* acquire(connect, (db) => db.close())
     const user = yield* await db.findUser(id, child)
     return user.name
   })
@@ -158,10 +158,13 @@ recover from, or propagate with `yield*`. The same rule applies to
 `forkAll`, `forkFirst`, `forkRace` and `broadcast`. Each group still cancels
 its own losing tasks. An ignored result can lose a domain error.
 
-Use **`yield* signal.spawn(task)`** when a child failure must immediately
+Use **`yield* spawn(task)`** when a child failure must immediately
 cancel the parent and siblings, even while the parent awaits another task.
 On normal return, short-circuit, throw, or parent abort, the scope cancels
-and joins outstanding children before settling.
+and joins outstanding children before settling. A child that has already
+failed can still be closing when the body returns. Its failure survives
+the join, even when `yield* spawn(task)` is the body's last statement.
+Cancellation caused by normal shutdown alone leaves a successful result intact.
 
 If cleanup fails while the scope is unwinding, Yeet keeps the original cause.
 Secondary entries are `Rejected` unless a typed release contributes a failure.
@@ -197,7 +200,7 @@ to contribute.
 
 ```ts
 const report = await scoped(request.signal, async function* (signal) {
-  yield* signal.spawn((child) => renewLease(job.id, child))
+  yield* spawn((child) => renewLease(job.id, child))
   return yield* await writeReport(job, signal)
 })
 // report: Exit<LeaseLost | WriteError, Report>
@@ -209,9 +212,7 @@ child's value later, keep its handle:
 
 ```ts
 const quote = await scoped(async function* (signal) {
-  const rates = yield* signal.spawn((child) =>
-    fetchRates(invoice.currency, child),
-  )
+  const rates = yield* spawn((child) => fetchRates(invoice.currency, child))
   // rates: SpawnedTask<RateError, Rates>
   const items = yield* await loadLineItems(invoice.id, signal)
   return price(items, yield* rates.join())
@@ -223,18 +224,18 @@ cleanup whether you join explicitly or leave the handle unused.
 
 ## Scoped resources
 
-`yield* signal.acquire(factory, release)` opens the resource when the
+`yield* acquire(factory, release)` opens the resource when the
 generator reaches that line. In this example the connection belongs to the job
 and the transaction must finish rolling back before the connection closes.
 
 ```ts
-const result = await scoped(async function* (signal) {
-  const conn = yield* signal.acquire(
+const result = await scoped(async function* () {
+  const conn = yield* acquire(
     (signal) => pool.connect({ signal }),
     (conn) => conn.release(),
   )
 
-  const transaction = yield* signal.acquire(
+  const transaction = yield* acquire(
     (signal) => beginTransaction(conn, signal),
     (transaction) => transaction.rollbackUnlessCommitted(),
   )
@@ -246,8 +247,8 @@ const result = await scoped(async function* (signal) {
 // Exit<ConnectError | TransactionError | CheckoutError, Receipt>
 ```
 
-**Migration from 0.14.** The root exports `acquire` and `spawn` are the same
-functions as `signal.acquire` and `signal.spawn`. The scope driving `yield*`
+**Migration from 0.14.** Import `acquire` and `spawn` from `@big-time/yeet`.
+Remove the signal receiver from both calls. The scope driving `yield*`
 owns the work, even if a callback captured a different signal. To give
 a lease or monitor to the parent, delegate there before starting the child.
 A manual iterator pull now produces an inert request. Use `yield* acquire(open, close)`
@@ -257,9 +258,9 @@ keep the task handle. Reusing an exhausted request produces `Rejected`.
 
 The factory may return a raw value, an `Either`, a promise, or a promised
 `Either`. An already-aborted scope skips the factory. Throws during acquisition
-become typed failures. Saving an acquisition for later does not extend its
-lifetime. Starting it after scope exit returns an `Aborted` failure without
-calling the factory. Scope teardown joins any factory already in flight
+become typed failures. An unstarted request can outlive the function or scope that
+created it. Its factory receives the signal of the scope that delegates it.
+An open handle stays with its original owner. Scope teardown joins any factory already in flight
 and releases its resource even if it opened after cancellation.
 
 For a factory returning `right(pending)`, direct acquisition and a reusable
@@ -274,8 +275,8 @@ If the resource already knows how to close itself through `Disposable` or
 `AsyncDisposable`, no release callback is needed:
 
 ```ts
-const result = await scoped(async function* (signal) {
-  const writer = yield* signal.acquire((child) => openWriter(path, child))
+const result = await scoped(async function* () {
+  const writer = yield* acquire((child) => openWriter(path, child))
   return yield* await writeReport(writer)
 })
 // result: Exit<OpenError | WriteError, Report>
@@ -287,7 +288,7 @@ child has found its way home.
 
 ```ts
 const result = await scoped(async function* (signal) {
-  const writer = yield* signal.acquire(
+  const writer = yield* acquire(
     (signal) => openEventWriter(response, signal),
     (writer) => writer.close(),
   )
@@ -307,7 +308,7 @@ const result = await scoped(async function* (signal) {
 ```
 
 Native `using` and `await using` release the resource at the end of the
-current block. Choose `signal.acquire` when children can still be using it
+current block. Choose `acquire` when children can still be using it
 while the block unwinds. Give a handle one owner. Binding an acquired
 disposable with `await using` registers it a second time. For a helper
 that builds several handles locally, see [transferring a stack](architecture.md#build-locally-and-hand-off-once).
@@ -335,10 +336,10 @@ or in a promise, use `acquire(open, { release: close })`. Here a writer
 accepts a record but fails to flush it.
 
 ```ts
-import { left, right, scoped } from '@big-time/yeet'
+import { acquire, left, right, scoped } from '@big-time/yeet'
 
-const saved = await scoped(async function* (scope) {
-  const writer = yield* scope.acquire(() => right({ id: 7 }), {
+const saved = await scoped(async function* () {
+  const writer = yield* acquire(() => right({ id: 7 }), {
     release: async ({ id }) => left({ _tag: 'FlushFailed', id }),
   })
   return writer.id
@@ -755,7 +756,7 @@ const result = await scoped(async function* (signal) {
     documents,
     { concurrency: 8 },
     async function* (document, worker, index) {
-      const session = yield* worker.acquire(openSession, (s) => s.close())
+      const session = yield* acquire(openSession, (s) => s.close())
       return yield* await session.embed(document, worker, index)
     },
   )) {
