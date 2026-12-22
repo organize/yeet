@@ -3,6 +3,8 @@ import { z } from 'zod'
 
 import { createTrace } from './diagnostics.ts'
 import {
+  acquire,
+  spawn,
   left,
   right,
   scoped,
@@ -10,7 +12,6 @@ import {
   rejected,
   deadline,
   retry,
-  type ScopeSignal,
   type Rejected,
   type Timeout,
   type Exit,
@@ -27,8 +28,8 @@ const flush = { _tag: 'FlushFailed', id: 7 } as const
 const invalid = { _tag: 'InvalidData' } as const
 
 it('infers a release error, preserves its payload and allows explicit recovery', async () => {
-  const result = await scoped(async function* (owner) {
-    const id = yield* owner.acquire(() => right(7), {
+  const result = await scoped(async function* () {
+    const id = yield* acquire(() => right(7), {
       release: async (value) => {
         expectTypeOf(value).toEqualTypeOf<number>()
         return left(flush)
@@ -49,8 +50,8 @@ it('infers a release error, preserves its payload and allows explicit recovery',
 it('keeps acquisition, body and release failures in the inferred union', async () => {
   const unavailable = { _tag: 'Unavailable' } as const
   const run = async (open: boolean) =>
-    scoped(async function* (owner) {
-      yield* owner.acquire(() => (open ? right(7) : left(unavailable)), {
+    scoped(async function* () {
+      yield* acquire(() => (open ? right(7) : left(unavailable)), {
         release: () => left(flush),
       })
       return yield* left(invalid)
@@ -85,27 +86,27 @@ it.each([false, true])(
     const effects: number[] = []
     const result = await scoped(
       traced ? trace.signal : new AbortController().signal,
-      async function* (owner) {
-        yield* owner.acquire(() => 1, {
+      async function* () {
+        yield* acquire(() => 1, {
           release: (n) => {
             effects.push(n)
             return left(flush)
           },
         })
-        yield* owner.acquire(
+        yield* acquire(
           () => 2,
           async (n) => {
             effects.push(n)
             throw 'broken'
           },
         )
-        yield* owner.acquire(() => 3, {
+        yield* acquire(() => 3, {
           release: async (n) => {
             effects.push(n)
             return left('rollback')
           },
         })
-        yield* owner.acquire(() => 4, {
+        yield* acquire(() => 4, {
           release: (n) => {
             effects.push(n)
             return right(undefined)
@@ -136,8 +137,8 @@ it.each([false, true])(
 
 it('retains the domain failure under cancellation and refuses to recover over suppression', async () => {
   const parent = new AbortController()
-  const outcome = await scoped(parent.signal, async function* (owner) {
-    yield* owner.acquire(() => 7, { release: () => left(flush) })
+  const outcome = await scoped(parent.signal, async function* () {
+    yield* acquire(() => 7, { release: () => left(flush) })
     parent.abort('stop')
     return 42
   })
@@ -155,7 +156,7 @@ it('preserves release failures from a cancelled unjoined child without widening 
   const acquired = Promise.withResolvers<void>()
   const outcome = await scoped(async function* (owner) {
     void owner.fork(async function* (child) {
-      yield* child.acquire(() => 7, { release: () => left(flush) })
+      yield* acquire(() => 7, { release: () => left(flush) })
       acquired.resolve()
       await new Promise<void>((resolve) =>
         child.addEventListener('abort', () => resolve(), { once: true }),
@@ -171,9 +172,9 @@ it('preserves release failures from a cancelled unjoined child without widening 
 
 it('carries a joined release through a fork and completes successful releases', async () => {
   const result = await scoped(async function* (owner) {
-    return yield* await owner.fork(async function* (child) {
-      yield* child.acquire(() => 1, { release: () => right(undefined) })
-      return yield* child.acquire(() => right(7), {
+    return yield* await owner.fork(async function* () {
+      yield* acquire(() => 1, { release: () => right(undefined) })
+      return yield* acquire(() => right(7), {
         release: () => left(flush),
       })
     })
@@ -185,9 +186,9 @@ it('carries a joined release through a fork and completes successful releases', 
 })
 
 it('reports multiple returned failures in acquisition order after a successful body', async () => {
-  const result = await scoped(async function* (owner) {
-    yield* owner.acquire(() => 1, { release: async () => left(flush) })
-    yield* owner.acquire(() => 2, { release: () => left('rollback') })
+  const result = await scoped(async function* () {
+    yield* acquire(() => 1, { release: async () => left(flush) })
+    yield* acquire(() => 2, { release: () => left('rollback') })
     return 3
   })
   expect(result).toEqual(
@@ -221,8 +222,8 @@ it('preserves a release that finishes after child cancellation wins the parent s
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   const result = scoped(parent.signal, async function* (owner) {
-    return yield* await owner.fork(async function* (child) {
-      return yield* child.acquire(() => right(7), {
+    return yield* await owner.fork(async function* () {
+      return yield* acquire(() => right(7), {
         release: async () => {
           started.resolve()
           await finish.promise
@@ -246,12 +247,12 @@ it('preserves a release that finishes after child cancellation wins the parent s
 it('keeps domain errors out of void cleanup across groups and bounds', async () => {
   const outcome = await deadline({ ms: 5000 }, async function* (owner) {
     const [value] = yield* await owner.forkAll([
-      async function* (child) {
-        yield* child.acquire(
+      async function* () {
+        yield* acquire(
           () => 1,
           () => {},
         )
-        yield* child.acquire(
+        yield* acquire(
           () => 2,
           async () => {},
         )
@@ -268,8 +269,8 @@ it('keeps domain errors out of void cleanup across groups and bounds', async () 
 })
 
 it('propagates only release errors into secondary positions through owned tasks', async () => {
-  async function* task(owner: ScopeSignal) {
-    yield* owner.acquire(() => 1, { release: () => left(flush) })
+  async function* task() {
+    yield* acquire(() => 1, { release: () => left(flush) })
     return yield* left(invalid)
   }
   type Failed = Exit<typeof invalid, never, unknown, unknown, typeof flush>
@@ -278,19 +279,15 @@ it('propagates only release errors into secondary positions through owned tasks'
     return value
   })
   expectTypeOf(grouped).toEqualTypeOf<Failed>()
-  const spawned = await scoped(async function* (owner) {
-    const handle = yield* owner.spawn(task)
+  const spawned = await scoped(async function* () {
+    const handle = yield* spawn(task)
     return yield* await handle.join()
   })
   expectTypeOf(spawned).toEqualTypeOf<Failed>()
   const bounded = await retry({ attempts: 1, on: ['InvalidData'] }, task)
   expectTypeOf(bounded).toEqualTypeOf<Failed>()
   const workers = await scoped(async function* (owner) {
-    for await (const worker of owner.forkEach(
-      [1],
-      { concurrency: 1 },
-      (_, child) => task(child),
-    )) {
+    for await (const worker of owner.forkEach([1], { concurrency: 1 }, task)) {
       expectTypeOf(worker.result).toEqualTypeOf<Failed>()
       yield* worker.result
     }
@@ -309,15 +306,15 @@ it('propagates only release errors into secondary positions through owned tasks'
 it('requires explicit typed cleanup and validates it before opening', async () => {
   let opened = false
   const cause = new Error('bad release')
-  const outcome = await scoped(async function* (owner) {
-    owner.acquire(
+  const outcome = await scoped(async function* () {
+    acquire(
       () => 7,
       // @ts-expect-error a plain release must not discard a returned Left
       () => left(flush),
     )
     // @ts-expect-error a typed release must return an outcome
-    owner.acquire(() => 7, { release: () => {} })
-    return yield* owner.acquire(
+    acquire(() => 7, { release: () => {} })
+    return yield* acquire(
       () => {
         opened = true
         return 7

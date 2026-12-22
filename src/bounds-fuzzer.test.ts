@@ -2,7 +2,15 @@ import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
 
 import { createTrace } from './diagnostics.ts'
-import { deadline, left, recover, retry, right, type Either } from './index.ts'
+import {
+  acquire,
+  deadline,
+  left,
+  recover,
+  retry,
+  right,
+  type Either,
+} from './index.ts'
 import { checkProperty } from './property.test-helper.ts'
 import { schedule } from './testing.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
@@ -49,7 +57,7 @@ it('matches a retry state machine including failed releases and cancellation', a
           async function* (signal) {
             const id = started++
             const step = steps[id % steps.length]!
-            yield* signal.acquire(
+            yield* acquire(
               () => {
                 trace.push(`open ${id}`)
                 return id
@@ -173,8 +181,8 @@ it.each([false, true])(
               const cancel = sleep(at('cancel')).then(() => abort('parent'))
               const job = deadline(
                 { ms: 5, signal: recording?.signal ?? parent },
-                async function* (signal) {
-                  yield* signal.acquire(
+                async function* () {
+                  yield* acquire(
                     () => 1,
                     async () => {
                       trace.push('release')

@@ -30,7 +30,7 @@ const services = resource({
   ${ids.map((i) => `s${i}: resource(function* () { return yield* open(yield* database, ${i}) }),`).join('\n  ')}
 })
 const result = await scoped(async function* (signal) {
-  const handles = yield* signal.acquire(services)
+  const handles = yield* services
   const { price, replica } = yield* signal.forkAll({
     price: async function* () {
       return yield* recover(lookup(handles.s0), { Missing: async e => right(e.id) })
@@ -66,8 +66,8 @@ declare function open<I extends number>(id: I): Either<{ _tag: 'Offline', id: I 
 const choice = resource.first([
   ${ids.map((i) => `resource(() => open(${i}), () => {}),`).join('\n  ')}
 ]).shared()
-const result = await scoped(async function* (s) {
-  return yield* s.acquire(resource({ a: choice, b: choice }))
+const result = await scoped(async function* () {
+  return yield* resource({ a: choice, b: choice })
 })
 if (result._tag === 'Right') {
   result.value.a satisfies ${ids.join(' | ')}
@@ -83,15 +83,15 @@ if (result._tag === 'Right') {
   const steps = ids.map((index) => {
     const i = mode === 'shared' ? 0 : index
     return spawn
-      ? `yield* signal.spawn(() => left({ _tag: 'E${i}', id: ${i} }))`
+      ? `yield* spawn(() => left({ _tag: 'E${i}', id: ${i} }))`
       : `yield* attempt(read, () => ({ _tag: 'E${i}', id: ${i} }))`
   })
   const setup =
     mode === 'plain'
       ? `declare const error: ${ids.map((i) => `{ readonly _tag: 'E${i}'; readonly id: ${i} }`).join(' | ')}`
-      : `import { ${spawn ? 'left' : 'attempt'}, ${scoped ? 'scoped' : 'either'} } from '@big-time/yeet${scoped ? '' : '/flow'}'
+      : `import { ${spawn ? 'left, spawn' : 'attempt'}, ${scoped ? 'scoped' : 'either'} } from '@big-time/yeet${scoped ? '' : '/flow'}'
 declare function read(): Promise<number>
-const result = await ${scoped ? 'scoped' : 'either'}(async function* (${spawn ? 'signal' : ''}) {
+const result = await ${scoped ? 'scoped' : 'either'}(async function* () {
   ${steps.join('\n  ')}
   return 42
 })

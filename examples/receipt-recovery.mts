@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { deadline, left, recover, retry, right } from '../src/index.ts'
+import { acquire, deadline, left, recover, retry, right } from '../src/index.ts'
 
 // The receipt service can lend us one connection at a time. A busy
 // replica costs one attempt. A missing receipt sends us to the cache.
@@ -9,8 +9,8 @@ let calls = 0
 const result = await deadline({ ms: 1000 }, async function* (signal) {
   return yield* await retry(
     { signal, attempts: 3, on: ['Busy'], backoffMs: 5 },
-    async function* (attempt) {
-      const connection = yield* attempt.acquire(
+    async function* () {
+      const connection = yield* acquire(
         () => {
           assert.equal(open, false)
           open = true

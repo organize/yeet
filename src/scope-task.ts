@@ -158,7 +158,7 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
     if (timeout !== undefined) cancelTimer(timeout)
     if (ownsScope) {
       trace?.close(result)
-      closeFailure = await scope.close()
+      closeFailure = await scope.close(result?._tag === 'Right')
     }
   }
   if (!ownsScope) return result
@@ -234,7 +234,7 @@ export async function runScopedTask<E, A>(
   const outcome = finishScope(
     childScope,
     result,
-    await childScope.close(),
+    await childScope.close(result._tag === 'Right'),
     ownedFailure,
   )
   trace?.end(outcome)

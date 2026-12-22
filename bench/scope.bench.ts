@@ -9,6 +9,7 @@ import {
 } from '../src/async.ts'
 import { either, scoped } from '../src/combinators.ts'
 import { type Either, left, right } from '../src/either.ts'
+import { acquire } from '../src/index.ts'
 import { benchOptions, readPositiveInt } from './bench-options.ts'
 
 type Candidate = (
@@ -175,7 +176,7 @@ describe('scoped resources: native async disposable', () => {
     await bench.compare(
       bench('native await using', async () =>
         consumeResourceBatch(nativeUsingResource)),
-      bench('yeet signal.acquire native disposable', async () =>
+      bench('yeet acquire native disposable', async () =>
         consumeResourceBatch(yeetNativeResource)),
       benchOptions,
     )
@@ -187,7 +188,7 @@ describe('scoped resources: abort during acquisition', () => {
     await bench.compare(
       bench('manual AsyncDisposableStack + abort check', async () =>
         consumeResourceBatch(manualAbortDuringAcquire)),
-      bench('yeet signal.acquire', async () =>
+      bench('yeet acquire', async () =>
         consumeResourceBatch(yeetAbortDuringAcquire)),
       benchOptions,
     )
@@ -250,7 +251,7 @@ async function benchmarkResourcePair(
   await bench.compare(
     bench('manual AsyncDisposableStack', async () =>
       await consumeResourceBatch(async () => await manualResources(scenario))),
-    bench('yeet signal.acquire', async () =>
+    bench('yeet acquire', async () =>
       await consumeResourceBatch(async () => await yeetResources(scenario))),
     benchOptions,
   )
@@ -317,9 +318,9 @@ async function manualResources(
 async function yeetResources(
   scenario: ResourceScenario,
 ): Promise<Either<unknown, number>> {
-  return await scoped(async function* (signal) {
+  return await scoped(async function* () {
     for (let index = 0; index < scenario.count; index++) {
-      yield* signal.acquire(
+      yield* acquire(
         // Preserve the synchronous acquisition benchmark case.
         () => openBenchResource(scenario.timing, index),
         releaseBenchResource,
@@ -351,8 +352,8 @@ async function nativeUsingResource(): Promise<Either<never, number>> {
 }
 
 async function yeetNativeResource(): Promise<Either<unknown, number>> {
-  return await scoped(async function* (signal) {
-    const resource = yield* signal.acquire(() => ({
+  return await scoped(async function* () {
+    const resource = yield* acquire(() => ({
       index: 1,
       async [Symbol.asyncDispose]() {},
     }))
@@ -375,8 +376,8 @@ async function manualAbortDuringAcquire(): Promise<Either<unknown, never>> {
 
 async function yeetAbortDuringAcquire(): Promise<Either<unknown, unknown>> {
   const controller = new AbortController()
-  return await scoped(controller.signal, async function* (signal) {
-    return yield* signal.acquire(async () => {
+  return await scoped(controller.signal, async function* () {
+    return yield* acquire(async () => {
       const pending = Promise.resolve().then(() => ({ index: 1 }))
       controller.abort('Stop')
       return await pending

@@ -13,6 +13,7 @@ import {
 } from './async.ts'
 import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
+import { acquire } from './index.ts'
 import { checkProperty } from './property.test-helper.ts'
 
 type Exact<A, B> =
@@ -232,7 +233,7 @@ it.each(['factory', 'read'] as const)(
   async (where) => {
     const cleaned: string[] = []
     const result = await scoped(async function* (signal) {
-      yield* signal.acquire(
+      yield* acquire(
         () => right('desk'),
         () => {
           cleaned.push('desk')

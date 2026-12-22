@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import { createTrace, named } from './diagnostics.ts'
 import {
+  acquire,
   all,
   left,
   right,
@@ -116,7 +117,7 @@ it('cancels named siblings and joins typed cleanup before returning the failure'
   const result = await scoped(async function* (s) {
     return yield* s.forkAll({
       worker: async function* (child) {
-        yield* child.acquire(() => 1, {
+        yield* acquire(() => 1, {
           release: () => {
             events.push('release')
             return left(flush)

@@ -7,6 +7,7 @@ import { expect, it } from 'vitest'
 import { aborted, rejected, type Rejected, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
 import { left, right } from './either.ts'
+import { acquire } from './index.ts'
 import { checkProperty } from './property.test-helper.ts'
 import {
   checkSchedules,
@@ -62,7 +63,7 @@ async function exerciseRace(
   }
 
   async function* work(id: number, worker: ScopeSignal) {
-    yield* worker.acquire(
+    yield* acquire(
       () => right(id),
       async () => {
         await gate(`start release ${id}`)

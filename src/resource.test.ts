@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   scoped,
   resource,
   right,
@@ -46,8 +47,8 @@ it('composes fresh dependent acquisitions in the existing scope', async () => {
     return { first: yield* tx, second: yield* tx }
   })
   expect(events).toEqual([])
-  const result = await scoped(async function* (s) {
-    const value = yield* s.acquire(pair)
+  const result = await scoped(async function* () {
+    const value = yield* acquire(pair)
     events.push('body')
     return value
   })
@@ -86,8 +87,8 @@ it('preserves primary and secondary tags through partial acquisition and guard f
         typeof flush | typeof rollback
       >
     >()
-    return scoped(async function* (s) {
-      return yield* s.acquire(tx)
+    return scoped(async function* () {
+      return yield* acquire(tx)
     })
   }
   const success = await run('ok')
@@ -137,8 +138,8 @@ it('keeps plain generator delegation available and balances every cancellation c
           },
         )
       })
-      async function* use(s: ScopeSignal) {
-        return yield* s.acquire(pair)
+      async function* use() {
+        return yield* acquire(pair)
       }
       const cancel = gate('cancel').then(() => abort('stop'))
       const result = await scoped(signal, use)
@@ -176,8 +177,8 @@ it('unwinds a description once on failure and catches a broken builder', async (
     }
   })
   expect(
-    await scoped(async function* (s) {
-      return yield* s.acquire(recipe)
+    await scoped(async function* () {
+      return yield* acquire(recipe)
     }),
   ).toEqual(left(busy))
   expect(effects).toEqual(['finally', 'release'])
@@ -186,8 +187,8 @@ it('unwinds a description once on failure and catches a broken builder', async (
     throw busy
   })
   expect(
-    await scoped(async function* (s) {
-      return yield* s.acquire(defect)
+    await scoped(async function* () {
+      return yield* acquire(defect)
     }),
   ).toEqual(left({ _tag: 'Rejected', cause: busy }))
   expect(effects).toEqual(['finally', 'release', 'release'])
@@ -204,15 +205,15 @@ it('delegates a saved builder to a fresh owner after its creator exits', async (
     if (builds !== 1) return yield* left(busy)
     return id
   })
-  const read = async function* (s: ScopeSignal) {
-    return yield* s.acquire(item)
+  const read = async function* () {
+    return yield* acquire(item)
   }
   const result = await scoped(read)
   expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, 1>>()
   expect(result).toEqual(right(1))
-  const saved = await scoped(async function* (s) {
+  const saved = await scoped(async function* () {
     yield* right(undefined)
-    return s.acquire(item)
+    return acquire(item)
   })
   if (saved._tag === 'Left') throw new Error('Unexpected failure')
   expect(builds).toBe(1)
@@ -232,8 +233,8 @@ it('awaits the final value at the async acquisition boundary', async () => {
     )
     return Promise.resolve(id)
   })
-  const result = await scoped(async function* (s) {
-    const value = yield* s.acquire(item)
+  const result = await scoped(async function* () {
+    const value = yield* acquire(item)
     expectTypeOf(value).toEqualTypeOf<1>()
     return value
   })
@@ -256,8 +257,8 @@ it('isolates overlapping uses of a shared leaf and nested builder', async () => 
   const pair = resource(function* () {
     return [yield* nested, yield* leaf]
   })
-  const run = async function* (s: ScopeSignal) {
-    return yield* s.acquire(pair)
+  const run = async function* () {
+    return yield* acquire(pair)
   }
   const pending = scoped(run)
   expect(await scoped(run)).toEqual(right([2, 2]))
@@ -270,8 +271,8 @@ it('isolates overlapping uses of a shared leaf and nested builder', async () => 
 it('keeps a standalone leaf lazy and preserves its typed release failure', async () => {
   let opened = 0
   const leaf = resource(() => ++opened, { release: () => left(flush) })
-  const result = await scoped(async function* (s) {
-    const operation = s.acquire(leaf)
+  const result = await scoped(async function* () {
+    const operation = acquire(leaf)
     expect(opened).toBe(0)
     return yield* operation
   })
@@ -310,9 +311,9 @@ it('opens disposable factories lazily in the owning scope, including shared and 
     return [first.id, second.db] as const
   })
   expect(events).toEqual([])
-  const result = await scoped(async function* (s) {
-    const pairResult = yield* s.acquire(pair)
-    expect((yield* s.acquire(file)).id).toBe(7)
+  const result = await scoped(async function* () {
+    const pairResult = yield* acquire(pair)
+    expect((yield* acquire(file)).id).toBe(7)
     return pairResult
   })
   expectTypeOf(result).toEqualTypeOf<
@@ -339,8 +340,8 @@ it('disposes late results even when the factory itself requests cancellation', a
           return yield* file
         })
       : file
-    const result = await scoped(controller.signal, async function* (s) {
-      yield* s.acquire(description)
+    const result = await scoped(controller.signal, async function* () {
+      yield* acquire(description)
       events.push('used')
     })
     expect(result).toEqual(left({ _tag: 'Aborted', reason: 'stop' }))
@@ -359,8 +360,8 @@ it('retains the failure from an unopened disposable and cleans up successful pee
     },
   }))
   const deniedFile = resource(async () => left(denied))
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(resource([opened, deniedFile]))
+  const result = await scoped(async function* () {
+    return yield* acquire(resource([opened, deniedFile]))
   })
   expect(result).toEqual(left(denied))
   expect(events).toEqual(['async'])
@@ -380,8 +381,8 @@ it('turns a throwing disposable factory into a failed acquisition and closes ear
     yield* handle
     return yield* broken
   })
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(pair)
+  const result = await scoped(async function* () {
+    return yield* acquire(pair)
   })
   expect(result).toEqual(left({ _tag: 'Rejected', cause: 'broken' }))
   expect(closed).toBe(true)
@@ -397,9 +398,9 @@ it('awaits a promise inside a successful description while cleanup receives the 
     },
   )
   const shared = leaf.shared()
-  const result = await scoped(async function* (s) {
-    const single = yield* s.acquire(leaf)
-    const pair = yield* s.acquire(resource([shared, shared]))
+  const result = await scoped(async function* () {
+    const single = yield* acquire(leaf)
+    const pair = yield* acquire(resource([shared, shared]))
     return [single, ...pair] as const
   })
   expectTypeOf(result).toEqualTypeOf<
@@ -417,13 +418,13 @@ it('keeps a manually pulled request separate from the shared handle', async () =
     () => ++opened,
     () => {},
   ).shared()
-  const result = await scoped(async function* (s) {
-    const first = await s.acquire(leaf)[Symbol.asyncIterator]().next()
+  const result = await scoped(async function* () {
+    const first = await acquire(leaf)[Symbol.asyncIterator]().next()
     expect(first.done).toBe(false)
     expect(opened).toBe(0)
-    const handle = yield* s.acquire(leaf)
+    const handle = yield* acquire(leaf)
     expect(handle).toBe(1)
-    return yield* s.acquire(leaf)
+    return yield* acquire(leaf)
   })
   expect(result).toEqual(right(1))
   expect(opened).toBe(1)

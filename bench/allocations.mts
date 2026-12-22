@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { getHeapStatistics } from 'node:v8'
 
 import {
+  acquire,
+  spawn,
   attempt,
   either,
   left,
@@ -83,12 +85,12 @@ async function* group(signal: ScopeSignal) {
   const result = yield* await signal.forkAll(jobs)
   return result[0]
 }
-async function* spawned(signal: ScopeSignal) {
-  const handle = yield* signal.spawn(success)
+async function* spawned() {
+  const handle = yield* spawn(success)
   return yield* handle.join()
 }
-async function* leased(signal: ScopeSignal) {
-  return yield* signal.acquire(
+async function* leased() {
+  return yield* acquire(
     () => ready,
     () => {},
   )
@@ -99,19 +101,19 @@ const typedLeaf = resource(openTyped, typed)
 const typedBuilder = resource(function* () {
   return yield* typedLeaf
 })
-async function* leasedTyped(signal: ScopeSignal) {
-  return yield* signal.acquire(openTyped, typed)
+async function* leasedTyped() {
+  return yield* acquire(openTyped, typed)
 }
-async function* composedTyped(signal: ScopeSignal) {
-  return yield* signal.acquire(typedBuilder)
+async function* composedTyped() {
+  return yield* acquire(typedBuilder)
 }
 const openFile = () => ({ value: 1, [Symbol.dispose]() {} })
 const file = resource(openFile)
-async function* openDirect(signal: ScopeSignal) {
-  return (yield* signal.acquire(openFile)).value
+async function* openDirect() {
+  return (yield* acquire(openFile)).value
 }
-async function* openDescription(signal: ScopeSignal) {
-  return (yield* signal.acquire(file)).value
+async function* openDescription() {
+  return (yield* acquire(file)).value
 }
 const database = resource(
   () => ready,
@@ -127,24 +129,24 @@ const transaction = resource(function* () {
 const connection = database.shared()
 const freshPair = resource([database, database])
 const sharedPair = resource([connection, connection])
-async function* fresh(signal: ScopeSignal) {
-  const [a, b] = yield* signal.acquire(freshPair)
+async function* fresh() {
+  const [a, b] = yield* acquire(freshPair)
   return a + b
 }
-async function* shared(signal: ScopeSignal) {
-  const [a, b] = yield* signal.acquire(sharedPair)
+async function* shared() {
+  const [a, b] = yield* acquire(sharedPair)
   return a + b
 }
 async function* composed() {
   return yield* transaction
 }
 const sharedTransaction = transaction.shared()
-async function* sharedBuilder(signal: ScopeSignal) {
-  return yield* signal.acquire(sharedTransaction)
+async function* sharedBuilder() {
+  return yield* acquire(sharedTransaction)
 }
-const monitored = resource(async function* (owner) {
-  yield* owner.spawn(success)
-  return yield* owner.acquire(openTyped, typed)
+const monitored = resource(async function* () {
+  yield* spawn(success)
+  return yield* acquire(openTyped, typed)
 })
 async function* monitoredLease() {
   return yield* monitored
@@ -155,21 +157,21 @@ const nestedTransaction = resource(function* () {
 async function* nested() {
   return yield* nestedTransaction
 }
-async function* direct(signal: ScopeSignal) {
-  const id = yield* signal.acquire(
+async function* direct() {
+  const id = yield* acquire(
     () => ready,
     () => {},
   )
-  return yield* signal.acquire(
+  return yield* acquire(
     () => id,
     () => {},
   )
 }
-async function* delegated(signal: ScopeSignal) {
-  return yield* direct(signal)
+async function* delegated() {
+  return yield* direct()
 }
-async function* leasedAsync(signal: ScopeSignal) {
-  return yield* signal.acquire(
+async function* leasedAsync() {
+  return yield* acquire(
     () => ready,
     async () => {},
   )
@@ -229,10 +231,10 @@ for (const [name, run, expected] of [
 // so a faster scope cannot mask the cost of each additional delegation.
 const loopSize = 64
 const closeLease = () => {}
-async function* repeated(signal: ScopeSignal) {
+async function* repeated() {
   let total = 0
   for (let i = 0; i < loopSize; i++)
-    total += yield* signal.acquire(openTyped, closeLease)
+    total += yield* acquire(openTyped, closeLease)
   return total
 }
 const single = resource(openTyped, closeLease)
@@ -420,8 +422,8 @@ for (const width of [2, 8, 32]) {
         closed = 0
         let delivered = 0
         for (let i = 0; i < count; i++) {
-          const outcome = await scoped(async function* (s) {
-            const value = yield* s.acquire(search)
+          const outcome = await scoped(async function* () {
+            const value = yield* acquire(search)
             assert.equal(closed, (i + 1) * expected - 1)
             return value
           })
@@ -458,8 +460,8 @@ if (process.argv[2] === 'first-retained') {
         heap: process.memoryUsage().heapUsed,
       }
     }
-    const result = await scoped(async function* (s) {
-      for (let i = 0; i < 128; i++) yield* s.acquire(search)
+    const result = await scoped(async function* () {
+      for (let i = 0; i < 128; i++) yield* acquire(search)
       return await sample()
     })
     assert.equal(result._tag, 'Right')

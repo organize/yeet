@@ -1,6 +1,8 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
+  spawn,
   aborted,
   left,
   recover,
@@ -23,8 +25,8 @@ function fixture(mode: Mode) {
   const parent = new AbortController()
   const events: string[] = []
   async function* read(s: ScopeSignal) {
-    const lookup = s.fork(async function* (child) {
-      yield* child.acquire(
+    const lookup = s.fork(async function* () {
+      yield* acquire(
         () => {
           events.push('open')
           return 'db'
@@ -59,8 +61,8 @@ const routes = {
       return yield* s.fork(read)
     }),
   spawn: ({ parent, read }) =>
-    scoped(parent.signal, async function* (s) {
-      const job = yield* s.spawn(read)
+    scoped(parent.signal, async function* () {
+      const job = yield* spawn(read)
       return yield* job.join()
     }),
   worker: ({ parent, read }) =>
@@ -154,10 +156,10 @@ it('keeps a new release failure even when a child handled the same tag', async (
   const { read } = fixture('jam')
   const lease = resource(async function* (s) {
     const name = yield* read(s)
-    return yield* s.acquire(() => name, { release: () => left(jam) })
+    return yield* acquire(() => name, { release: () => left(jam) })
   })
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(lease)
+  const result = await scoped(async function* () {
+    return yield* acquire(lease)
   })
   expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toEqualTypeOf<
     typeof jam
@@ -171,8 +173,8 @@ it('preserves recovered tags inside ordered failure reports', async () => {
   const group = await scoped(async function* (s) {
     return yield* s.forkFirst([read])
   })
-  const chosen = await scoped(async function* (s) {
-    return yield* s.acquire(resource.first([resource(read)]))
+  const chosen = await scoped(async function* () {
+    return yield* acquire(resource.first([resource(read)]))
   })
   expectTypeOf<
     Extract<InferE<typeof group>, AllFailed<readonly unknown[]>>

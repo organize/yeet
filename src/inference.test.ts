@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   all,
   collect,
   recover,
@@ -20,8 +21,8 @@ import {
 } from './index.ts'
 
 it('infers every sibling in a worker even after a nested group', async () => {
-  async function* lease(s: ScopeSignal) {
-    return yield* s.acquire(() => 1, { release: () => left({ _tag: 'Jam' }) })
+  async function* lease() {
+    return yield* acquire(() => 1, { release: () => left({ _tag: 'Jam' }) })
   }
   const exit = await scoped(async function* (s) {
     const jobs = s.forkEach(
@@ -30,7 +31,7 @@ it('infers every sibling in a worker even after a nested group', async () => {
       async function* (id, worker) {
         const [ticket, number] = yield* worker.forkAll([
           (child) => child.forkFirst([() => left('missing'), () => right(id)]),
-          (child) => lease(child),
+          lease,
         ])
         expectTypeOf(number).toEqualTypeOf<1>()
         return [ticket, number] as const
@@ -148,13 +149,10 @@ it('specializes an extracted worker for each source and retains its own failures
   const damaged = { _tag: 'Damaged', page: 2 } as const
   const jam = { _tag: 'Jam' } as const
   const blank = { _tag: 'Blank' } as const
-  async function* inspect<E = never>(
-    row: Either<E, number>,
-    child: ScopeSignal,
-  ) {
+  async function* inspect<E = never>(row: Either<E, number>) {
     const n = yield* row
     if (!n) return yield* left(blank)
-    return yield* child.acquire(() => n, {
+    return yield* acquire(() => n, {
       release: () => (n === 3 ? left(jam) : right(undefined)),
     })
   }
@@ -164,10 +162,10 @@ it('specializes an extracted worker for each source and retains its own failures
   }
   const result = await scoped(async function* (s) {
     const options = { concurrency: 1 }
-    const inline = s.forkEach(rows, options, async function* (row, child) {
+    const inline = s.forkEach(rows, options, async function* (row) {
       const n = yield* row
       if (!n) return yield* left(blank)
-      return yield* child.acquire(() => n, {
+      return yield* acquire(() => n, {
         release: () => (n === 3 ? left(jam) : right(undefined)),
       })
     })

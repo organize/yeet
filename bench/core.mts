@@ -13,6 +13,7 @@ import {
   retry,
 } from '../src/combinators.ts'
 import { type Either, type Right, left, right } from '../src/either.ts'
+import { acquire } from '../src/index.ts'
 
 const inputs = Array.from({ length: 32 }, (_, i) => right(i))
 const mixed = inputs.map((value, i): Right<number> | Promise<Right<number>> =>
@@ -159,16 +160,16 @@ if (process.argv.includes('--sequences')) {
   async function* blocked() {
     return yield* busy
   }
-  async function* leased(signal: ScopeSignal) {
-    return yield* signal.acquire(
+  async function* leased() {
+    return yield* acquire(
       () => 1,
       () => {},
     )
   }
   async function* lookup(signal: ScopeSignal) {
     let calls = 0
-    return yield* await retry({ ...policy, signal }, async function* (child) {
-      const id = yield* child.acquire(
+    return yield* await retry({ ...policy, signal }, async function* () {
+      const id = yield* acquire(
         () => ++calls,
         () => {},
       )

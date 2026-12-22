@@ -1,7 +1,13 @@
 import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
 
-import { aborted, rejected, type ScopeSignal, toRejectedLeft } from './async.ts'
+import {
+  aborted,
+  rejected,
+  type Acquire,
+  type ScopeSignal,
+  toRejectedLeft,
+} from './async.ts'
 import { isEither, type Either, Left, Right, left } from './either.ts'
 import { pendingValue } from './outcome-promise.ts'
 import { Request, type Result } from './request.ts'
@@ -63,8 +69,8 @@ type Input = Factory | Leaf | Started
  *
  * @example
  * ```ts
- * await scoped(async function* (s) {
- *   const stack = yield* s.acquire(() => new DisposableStack())
+ * await scoped(async function* () {
+ *   const stack = yield* acquire(() => new DisposableStack())
  * })
  * ```
  */
@@ -305,7 +311,7 @@ function snapshotRelease(release: ResourceRelease): ResourceRelease {
   if (typeof release === 'function') return release
   const callback = release.release
   if (typeof callback !== 'function')
-    throw new TypeError('signal.acquire() release must be a function')
+    throw new TypeError('acquire() release must be a function')
   return { release: callback }
 }
 
@@ -328,9 +334,7 @@ function acquireResource(
     if (factory instanceof Resource && release === undefined)
       return new Acquisition(factory)
     return new Acquisition(() =>
-      toRejectedLeft(
-        new TypeError('signal.acquire() requires a resource factory'),
-      ),
+      toRejectedLeft(new TypeError('acquire() requires a resource factory')),
     )
   }
   if (release !== undefined && typeof release !== 'function') {
@@ -358,5 +362,4 @@ function acquireResource(
  * })
  * ```
  */
-export const acquire: ScopeSignal['acquire'] =
-  acquireResource as ScopeSignal['acquire']
+export const acquire: Acquire = acquireResource as Acquire

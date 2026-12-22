@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   aborted,
   deadline,
   left,
@@ -26,7 +27,7 @@ it('expires before same-tick completion and joins asynchronous cleanup', async (
   const events: string[] = []
   const runResult = await run(async ({ signal: parent, sleep, now }) => {
     const job = deadline({ ms: 10, signal: parent }, async function* (signal) {
-      yield* signal.acquire(
+      yield* acquire(
         () => 1,
         async () => {
           events.push('closing')
@@ -83,7 +84,7 @@ it('releases each attempt before opening a fresh scope', async () => {
   const events: string[] = []
   const job = retry({ attempts: 3, on: ['Busy'] }, async function* (signal) {
     owners.add(signal)
-    yield* signal.acquire(
+    yield* acquire(
       () => events.push('open'),
       async () => {
         await Promise.resolve()
@@ -105,19 +106,16 @@ it('keeps the last failure and never retries through a failed release', async ()
       return yield* left({ _tag: 'Busy', attempt: ++calls })
     }),
   ).toMatchObject({ error: { _tag: 'Busy', attempt: 2 } })
-  const result = await retry(
-    { attempts: 3, on: ['Busy'] },
-    async function* (signal) {
-      calls++
-      yield* signal.acquire(
-        () => 1,
-        () => {
-          throw 'broken'
-        },
-      )
-      return yield* busy
-    },
-  )
+  const result = await retry({ attempts: 3, on: ['Busy'] }, async function* () {
+    calls++
+    yield* acquire(
+      () => 1,
+      () => {
+        throw 'broken'
+      },
+    )
+    return yield* busy
+  })
   expect(result).toMatchObject({
     error: suppressed(busy.error, [rejected('broken')]),
   })
@@ -162,7 +160,7 @@ it('bounds all attempts with one deadline and joins the active attempt', async (
   const events: string[] = []
   const { outcome, decisions } = await run(async ({ signal: parent }) =>
     deadline({ ms: 15, signal: parent }, async function* (signal) {
-      yield* signal.acquire(
+      yield* acquire(
         () => 1,
         () => {
           throw 'outer release'
@@ -171,7 +169,7 @@ it('bounds all attempts with one deadline and joins the active attempt', async (
       return yield* await retry(
         { signal, attempts: 3, on: ['Busy'], backoffMs: 10 },
         async function* (child) {
-          yield* child.acquire(
+          yield* acquire(
             () => events.push('open'),
             () => {
               events.push('close')
@@ -229,8 +227,8 @@ it('skips the entire factory for zero budgets and gives a cancelled parent prior
 
 it('retires the deadline timer while release is still pending', async () => {
   const { outcome, decisions } = await run(async ({ signal: parent, sleep }) =>
-    deadline({ ms: 1000, signal: parent }, async function* (signal) {
-      return yield* signal.acquire(
+    deadline({ ms: 1000, signal: parent }, async function* () {
+      return yield* acquire(
         () => 1,
         async () => {
           await sleep(2000)

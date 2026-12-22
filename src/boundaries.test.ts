@@ -9,6 +9,7 @@ import {
   outcomeTag,
 } from './either.ts'
 import {
+  acquire,
   all,
   attempt,
   capture,
@@ -210,14 +211,14 @@ it('finishes every release after reentrant cancellation and a revoked proxy defe
   const proxy = Proxy.revocable({}, {})
   proxy.revoke()
   const events: string[] = []
-  const result = await scoped(controller.signal, async function* (signal) {
-    yield* signal.acquire(
+  const result = await scoped(controller.signal, async function* () {
+    yield* acquire(
       () => 1,
       () => {
         events.push('first')
       },
     )
-    yield* signal.acquire(
+    yield* acquire(
       () => 2,
       () => {
         events.push('second')

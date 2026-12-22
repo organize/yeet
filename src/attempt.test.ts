@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import { attempt, either, left, right, capture, type Either } from './flow.ts'
 import {
+  acquire,
   attempt as rootAttempt,
   scoped,
   type Rejected,
@@ -79,8 +80,8 @@ it('captures rejected promises and thenables with throwing accessors', async () 
 
 it('preserves a mapped failure when scope teardown also fails', async () => {
   const defect = new Error('rollback')
-  const result = await scoped(async function* (signal) {
-    yield* signal.acquire(
+  const result = await scoped(async function* () {
+    yield* acquire(
       () => 1,
       () => {
         throw defect

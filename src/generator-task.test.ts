@@ -2,6 +2,8 @@ import { once } from 'node:events'
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
+  spawn,
   attempt,
   ensure,
   forkEachStopped,
@@ -29,7 +31,7 @@ it('infers worker inputs, delegated errors and child failures', async () => {
         expectTypeOf(worker).toEqualTypeOf<ScopeSignal>()
         expectTypeOf(index).toEqualTypeOf<number>()
 
-        const key = yield* worker.acquire(
+        const key = yield* acquire(
           () => index,
           (key) => {
             events.push(`close ${key}`)
@@ -38,7 +40,7 @@ it('infers worker inputs, delegated errors and child failures', async () => {
         yield* ensure(item !== 0, () => 'Invalid' as const)
         if (item === 1) return yield* left('Missing')
 
-        const handle = yield* worker.spawn(async function* () {
+        const handle = yield* spawn(async function* () {
           yield* ensure(item !== 2, () => 'LostLease' as const)
           return key
         })
@@ -95,8 +97,8 @@ it('keeps fork failures local and propagates an unjoined generator spawn', async
     expect(local).toEqual(left('Local'))
     expect(signal.aborted).toBe(false)
 
-    yield* signal.spawn(async function* (child) {
-      yield* child.acquire(
+    yield* spawn(async function* () {
+      yield* acquire(
         () => 1,
         () => {},
       )
@@ -116,13 +118,13 @@ it('releases a late acquisition exactly once before an early break finishes', as
     const jobs = signal.forkEach(
       [0, 1],
       { concurrency: 2 },
-      async function* (id, worker) {
+      async function* (id) {
         if (id === 0) {
           await opening.promise
           return 'first'
         }
 
-        yield* worker.acquire(
+        yield* acquire(
           async (owner) => {
             opening.resolve()
             await once(owner, 'abort')
@@ -172,9 +174,9 @@ it('treats a stop during an attempt as cancellation and joins the losing worker'
 })
 
 it('reports release failures in the same order as an explicit inner scope', async () => {
-  async function* job(worker: ScopeSignal) {
+  async function* job() {
     for (const id of [1, 2]) {
-      yield* worker.acquire(
+      yield* acquire(
         () => id,
         (key) => {
           throw key
@@ -185,8 +187,8 @@ it('reports release failures in the same order as an explicit inner scope', asyn
   }
   const report = await scoped(async function* (signal) {
     const original = await signal.fork(async (child) =>
-      scoped(child, async function* (signal) {
-        return yield* job(signal)
+      scoped(child, async function* () {
+        return yield* job()
       }),
     )
     const direct = await signal.fork(job)

@@ -1,7 +1,7 @@
 import type { Left } from './either.ts'
 
 import {
-  type ScopeSignal,
+  type StartDependent,
   type ScopeTask,
   type Rejected,
   toRejectedLeft,
@@ -83,4 +83,4 @@ function spawnTask(task: ScopeTask<any, any>): Request {
  * })
  * ```
  */
-export const spawn: ScopeSignal['spawn'] = spawnTask as ScopeSignal['spawn']
+export const spawn: StartDependent = spawnTask as StartDependent

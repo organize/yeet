@@ -4,7 +4,6 @@ import {
   type Exit,
   type InferE,
   type Suppressed,
-  type ScopeSignal,
   type Resource,
   acquire,
   spawn,
@@ -21,15 +20,15 @@ const jam = { _tag: 'Jammed' } as const
 const recall = { _tag: 'Recalled' } as const
 const expired = { _tag: 'Expired' } as const
 
-async function* open(s: ScopeSignal) {
-  return yield* s.acquire(() => 'lease', { release: () => left(jam) })
+async function* open() {
+  return yield* acquire(() => 'lease', { release: () => left(jam) })
 }
 
 it.each([false, true])(
   'keeps the release in the owner’s exit through extraction (recall %s)',
   async (stop) => {
-    const result = await scoped(async function* (s) {
-      const value = yield* open(s)
+    const result = await scoped(async function* () {
+      const value = yield* open()
       if (stop) return yield* left(recall)
       return value
     })
@@ -42,8 +41,8 @@ it.each([false, true])(
 
 it('recovers a release only after its child closes', async () => {
   const result = await scoped(async function* (s) {
-    const receipt = s.fork(async function* (child) {
-      const lease = yield* open(child)
+    const receipt = s.fork(async function* () {
+      const lease = yield* open()
       return lease.length
     })
     return yield* recover(receipt, { Jammed: () => right('repair') })
@@ -54,14 +53,10 @@ it('recovers a release only after its child closes', async () => {
 
 it('removes handled worker tags only from direct failures', async () => {
   const result = await scoped(async function* (s) {
-    const jobs = s.forkEach(
-      [1],
-      { concurrency: 1 },
-      async function* (_, child) {
-        yield* open(child)
-        return yield* left(recall)
-      },
-    )
+    const jobs = s.forkEach([1], { concurrency: 1 }, async function* () {
+      yield* open()
+      return yield* left(recall)
+    })
     for await (const { result } of jobs) {
       yield* recover(result, {
         Recalled: () => right(undefined),
@@ -81,74 +76,66 @@ it('removes handled worker tags only from direct failures', async () => {
   expect(result).toEqual(left(suppressed(recall, [jam])))
 })
 
-it.each(['captured', 'free'] as const)(
-  'owns %s acquisition at delegation',
-  async (mode) => {
-    const events: string[] = []
-    const result = await scoped(async function* (parent) {
-      const { acquire: prepare } = mode === 'captured' ? parent : { acquire }
-      const request = prepare(
-        (owner) => {
-          events.push('open')
-          return owner
+it('owns acquisition at delegation', async () => {
+  const events: string[] = []
+  const result = await scoped(async function* (parent) {
+    const request = acquire(
+      (owner) => {
+        events.push('open')
+        return owner
+      },
+      {
+        release: () => {
+          events.push('close')
+          return left(jam)
         },
-        {
-          release: () => {
-            events.push('close')
-            return left(jam)
-          },
-        },
-      )
-      async function* use() {
-        return yield* request
-      }
-      const job = parent.fork(async function* (child) {
-        expect(yield* use()).toBe(child)
-        return 1
-      })
-      expectTypeOf(await job).toEqualTypeOf<
-        Exit<never, number, unknown, unknown, typeof jam>
-      >()
-      return yield* recover(job, {
-        Jammed: () => {
-          events.push('repair')
-          return right(2)
-        },
-      })
+      },
+    )
+    async function* use() {
+      return yield* request
+    }
+    const job = parent.fork(async function* (child) {
+      expect(yield* use()).toBe(child)
+      return 1
     })
-    expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
-    expect(result).toEqual(right(2))
-    expect(events).toEqual(['open', 'close', 'repair'])
-  },
-)
+    expectTypeOf(await job).toEqualTypeOf<
+      Exit<never, number, unknown, unknown, typeof jam>
+    >()
+    return yield* recover(job, {
+      Jammed: () => {
+        events.push('repair')
+        return right(2)
+      },
+    })
+  })
+  expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
+  expect(result).toEqual(right(2))
+  expect(events).toEqual(['open', 'close', 'repair'])
+})
 
-it.each(['captured', 'free'] as const)(
-  'owns %s spawn at delegation',
-  async (mode) => {
-    const result = await scoped(async function* (parent) {
-      const { spawn: prepare } = mode === 'captured' ? parent : { spawn }
-      const request = prepare(() => left(expired))
-      const job = parent.fork(async function* () {
-        yield* request
-        return 1
-      })
-      return yield* recover(job, { Expired: () => right(2) })
+it('owns spawn at delegation', async () => {
+  const result = await scoped(async function* (parent) {
+    const request = spawn(() => left(expired))
+    const job = parent.fork(async function* () {
+      yield* request
+      return 1
     })
-    expectTypeOf<Extract<InferE<typeof result>, typeof expired>>().toBeNever()
-    expect(result).toEqual(right(2))
-  },
-)
+    return yield* recover(job, { Expired: () => right(2) })
+  })
+  expectTypeOf<Extract<InferE<typeof result>, typeof expired>>().toBeNever()
+  expect(result).toEqual(right(2))
+})
 
 it('cancels a captured monitor and releases its lease before the child can be recovered', async () => {
   const events: string[] = []
   const result = await scoped(async function* (parent) {
-    const lease = parent.acquire(() => 1, {
+    const lease = acquire(() => 1, {
       release: () => {
         events.push('release')
         return left(jam)
       },
     })
-    const monitor = parent.spawn(async (signal) => {
+    const monitor = spawn(async (signal) => {
       await new Promise<void>((resolve) =>
         signal.addEventListener('abort', () => resolve(), { once: true }),
       )
@@ -223,13 +210,13 @@ it('rejects owned requests in sequential runners before starting work', async ()
 it('retains a monitor and the typed release of a shared async builder', async () => {
   const events: string[] = []
   const gate = Promise.withResolvers<void>()
-  const lease = resource(async function* (owner) {
-    yield* owner.spawn(async () => {
+  const lease = resource(async function* () {
+    yield* spawn(async () => {
       await gate.promise
       events.push('expired')
       return left(expired)
     })
-    return yield* owner.acquire(
+    return yield* acquire(
       () => {
         events.push('open')
         return 42 as const
@@ -246,7 +233,7 @@ it('retains a monitor and the typed release of a shared async builder', async ()
     return yield* lease
   })
   const outcome = await scoped(async function* (s) {
-    const pair = yield* s.acquire(resource([lease, nested]))
+    const pair = yield* acquire(resource([lease, nested]))
     events.push('use')
     gate.resolve()
     await new Promise<void>((resolve) =>
@@ -262,16 +249,16 @@ it('retains a monitor and the typed release of a shared async builder', async ()
 })
 
 it('rejects a cycle across suspended shared builders', async () => {
-  const a: Resource<never, number> = resource(async function* (s) {
+  const a: Resource<never, number> = resource(async function* () {
     await Promise.resolve()
-    return yield* s.acquire(b)
+    return yield* acquire(b)
   }).shared()
-  const b: Resource<never, number> = resource(async function* (s) {
+  const b: Resource<never, number> = resource(async function* () {
     await Promise.resolve()
-    return yield* s.acquire(a)
+    return yield* acquire(a)
   }).shared()
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(resource([a, b]))
+  const result = await scoped(async function* () {
+    return yield* acquire(resource([a, b]))
   })
   expect(result).toMatchObject({
     error: { _tag: 'Rejected', cause: expect.any(TypeError) },
@@ -283,8 +270,8 @@ it.each(['echo', 'defect', 'success'] as const)(
   async (mode) => {
     const parent = new AbortController()
     const release: string[] = []
-    const desc = resource(async function* (s) {
-      const lease = yield* s.acquire(
+    const desc = resource(async function* () {
+      const lease = yield* acquire(
         () => 1,
         () => {
           release.push('close')
@@ -295,8 +282,8 @@ it.each(['echo', 'defect', 'success'] as const)(
       if (mode === 'success') return lease
       throw mode === 'echo' ? 'stop' : 'other'
     })
-    const outcome = await scoped(parent.signal, async function* (s) {
-      yield* s.acquire(desc)
+    const outcome = await scoped(parent.signal, async function* () {
+      yield* acquire(desc)
       release.push('used')
     })
     const primary = { _tag: 'Aborted', reason: 'stop' }
@@ -310,3 +297,101 @@ it.each(['echo', 'defect', 'success'] as const)(
     expect(release).toEqual(['close'])
   },
 )
+
+it('carries unstarted work across a completed scope without moving its failures', async () => {
+  const events: string[] = []
+  const prepared = await scoped(async function* () {
+    yield* right(undefined)
+    return {
+      lease: acquire(
+        (owner) => {
+          events.push('open')
+          return owner
+        },
+        {
+          release: () => {
+            events.push('close')
+            return left(jam)
+          },
+        },
+      ),
+      monitor: spawn(() => {
+        events.push('start')
+        return left(expired)
+      }),
+    }
+  })
+  expectTypeOf<
+    Extract<InferE<typeof prepared>, typeof jam | typeof expired>
+  >().toBeNever()
+  expect(events).toEqual([])
+  if (prepared._tag === 'Left')
+    throw new Error('unexpected preparation failure')
+  const result = await scoped(async function* (owner) {
+    expect(yield* prepared.value.lease).toBe(owner)
+    yield* prepared.value.monitor
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Exit<typeof expired, void, unknown, unknown, typeof jam>
+  >()
+  expect(result).toEqual(left(suppressed(expired, [jam])))
+  expect(events).toEqual(['open', 'start', 'close'])
+})
+
+it('keeps the failed child and its typed cleanup exactly once during a successful return', async () => {
+  const closing = Promise.withResolvers<void>()
+  const outcome = await scoped(async function* (owner) {
+    yield* spawn(async function* () {
+      yield* acquire(() => 'lease', {
+        release: async () => {
+          closing.resolve()
+          // The child has failed and detached its parent abort listener.
+          // Its exit reaches the parent only during the shutdown join.
+          await new Promise<void>((resolve) =>
+            owner.addEventListener('abort', () => resolve(), { once: true }),
+          )
+          return left(jam)
+        },
+      })
+      return yield* left(expired)
+    })
+    await closing.promise
+    return 42
+  })
+  expectTypeOf(outcome).toEqualTypeOf<
+    Exit<typeof expired, number, unknown, unknown, typeof jam>
+  >()
+  expect(outcome).toEqual(left(suppressed(expired, [jam])))
+})
+
+it('preserves a final dependent rejection once with or without a return value', async () => {
+  const cause = new Error('lost')
+  for (const explicit of [true, false]) {
+    const result = await scoped(async function* () {
+      yield* spawn(() => {
+        throw cause
+      })
+      if (explicit) return 42
+      return
+    })
+    expect(result).toEqual(left({ _tag: 'Rejected', cause }))
+  }
+})
+
+it('keeps a published refusal through cancellation in a suspended finally', async () => {
+  const unwinding = Promise.withResolvers<void>()
+  const outcome = await scoped(async function* () {
+    yield* spawn(async function* (child) {
+      try {
+        return yield* left(expired)
+      } finally {
+        unwinding.resolve()
+        await new Promise<void>((resolve) =>
+          child.addEventListener('abort', () => resolve(), { once: true }),
+        )
+      }
+    })
+    await unwinding.promise
+  })
+  expect(outcome).toEqual(left(expired))
+})

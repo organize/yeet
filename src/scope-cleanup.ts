@@ -18,6 +18,24 @@ export function isCancellation(cause: unknown, reason: unknown): boolean {
   }
 }
 
+// Cancellation may arrive while a generator is unwinding a previous Left.
+// Only the published primary tells us which one won.
+export function isShutdown(error: unknown, reason: unknown): boolean {
+  try {
+    const primary = isSuppressedError(error) ? error.error : error
+    return (
+      typeof primary === 'object' &&
+      primary !== null &&
+      '_tag' in primary &&
+      primary._tag === 'Aborted' &&
+      'reason' in primary &&
+      Object.is(primary.reason, reason)
+    )
+  } catch {
+    return false
+  }
+}
+
 // A child can outlive the caller's last yield. Its domain union is then
 // absent from the parent's type. Keep the payload as a Rejected cause
 // across that boundary, and keep the original Left for explicit joins.
@@ -48,10 +66,16 @@ export function hasRecordedCleanup(outcome: Left<unknown>): boolean {
 
 export function cleanupFailuresFromSettledChildren(
   settled: readonly PromiseSettledResult<Either<any, any>>[],
+  primary?: Left<unknown>,
 ): Rejected[] {
   const failures: Rejected[] = []
 
-  for (const result of settled) appendSettledCleanup(failures, result)
+  for (const result of settled) {
+    // The dependent exit already includes its own cleanup.
+    if (primary && result.status === 'fulfilled' && result.value === primary)
+      primary = undefined
+    else appendSettledCleanup(failures, result)
+  }
   return failures
 }
 

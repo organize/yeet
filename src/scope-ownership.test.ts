@@ -2,7 +2,7 @@ import { it, expect } from 'vitest'
 
 import { isLeft, outcomeTag } from './either.ts'
 // oxlint-disable typescript/no-unnecessary-condition
-import { type Either, scoped, left } from './index.ts'
+import { acquire, type Either, scoped, left } from './index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -60,7 +60,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   let started = 0
 
   const result = await scoped(async function* (signal) {
-    const connection = yield* signal.acquire(
+    const connection = yield* acquire(
       (): Connection => ({ poisoned: false }),
       (resource) => {
         resource.poisoned = true
@@ -72,7 +72,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
       Array.from({ length: workerCount }, (_, worker) => worker),
       { concurrency: workerCount },
       async function* (worker, childScope) {
-        yield* childScope.acquire(
+        yield* acquire(
           () => worker,
           () => {
             events.push(`teardown worker:${worker}`)
@@ -130,8 +130,8 @@ async function runAcquisitionSweep(
   }
 
   const startOperation = async () =>
-    scoped(controller.signal, async function* (signal) {
-      const resource = yield* signal.acquire(
+    scoped(controller.signal, async function* () {
+      const resource = yield* acquire(
         async () => {
           await microtasks(openTicks)
           openedAfterAbort = controller.signal.aborted

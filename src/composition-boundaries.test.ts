@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   all,
   attempt,
   capture,
@@ -95,8 +96,8 @@ it('retries a clean body failure but never repeats a sale after release failed w
   const busy = { _tag: 'Busy' } as const
   for (const nested of [false, true]) {
     let sales = 0
-    async function* sale(s: ScopeSignal) {
-      yield* s.acquire(() => 1, { release: () => left(busy) })
+    async function* sale() {
+      yield* acquire(() => 1, { release: () => left(busy) })
       sales++
       return sales
     }
@@ -104,7 +105,7 @@ it('retries a clean body failure but never repeats a sale after release failed w
       { attempts: 3, on: ['Busy'] },
       async function* (s) {
         if (nested) return yield* s.fork(sale)
-        return yield* sale(s)
+        return yield* sale()
       },
     )
     expect(result).toEqual(left(busy))
@@ -183,7 +184,7 @@ it('drives generator consumers in the owning child and preserves typed cleanup',
         async *store(items, child) {
           expectTypeOf(items).toEqualTypeOf<AsyncIterable<1 | 2>>()
           expectTypeOf(child).toEqualTypeOf<ScopeSignal>()
-          yield* child.acquire(() => 1, {
+          yield* acquire(() => 1, {
             release: () => {
               events.push('close')
               return left(flush)
@@ -231,8 +232,8 @@ it('joins a cancelled generator reader and releases its resources', async () => 
         }
       },
       {
-        async *reader(items, child) {
-          yield* child.acquire(
+        async *reader(items) {
+          yield* acquire(
             () => 1,
             () => {
               events.push('released')

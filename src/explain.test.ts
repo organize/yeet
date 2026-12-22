@@ -2,6 +2,8 @@ import { it, expect, expectTypeOf } from 'vitest'
 
 import { createTrace, named, explain, formatTrace } from './diagnostics.ts'
 import {
+  acquire,
+  spawn,
   scoped,
   right,
   left,
@@ -87,7 +89,7 @@ it('links the domain failure through cleanup, and reports cancellation separatel
   const job = await scoped(
     trace.signal,
     named('checkout', async function* (owner) {
-      yield* owner.acquire(
+      yield* acquire(
         named('ledger', () => right(1)),
         async () => Promise.reject('offline'),
       )
@@ -132,7 +134,7 @@ it('links a winner even when a sibling fails during cleanup', async () => {
         return left({ _tag: 'Recount' })
       }),
       async function* (child) {
-        yield* child.acquire(
+        yield* acquire(
           () => right(1),
           async () => Promise.reject('jam'),
         )
@@ -155,9 +157,9 @@ it('keeps failures local to their root and ignores recovered attempts and race l
   const gate = Promise.withResolvers<void>()
   const waiting = scoped(
     trace.signal,
-    named('first', async function* (owner) {
+    named('first', async function* () {
       await gate.promise
-      const handle = yield* owner.spawn(
+      const handle = yield* spawn(
         named('renew', () => left({ _tag: 'Expired' })),
       )
       return yield* await handle.join()
@@ -200,8 +202,8 @@ it('keeps failures local to their root and ignores recovered attempts and race l
 it('identifies a release-only failure and does not invent an evicted cause', async () => {
   for (const capacity of [1, 32]) {
     const trace = createTrace({ capacity })
-    await scoped(trace.signal, async function* (owner) {
-      return yield* owner.acquire(
+    await scoped(trace.signal, async function* () {
+      return yield* acquire(
         () => right(1),
         named('flush', async () => Promise.reject('offline')),
       )
@@ -241,7 +243,7 @@ it('does not read a task label when diagnostics are disabled', async () => {
 it('separates normal scope closure from the release that ultimately failed', async () => {
   const trace = createTrace()
   await scoped(trace.signal, async function* (owner) {
-    yield* owner.acquire(
+    yield* acquire(
       () => right(1),
       named('close-db', async () => Promise.reject('disk')),
     )

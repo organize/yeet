@@ -1422,12 +1422,12 @@ either(function* () { return 1 })`
 
   it('keeps cleanup, retries and timeouts on directly awaited scopes', async () => {
     const source = `
-      import {scoped, retry, deadline, left, right} from ${JSON.stringify(YEET_SOURCE)}
+      import {acquire, scoped, retry, deadline, left, right} from ${JSON.stringify(YEET_SOURCE)}
       export async function run(){
         const events = []
         let attempts = 0
         async function* body(s){
-          const id = yield* s.acquire(() => right(++attempts), n => { events.push(n) })
+          const id = yield* acquire(() => right(++attempts), n => { events.push(n) })
           if(id < 3) return yield* left({_tag:'Busy'})
           return id
         }
@@ -1455,12 +1455,12 @@ either(function* () { return 1 })`
 
   it('preserves recovery after child cleanup across optimized owners', async () => {
     const { runtime, optimized, code } = await runBoth(`
-      import {scoped, recover, resource} from ${JSON.stringify(YEET_SOURCE)}
+      import {acquire, spawn, scoped, recover, resource} from ${JSON.stringify(YEET_SOURCE)}
       export async function run() {
         const events = []
         async function* read(s) {
           const child = s.fork(async function* (c) {
-            yield* c.acquire(() => 1, async () => { events.push('close') })
+            yield* acquire(() => 1, async () => { events.push('close') })
             return yield* left({_tag:'Missing'})
           })
           return yield* recover(child, {Missing: () => {
@@ -1470,11 +1470,11 @@ either(function* () { return 1 })`
         }
         const direct = await scoped(read)
         const spawned = await scoped(async function* (s) {
-          const job = yield* s.spawn(read)
+          const job = yield* spawn(read)
           return yield* job.join()
         })
         const opened = await scoped(async function* (s) {
-          return yield* s.acquire(resource(read))
+          return yield* resource(read)
         })
         return [events, direct, spawned, opened]
       }

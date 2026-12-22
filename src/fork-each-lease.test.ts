@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { it } from 'vitest'
 
-import { attempt, left, right, scoped } from './index.ts'
+import { acquire, spawn, attempt, left, right, scoped } from './index.ts'
 import { ndjson } from './stream.ts'
 
 // The Ministry of Paperless Government has ordered 10,000 copies of
@@ -74,7 +74,7 @@ async function run(ending: Ending, order: Order, firstDefect: 1 | 3) {
   }
 
   const report = await scoped(request.signal, async function* (signal) {
-    yield* signal.acquire(
+    yield* acquire(
       () => printer,
       () => {
         events.push('printer closed')
@@ -84,7 +84,7 @@ async function run(ending: Ending, order: Order, firstDefect: 1 | 3) {
     )
 
     // Nobody joins this handle. Renewal failure still owns the entire run.
-    yield* signal.spawn(async (lease) => {
+    yield* spawn(async (lease) => {
       try {
         if (!trouble) {
           await once(lease, 'abort')
@@ -114,7 +114,7 @@ async function run(ending: Ending, order: Order, firstDefect: 1 | 3) {
         assert.equal(job.seal, '🏛️')
         const page = job.page
         assert.ok(typeof page === 'number')
-        const tray = yield* worker.acquire(
+        const tray = yield* acquire(
           async (owner) => {
             if (trouble && page === 2) {
               arrive('tray opening')

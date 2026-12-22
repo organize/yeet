@@ -5,6 +5,8 @@ import { expect, expectTypeOf, it } from 'vitest'
 import { untilAborted } from '../examples/until-aborted.mts'
 import { createTrace } from './diagnostics.ts'
 import {
+  acquire,
+  spawn,
   aborted,
   attempt,
   capture,
@@ -78,7 +80,7 @@ it.each([
         }
       }
       const result = await scoped(parent.signal, async function* (s) {
-        yield* s.acquire(
+        yield* acquire(
           () => 1,
           () => {
             events.push('released')
@@ -98,24 +100,24 @@ it.each([
           case 'capture':
             return yield* capture(work(s))
           case 'captured opener':
-            return yield* s.acquire(
+            return yield* acquire(
               () => capture(work(s)),
               () => {},
             )
           case 'builder':
-            return yield* s.acquire(
+            return yield* acquire(
               resource(async function* (owner) {
                 return yield* attempt(() => work(owner))
               }),
             )
           case 'nested acquisition':
-            return yield* s.acquire(
-              resource(async function* (owner) {
-                return yield* owner.acquire(work, () => {})
+            return yield* acquire(
+              resource(async function* () {
+                return yield* acquire(work, () => {})
               }),
             )
           case 'joined child':
-            return yield* s.acquire(
+            return yield* acquire(
               resource(async function* (owner) {
                 return yield* owner.fork(work)
               }),
@@ -129,7 +131,7 @@ it.each([
               return yield* result
             return
           case 'spawn':
-            yield* s.spawn(work)
+            yield* spawn(work)
             return
           case 'race':
             return yield* s.forkRace([work])

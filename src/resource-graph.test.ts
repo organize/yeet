@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   left,
   right,
   scoped,
@@ -8,7 +9,6 @@ import {
   retry,
   type Exit,
   type Resource,
-  type ScopeSignal,
 } from './index.ts'
 import { checkSchedules } from './testing.ts'
 
@@ -44,9 +44,9 @@ it('opens a diamond once, lets both branches run, and closes dependents first', 
   const graph = resource({ reader: service('read'), writer: service('write') })
   expect(events).toEqual([])
   expect(db.shared()).toBe(db)
-  const result = await scoped(async function* (s) {
-    const { reader, writer } = yield* s.acquire(graph)
-    const again = yield* s.acquire(db)
+  const result = await scoped(async function* () {
+    const { reader, writer } = yield* acquire(graph)
+    const again = yield* acquire(db)
     events.push('body')
     return reader === writer && writer === again
   })
@@ -93,8 +93,8 @@ it('preserves positional types, typed cleanup, and a failure while a sibling is 
   expectTypeOf(graph).toEqualTypeOf<
     Resource<typeof busy, [1, 1, never], typeof close>
   >()
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(graph)
+  const result = await scoped(async function* () {
+    return yield* acquire(graph)
   })
   expectTypeOf(result).toEqualTypeOf<
     Exit<typeof busy, [1, 1, never], unknown, unknown, typeof close>
@@ -120,12 +120,12 @@ it('keeps cache identity local to the wrapper, child scope and retry attempt', a
   const result = await retry(
     { attempts: 2, on: ['Busy'] },
     async function* (s) {
-      const ids = yield* s.acquire(graph)
+      const ids = yield* acquire(graph)
       if (ids[0] === 1) return yield* left({ _tag: 'Busy' })
       return [
         ids,
-        yield* s.fork(async function* (child) {
-          return yield* child.acquire(a)
+        yield* s.fork(async function* () {
+          return yield* acquire(a)
         }),
       ]
     },
@@ -150,8 +150,8 @@ it('detects cycles across concurrently started shared builders and unwinds both'
     yield* step
     return yield* a
   }).shared()
-  const outcome = await scoped(async function* (s) {
-    return yield* s.acquire(resource({ a, b }))
+  const outcome = await scoped(async function* () {
+    return yield* acquire(resource({ a, b }))
   })
   expect(outcome).toMatchObject({
     error: { _tag: 'Rejected', cause: expect.any(TypeError) },
@@ -170,8 +170,8 @@ it('keeps symbol keys and own __proto__ data, and supports empty groups', async 
     ['__proto__']: value,
     empty: resource([]),
   })
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(graph)
+  const result = await scoped(async function* () {
+    return yield* acquire(graph)
   })
   expect(result).toEqual(right({ [key]: 42, ['__proto__']: 42, empty: [] }))
 })
@@ -205,8 +205,8 @@ it('checks cancellation at every opening and release across a shared dependency'
         })
       }
       const graph = resource({ a: branch('a'), b: branch('b') })
-      const run = scoped(signal, async function* (s: ScopeSignal) {
-        return yield* s.acquire(graph)
+      const run = scoped(signal, async function* () {
+        return yield* acquire(graph)
       })
       await gate('disconnect')
       abort('gone')
@@ -241,8 +241,8 @@ it('closes suspended builders and retains a finalizer defect alongside a guard f
       throw new Error('unwind')
     }
   }).shared()
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(resource([guard, guard]))
+  const result = await scoped(async function* () {
+    return yield* acquire(resource([guard, guard]))
   })
   expect(result).toMatchObject({
     error: {
@@ -271,8 +271,8 @@ it('snapshots named inputs before starting branches and catches defective builde
     throw new Error('builder')
   })
   for (const graph of [resource(inputs), resource({ broken })]) {
-    const result = await scoped(async function* (s) {
-      return yield* s.acquire(graph)
+    const result = await scoped(async function* () {
+      return yield* acquire(graph)
     })
     expect(result).toMatchObject({
       error: { _tag: 'Rejected', cause: expect.any(Error) },
@@ -298,9 +298,9 @@ it('shares a composed value across concurrent acquire calls including a late rea
     expectTypeOf(item).toEqualTypeOf<{ value: number }>()
     return item
   })
-  const result = await scoped(async function* (s) {
-    const [a, b] = yield* s.acquire(resource([bundle, outer]))
-    const c = yield* s.acquire(bundle)
+  const result = await scoped(async function* () {
+    const [a, b] = yield* acquire(resource([bundle, outer]))
+    const c = yield* acquire(bundle)
     return a === c && b === c
   })
   expect(result).toEqual(right(true))

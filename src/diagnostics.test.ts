@@ -2,6 +2,8 @@ import { expect, it } from 'vitest'
 
 import { createTrace, formatTrace, type TraceEvent } from './diagnostics.ts'
 import {
+  acquire,
+  spawn,
   deadline,
   left,
   retry,
@@ -23,7 +25,7 @@ it('explains why a sibling was cancelled and what still holds the scope open', a
   const gate = Promise.withResolvers<void>()
   const failure = left({ _tag: 'Declined', private: 123n })
   const pending = scoped(trace.signal, async function* (scope) {
-    yield* scope.acquire(
+    yield* acquire(
       () => right(1),
       async () => {
         releasing.resolve()
@@ -135,9 +137,9 @@ it('propagates parent cancellation through a worker and observes an expired dead
 it('records a failed acquisition as the cause of spawn failure', async () => {
   const trace = createTrace()
   const failure = left({ _tag: 'Locked' })
-  const result = await scoped(trace.signal, async function* (scope) {
-    const task = yield* scope.spawn(async function* (child) {
-      return yield* child.acquire(
+  const result = await scoped(trace.signal, async function* () {
+    const task = yield* spawn(async function* () {
+      return yield* acquire(
         () => failure,
         () => {},
       )
@@ -166,9 +168,9 @@ it('preserves receiver, getter count, LIFO and suppressed disposal failures', as
       }
     },
   }
-  const outcome = await scoped(trace.signal, async function* (scope) {
-    yield* scope.acquire(() => file)
-    yield* scope.acquire(() => ({
+  const outcome = await scoped(trace.signal, async function* () {
+    yield* acquire(() => file)
+    yield* acquire(() => ({
       async [Symbol.asyncDispose]() {
         log.push('buffer')
       },
@@ -209,9 +211,9 @@ it.each([1, 4])(
     for (let turns = 0; turns < 40; turns++) {
       async function* body(scope: ScopeSignal) {
         return yield* await scope.forkRace([
-          async function* (child) {
+          async function* () {
             for (let index = 0; index < count; index++)
-              yield* child.acquire(
+              yield* acquire(
                 () => right(1),
                 index % 2 ? () => {} : async () => {},
               )

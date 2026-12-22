@@ -5,6 +5,8 @@ import * as result from './either.ts'
 import * as flow from './flow.ts'
 import * as yeet from './index.ts'
 import {
+  acquire,
+  spawn,
   type Either,
   type Exit,
   type ExitError,
@@ -104,8 +106,8 @@ it('keeps one exit envelope for mixed task forms and nested scopes', async () =>
 it('preserves the typed primary when a nested task fails during cleanup', async () => {
   const missing: Missing = { _tag: 'Missing', id: 17 }
   const task = async (child: ScopeSignal) =>
-    scoped(child, async function* (inner) {
-      yield* inner.acquire(
+    scoped(child, async function* () {
+      yield* acquire(
         () => 1,
         () => {
           throw 'close'
@@ -113,8 +115,8 @@ it('preserves the typed primary when a nested task fails during cleanup', async 
       )
       return yield* left(missing)
     })
-  const outcome = await scoped(async function* (signal) {
-    const child = yield* signal.spawn(task)
+  const outcome = await scoped(async function* () {
+    const child = yield* spawn(task)
     return yield* await child.join()
   })
   expectTypeOf(outcome).toEqualTypeOf<Exit<Missing, never>>()
@@ -168,7 +170,9 @@ it('keeps detached signal methods bound to their original scope', async () => {
   const events: string[] = []
   const result = await scoped(async function* (owner) {
     // oxlint-disable-next-line typescript/unbound-method
-    const { acquire, forkAll, select } = owner
+    const { forkAll, select } = owner
+    expect('acquire' in owner).toBe(false)
+    expect('spawn' in owner).toBe(false)
     expect(Object.keys(owner)).toEqual([])
     // oxlint-disable-next-line typescript/unbound-method
     expect(forkAll).toBe(owner.forkAll)

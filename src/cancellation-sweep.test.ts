@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   attempt,
   ensure,
   left,
@@ -10,7 +11,6 @@ import {
   scoped,
   suppressed,
   type Exit,
-  type ScopeSignal,
   right,
   type Either,
   type InferE,
@@ -26,8 +26,8 @@ async function receipt(
     close: (id: number) => Promise<void>
   },
 ) {
-  return retry({ signal, attempts: 2, on: ['Busy'] }, async function* (child) {
-    const id = yield* child.acquire(db.open, db.close)
+  return retry({ signal, attempts: 2, on: ['Busy'] }, async function* () {
+    const id = yield* acquire(db.open, db.close)
     return yield* attempt(db.read(id))
   })
 }
@@ -206,8 +206,8 @@ function readers({ gate, abort }: Controls, throwAudit = false) {
     failure: E,
     throws = false,
   ) {
-    return async function* (child: ScopeSignal) {
-      const connection = yield* child.acquire(() => name, {
+    return async function* () {
+      const connection = yield* acquire(() => name, {
         async release(id) {
           await gate(`close ${id}`)
           released.push(id)

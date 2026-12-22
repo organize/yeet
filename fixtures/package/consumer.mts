@@ -54,8 +54,8 @@ const assert = (ok: boolean) => {
   if (!ok) throw new Error('Packed consumer assertion failed')
 }
 
-const flushed = await scoped(async function* (owner) {
-  return yield* owner.acquire(() => right(7), {
+const flushed = await scoped(async function* () {
+  return yield* acquire(() => right(7), {
     release: async (id) => left({ _tag: 'FlushFailed', id }),
   })
 })
@@ -343,8 +343,8 @@ async function* readGuest(s: import('@big-time/yeet').ScopeSignal) {
   )
 }
 
-const guests = await scoped(async function* (s) {
-  const job = yield* s.spawn(readGuest)
+const guests = await scoped(async function* () {
+  const job = yield* spawn(readGuest)
   return [yield* job.join(), yield* resource(readGuest)] as const
 })
 type GuestFailure = InferE<typeof guests>
@@ -364,18 +364,18 @@ export type GuestChecks = [
 assert(isRight(guests) && guests.value.join() === 'guest,guest')
 
 // Direct and composed dependencies keep identical success and error slots.
-export function checkAcquisitionTypes(s: import('@big-time/yeet').ScopeSignal) {
+export function checkAcquisitionTypes() {
   const open = (): Either<'Busy', 42> => right(42 as const)
   const close = () => {}
   const typed = { release: (id: 42) => left({ _tag: 'FlushFailed', id }) }
-  const plain = s.acquire(open, close)
-  const checked = s.acquire(open, typed)
-  const plainBuilder = s.acquire(
+  const plain = acquire(open, close)
+  const checked = acquire(open, typed)
+  const plainBuilder = acquire(
     resource(function* () {
       return yield* resource(open, close)
     }),
   )
-  const typedBuilder = s.acquire(
+  const typedBuilder = acquire(
     resource(function* () {
       return yield* resource(open, typed)
     }),
@@ -402,8 +402,8 @@ const session = resource(function* () {
     release: (value) => left({ _tag: 'CloseFailed', value }),
   })
 })
-const closed = await scoped(async function* (owner) {
-  return yield* owner.acquire(session)
+const closed = await scoped(async function* () {
+  return yield* acquire(session)
 })
 if (closed._tag !== 'Left' || closed.error._tag !== 'CloseFailed')
   throw new Error('Expected typed release failure')
@@ -412,8 +412,8 @@ assert(closed.error.value === 42)
 
 const sharedSession = session.shared()
 const desks = resource({ east: sharedSession, west: sharedSession })
-const sold = await scoped(async function* (s) {
-  return yield* s.acquire(desks)
+const sold = await scoped(async function* () {
+  return yield* acquire(desks)
 })
 export type DeskValues = Check<
   Same<InferA<typeof sold>, { east: number; west: number }>
@@ -423,8 +423,8 @@ if (sold._tag !== 'Left' || sold.error._tag !== 'CloseFailed')
 assert(sold.error.value === 42)
 
 async function chooseDesk(both: boolean) {
-  return scoped(async function* (s) {
-    return yield* s.acquire(both ? desks : connection)
+  return scoped(async function* () {
+    return yield* acquire(both ? desks : connection)
   })
 }
 const chosen = await chooseDesk(false)
@@ -555,8 +555,8 @@ const consumeGroup = await scoped(async function* (s) {
       yield 42
     },
     {
-      async *read(rows, child) {
-        const count = yield* child.acquire(
+      async *read(rows) {
+        const count = yield* acquire(
           () => 1,
           () => {},
         )
@@ -642,7 +642,7 @@ export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error no worker would receive the success value
   s.forkEach(right(1), { concurrency: 1 }, () => right(1))
   // @ts-expect-error an acquisition must be delegated
-  s.select({ bad: () => s.acquire(file) })
+  s.select({ bad: () => acquire(file) })
   const source = () => job
   // @ts-expect-error promises of outcomes are not broadcast sources
   void s.broadcast(source, {}, { maxLag: 1 })
@@ -707,7 +707,7 @@ export function generatorReturns(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error a task generator delegates its failures
   void s.fork(task)
   // @ts-expect-error a monitor generator delegates its failures
-  void s.spawn(task)
+  void spawn(task)
   // @ts-expect-error named groups check each generator
   void s.forkAll({ bad: task })
   // @ts-expect-error a promise must not hide a generator return
@@ -736,6 +736,10 @@ export function generatorReturns(s: import('@big-time/yeet').ScopeSignal) {
 }
 
 export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
+  // @ts-expect-error a signal cannot choose the owner of an acquisition
+  s.acquire(() => new DisposableStack())
+  // @ts-expect-error dependent tasks belong to the delegating scope
+  s.spawn(() => right(1))
   const open = () => right(Promise.resolve(42 as const))
   const options = {
     release: (raw: Promise<42>) => left({ _tag: 'Flush', raw }),
@@ -746,19 +750,19 @@ export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error a manual pull could hide Flush from the enclosing Exit
   void step.next()
   // @ts-expect-error descriptions have the same delegation-only contract
-  void s.acquire(leaf).return()
+  void acquire(leaf).return()
   // @ts-expect-error a manual launch could hide Lost
   void launch.next()
-  const task = s.spawn(async function* () {
+  const task = spawn(async function* () {
     return yield* right(1)
   })
   // @ts-expect-error generator tasks also require delegation
   void task.throw('stop')
   return async function* () {
     const a = yield* step
-    const b = yield* s.acquire(leaf)
+    const b = yield* acquire(leaf)
     const c = yield* attempt(open)
-    const d = yield* s.acquire(
+    const d = yield* acquire(
       resource(function* () {
         return yield* leaf
       }),
@@ -780,15 +784,15 @@ export function ownershipChecks(s: import('@big-time/yeet').ScopeSignal) {
   }
   // @ts-expect-error a joined operation cannot hide the unjoined monitor
   void either(async function* () {
-    yield* s.spawn(() => left('Lost'))
+    yield* spawn(() => left('Lost'))
     return yield* s.fork(() => left('Lost'))
   })
   // @ts-expect-error an acquire is still owned alongside identical unowned errors
   void either(async function* () {
-    yield* s.fork(async function* (child) {
-      return yield* child.acquire(() => 1, { release: () => left('jam') })
+    yield* s.fork(async function* () {
+      return yield* acquire(() => 1, { release: () => left('jam') })
     })
-    return yield* s.acquire(() => 1, { release: () => left('jam') })
+    return yield* acquire(() => 1, { release: () => left('jam') })
   })
   // @ts-expect-error a sequential runner cannot close a borrowed owner's lease
   void either(lease)
@@ -806,13 +810,13 @@ export function ownershipChecks(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error a sequential consumer cannot join the monitor
   void consume(rows(), { each: monitor })
   // @ts-expect-error returning a live failure bypasses delegation
-  void resource(async function* (owner) {
-    yield* owner.spawn(() => left('Expired'))
+  void resource(async function* () {
+    yield* spawn(() => left('Expired'))
     return left('Miss')
   })
-  const press = resource(async function* (owner) {
-    yield* owner.spawn(() => left('Expired'))
-    return yield* owner.acquire(() => 1, { release: () => left('Jam') })
+  const press = resource(async function* () {
+    yield* spawn(() => left('Expired'))
+    return yield* acquire(() => 1, { release: () => left('Jam') })
   })
   const check: Check<
     Same<

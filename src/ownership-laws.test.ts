@@ -3,6 +3,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import { createTrace } from './diagnostics.ts'
 import {
+  acquire,
   aborted,
   type Exit,
   type ScopeSignal,
@@ -38,9 +39,9 @@ it.each([false, true])(
             for await (const _ of s.forkEach(
               [0, 1, 2],
               { concurrency: 3 },
-              async function* (id, child) {
+              async function* (id) {
                 if (id === 0) return id
-                yield* child.acquire(() => id, {
+                yield* acquire(() => id, {
                   async release() {
                     if (++started === 2) ready.resolve()
                     await gate(`flush ${id}`)
@@ -79,9 +80,9 @@ it('leaves delivered cleanup and discarded domain refusals to the consumer', asy
     for await (const item of s.forkEach(
       [1, 2],
       { concurrency: 1 },
-      async function* (id, w) {
+      async function* (id) {
         if (id === 2) return yield* left(busy)
-        yield* w.acquire(() => id, { release: () => left(flush(id)) })
+        yield* acquire(() => id, { release: () => left(flush(id)) })
         return id
       },
     )) {
@@ -118,7 +119,7 @@ it.each(['consume', 'select', 'forkEach', 'broadcast', 'lines'] as const)(
       }
     }
     const result = await scoped(async function* (s) {
-      yield* s.acquire(
+      yield* acquire(
         () => 1,
         () => {
           events.push('disposed')
@@ -241,9 +242,9 @@ it.each(['return', 'dispose', 'scope', 'abort'] as const)(
       const worker = s.forkEach(
         [0, 1],
         { concurrency: 1 },
-        async function* (id, w) {
+        async function* (id) {
           if (id === 1)
-            yield* w.acquire(() => id, { release: () => left(flush(id)) })
+            yield* acquire(() => id, { release: () => left(flush(id)) })
           return id
         },
       )
@@ -285,9 +286,9 @@ it('keeps a delegated refusal primary when buffered release and source close bot
     for await (const _ of s.forkEach(
       rows(),
       { concurrency: 1 },
-      async function* (id, w) {
+      async function* (id) {
         if (id === 1)
-          yield* w.acquire(() => id, { release: () => left(flush(id)) })
+          yield* acquire(() => id, { release: () => left(flush(id)) })
         return id
       },
     )) {
@@ -308,7 +309,7 @@ it.each(['factory', 'pull', 'done', 'value', 'worker'] as const)(
     const gate = Promise.withResolvers<void>()
     const events: string[] = []
     const job = scoped(async function* (s) {
-      const handle = yield* s.acquire(
+      const handle = yield* acquire(
         (): { open: boolean } => ({ open: true }),
         (h) => {
           h.open = false
@@ -431,8 +432,8 @@ it.each(['success', 'echo', 'defect'] as const)(
       started.resolve()
       return pending.promise
     })
-    const job = scoped(parent.signal, async function* (s) {
-      const value = yield* s.acquire(description)
+    const job = scoped(parent.signal, async function* () {
+      const value = yield* acquire(description)
       events.push('use')
       return value
     })
@@ -473,8 +474,8 @@ it.each(['echo', 'defect'] as const)(
       },
       () => {},
     )
-    const result = await scoped(async function* (s) {
-      const value = yield* s.acquire(resource.first([winner, loser]))
+    const result = await scoped(async function* () {
+      const value = yield* acquire(resource.first([winner, loser]))
       events.push('use')
       return value
     })

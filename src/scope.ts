@@ -1,4 +1,5 @@
 import type { PlainReturn, ScopedStep } from './iteration.ts'
+import type { ResourceStack, VoidRelease } from './scope-resource.ts'
 
 import {
   type Aborted,
@@ -22,22 +23,17 @@ import {
   withObserver,
   type OutcomePromise,
 } from './outcome-promise.ts'
-import { spawn } from './request.ts'
 import {
   NO_CLEANUP_FAILURES,
   recordReleaseOutcome,
   cleanupFailuresFromDispose,
+  isShutdown,
   cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
   leftFromCleanupFailures,
   withSuppressed,
 } from './scope-cleanup.ts'
 import { forkGroup } from './scope-group.ts'
-import {
-  acquire,
-  type ResourceStack,
-  type VoidRelease,
-} from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
@@ -53,10 +49,7 @@ type Callback = { value: unknown; release: VoidRelease }
 
 type StopReader = (reason: unknown) => Promise<void>
 
-type Operation = Exclude<
-  keyof ScopeSignal,
-  keyof AbortSignal | 'acquire' | 'spawn'
->
+type Operation = Exclude<keyof ScopeSignal, keyof AbortSignal>
 type BoundOperations = Partial<Record<Operation, unknown>>
 
 const operation = /* @__PURE__ */ Symbol('scope operation')
@@ -88,7 +81,10 @@ export class Scope {
   #lateFailures: Rejected[] | undefined
   #resources: ResourceStack | Callback[] | undefined
   #failure: Left<any> | undefined
-  closing = false
+  #closing: false | 'success' | 'failure' = false
+  get closing(): boolean {
+    return this.#closing !== false
+  }
   #closePromise: Promise<Left<any> | undefined> | undefined
   #parent: AbortSignal | undefined
   #onParentAbort: (() => void) | undefined
@@ -154,12 +150,6 @@ export class Scope {
         },
       })
     }
-    // These two operations have no receiver. Only the driver of yield*
-    // knows the scope and the current shared resource dependency.
-    Object.defineProperties(prototype, {
-      acquire: { value: acquire },
-      spawn: { value: spawn },
-    })
     return Object.freeze(prototype)
   }
 
@@ -240,9 +230,9 @@ export class Scope {
     }
   }
 
-  close(): Promise<Left<any> | undefined> {
+  close(success = false): Promise<Left<any> | undefined> {
     if (this.#closePromise) return this.#closePromise
-    this.closing = true
+    this.#closing = success && !this.#failure ? 'success' : 'failure'
     try {
       if (this.#parent)
         this.#parent.removeEventListener('abort', this.#onParentAbort!)
@@ -361,7 +351,11 @@ export class Scope {
     }
     let cleanupFailures: unknown[] | undefined
     if (pending) {
-      const childFailures = cleanupFailuresFromSettledChildren(await pending)
+      const children = await pending
+      const childFailures = cleanupFailuresFromSettledChildren(
+        children,
+        this.#closing === 'success' ? this.#failure : undefined,
+      )
       if (childFailures.length > 0) cleanupFailures = childFailures
     }
 
@@ -436,17 +430,41 @@ export class Scope {
     if (this.closing || this.signal.aborted)
       return { done: false, value: left(aborted(this.signal.reason)) }
     const trace = this.trace?.task('spawn', task)
+    const { promise } = this.startScopedTask(task, trace, false)
+    this.#trackScopedTask(promise)
     const outcome = delegable(
-      this.startScopedTask(task, trace).promise.then((result) => {
-        try {
-          if (result._tag === 'Left') this.failDependent(result, trace?.ended)
-          return result
-        } catch (cause) {
+      promise.then(
+        (result) => {
+          this.#untrackScopedTask(promise)
+          this.#recordLateCleanupFailures(result)
+          try {
+            if (result._tag === 'Left') {
+              // A child can enter teardown before the parent's final step,
+              // but publish its exit during the join. Keep that failure when
+              // the body succeeded. Ignore cancellation from our own close.
+              if (
+                this.#closing === 'success' &&
+                !this.#failure &&
+                !isShutdown(result.error, this.signal.reason)
+              )
+                this.#failure = result
+              else this.failDependent(result, trace?.ended)
+            }
+            return result
+          } catch (cause) {
+            const failure = toRejectedLeft(cause)
+            this.failDependent(failure, trace?.ended)
+            return failure
+          }
+        },
+        (cause) => {
+          this.#untrackScopedTask(promise)
           const failure = toRejectedLeft(cause)
+          this.#recordLateCleanupFailures(failure)
           this.failDependent(failure, trace?.ended)
           return failure
-        }
-      }),
+        },
+      ),
     )
     return { done: true, value: { join: () => outcome } }
   }
@@ -486,8 +504,7 @@ export class Scope {
     const childPromise = runScopedTask(childScope, task, item, index)
 
     if (trackChild) {
-      this.#children ??= new Set()
-      this.#children.add(childPromise)
+      this.#trackScopedTask(childPromise)
       void childPromise.then(
         (result) => {
           this.#recordLateCleanupFailures(result)
@@ -517,6 +534,11 @@ export class Scope {
     }
   }
 
+  #trackScopedTask(childPromise: Promise<Either<any, any>>): void {
+    this.#children ??= new Set()
+    this.#children.add(childPromise)
+  }
+
   #untrackScopedTask(childPromise: Promise<Either<any, any>>): void {
     this.#children?.delete(childPromise)
     if (this.#children?.size === 0) this.#children = undefined
@@ -532,8 +554,8 @@ export class Scope {
  *
  * @example
  * ```ts
- * const exit = await scoped(async function* (s) {
- *   const stack = yield* s.acquire(() => new DisposableStack())
+ * const exit = await scoped(async function* () {
+ *   const stack = yield* acquire(() => new DisposableStack())
  *   stack.defer(() => console.log("closed"))
  *   return 42
  * })
@@ -552,8 +574,8 @@ function scoped<Eff extends ScopedStep, Ret>(
  * @example
  * ```ts
  * const parent = new AbortController()
- * const pending = scoped(parent.signal, async function* (s) {
- *   const stack = yield* s.acquire(() => new DisposableStack())
+ * const pending = scoped(parent.signal, async function* () {
+ *   const stack = yield* acquire(() => new DisposableStack())
  *   stack.defer(() => console.log("closed"))
  *   return 42
  * })
@@ -581,8 +603,8 @@ function scoped<Eff extends ScopedStep, Ret>(
  *
  * @example
  * ```ts
- * const result = await scoped(async function* (s) {
- *   const child = yield* s.spawn(() => right(3))
+ * const result = await scoped(async function* () {
+ *   const child = yield* spawn(() => right(3))
  *   return yield* child.join()
  * })
  * ```

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
 import { it } from 'vitest'
 
-import { attempt, either, left, right, scoped } from './index.ts'
+import { acquire, attempt, either, left, right, scoped } from './index.ts'
 
 // The museum has digitized its collection of blank paper. The auditor
 // approves the header, the archivist signs every byte, and a tape drive
@@ -45,7 +45,7 @@ async function upload(mode: 'archive' | 'forgery' | 'full') {
   }
 
   const job = scoped(async function* (signal) {
-    const tape = yield* signal.acquire(
+    const tape = yield* acquire(
       () => staged,
       (blocks) => {
         events.push(committed ? 'seal' : 'discard')

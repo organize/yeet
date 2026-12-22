@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   deadline,
   retry,
   scoped,
@@ -128,8 +129,8 @@ async function incident(
   { gate, signal, choose, sleep, now }: Controls,
   delay: number,
 ) {
-  return scoped(signal, async function* (s) {
-    yield* s.acquire(
+  return scoped(signal, async function* () {
+    yield* acquire(
       () => 1,
       async () => {
         await sleep(2)
@@ -189,8 +190,8 @@ it('bounds timed runs and drains suspended cleanup on a decision limit', async (
   const events: string[] = []
   const result = await schedule(
     async ({ sleep, signal }) =>
-      scoped(signal, async function* (s) {
-        yield* s.acquire(
+      scoped(signal, async function* () {
+        yield* acquire(
           () => 1,
           async () => {
             await sleep(20)

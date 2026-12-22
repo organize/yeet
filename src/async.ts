@@ -369,7 +369,7 @@ export type ScopeTask<out E, out A, out Release = never> = (
 ) => TaskResult<E, A, Release>
 
 /**
- * A handle returned by `yield* signal.spawn(task)`. Failure propagates
+ * A handle returned by `yield* spawn(task)`. Failure propagates
  * to the owning scope even when nobody calls `join`.
  */
 export type SpawnedTask<E, A, Release = never> = TaskHandle<
@@ -383,8 +383,8 @@ type TaskHandle<out Failure, out A> = {
    *
    * @example
    * ```ts
-   * await scoped(async function* (s) {
-   *   const child = yield* s.spawn(() => right(42))
+   * await scoped(async function* () {
+   *   const child = yield* spawn(() => right(42))
    *   const answer = yield* child.join()
    * })
    * ```
@@ -571,10 +571,146 @@ type Spawn<R, Failure = ScopedError<TaskErrors<R>>> = OwnedStep<
 
 type ReleaseResult = Either<unknown, void>
 
+export interface Acquire {
+  /**
+   * Open a description on delegation. The scope owns cleanup until it closes.
+   *
+   * @param description - Lazy resource to open.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* () {
+   *   const lease = resource(() => new DisposableStack())
+   *   const stack = yield* acquire(lease)
+   * })
+   * ```
+   */
+  <E, A, R>(description: Resource<E, A, R>): OwnedStep<ScopedError<E, R>, A>
+
+  /**
+   * Open a dynamically chosen description, preserving the union of possible failures.
+   *
+   * @param description - One of several possible resources.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* () {
+   *   const lease = resource(() => new DisposableStack())
+   *   const other = resource(() => new AsyncDisposableStack())
+   *   const stack = yield* acquire(Math.random() < 0.5 ? lease : other)
+   * })
+   * ```
+   */
+  <D extends Resource<unknown, unknown, unknown>>(
+    description: D,
+  ): OwnedStep<ScopedError<OpenError<D>, CloseError<D>>, ResourceValue<D>>
+
+  /**
+   * Open a disposable on delegation. Children finish before the scope calls
+   * the async or synchronous disposer.
+   *
+   * @param factory - Opens a disposable or returns a failed outcome.
+   * @param release - Leave undefined to use the native disposal method.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* () {
+   *   const stack = yield* acquire(() => new DisposableStack())
+   *   stack.defer(() => console.log("closed"))
+   * })
+   * ```
+   */
+  <const T extends DisposableResult>(
+    factory: (signal: ScopeSignal) => T | PromiseLike<T>,
+    release?: undefined,
+  ): AcquisitionEffect<T>
+
+  /**
+   * Register cleanup before delivering the value. A late success after
+   * cancellation is released without resuming the caller. For a promised
+   * Right payload, cleanup receives the original promise and delegation
+   * delivers its resolved value.
+   *
+   * @param factory - Opens a value or returns an outcome, optionally asynchronously.
+   * @param release - Runs once on close. Use `{ release }` for typed failures.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* () {
+   *   const controller = yield* acquire(() => new AbortController(), c => c.abort())
+   * })
+   * ```
+   */
+  <const T>(
+    factory: (signal: ScopeSignal) => T,
+    release: (resource: AcquiredValue<T>) => void | PromiseLike<void>,
+  ): AcquisitionEffect<T>
+  /**
+   * Include cleanup failures in the scope exit. A release Left can be the
+   * primary failure or accompany one that already stopped the scope.
+   *
+   * @param factory - Opens the resource.
+   * @param options - Provide a `release` callback returning an outcome.
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* () {
+   *   const id = yield* acquire(() => "lease", { release: () => left("Lost") })
+   * })
+   * ```
+   */
+  <const T, const R extends ReleaseResult | PromiseLike<ReleaseResult>>(
+    factory: (signal: ScopeSignal) => T,
+    options: { readonly release: (resource: AcquiredValue<T>) => R },
+  ): AcquisitionEffect<T, R>
+}
+
+export interface StartDependent {
+  /**
+   * Start a child on delegation. Even without a join, a child failure stops
+   * the owner. Keep the handle when you also need its value.
+   *
+   * @param task - Child operation returning an outcome.
+   *
+   * @see {@link ScopeSignal.fork}
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* () {
+   *   const child = yield* spawn(() => right(42))
+   *   const value = yield* child.join()
+   * })
+   * ```
+   */
+  <R extends Either<unknown, unknown>>(
+    task: (signal: ScopeSignal) => R,
+  ): Spawn<R>
+  /**
+   * Start work whose failure must interrupt the owner. The owner joins the
+   * child before releasing its resources, even if you discard the handle.
+   *
+   * @param task - Operation running in its own child scope.
+   *
+   * @see {@link ScopeSignal.fork}
+   *
+   * @example
+   * ```ts
+   * await scoped(async function* () {
+   *   yield* spawn(async function* () {
+   *     yield* acquire(() => new DisposableStack())
+   *     return "ready"
+   *   })
+   * })
+   * ```
+   */
+  <R extends TaskResult<unknown, unknown, unknown>>(
+    task: (signal: ScopeSignal) => R & TaskReturn<R>,
+  ): Spawn<R>
+}
+
 /**
- * An `AbortSignal` for starting child tasks and readers. The `acquire` and
- * `spawn` methods are aliases for the standalone functions. The scope
- * running `yield*` owns those operations, even across a closure.
+ * An `AbortSignal` for starting child tasks and readers. The scope
+ * running `yield*` owns `acquire` and `spawn`, even across a closure.
  * Pass it to cancellable I/O. Shutdown joins unfinished work before
  * releasing resources in reverse order.
  *
@@ -618,154 +754,12 @@ export interface ScopeSignal extends AbortSignal {
   readonly broadcast: import('./broadcast.ts').Broadcast
 
   /**
-   * Open a description on delegation. The scope owns cleanup until it closes.
-   *
-   * @param description - Lazy resource to open.
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* (s) {
-   *   const lease = resource(() => new DisposableStack())
-   *   const stack = yield* s.acquire(lease)
-   * })
-   * ```
-   */
-  acquire<E, A, R>(
-    this: void,
-    description: Resource<E, A, R>,
-  ): OwnedStep<ScopedError<E, R>, A>
-
-  /**
-   * Open a dynamically chosen description, preserving the union of possible failures.
-   *
-   * @param description - One of several possible resources.
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* (s) {
-   *   const lease = resource(() => new DisposableStack())
-   *   const other = resource(() => new AsyncDisposableStack())
-   *   const stack = yield* s.acquire(Math.random() < 0.5 ? lease : other)
-   * })
-   * ```
-   */
-  acquire<D extends Resource<unknown, unknown, unknown>>(
-    this: void,
-    description: D,
-  ): OwnedStep<ScopedError<OpenError<D>, CloseError<D>>, ResourceValue<D>>
-
-  /**
-   * Open a disposable on delegation. Children finish before the scope calls
-   * the async or synchronous disposer.
-   *
-   * @param factory - Opens a disposable or returns a failed outcome.
-   * @param release - Leave undefined to use the native disposal method.
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* (s) {
-   *   const stack = yield* s.acquire(() => new DisposableStack())
-   *   stack.defer(() => console.log("closed"))
-   * })
-   * ```
-   */
-  acquire<const T extends DisposableResult>(
-    this: void,
-    factory: (signal: ScopeSignal) => T | PromiseLike<T>,
-    release?: undefined,
-  ): AcquisitionEffect<T>
-
-  /**
-   * Register cleanup before delivering the value. A late success after
-   * cancellation is released without resuming the caller. For a promised
-   * Right payload, cleanup receives the original promise and delegation
-   * delivers its resolved value.
-   *
-   * @param factory - Opens a value or returns an outcome, optionally asynchronously.
-   * @param release - Runs once on close. Use `{ release }` for typed failures.
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* (s) {
-   *   const controller = yield* s.acquire(() => new AbortController(), c => c.abort())
-   * })
-   * ```
-   */
-  acquire<const T>(
-    this: void,
-    factory: (signal: ScopeSignal) => T,
-    release: (resource: AcquiredValue<T>) => void | PromiseLike<void>,
-  ): AcquisitionEffect<T>
-  /**
-   * Include cleanup failures in the scope exit. A release Left can be the
-   * primary failure or accompany one that already stopped the scope.
-   *
-   * @param factory - Opens the resource.
-   * @param options - Provide a `release` callback returning an outcome.
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* (s) {
-   *   const id = yield* s.acquire(() => "lease", { release: () => left("Lost") })
-   * })
-   * ```
-   */
-  acquire<const T, const R extends ReleaseResult | PromiseLike<ReleaseResult>>(
-    this: void,
-    factory: (signal: ScopeSignal) => T,
-    options: { readonly release: (resource: AcquiredValue<T>) => R },
-  ): AcquisitionEffect<T, R>
-
-  /**
-   * Start a child on delegation. Even without a join, a child failure stops
-   * the owner. Keep the handle when you also need its value.
-   *
-   * @param task - Child operation returning an outcome.
-   *
-   * @see {@link ScopeSignal.fork}
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* (s) {
-   *   const child = yield* s.spawn(() => right(42))
-   *   const value = yield* child.join()
-   * })
-   * ```
-   */
-  spawn<R extends Either<unknown, unknown>>(
-    this: void,
-    task: (signal: ScopeSignal) => R,
-  ): Spawn<R>
-  /**
-   * Start work whose failure must interrupt the owner. The owner joins the
-   * child before releasing its resources, even if you discard the handle.
-   *
-   * @param task - Operation running in its own child scope.
-   *
-   * @see {@link ScopeSignal.fork}
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* (s) {
-   *   yield* s.spawn(async function* (child) {
-   *     yield* child.acquire(() => new DisposableStack())
-   *     return "ready"
-   *   })
-   * })
-   * ```
-   */
-  spawn<R extends TaskResult<unknown, unknown, unknown>>(
-    this: void,
-    task: (signal: ScopeSignal) => R & TaskReturn<R>,
-  ): Spawn<R>
-
-  /**
    * Start a child immediately. Await its exit to handle failure locally or
    * delegate with `yield*` to propagate it after child cleanup.
    *
    * @param task - Operation to run with a child signal.
    *
-   * @see {@link ScopeSignal.spawn}
+   * @see {@link spawn}
    *
    * @example
    * ```ts
@@ -785,7 +779,7 @@ export interface ScopeSignal extends AbortSignal {
    *
    * @param task - Operation to run with a child signal.
    *
-   * @see {@link ScopeSignal.spawn}
+   * @see {@link spawn}
    *
    * @example
    * ```ts

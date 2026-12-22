@@ -4,6 +4,7 @@ import { type Rejected, type ScopeSignal, type ScopeTask } from './async.ts'
 import { scoped } from './combinators.ts'
 import { createTrace } from './diagnostics.ts'
 import { type Either, left, right } from './either.ts'
+import { spawn } from './index.ts'
 import { mulberry32 } from './random.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
@@ -306,7 +307,7 @@ async function* runScopedMode(
   const forked: Promise<Either<unknown, FuzzValue>>[] = []
   forked.length = scopedTasks.length
   for (let index = 0; index < scopedTasks.length; index++) {
-    forked[index] = (yield* signal.spawn(
+    forked[index] = (yield* spawn(
       scopedTasks[index] as ScopeTask<unknown, FuzzValue>,
     )).join()
   }

@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
   either,
   scoped,
   left,
@@ -140,8 +141,8 @@ it('finishes successful yielded steps and keeps the original failure by identity
 
 it('orders cleanup yields, disposal and typed releases without widening ordinary scopes', async () => {
   const events: string[] = []
-  const result = await scoped(async function* (s) {
-    yield* s.acquire(() => 1, {
+  const result = await scoped(async function* () {
+    yield* acquire(() => 1, {
       release: () => {
         events.push('release')
         return left('flush')
@@ -213,8 +214,8 @@ it('closes nested resource builders even when their guard and cleanup both fail'
       events.push('outer')
     }
   })
-  const result = await scoped(async function* (s) {
-    return yield* s.acquire(item)
+  const result = await scoped(async function* () {
+    return yield* acquire(item)
   })
   expect(result).toEqual(left(suppressed('denied', [rejected('cleanup')])))
   expect(events).toEqual(['outer'])

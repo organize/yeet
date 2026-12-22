@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  spawn,
   all,
   capture,
   deadline,
@@ -46,7 +47,7 @@ it('delegates scoped groups, child handles and bounded retries with one join', a
   let calls = 0
   const base = () => right(3)
   const task = async function* (s: ScopeSignal) {
-    const handle = yield* s.spawn(() => {
+    const handle = yield* spawn(() => {
       calls++
       return right(4)
     })

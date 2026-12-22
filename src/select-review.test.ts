@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { it } from 'vitest'
 
-import { attempt, ensure, left, right, scoped } from './index.ts'
+import { acquire, attempt, ensure, left, right, scoped } from './index.ts'
 import { sse } from './stream.ts'
 
 // City Hall hired a model to write its own retraction. The wire service
@@ -71,7 +71,7 @@ async function edition(mode: 'stop' | 'blackout' | 'recall' | 'stale') {
   }
 
   const verdict = await scoped(async function* (signal) {
-    const press = yield* signal.acquire(
+    const press = yield* acquire(
       () => published,
       () => {
         releaseCount++

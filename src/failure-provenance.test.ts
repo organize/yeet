@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import { createTrace } from './diagnostics.ts'
 import {
+  acquire,
   all,
   attempt,
   capture,
@@ -17,7 +18,6 @@ import {
   scoped,
   suppressed,
   validate,
-  type ScopeSignal,
   type Exit,
   type ExitError,
   type AllFailed,
@@ -25,8 +25,8 @@ import {
 
 const busy = { _tag: 'Busy' } as const
 const flush = { _tag: 'Flush' } as const
-async function* sale(s: ScopeSignal) {
-  yield* s.acquire(() => 1, { release: () => left(busy) })
+async function* sale() {
+  yield* acquire(() => 1, { release: () => left(busy) })
   return 42
 }
 
@@ -160,7 +160,7 @@ it('keeps both releases when an early candidate fails and a losing sibling is ca
         return right(7)
       },
       async function* (child) {
-        yield* child.acquire(() => 2, { release: () => left(flush) })
+        yield* acquire(() => 2, { release: () => left(flush) })
         await new Promise<void>((resolve) =>
           child.addEventListener('abort', () => resolve(), { once: true }),
         )
@@ -175,7 +175,7 @@ it('retains the first failed release when a parent adds another and a sibling wi
   const result = await scoped(async function* (s) {
     return yield* s.forkFirst([
       async function* (child) {
-        yield* child.acquire(() => 2, { release: () => left(flush) })
+        yield* acquire(() => 2, { release: () => left(flush) })
         return yield* child.fork(sale)
       },
       async () => {
@@ -199,8 +199,8 @@ it('transfers earlier cleanup exactly once when cancellation interrupts the sear
   const result = await scoped(parent.signal, async function* (s) {
     return yield* s.forkFirst([
       sale,
-      async function* (child) {
-        yield* child.acquire(() => 2, { release: () => left(flush) })
+      async function* () {
+        yield* acquire(() => 2, { release: () => left(flush) })
         await new Promise<void>((resolve) => setImmediate(resolve))
         parent.abort('stop')
         return 2
@@ -226,8 +226,8 @@ it('distinguishes selecting one outcome from owning a group during retry', async
           await written.promise
           return left(busy)
         }
-        async function* write(child: ScopeSignal) {
-          yield* child.acquire(() => 1, { release: () => left(flush) })
+        async function* write() {
+          yield* acquire(() => 1, { release: () => left(flush) })
           writes++
           written.resolve()
         }

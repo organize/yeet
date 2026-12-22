@@ -1,6 +1,8 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
+  spawn,
   attempt,
   collect,
   either,
@@ -13,7 +15,6 @@ import {
   type Either,
   type Exit,
   type Rejected,
-  type ScopeSignal,
 } from './index.ts'
 
 function ticket(events: string[], name = 'ticket') {
@@ -48,9 +49,9 @@ it('delegation borrows a block, returning a handle lets a closed value escape', 
 it('the same child sees a different lifetime with block and scope ownership', async () => {
   for (const owner of ['block', 'scope'] as const) {
     const events: string[] = []
-    const result = await scoped(async function* (s) {
+    const result = await scoped(async function* () {
       async function* start(t: ReturnType<typeof ticket>) {
-        yield* s.spawn(async (child) => {
+        yield* spawn(async (child) => {
           await new Promise<void>((resolve) =>
             child.addEventListener('abort', () => resolve(), { once: true }),
           )
@@ -62,7 +63,7 @@ it('the same child sees a different lifetime with block and scope ownership', as
         await using t = ticket(events)
         yield* start(t)
       } else {
-        const t = yield* s.acquire(() => ticket(events))
+        const t = yield* acquire(() => ticket(events))
         yield* start(t)
       }
       return yield* left('stop')
@@ -80,18 +81,18 @@ it('moves a partially built graph only when the owner accepts the handoff', asyn
   for (const mode of ['fail', 'cancel', 'commit'] as const) {
     const events: string[] = []
     const parent = new AbortController()
-    async function* assemble(s: ScopeSignal) {
+    async function* assemble() {
       await using stage = new AsyncDisposableStack()
       const a = stage.use(ticket(events, 'a'))
       if (mode === 'fail') return yield* left('offline')
       stage.use(ticket(events, 'b'))
       if (mode === 'cancel') parent.abort('stop')
-      yield* s.acquire(() => stage.move())
+      yield* acquire(() => stage.move())
       events.push(`moved ${stage.disposed}`)
       return a
     }
-    const result = await scoped(parent.signal, async function* (s) {
-      const t = yield* assemble(s)
+    const result = await scoped(parent.signal, async function* () {
+      const t = yield* assemble()
       events.push(`use ${t.read()}`)
       return t.read()
     })
@@ -116,8 +117,8 @@ it('can let a scope own a suspended async generator with lexical disposables', a
     yield t
     events.push('resumed')
   }
-  const result = await scoped(async function* (s) {
-    const cursor = yield* s.acquire(booth)
+  const result = await scoped(async function* () {
+    const cursor = yield* acquire(booth)
     const step = await cursor.next()
     if (step.done) return yield* left('missing')
     events.push(step.value.read())
@@ -176,8 +177,8 @@ it('distinguishes a published failure from a pending return when disposal throws
 
 it('two registrations of one disposable really do close it twice', async () => {
   const events: string[] = []
-  const result = await scoped(async function* (s) {
-    await using t = yield* s.acquire(resource(() => ticket(events)))
+  const result = await scoped(async function* () {
+    await using t = yield* acquire(resource(() => ticket(events)))
     return t.read()
   })
   expect(result).toEqual(right('ticket'))
@@ -214,21 +215,21 @@ it('bare yield publishes an item, yield* can consume it without publishing anyth
 
 it('a native stack moves disposers but cannot propagate their returned Left', async () => {
   const events: string[] = []
-  const result = await scoped(async function* (s) {
+  const result = await scoped(async function* () {
     await using stage = new AsyncDisposableStack()
     // @ts-expect-error native disposal has no channel for a returned failure
     stage.defer(() => {
       events.push('flush')
       return left('jam')
     })
-    yield* s.acquire(() => stage.move())
+    yield* acquire(() => stage.move())
     return 42
   })
   expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
   expect(events).toEqual(['flush'])
   expect(result).toEqual(right(42))
-  const typed = await scoped(async function* (s) {
-    return yield* s.acquire(() => 42, { release: () => left('jam') })
+  const typed = await scoped(async function* () {
+    return yield* acquire(() => 42, { release: () => left('jam') })
   })
   expectTypeOf(typed).toEqualTypeOf<Exit<never, 42, unknown, unknown, 'jam'>>()
   expect(typed).toEqual(left('jam'))

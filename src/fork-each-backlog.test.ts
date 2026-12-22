@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { it } from 'vitest'
 
-import { attempt, left, right, scoped } from './index.ts'
+import { acquire, attempt, left, right, scoped } from './index.ts'
 
 // The baggage carousel has a 100-bag shift. Oversized luggage goes first.
 // A passenger has checked in the carousel itself.
@@ -37,7 +37,7 @@ async function dispatch(mode: 'shift' | 'stop' | 'jam') {
   ).take(100)
 
   const outcome = await scoped(async function* (signal) {
-    const belt = yield* signal.acquire(
+    const belt = yield* acquire(
       () => tickets,
       (active) => {
         assert.equal(active.size, 0)
@@ -53,7 +53,7 @@ async function dispatch(mode: 'shift' | 'stop' | 'jam') {
           () => left({ _tag: 'FlightNotFound', id }),
           () => right({ id, gate: 'Lost property' }),
         ])
-        const ticket = yield* worker.acquire(
+        const ticket = yield* acquire(
           () => {
             belt.add(route.id)
             peak = Math.max(peak, belt.size)

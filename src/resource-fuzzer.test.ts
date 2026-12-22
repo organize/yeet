@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { rejected, suppressed, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
 import { type Either, left, right } from './either.ts'
+import { acquire } from './index.ts'
 import { mulberry32 } from './random.ts'
 import { resource } from './resource.ts'
 
@@ -27,7 +28,7 @@ type Scenario = {
   readonly cleanupErrors: readonly Error[]
 }
 
-describe('signal.acquire lifecycle fuzzer', () => {
+describe('acquire lifecycle fuzzer', () => {
   it.each([0, 1, 2])(
     'joins every disposer when aborted during release %i',
     async (boundary) => {
@@ -35,9 +36,9 @@ describe('signal.acquire lifecycle fuzzer', () => {
       const entered = Promise.withResolvers<void>()
       const resume = Promise.withResolvers<void>()
       const events: number[] = []
-      const outcome = scoped(controller.signal, async function* (signal) {
+      const outcome = scoped(controller.signal, async function* () {
         for (let id = 0; id < 3; id++) {
-          yield* signal.acquire(
+          yield* acquire(
             () => right(id),
             async (resource) => {
               if (resource === boundary) {
@@ -105,8 +106,8 @@ async function runScenario(
       }
       const handle =
         path === 'direct'
-          ? yield* signal.acquire(open, close)
-          : yield* signal.acquire(
+          ? yield* acquire(open, close)
+          : yield* acquire(
               resource(function* () {
                 return yield* resource(open, close)
               }),
@@ -118,8 +119,8 @@ async function runScenario(
     if (scenario.nested) {
       yield* await signal.fork(
         async (childSignal) =>
-          await scoped(childSignal, async function* (childScope) {
-            const child = yield* childScope.acquire(
+          await scoped(childSignal, async function* () {
+            const child = yield* acquire(
               () => right({ index: scenario.seed }),
               ({ index }) => {
                 events.push(`dispose child:${index}`)

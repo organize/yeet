@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import { createTrace } from './diagnostics.ts'
 import {
+  acquire,
   aborted,
   rejected,
   suppressed,
@@ -10,7 +11,6 @@ import {
   resource,
   scoped,
   type Exit,
-  type ScopeSignal,
   type Either,
 } from './index.ts'
 
@@ -67,17 +67,17 @@ it.each([
       const composed = resource(function* () {
         return yield* db
       })
-      const result = await scoped(trace.signal, async function* (s) {
-        const id = yield* acquire(s)
+      const result = await scoped(trace.signal, async function* () {
+        const id = yield* read()
         events.push(`use ${id}`)
         return id
       })
-      async function* acquire(s: ScopeSignal) {
+      async function* read() {
         switch (path) {
           case 'direct':
-            return yield* s.acquire(open, release)
+            return yield* acquire(open, release)
           case 'description':
-            return yield* s.acquire(db)
+            return yield* acquire(db)
           case 'delegated':
             return yield* db
           case 'async builder':
@@ -85,11 +85,11 @@ it.each([
               return yield* db
             })
           case 'composed':
-            return yield* s.acquire(composed)
+            return yield* acquire(composed)
           case 'shared':
-            return yield* s.acquire(db.shared())
+            return yield* acquire(db.shared())
           case 'parallel':
-            return (yield* s.acquire(resource([db])))[0]
+            return (yield* acquire(resource([db])))[0]
         }
       }
       expectTypeOf(result).toEqualTypeOf<
@@ -131,7 +131,7 @@ it.each(paths.filter((path) => path !== 'delegated'))(
     let opens = 0
     let closes = 0
     let nested: Promise<IteratorResult<unknown>> | undefined
-    const result = await scoped(async function* (s) {
+    const result = await scoped(async function* () {
       function open(): number {
         if (++opens === 1) nested = cursor[Symbol.asyncIterator]().next()
         return opens
@@ -152,9 +152,7 @@ it.each(paths.filter((path) => path !== 'delegated'))(
         shared: db.shared(),
       }
       const cursor =
-        path === 'direct'
-          ? s.acquire(open, close)
-          : s.acquire(descriptions[path])
+        path === 'direct' ? acquire(open, close) : acquire(descriptions[path])
       return yield* cursor
     })
     expect(result).toEqual(right(path === 'parallel' ? [1] : 1))
@@ -174,12 +172,12 @@ it.each(['return', 'throw'] as const)(
   async (stop) => {
     for (const direct of [true, false]) {
       let calls = 0
-      const result = await scoped(async function* (s) {
+      const result = await scoped(async function* () {
         const open = () => ++calls
         const close = () => {}
         const step = direct
-          ? s.acquire(open, close)
-          : s.acquire(resource(open, close))
+          ? acquire(open, close)
+          : acquire(resource(open, close))
         const cursor = step[Symbol.asyncIterator]()
         const read = cursor.next()
         const interrupted =
@@ -206,32 +204,32 @@ it.each([false, true])(
   'preserves release order across mixed registrations (traced %s)',
   async (traced) => {
     const events: string[] = []
-    const run = async function* (s: ScopeSignal) {
-      yield* s.acquire(
+    const run = async function* () {
+      yield* acquire(
         () => 1,
         async (id) => {
           await Promise.resolve()
           events.push(String(id))
         },
       )
-      yield* s.acquire(
+      yield* acquire(
         () => 2,
         (id) => {
           events.push(String(id))
         },
       )
-      yield* s.acquire(() => 3, {
+      yield* acquire(() => 3, {
         release: (id) => {
           events.push(String(id))
           return left(flush)
         },
       })
-      yield* s.acquire(() => ({
+      yield* acquire(() => ({
         [Symbol.dispose]() {
           events.push('4')
         },
       }))
-      yield* s.acquire(
+      yield* acquire(
         () => 5,
         (id) => {
           events.push(String(id))
@@ -254,15 +252,15 @@ it.each([false, true])(
   'joins every callback after throws and rejections (traced %s)',
   async (traced) => {
     const events: number[] = []
-    const run = async function* (s: ScopeSignal) {
-      yield* s.acquire(
+    const run = async function* () {
+      yield* acquire(
         () => 1,
         (id) => {
           events.push(id)
           throw 'first'
         },
       )
-      yield* s.acquire(
+      yield* acquire(
         () => 2,
         async (id) => {
           await Promise.resolve()
@@ -270,7 +268,7 @@ it.each([false, true])(
           throw 'second'
         },
       )
-      yield* s.acquire(
+      yield* acquire(
         () => 3,
         (id) => {
           events.push(id)

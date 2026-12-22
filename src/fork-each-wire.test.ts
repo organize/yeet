@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { expect, it } from 'vitest'
 import { z } from 'zod'
 
-import { scoped, left, right } from './index.ts'
+import { acquire, scoped, left, right } from './index.ts'
 import { exitSchema, parse } from './schema.ts'
 import { ndjson } from './stream.ts'
 
@@ -37,7 +37,7 @@ it('round trips a stopped batch with a sibling rollback defect after a recoverab
       async function* (row, child) {
         const claim = yield* row
         if (claim === 'gpu') {
-          yield* child.acquire(
+          yield* acquire(
             () => claim,
             () => {
               throw rollback

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { scoped } from './combinators.ts'
 import { type Either, isLeft, left } from './either.ts'
+import { acquire } from './index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -54,7 +55,7 @@ describe('scoped resource ordering', () => {
       let received = false
 
       const outcome = scoped(controller.signal, async function* (signal) {
-        const value = yield* signal.acquire(
+        const value = yield* acquire(
           // Return the controlled promise itself so its resolution sets the boundary.
           () => {
             started.resolve()
@@ -95,7 +96,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
   let started = 0
 
   const result = await scoped(async function* (signal) {
-    const connection = yield* signal.acquire(
+    const connection = yield* acquire(
       (): Connection => ({ poisoned: false }),
       (resource) => {
         resource.poisoned = true
@@ -108,7 +109,7 @@ async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
       { concurrency: workerCount },
       async (worker, child) =>
         await scoped(child, async function* (childScope) {
-          yield* childScope.acquire(
+          yield* acquire(
             () => worker,
             () => {
               events.push(`teardown worker:${worker}`)

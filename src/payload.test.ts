@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import { createTrace } from './diagnostics.ts'
 import {
+  acquire,
   aborted,
   attempt,
   capture,
@@ -61,12 +62,12 @@ it('delivers the resolved handle and releases the original payload through every
     expectTypeOf(value).toEqualTypeOf<42>()
     return { value }
   })
-  const result = await scoped(async function* (s) {
-    const one = yield* s.acquire(open, close)
-    const two = yield* s.acquire(db)
-    const three = yield* s.acquire(pair)
-    const [four, five] = yield* s.acquire(resource([db.shared(), db]))
-    const six = yield* s.acquire(resource.first([db]))
+  const result = await scoped(async function* () {
+    const one = yield* acquire(open, close)
+    const two = yield* acquire(db)
+    const three = yield* acquire(pair)
+    const [four, five] = yield* acquire(resource([db.shared(), db]))
+    const six = yield* acquire(resource.first([db]))
     return [one, two, three.value, four, five, six] as const
   })
   if (result._tag === 'Left') throw result.error
@@ -96,10 +97,10 @@ it.each(['direct', 'leaf', 'composed'] as const)(
       },
     }
     const leaf = resource(open, close)
-    const job = scoped(trace.signal, async function* (s) {
-      if (path === 'direct') yield* s.acquire(open, close)
+    const job = scoped(trace.signal, async function* () {
+      if (path === 'direct') yield* acquire(open, close)
       else
-        yield* s.acquire(
+        yield* acquire(
           path === 'leaf'
             ? leaf
             : resource(function* () {
@@ -139,13 +140,13 @@ it('observes stateful thenables once per open and once per eager attempt', async
   }
   const open = () => right(payload)
   const shared = attempt(Promise.resolve(open()))
-  const outcome = await scoped(async function* (s) {
+  const outcome = await scoped(async function* () {
     const a = yield* shared
     const b = yield* shared
-    const c = yield* s.acquire(open, (raw) => {
+    const c = yield* acquire(open, (raw) => {
       expect(raw).toBe(payload)
     })
-    const d = yield* s.acquire(
+    const d = yield* acquire(
       resource(open, (raw) => {
         expect(raw).toBe(payload)
       }),
@@ -194,8 +195,8 @@ it('registers cleanup before a throwing payload getter and traces one open', asy
       throw 'bad'
     },
   }
-  const result = await scoped(trace.signal, async function* (s) {
-    yield* s.acquire(
+  const result = await scoped(trace.signal, async function* () {
+    yield* acquire(
       () => right(raw),
       (value) => {
         expect(value).toBe(raw)
