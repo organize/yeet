@@ -183,7 +183,7 @@ Suppose a helper recovers a child's `Missing` by returning a guest account.
 If the child's connection also fails to close, the helper receives
 `Suppressed` with `Missing` in `error`. The `Missing` handler only matches
 a direct failure. Moving that helper into `spawn`, a `forkEach` worker or
-`resource.scoped` preserves this distinction in the inferred type. A new
+an async resource builder preserves this distinction in the inferred type. A new
 release in the enclosing scope can still fail with its own `Missing`.
 
 Delegate a fork promise with `yield*` to include its failures in the enclosing
@@ -366,10 +366,10 @@ for validating typed cleanup across a process boundary.
 
 ### Compose reusable resources
 
-For one-off work, use `yield* signal.acquire(open, close)` directly.
-An ordinary async generator taking a `ScopeSignal` can share several such
-steps. Use `resource` when you want to pass around a lazy description,
-combine it with another one and let the caller choose its lifetime.
+Use `yield* acquire(open, close)` for a single request. Use `resource` when you
+want a description you can reuse, share or race. Write `yield* database`
+wherever you need the handle. The same line works in a synchronous
+resource builder, an async builder and a scoped async generator.
 
 ```ts
 import { left, resource, right, scoped } from '@big-time/yeet'
@@ -392,8 +392,8 @@ const transaction = resource(function* () {
   })
 })
 
-const posted = await scoped(async function* (owner) {
-  const tx = yield* owner.acquire(transaction)
+const posted = await scoped(async function* () {
+  const tx = yield* transaction
   events.push(tx.name)
   return 42
 })
@@ -409,8 +409,10 @@ the database still closes. If the body fails too, the release follows the
 A disposable factory can return a `Disposable`, an `AsyncDisposable` or
 an outcome containing one, directly or through a promise. It receives
 the owning signal and runs only on acquisition. The scope prefers
-`Symbol.asyncDispose` when both methods exist. A synchronous generator
-is a builder. Wrap it in `right(iterator)` to acquire the iterator as data.
+`Symbol.asyncDispose` when both methods exist. A factory returning a generator directly, synchronous or async, describes
+a builder. To acquire the generator itself as a disposable reader, write
+`resource(() => right(rows()))`. This matters when migrating from 0.14,
+where a directly returned async generator was treated as a disposable.
 
 The transaction description uses a synchronous generator. Its open and release callbacks
 can be async. Delegate descriptions or synchronous `Either` checks with
@@ -454,20 +456,20 @@ Sequential `either` and generator callbacks in `consume` reject helpers
 that delegate `acquire` or `spawn`. Use a scoped `for await` loop when
 processing items needs the surrounding owner.
 
-For a reusable description with a background task, use `resource.scoped`.
+For a reusable description with a background task, pass an async generator to `resource`.
 The builder runs on acquisition. Its caller owns both the lease and the
 monitor. Returning from the builder leaves them alive.
 
 ```ts
 function press(watch: (s: ScopeSignal) => Promise<Either<'Expired', void>>) {
-  return resource.scoped(async function* () {
+  return resource(async function* () {
     yield* spawn(watch)
     return yield* openLease()
   })
 }
 ```
 
-Use `yield* s.acquire(press(watch))` like any other description.
+Use `yield* press(watch)` like any other description.
 A direct owner can see `Expired` and `Jammed`. When the press competes
 in [a search](#keep-the-first-working-connection), the winning monitor
 can interrupt the parent with `Rejected` carrying `Expired`.
@@ -475,8 +477,9 @@ The [evening paper](../examples/nightmare-press.mts) exercises both
 expiry and a jam during the losing release.
 
 An ordinary `resource(function* () { … })` remains the small choice for
-delegating descriptions. With `resource.scoped`, use `yield* acquire(description)`
-for dependencies. The driver tracks each shared builder's dependencies
+delegating descriptions. Use an async generator when you also need
+`await`, `spawn` or `acquire`. Replace `resource.scoped(build)` with
+`resource(build)`. The driver tracks each shared builder's dependencies
 across awaits, so two concurrent openings can detect a cycle even when
 both use the same signal.
 
@@ -513,8 +516,8 @@ function desk(name: string) {
 }
 
 const entrances = resource({ east: desk('east'), west: desk('west') })
-const tickets = await scoped(async function* (s) {
-  const { east, west } = yield* s.acquire(entrances)
+const tickets = await scoped(async function* () {
+  const { east, west } = yield* entrances
   return [east.print(), west.print()]
 })
 // tickets: Exit<never, number[]>
@@ -567,8 +570,8 @@ function replica(site: string) {
 }
 
 const database = resource.first([replica('east'), replica('west')]).shared()
-const report = await scoped(async function* (s) {
-  const db = yield* s.acquire(database)
+const report = await scoped(async function* () {
+  const db = yield* database
   return `${db.read()} (${live.size} open)`
 })
 // report: Exit<AllFailed<[ExitError, ExitError]>, string>

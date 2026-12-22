@@ -18,7 +18,7 @@ node examples/nightmare-korvatunturi.mts trace
 | Who            | Does what                                                   | With                                         |
 | -------------- | ----------------------------------------------------------- | -------------------------------------------- |
 | The North Pole | Opens the Book once, for both desks                         | `resource({ sleigh, archive })`, `.shared()` |
-| The stable     | Harnesses Rudolph and Comet, keeps whoever is ready first   | `resource.first`, `resource.scoped`, `spawn` |
+| The stable     | Harnesses Rudolph and Comet, keeps whoever is ready first   | `resource.first`, `resource`, `spawn`        |
 | Rudolph's nose | Stays lit for as long as his team is out                    | A monitor spawned beside the harness         |
 | The post       | Delivers one sack. One letter is smudged with gingerbread   | `ndjson`                                     |
 | The archivist  | Stamps every letter, two at most behind the workshop        | `broadcast` with `maxLag: 2`                 |
@@ -68,14 +68,16 @@ not wet glue. The deadline cancels the elf mid-wait, its generator unwinds
 and nobody puts the mittens anywhere.
 
 ```ts
-const toy: Toy =
-  grip === 'acquire'
-    ? yield *
-      attempt.acquire(
-        () => take(letter.toy),
-        (toy) => move(toy.name, 'bench', toy.wrapped ? 'shelf' : 'stock'),
-      )
-    : yield * take(letter.toy)
+function pick(name: string) {
+  if (grip === 'bare hands') return take(name)
+  return acquire(
+    () => take(name),
+    (toy) => move(name, 'bench', toy.wrapped ? 'shelf' : 'stock'),
+  )
+}
+
+// Inside the retry attempt
+const toy = yield * pick(letter.toy)
 ```
 
 Replay the same decisions with the toy acquired by the attempt. The log

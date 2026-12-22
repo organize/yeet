@@ -25,7 +25,7 @@ The stove can close itself, so both versions use the same object.
 
 ```ts
 await using _ = keeper === 'the block' ? stove() : undefined
-if (keeper === 'the sauna') yield * sauna.acquire(stove, { release: putOut })
+if (keeper === 'the sauna') yield * acquire(stove, { release: putOut })
 ```
 
 `await using` ties the fire to the generator's block. When Eero's whistle

@@ -326,7 +326,7 @@ function postWithReplicas(
 ) {
   const available = resource.first([replica(east), replica(west)])
   return scoped(parent, async function* (s) {
-    const ledger = yield* acquire(available)
+    const ledger = yield* available
     return yield* postClaims(s, ledger, claims)
   })
 }

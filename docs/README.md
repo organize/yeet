@@ -14,13 +14,13 @@ same claim into a [batch](../README.md#four-workers-one-ledger) or an
 another iterator. The iterator decides what it yields and what it returns.
 The runner decides what to do with a yielded step.
 
-| Where you are                           | What you delegate            | Who handles it                                                                                       |
-| --------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `either(function* …)`                   | `yield* approve(claim)`      | The runner returns the first failure. Success resumes the function with the amount.                  |
-| An async flow                           | `yield* parse(schema, row)`  | The runner waits for a Yeet outcome promise and propagates failure.                                  |
-| `resource(function* …)`                 | `yield* database`            | A later acquisition opens the dependency in its owner's scope. Building the description does no I/O. |
-| `scoped(async function* (s) …)`         | `yield* s.acquire(database)` | This scope owns the handle and waits for children before releasing it.                               |
-| `consume(rows, { async *each(row) … })` | `yield* approve(row)`        | A failed step stops consumption. The next row waits for this callback to finish.                     |
+| Where you are                           | What you delegate           | Who handles it                                                                                       |
+| --------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `either(function* …)`                   | `yield* approve(claim)`     | The runner returns the first failure. Success resumes the function with the amount.                  |
+| An async flow                           | `yield* parse(schema, row)` | The runner waits for a Yeet outcome promise and propagates failure.                                  |
+| `resource(function* …)`                 | `yield* database`           | A later acquisition opens the dependency in its owner's scope. Building the description does no I/O. |
+| `scoped(async function* (s) …)`         | `yield* database`           | This scope owns the handle and waits for children before releasing it.                               |
+| `consume(rows, { async *each(row) … })` | `yield* approve(row)`       | A failed step stops consumption. The next row waits for this callback to finish.                     |
 
 Use `await parse(schema, row)` to **inspect** the outcome here. Use
 `yield* parse(schema, row)` to **propagate** it. A third-party
@@ -91,7 +91,7 @@ const ledger = resource(() => ({
 
 function importClaims(parent: AbortSignal, destination = ledger) {
   return scoped(parent, async function* (s) {
-    const db = yield* s.acquire(destination)
+    const db = yield* destination
     yield* consume(rows(), {
       signal: s,
       async *each(row) {

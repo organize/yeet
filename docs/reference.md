@@ -145,6 +145,11 @@ promises and thunks and continues observing later jobs after a defect.
 
 ## Concurrency
 
+Delegate a reusable resource with `yield* description`. Each delegation
+creates a fresh request. The explicit `yield* acquire(description)` also
+works. The scope running the generator owns the resource. The same rule
+applies to the aliases `signal.acquire` and `signal.spawn`.
+
 Tasks passed to `fork`, `spawn`, the fork groups and `forkEach` can return
 an outcome synchronously or asynchronously. They can also be async
 generators. [Delegate steps in a child scope](concurrency.md#scoped-forks).
@@ -166,13 +171,13 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `resource.first([a, b])`                               | [Keep the first successful resource](concurrency.md#keep-the-first-working-connection) and release the others           |
 | `description.shared()`                                 | Share one in-flight acquisition, value and release per owning scope                                                     |
 | `resource(function* () { … })`                         | [Compose dependent acquisitions](concurrency.md#compose-reusable-resources) and synchronous guards                      |
-| `resource.scoped(async function* (owner) { … })`       | [Start scoped work during acquisition](concurrency.md#keep-the-owner-visible) and retain it with the owner              |
-| `yield* signal.acquire(open, close)`                   | [Open a resource and register cleanup](concurrency.md#scoped-resources) before delivering its value                     |
-| `yield* signal.acquire(description)`                   | Open in the current scope or reuse its shared instance                                                                  |
+| `resource(async function* () { … })`                   | [Start scoped work during acquisition](concurrency.md#keep-the-owner-visible) and retain it with the owner              |
+| `yield* acquire(open, close)`                          | [Open a resource and register cleanup](concurrency.md#scoped-resources) before delivering its value                     |
+| `yield* description`                                   | Open in the current scope or reuse its shared instance                                                                  |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
 | `collect(inputs)`                                      | Run independent inputs concurrently and partition all outcomes                                                          |
 | `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield*`                                             |
-| `yield* signal.spawn(task)`                            | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
+| `yield* spawn(task)`                                   | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                                | Run signal-aware child tasks and cancel siblings on first failure                                                       |
 | `signal.forkFirst(tasks)`                              | Return the first child `Right` or `AllFailed` with an ordered error tuple                                               |
 | `signal.forkRace(tasks)`                               | Return the first child outcome and abort losing tasks                                                                   |

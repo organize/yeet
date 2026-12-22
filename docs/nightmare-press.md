@@ -30,12 +30,34 @@ These are the times in the **minimized** run. The original receipt delay
 was 1 ms. The scheduler shrinks it to zero. The duplicate survives even
 when the job finishes comfortably inside the 7 ms deadline.
 
+## Keep the watcher with the lease
+
+Each press starts its watcher before the lease finishes opening. Here is
+the ownership part with the clock and the incident log left out.
+
+```ts
+import { acquire, resource, spawn } from '@big-time/yeet'
+
+function pressAt(site: string) {
+  return resource(async function* () {
+    yield* spawn((child) => watch(site, child))
+    return yield* acquire(() => open(site), { release: close })
+  })
+}
+
+const presses = resource.first([pressAt('east'), pressAt('west')])
+```
+
+An ordinary async generator can start a watcher and open a lease.
+Wrapping it in `resource` lets the two branches compete. The winning
+watcher stays with its lease until the attempt closes.
+
 ## Change one key
 
 ```ts
 const lease = resource.first([press('east'), press('west')])
-async function* publicationKey(attempt: ScopeSignal) {
-  const id = yield* attempt.acquire(lease)
+async function* publicationKey() {
+  const id = yield* lease
   return key === 'lease' ? id : 'evening'
 }
 ```

@@ -144,11 +144,14 @@ the loop aborts and joins readers before returning.
 
 Use `resource(open, close)` or `resource(open, { release })` for a lazy
 description. Compose with `resource(function* () { const db = yield* database; return yield* transaction(db) })`.
-Delegate with `yield* signal.acquire(description)`. Each use opens fresh resources.
+Delegate with `yield* description` in a scope or another resource builder.
+Each use opens fresh resources unless the description is shared.
+A generator returned directly is a builder. Use `resource(() => right(rows()))`
+for a disposable generator that should be delivered as data.
 
-For a description with a monitor use `resource.scoped(async function* (owner) {
-  yield* owner.spawn(watch)
-  return yield* owner.acquire(open, close)
+For a description with a monitor use `resource(async function* () {
+  yield* spawn(watch)
+  return yield* acquire(open, close)
 })`. The acquiring scope owns the work. Delegate scoped helpers directly.
 Sequential `either` and generator callbacks in `consume` cannot own
 `acquire` or `spawn`. To observe cleanup locally, return data from a fork

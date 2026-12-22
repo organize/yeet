@@ -187,18 +187,18 @@ ${edition('const press = resource.first')}
 assert.ok(resultsAPI.isRight(edition) && ['east/evening','west/evening'].includes(edition.value))
 `,
   monitoredPress: `
-const { resource } = y
+const watched = new Set<string>()
 const live = new Set<string>()
-function open(site: string) { live.add(site); return site }
+function open(site: string) { assert.ok(watched.has(site)); live.add(site); return site }
 function close(site: string) { assert.ok(live.delete(site)); return y.right(undefined) }
 function watch(site: string, child: AbortSignal) {
   child.throwIfAborted()
-  assert.ok(live.has(site))
+  watched.add(site)
   return y.right(undefined)
 }
-${edition('function pressAt')}
-const result = await y.scoped(async function* (s) {
-  const site = yield* s.acquire(presses)
+${snippets('docs/nightmare-press.md')('function pressAt')}
+const result = await y.scoped(async function* () {
+  const site = yield* presses
   assert.deepEqual([...live],[site])
   return site
 })
@@ -456,8 +456,8 @@ ${concurrency('async function* openLease')}
 ${concurrency('function press(watch')}
 assert.deepEqual(result, y.left({_tag:'Jammed'}))
 const lease = press(async () => y.right(undefined))
-const opened = await scoped(async function* (s) {
-  return yield* s.acquire(lease)
+const opened = await scoped(async function* () {
+  return yield* lease
 })
 type Jam = {readonly _tag: 'Jammed'}
 type LeaseExit = Check<Same<typeof opened, Exit<'Expired' | Jam, 'east', unknown, unknown, Jam>>>
