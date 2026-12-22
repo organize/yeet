@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 
 import { createTrace, formatTrace, named, explain } from '../src/diagnostics.ts'
-import { deadline, left, retry, right, type ScopeSignal } from '../src/index.ts'
+import {
+  acquire,
+  deadline,
+  left,
+  retry,
+  right,
+  type ScopeSignal,
+} from '../src/index.ts'
 import { untilAborted } from './until-aborted.mts'
 
 // The Office of Premature Congratulations
@@ -43,21 +50,24 @@ async function shift(recount: Route | undefined, traced: boolean) {
   const stuck =
     routes[(routes.indexOf(recount ?? 'Harbour') + 1) % routes.length]!
 
+  function mailbag(route: Route) {
+    return acquire(
+      named(`${route} sack`, () => new Set<string>()),
+      async (letters) => {
+        returned.push(route)
+        if (returned.length === routes.length) unloading.resolve()
+        if (recount && route === stuck) {
+          await unjam.promise
+        }
+        for (const letter of letters) recovered.add(letter)
+        if (recount && route === stuck) return Promise.reject('Bent crowbar')
+      },
+    )
+  }
+
   function dispatch(route: Route) {
     return async function* (crew: ScopeSignal) {
-      const sack = yield* crew.acquire(
-        named(`${route} sack`, () => right(new Set<string>())),
-        async (letters) => {
-          returned.push(route)
-          if (returned.length === routes.length) unloading.resolve()
-          if (recount && route === stuck) {
-            await unjam.promise
-          }
-          for (const letter of letters) recovered.add(letter)
-          if (recount && route === stuck) return Promise.reject('Bent crowbar')
-        },
-      )
-
+      const sack = yield* mailbag(route)
       for await (const { result } of crew.forkEach(
         addresses,
         { concurrency: 3 },

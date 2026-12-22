@@ -7,8 +7,9 @@ import type {
   DisposableResult,
   ScopeSignal,
   ScopedResource,
+  ScopedError,
 } from './async.ts'
-import type { Delegation, PlainReturn, ScopedStep } from './iteration.ts'
+import type { Delegation, PlainReturn, ScopedStep, Owned } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft } from './async.ts'
@@ -23,6 +24,7 @@ import { pendingValue } from './outcome-promise.ts'
 import {
   type Leaf,
   Acquisition,
+  acquire,
   driveBuilder,
   failedAcquisition,
   type Started,
@@ -47,18 +49,23 @@ type Errors<S> = S extends Open<infer E, any> ? E : DirectError<S>
 type Releases<S> = S extends Open<any, infer R> ? R : never
 
 export type Builder<E, A, R> = Generator<Step<E, R>, A | Either<E, A>, unknown>
+type AsyncBuilder = AsyncGenerator<ScopedStep, unknown, unknown>
 type Build<E, A, R> = (
   owner: ScopeSignal,
-) => Builder<E, A, R> | DisposableResult | PromiseLike<DisposableResult>
+) =>
+  | Builder<E, A, R>
+  | AsyncBuilder
+  | DisposableResult
+  | PromiseLike<DisposableResult>
 
-// Synchronous generators are builders even on runtimes where generators
-// implement Disposable. Wrap a generator in right() to acquire it as data.
+// Generators are builders even on runtimes where they implement disposal.
+// Wrap a generator in right() to acquire it as data.
 function isBuilder<E, A, R>(
   value: ReturnType<Build<E, A, R>>,
-): value is Builder<E, A, R> {
+): value is Builder<E, A, R> | AsyncBuilder {
   return (
-    Symbol.iterator in value &&
     'next' in value &&
+    (Symbol.iterator in value || Symbol.asyncIterator in value) &&
     'throw' in value &&
     'return' in value
   )
@@ -67,7 +74,7 @@ function isBuilder<E, A, R>(
 function start<E, A, R>(
   factory: Build<E, A, R>,
   owner: ScopeSignal,
-): Builder<E, A, R> | Started {
+): Builder<E, A, R> | AsyncBuilder | Started {
   try {
     const value = factory(owner)
     return isBuilder(value) ? value : { open: factory, pending: value }
@@ -104,7 +111,7 @@ class LeafIterator<E, A, R> implements Iterator<Open<E, R> | Leaf, A, unknown> {
 
 /**
  * A lazy description of how to open a value and release it. Create one with
- * `resource` and delegate it inside a resource builder or pass it to `s.acquire`.
+ * `resource` and delegate it in a resource builder or directly inside a scope.
  *
  * @typeParam E - Opening failures.
  * @typeParam A - Value delivered to the owner.
@@ -112,9 +119,9 @@ class LeafIterator<E, A, R> implements Iterator<Open<E, R> | Leaf, A, unknown> {
  *
  * @example
  * ```ts
- * await scoped(async function* (s) {
- *   const lease = resource(() => new DisposableStack())
- *   const stack = yield* s.acquire(lease)
+ * const lease = resource(() => new DisposableStack())
+ * await scoped(async function* () {
+ *   const stack = yield* lease
  * })
  * ```
  */
@@ -130,10 +137,10 @@ export class Resource<out E, out A, out R = never> {
    *
    * @example
    * ```ts
-   * await scoped(async function* (s) {
+   * await scoped(async function* () {
    *   const common = resource(() => new DisposableStack()).shared()
    *   const pair = resource({ reader: common, writer: common })
-   *   const { reader, writer } = yield* s.acquire(pair)
+   *   const { reader, writer } = yield* pair
    *   console.log(reader === writer) // true
    * })
    * ```
@@ -160,6 +167,24 @@ export class Resource<out E, out A, out R = never> {
       : new LeafIterator(this.#source)
   }
 
+  /**
+   * Open in the scope running this generator. Each delegation gets a
+   * fresh request, including when multiple callers share a description.
+   *
+   * @example
+   * ```ts
+   * const lease = resource(() => new DisposableStack())
+   * await scoped(async function* () {
+   *   const stack = yield* lease
+   *   return stack.disposed
+   * })
+   * ```
+   */
+  [Symbol.asyncIterator](): Delegation &
+    AsyncIterator<Owned<ScopedError<E, R>>, A, unknown> {
+    return acquire(this)[Symbol.asyncIterator]()
+  }
+
   // Resolve a description only on first pull. Internal branches don't need
   // a public iterator, and a builder already owns its own suspension point.
   static begin(
@@ -171,7 +196,10 @@ export class Resource<out E, out A, out R = never> {
     const source = description.#source
     const input =
       typeof source === 'function' ? start(source, scope.signal) : source
-    if ('next' in input) return driveBuilder(scope, input, parent)
+    if ('next' in input)
+      return Symbol.asyncIterator in input
+        ? driveAsyncBuilder(scope, input, parent)
+        : driveBuilder(scope, input, parent)
     if ('open' in input) return input
     return input.acquire(scope, parent)
   }
@@ -215,10 +243,20 @@ function* compose<E, A, R>(
 ): Generator<Step<E, R>, A, unknown> {
   const iterator = start(build, (yield ownerSignal) as ScopeSignal)
   if (!('next' in iterator)) return (yield iterator) as A
+  if (Symbol.asyncIterator in iterator)
+    return (yield nestedBuilder<E, R>(iterator)) as A
   let value = yield* iterator
   if (isEither(value)) value = yield* value
   const pending = pendingValue(value)
   return pending ? ((yield resolveBuilder(pending)) as A) : value
+}
+
+// Only crossing from a sync builder to an async one needs a handoff.
+// Keep the closure out of ordinary synchronous delegation.
+function nestedBuilder<E, R>(iterator: AsyncBuilder): Open<E, R> {
+  return {
+    acquire: (owner, parent) => driveAsyncBuilder(owner, iterator, parent),
+  }
 }
 
 // A nested synchronous builder has no await of its own. Only a
@@ -365,6 +403,26 @@ export function resource<S extends Step<any, any>, A>(
   build: (signal: ScopeSignal) => Generator<S, A, unknown> & PlainReturn<A>,
 ): Resource<Errors<S>, Awaited<A>, Releases<S>>
 /**
+ * Build a resource with asynchronous steps owned by the acquiring scope.
+ * A spawned child can still fail the owner after the builder returns.
+ *
+ * @param build - Async generator receiving the owner. Delegate acquisition and spawn here.
+ *
+ * @example
+ * ```ts
+ * const connection = resource(async function* () {
+ *   const socket = yield* acquire(() => new DisposableStack())
+ *   yield* spawn(() => right("ready"))
+ *   return socket
+ * })
+ * ```
+ */
+export function resource<Eff extends ScopedStep, A>(
+  build: (
+    owner: ScopeSignal,
+  ) => AsyncGenerator<Eff, A, unknown> & PlainReturn<A>,
+): ScopedResource<DirectError<Eff>, A>
+/**
  * Describe a native disposable. The owner calls its async or synchronous
  * disposal method when the scope closes.
  *
@@ -376,7 +434,9 @@ export function resource<S extends Step<any, any>, A>(
  * ```
  */
 export function resource<const T extends DisposableResult>(
-  factory: (signal: ScopeSignal) => Exclude<T, Generator> | PromiseLike<T>,
+  factory: (
+    signal: ScopeSignal,
+  ) => Exclude<T, Generator | AsyncGenerator> | PromiseLike<T>,
 ): Resource<AcquisitionError<T>, DelegatedValue<Awaited<T>>>
 /**
  * Open independent dependencies concurrently under one owner. Success
@@ -449,32 +509,4 @@ export function resource(
       ? (open as Build<unknown, unknown, unknown>)
       : { open: open as (signal: ScopeSignal) => unknown, close },
   )
-}
-
-/**
- * Build a resource with asynchronous steps owned by the acquiring scope.
- * A spawned child can still fail the owner after the builder returns.
- *
- * @param build - Async generator receiving the owner. Delegate acquisition and spawn here.
- *
- * @example
- * ```ts
- * const connection = resource.scoped(async function* (owner) {
- *   const socket = yield* owner.acquire(() => new DisposableStack())
- *   yield* owner.spawn(() => right("ready"))
- *   return socket
- * })
- * ```
- */
-export function scopedResource<Eff extends ScopedStep, A>(
-  build: (
-    owner: ScopeSignal,
-  ) => AsyncGenerator<Eff, A, unknown> & PlainReturn<A>,
-): ScopedResource<DirectError<Eff>, A>
-export function scopedResource(
-  build: (owner: ScopeSignal) => AsyncGenerator<ScopedStep, unknown, unknown>,
-): Description {
-  return new Resource<unknown, unknown, unknown>({
-    acquire: (owner, parent) => driveAsyncBuilder(owner, build, parent),
-  })
 }

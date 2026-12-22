@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { z } from 'zod'
 
 import {
+  acquire,
+  spawn,
   deadline,
   ensure,
   left,
@@ -138,15 +140,15 @@ function night(grip: Grip) {
     // lit, so a monitor runs beside the harness for as long as the team is
     // out. In fog the nose dims before the last buckle is done.
     function team(name: string, buckles: number, nose: boolean) {
-      return resource.scoped(async function* (owner) {
+      return resource(async function* () {
         if (nose)
-          yield* owner.spawn(async (watch) => {
+          yield* spawn(async (watch) => {
             await sleep(incident === 'fog' ? tick : noseLight, watch)
             if (watch.aborted) return right(undefined)
             say(`${name}'s nose dims`)
             return left({ _tag: 'NoseDimmed' as const })
           })
-        return yield* owner.acquire(
+        return yield* acquire(
           async (s) => {
             say(`harness ${name}`)
             harnessed.add(name)
@@ -194,9 +196,10 @@ function night(grip: Grip) {
     }
 
     const result = await scoped(signal, async function* (northPole) {
-      const { sleigh, archive } = yield* northPole.acquire(
-        resource({ sleigh: sleighDesk, archive: archiveDesk }),
-      )
+      const { sleigh, archive } = yield* resource({
+        sleigh: sleighDesk,
+        archive: archiveDesk,
+      })
       flying = true
       say(`${sleigh.harness} waits at the door`)
 
@@ -205,6 +208,19 @@ function night(grip: Grip) {
           return left({ _tag: 'OutOfStock' as const, toy })
         move(toy, 'stock', 'bench')
         return right({ name: toy, wrapped: false })
+      }
+
+      // The elf delegates the same step either way. Only the careful
+      // version gives the attempt responsibility for an unfinished toy.
+      function pick(name: string) {
+        if (grip === 'bare hands') return take(name)
+        return acquire(
+          () => take(name),
+          (toy) => {
+            move(name, 'bench', toy.wrapped ? 'shelf' : 'stock')
+            if (!toy.wrapped) say(`put the ${name} back in stock`)
+          },
+        )
       }
 
       // One elf, one letter.
@@ -228,17 +244,7 @@ function night(grip: Grip) {
         return yield* retry(
           { signal: bench, attempts: 2, on: ['GlueWet'], backoffMs: tick },
           async function* (attempt) {
-            const toy =
-              grip === 'acquire'
-                ? yield* attempt.acquire(
-                    () => take(letter.toy),
-                    (toy) => {
-                      move(toy.name, 'bench', toy.wrapped ? 'shelf' : 'stock')
-                      if (!toy.wrapped) say(`put the ${toy.name} back in stock`)
-                    },
-                  )
-                : yield* take(letter.toy)
-
+            const toy = yield* pick(letter.toy)
             await sleep(glueTime, attempt)
             attempt.throwIfAborted()
             if ((await choose('dry', 'wet')) === 'wet') {

@@ -1474,7 +1474,7 @@ either(function* () { return 1 })`
           return yield* job.join()
         })
         const opened = await scoped(async function* (s) {
-          return yield* s.acquire(resource.scoped(read))
+          return yield* s.acquire(resource(read))
         })
         return [events, direct, spawned, opened]
       }

@@ -345,10 +345,7 @@ async function* readGuest(s: import('@big-time/yeet').ScopeSignal) {
 
 const guests = await scoped(async function* (s) {
   const job = yield* s.spawn(readGuest)
-  return [
-    yield* job.join(),
-    yield* s.acquire(resource.scoped(readGuest)),
-  ] as const
+  return [yield* job.join(), yield* resource(readGuest)] as const
 })
 type GuestFailure = InferE<typeof guests>
 type MissingGuest = { _tag: 'Missing' }
@@ -393,8 +390,8 @@ const connection = resource(
   () => {},
 )
 const replica = resource.first([connection, connection]).shared()
-const connected = await scoped(async function* (owner) {
-  return yield* owner.acquire(replica)
+const connected = await scoped(async function* () {
+  return yield* replica
 })
 export type Connected = Check<Same<InferA<typeof connected>, number>>
 assert(isRight(connected) && connected.value === 42)
@@ -651,6 +648,12 @@ export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
   void s.broadcast(source, {}, { maxLag: 1 })
   // @ts-expect-error descriptions are not input sequences
   s.forkEach(file, { concurrency: 1 }, () => right(1))
+  // @ts-expect-error a delegated description is not an async stream
+  void consume(file, { each() {} })
+  // @ts-expect-error a sequential driver cannot open a description
+  void either(async function* () {
+    return yield* file
+  })
   // @ts-expect-error bytes must arrive in chunks
   void bytes(job)
 }
@@ -695,6 +698,12 @@ export function generatorReturns(s: import('@big-time/yeet').ScopeSignal) {
   void retry({ attempts: 1, on: [] }, task)
   // @ts-expect-error a builder returns only a successful value
   void resource(sync)
+  // @ts-expect-error an async builder must delegate its failures
+  void resource(task)
+  // @ts-expect-error a row generator must be wrapped as data
+  void resource(async function* () {
+    yield 42
+  })
   // @ts-expect-error a task generator delegates its failures
   void s.fork(task)
   // @ts-expect-error a monitor generator delegates its failures
@@ -797,11 +806,11 @@ export function ownershipChecks(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error a sequential consumer cannot join the monitor
   void consume(rows(), { each: monitor })
   // @ts-expect-error returning a live failure bypasses delegation
-  void resource.scoped(async function* (owner) {
+  void resource(async function* (owner) {
     yield* owner.spawn(() => left('Expired'))
     return left('Miss')
   })
-  const press = resource.scoped(async function* (owner) {
+  const press = resource(async function* (owner) {
     yield* owner.spawn(() => left('Expired'))
     return yield* owner.acquire(() => 1, { release: () => left('Jam') })
   })

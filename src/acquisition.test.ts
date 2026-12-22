@@ -20,6 +20,8 @@ const flush = { _tag: 'Flush' } as const
 const paths = [
   'direct',
   'description',
+  'delegated',
+  'async builder',
   'composed',
   'parallel',
   'shared',
@@ -76,6 +78,12 @@ it.each([
             return yield* s.acquire(open, release)
           case 'description':
             return yield* s.acquire(db)
+          case 'delegated':
+            return yield* db
+          case 'async builder':
+            return yield* resource(async function* () {
+              return yield* db
+            })
           case 'composed':
             return yield* s.acquire(composed)
           case 'shared':
@@ -117,7 +125,7 @@ it.each([
   },
 )
 
-it.each(paths)(
+it.each(paths.filter((path) => path !== 'delegated'))(
   'cannot start the same %s acquisition twice during its own factory',
   async (path) => {
     let opens = 0
@@ -134,6 +142,9 @@ it.each(paths)(
       const db = resource(open, close)
       const descriptions = {
         description: db,
+        'async builder': resource(async function* () {
+          return yield* db
+        }),
         composed: resource(function* () {
           return yield* db
         }),

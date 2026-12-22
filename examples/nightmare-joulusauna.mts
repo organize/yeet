@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 
 import {
+  acquire,
+  spawn,
   deadline,
   left,
   match,
   recover,
   retry,
   right,
-  type ScopeSignal,
 } from '../src/index.ts'
 import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
 
@@ -79,8 +80,8 @@ function evening(keeper: Keeper) {
 
     // Birch from the north shed is sometimes damp. A wasted match costs
     // nothing, so try again. Each attempt starts with a clean hearth.
-    async function* light(sauna: ScopeSignal) {
-      return yield* retry(
+    function light(sauna: AbortSignal) {
+      return retry(
         { signal: sauna, attempts: 3, on: ['WetWood'], backoffMs: strike },
         async function* (hearth) {
           await sleep(strike, hearth)
@@ -94,7 +95,7 @@ function evening(keeper: Keeper) {
 
     // Joulupukki takes the top bench and is in no hurry. He is not part of
     // any shift. Somebody will have to tell him when it is over.
-    async function joulupukki(corner: ScopeSignal) {
+    async function joulupukki(corner: AbortSignal) {
       bench.add('Joulupukki')
       say('Joulupukki takes the top bench')
       await sleep(longBath, corner)
@@ -107,7 +108,7 @@ function evening(keeper: Keeper) {
 
     // An elf sits for two minutes and leaves in one of three moods. Too hot
     // is fine: there is snow outside. Whistling is not fine.
-    async function* bathe(elf: string, seat: ScopeSignal) {
+    async function* bathe(elf: string, seat: AbortSignal) {
       bench.add(elf)
       try {
         await sleep(turn, seat)
@@ -137,10 +138,9 @@ function evening(keeper: Keeper) {
       // sauna closes, and the sauna closes after the last person in it,
       // whoever brought them in.
       await using _ = keeper === 'the block' ? stove() : undefined
-      if (keeper === 'the sauna')
-        yield* sauna.acquire(stove, { release: putOut })
+      if (keeper === 'the sauna') yield* acquire(stove, { release: putOut })
 
-      const santa = yield* sauna.spawn(joulupukki)
+      const santa = yield* spawn(joulupukki)
 
       // Three to a bench, in order of arrival. Whoever is too hot rolls in
       // the snow and counts as bathed. A whistle ends the evening for all.

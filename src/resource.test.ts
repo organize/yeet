@@ -428,3 +428,88 @@ it('keeps a manually pulled request separate from the shared handle', async () =
   expect(result).toEqual(right(1))
   expect(opened).toBe(1)
 })
+
+it('opens a description on each delegation and scopes sharing to each child', async () => {
+  let opened = 0
+  const released: number[] = []
+  const file = resource(
+    () => ++opened,
+    (id) => {
+      released.push(id)
+    },
+  )
+  const cache = file.shared()
+  const read = async function* () {
+    const first = yield* cache
+    await Promise.resolve()
+    expect(yield* cache).toBe(first)
+    return [first, yield* file, yield* file] as const
+  }
+  const result = await scoped(async function* (s) {
+    return yield* s.forkAll([read, read])
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Exit<
+      never,
+      [readonly [number, number, number], readonly [number, number, number]]
+    >
+  >()
+  if (result._tag === 'Left') throw result.error
+  expect(new Set(result.value.flat()).size).toBe(6)
+  expect(released.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6])
+})
+
+it.each([false, true])(
+  'preserves typed failures through nested sync and async builders (busy %s)',
+  async (refused) => {
+    const events: string[] = []
+    const file = resource(() => right(42 as const), {
+      release: () => {
+        events.push('close')
+        return left(flush)
+      },
+    })
+    const asyncLease = resource(async function* () {
+      const id = yield* file
+      expectTypeOf(id).toEqualTypeOf<42>()
+      if (await Promise.resolve(refused)) return yield* left(busy)
+      return id
+    })
+    const syncLease = resource(function* () {
+      return yield* asyncLease
+    })
+    const result = await scoped(async function* () {
+      return yield* resource(async function* () {
+        return yield* syncLease
+      })
+    })
+    expectTypeOf(result).toEqualTypeOf<
+      Exit<typeof busy, 42, unknown, unknown, typeof flush>
+    >()
+    expect(result).toEqual(
+      refused
+        ? left({ _tag: 'Suppressed', error: busy, suppressed: [flush] })
+        : left(flush),
+    )
+    expect(events).toEqual(['close'])
+  },
+)
+
+it('can acquire an async generator as disposable data without running it as a builder', async () => {
+  const events: string[] = []
+  async function* rows() {
+    try {
+      yield 42
+    } finally {
+      events.push('closed')
+    }
+  }
+  const source = resource(() => right(rows()))
+  const result = await scoped(async function* () {
+    const stream = yield* source
+    expectTypeOf(stream).toEqualTypeOf<ReturnType<typeof rows>>()
+    return (await stream.next()).value
+  })
+  expect(result).toEqual(right(42))
+  expect(events).toEqual(['closed'])
+})

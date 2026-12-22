@@ -5,6 +5,8 @@ import { setImmediate } from 'node:timers/promises'
 import { z } from 'zod'
 
 import {
+  acquire,
+  spawn,
   attempt,
   deadline,
   ensure,
@@ -227,10 +229,10 @@ function bankConnection(shift: Shift, id: string, attemptNumber: number) {
 
     assert.ok(shift.officeOpen)
     connections.opened.push(name)
-    return name
+    return { name, heldUntilAbort }
   }
 
-  async function release(handle: string) {
+  async function release() {
     if (
       incident &&
       (heldUntilAbort || opensAfterAbort) &&
@@ -240,7 +242,7 @@ function bankConnection(shift: Shift, id: string, attemptNumber: number) {
     }
 
     assert.ok(shift.officeOpen)
-    closed.push(handle)
+    closed.push(name)
 
     if (heldUntilAbort) {
       throw id === ticketIds.lostReceipt
@@ -249,7 +251,7 @@ function bankConnection(shift: Shift, id: string, attemptNumber: number) {
     }
   }
 
-  return { open, release, heldUntilAbort }
+  return acquire(open, release)
 }
 
 function pay(shift: Shift, ticket: Ticket, owner: AbortSignal) {
@@ -258,9 +260,12 @@ function pay(shift: Shift, ticket: Ticket, owner: AbortSignal) {
   return retry(
     { signal: owner, attempts: 3, on: ['ReceiptLost'] },
     async function* (signal) {
-      const connection = bankConnection(shift, ticket.id, ++attemptNumber)
-      const handle = yield* signal.acquire(connection.open, connection.release)
-      shift.connections.used.push(handle)
+      const connection = yield* bankConnection(
+        shift,
+        ticket.id,
+        ++attemptNumber,
+      )
+      shift.connections.used.push(connection.name)
 
       if (connection.heldUntilAbort) {
         reportReady(shift, ticket.id)
@@ -477,7 +482,7 @@ function runShift(shift: Shift) {
   return deadline(
     { ms: Temporal.Duration.from({ seconds: 5 }), signal: request.signal },
     async function* (signal) {
-      yield* signal.acquire(
+      yield* acquire(
         () => shift.books.journal,
         () => {
           shift.officeOpen = false
@@ -490,9 +495,7 @@ function runShift(shift: Shift) {
         const firstToClose = ticketId(incident.releaseOrder[0])
         shift.connections.releaseGates.get(firstToClose)!.resolve()
 
-        yield* signal.spawn((child) =>
-          watchHarbour(shift, child, incident.stop),
-        )
+        yield* spawn((child) => watchHarbour(shift, child, incident.stop))
       }
 
       return yield* signal.broadcast(

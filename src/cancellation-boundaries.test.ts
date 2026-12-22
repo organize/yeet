@@ -104,19 +104,19 @@ it.each([
             )
           case 'builder':
             return yield* s.acquire(
-              resource.scoped(async function* (owner) {
+              resource(async function* (owner) {
                 return yield* attempt(() => work(owner))
               }),
             )
           case 'nested acquisition':
             return yield* s.acquire(
-              resource.scoped(async function* (owner) {
+              resource(async function* (owner) {
                 return yield* owner.acquire(work, () => {})
               }),
             )
           case 'joined child':
             return yield* s.acquire(
-              resource.scoped(async function* (owner) {
+              resource(async function* (owner) {
                 return yield* owner.fork(work)
               }),
             )

@@ -171,7 +171,7 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
 // owner. Join the whole opening, including awaits outside acquire().
 export async function driveAsyncBuilder(
   owner: Scope,
-  build: (signal: ScopeSignal) => AsyncGenerator<ScopedStep, unknown, unknown>,
+  build: AsyncGenerator<ScopedStep, unknown, unknown>,
   parent?: Pending,
 ): Promise<IteratorResult<Left<any>, unknown>> {
   if (stopped(owner) || !owner.beginAcquisition()) return stoppedResult(owner)

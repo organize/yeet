@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 
-import { deadline, left, resource, retry, right } from '../src/index.ts'
+import {
+  acquire,
+  spawn,
+  deadline,
+  left,
+  resource,
+  retry,
+  right,
+} from '../src/index.ts'
 import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
 
 const pressTime = Temporal.Duration.from({ milliseconds: 7 })
@@ -28,9 +36,9 @@ function evening(key: 'lease' | 'edition') {
     let attempts = 0
 
     function press(name: string) {
-      return resource.scoped(async function* (owner) {
+      return resource(async function* () {
         const lease = `${name}-${attempts}`
-        yield* owner.spawn(async (child) => {
+        yield* spawn(async (child) => {
           await sleep(
             incident === 'expiry' || incident === 'both'
               ? shortLease
@@ -41,7 +49,7 @@ function evening(key: 'lease' | 'edition') {
           log(`expire ${lease}`)
           return left({ _tag: 'Expired', lease })
         })
-        return yield* owner.acquire(
+        return yield* acquire(
           async () => {
             live.add(lease)
             log(`open ${lease}`)
@@ -71,7 +79,7 @@ function evening(key: 'lease' | 'edition') {
           async function* (attempt) {
             assert.equal(live.size, 0)
             attempts++
-            const id = yield* attempt.acquire(lease)
+            const id = yield* lease
             assert.deepEqual([...live], [id])
             const token = key === 'lease' ? id : 'evening'
             log((sent.has(token) ? 'duplicate ignored ' : 'publish ') + id)

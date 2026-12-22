@@ -62,8 +62,7 @@ function museum(policy: 'separate' | 'shared' | 'reserved', jammed = false) {
     }
     const entrances = resource({ east: desk('east'), west: desk('west') })
     const result = await scoped(signal, async function* (s) {
-      const printers = yield* s.acquire(entrances)
-      const sales = yield* s.forkAll(printers)
+      const sales = yield* s.forkAll(yield* entrances)
       receipts.push(sales.east, sales.west)
       return sales
     })

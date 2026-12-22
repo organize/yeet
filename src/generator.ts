@@ -1,4 +1,4 @@
-import type { ScopedStep } from './iteration.ts'
+import type { Owned, ScopedStep } from './iteration.ts'
 
 import { rejected, suppressed, toRejectedLeft } from './async.ts'
 import { type Either, isEither, Left, right } from './either.ts'
@@ -15,14 +15,24 @@ type Completion = {
 }
 const sequential: Completion = { finish: finishEither, defect: toRejectedLeft }
 
+// Untyped callers can also delegate a sync resource, whose opening
+// instruction has no outcome tag. Never resume it without an owner.
+function sequentialFailure(step: Left<unknown> | Owned<unknown>) {
+  if (step._tag === 'Left') return step
+  return toRejectedLeft(
+    new TypeError('Delegate resources, acquire and spawn inside a scope'),
+  )
+}
+
 export function runSync<Eff extends Either<any, any>, Ret>(
   gen: Generator<Eff, Ret, unknown>,
   completion: Completion = sequential,
 ): Either<any, any> {
   let next = gen.next()
   while (!next.done) {
-    const eff = next.value
-    if (eff._tag === 'Left') {
+    const step = next.value
+    if (step._tag !== 'Right') {
+      const eff = sequentialFailure(step)
       let closed
       try {
         closed = gen.return(undefined as Ret)
@@ -35,7 +45,7 @@ export function runSync<Eff extends Either<any, any>, Ret>(
         ? completion.defect(suppressed(eff.error, failures))
         : eff
     }
-    next = gen.next(eff.value)
+    next = gen.next(step.value)
   }
   return completion.finish(next.value)
 }
@@ -47,12 +57,9 @@ export async function runAsync<Eff extends ScopedStep, Ret>(
   try {
     let next = await gen.next()
     while (!next.done) {
-      let eff: ScopedStep = next.value
-      if (eff._tag === 'Owned')
-        eff = toRejectedLeft(
-          new TypeError('Delegate acquire and spawn inside a scope'),
-        )
-      if (eff._tag === 'Left') {
+      const step: ScopedStep = next.value
+      if (step._tag !== 'Right') {
+        const eff = sequentialFailure(step)
         let closed
         try {
           closed = await gen.return(undefined as Ret)
@@ -65,7 +72,7 @@ export async function runAsync<Eff extends ScopedStep, Ret>(
           ? completion.defect(suppressed(eff.error, failures))
           : eff
       }
-      next = await gen.next(eff.value)
+      next = await gen.next(step.value)
     }
     return completion.finish(next.value)
   } catch (cause) {

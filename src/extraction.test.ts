@@ -96,16 +96,16 @@ const routes = {
       return group.account
     }),
   resource: ({ parent, read }) =>
-    scoped(parent.signal, async function* (s) {
-      return yield* s.acquire(resource.scoped(read))
+    scoped(parent.signal, async function* () {
+      return yield* resource(read)
     }),
   nested: ({ parent, read }) =>
-    scoped(parent.signal, async function* (s) {
-      const description = resource.scoped(read).shared()
+    scoped(parent.signal, async function* () {
+      const description = resource(read).shared()
       const nested = resource(function* () {
         return yield* description
       })
-      const { account } = yield* s.acquire(resource({ account: nested }))
+      const { account } = yield* resource({ account: nested })
       return account
     }),
 } satisfies Record<string, (f: ReturnType<typeof fixture>) => unknown>
@@ -152,7 +152,7 @@ it('keeps the same direct, primary and secondary tags at each boundary', () => {
 
 it('keeps a new release failure even when a child handled the same tag', async () => {
   const { read } = fixture('jam')
-  const lease = resource.scoped(async function* (s) {
+  const lease = resource(async function* (s) {
     const name = yield* read(s)
     return yield* s.acquire(() => name, { release: () => left(jam) })
   })
@@ -172,7 +172,7 @@ it('preserves recovered tags inside ordered failure reports', async () => {
     return yield* s.forkFirst([read])
   })
   const chosen = await scoped(async function* (s) {
-    return yield* s.acquire(resource.first([resource.scoped(read)]))
+    return yield* s.acquire(resource.first([resource(read)]))
   })
   expectTypeOf<
     Extract<InferE<typeof group>, AllFailed<readonly unknown[]>>

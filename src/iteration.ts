@@ -6,7 +6,9 @@ import type { Either, Left, Right } from './either.ts'
 declare const delegation: unique symbol
 export type Delegation = { readonly [delegation]?: true }
 type Sequence<T> = T & { readonly [delegation]?: never }
-export type AsyncSequence<T> = Sequence<AsyncIterable<T>>
+export type AsyncSequence<T> = Sequence<{
+  [Symbol.asyncIterator](): Sequence<AsyncIterator<T>>
+}>
 export type SyncSequence<T, R = unknown> = {
   [Symbol.iterator](): Sequence<Iterator<T, R>>
 }

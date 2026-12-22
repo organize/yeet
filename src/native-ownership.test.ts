@@ -233,3 +233,31 @@ it('a native stack moves disposers but cannot propagate their returned Left', as
   expectTypeOf(typed).toEqualTypeOf<Exit<never, 42, unknown, unknown, 'jam'>>()
   expect(typed).toEqual(left('jam'))
 })
+
+it('rejects unowned resource delegation before opening and unwinds either generator', async () => {
+  const events: string[] = []
+  const lease = resource(() => {
+    events.push('open')
+    return new DisposableStack()
+  })
+  // @ts-expect-error A synchronous resource builder needs an owner.
+  const sync = either(function* () {
+    try {
+      return yield* lease
+    } finally {
+      events.push('sync')
+    }
+  })
+  // @ts-expect-error An async delegation needs an owner too.
+  const asyncResult = either(async function* () {
+    try {
+      return yield* lease
+    } finally {
+      events.push('async')
+    }
+  })
+  for (const result of [sync, await Promise.resolve(asyncResult)]) {
+    expect(result).toEqual(left(rejected(expect.any(TypeError))))
+  }
+  expect(events).toEqual(['sync', 'async'])
+})

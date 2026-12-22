@@ -135,25 +135,25 @@ async function* shared(signal: ScopeSignal) {
   const [a, b] = yield* signal.acquire(sharedPair)
   return a + b
 }
-async function* composed(signal: ScopeSignal) {
-  return yield* signal.acquire(transaction)
+async function* composed() {
+  return yield* transaction
 }
 const sharedTransaction = transaction.shared()
 async function* sharedBuilder(signal: ScopeSignal) {
   return yield* signal.acquire(sharedTransaction)
 }
-const monitored = resource.scoped(async function* (owner) {
+const monitored = resource(async function* (owner) {
   yield* owner.spawn(success)
   return yield* owner.acquire(openTyped, typed)
 })
-async function* monitoredLease(signal: ScopeSignal) {
-  return yield* signal.acquire(monitored)
+async function* monitoredLease() {
+  return yield* monitored
 }
 const nestedTransaction = resource(function* () {
   return yield* transaction
 })
-async function* nested(signal: ScopeSignal) {
-  return yield* signal.acquire(nestedTransaction)
+async function* nested() {
+  return yield* nestedTransaction
 }
 async function* direct(signal: ScopeSignal) {
   const id = yield* signal.acquire(
@@ -241,8 +241,8 @@ const batch = resource(function* () {
   for (let i = 0; i < loopSize; i++) total += yield* single
   return total
 })
-async function* repeatedBuilder(signal: ScopeSignal) {
-  return yield* signal.acquire(batch)
+async function* repeatedBuilder() {
+  return yield* batch
 }
 for (const [name, body] of [
   ['lease-loop', repeated],

@@ -223,27 +223,25 @@ it('rejects owned requests in sequential runners before starting work', async ()
 it('retains a monitor and the typed release of a shared async builder', async () => {
   const events: string[] = []
   const gate = Promise.withResolvers<void>()
-  const lease = resource
-    .scoped(async function* (owner) {
-      yield* owner.spawn(async () => {
-        await gate.promise
-        events.push('expired')
-        return left(expired)
-      })
-      return yield* owner.acquire(
-        () => {
-          events.push('open')
-          return 42 as const
-        },
-        {
-          release: () => {
-            events.push('close')
-            return left(jam)
-          },
-        },
-      )
+  const lease = resource(async function* (owner) {
+    yield* owner.spawn(async () => {
+      await gate.promise
+      events.push('expired')
+      return left(expired)
     })
-    .shared()
+    return yield* owner.acquire(
+      () => {
+        events.push('open')
+        return 42 as const
+      },
+      {
+        release: () => {
+          events.push('close')
+          return left(jam)
+        },
+      },
+    )
+  }).shared()
   const nested = resource(function* () {
     return yield* lease
   })
@@ -264,18 +262,14 @@ it('retains a monitor and the typed release of a shared async builder', async ()
 })
 
 it('rejects a cycle across suspended shared builders', async () => {
-  const a: Resource<never, number> = resource
-    .scoped(async function* (s) {
-      await Promise.resolve()
-      return yield* s.acquire(b)
-    })
-    .shared()
-  const b: Resource<never, number> = resource
-    .scoped(async function* (s) {
-      await Promise.resolve()
-      return yield* s.acquire(a)
-    })
-    .shared()
+  const a: Resource<never, number> = resource(async function* (s) {
+    await Promise.resolve()
+    return yield* s.acquire(b)
+  }).shared()
+  const b: Resource<never, number> = resource(async function* (s) {
+    await Promise.resolve()
+    return yield* s.acquire(a)
+  }).shared()
   const result = await scoped(async function* (s) {
     return yield* s.acquire(resource([a, b]))
   })
@@ -289,7 +283,7 @@ it.each(['echo', 'defect', 'success'] as const)(
   async (mode) => {
     const parent = new AbortController()
     const release: string[] = []
-    const desc = resource.scoped(async function* (s) {
+    const desc = resource(async function* (s) {
       const lease = yield* s.acquire(
         () => 1,
         () => {
