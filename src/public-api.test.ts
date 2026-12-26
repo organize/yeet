@@ -80,14 +80,14 @@ it('keeps one exit envelope for mixed task forms and nested scopes', async () =>
   }
 
   const outcome = await deadline({ ms: 5000 }, async function* (scope) {
-    const single = await scope.fork(load)
+    const single = await scope.fork(load).join()
     expectTypeOf(single).toEqualTypeOf<Exit<Missing, 'user'>>()
     const tasks = [load, policy, () => right(true as const)] as const
-    const group = await scope.forkAll(tasks)
+    const group = await scope.forkAll(tasks).join()
     expectTypeOf(group).toEqualTypeOf<
       Exit<Missing | Denied, ['user', 42, true]>
     >()
-    const first = await scope.forkFirst(tasks)
+    const first = await scope.forkFirst(tasks).join()
     expectTypeOf(first).toEqualTypeOf<
       Exit<
         AllFailed<[ExitError<Missing>, ExitError<Denied>, ExitError<never>]>,
@@ -135,7 +135,7 @@ it('preserves explicitly typed tasks and ordinary outcome values', async () => {
     permission: 'read',
   })
   const result = await scoped(async function* (signal) {
-    const items = await signal.forkAll([read, () => right(nested)])
+    const items = await signal.forkAll([read, () => right(nested)]).join()
     expectTypeOf(items).toEqualTypeOf<Exit<Missing, [number, typeof nested]>>()
     return yield* items
   })
@@ -186,7 +186,7 @@ it('keeps detached signal methods bound to their original scope', async () => {
         events.push('released')
       },
     )
-    const [n] = yield* await forkAll([() => right(21)])
+    const [n] = yield* forkAll([() => right(21)])
     for await (const [, value] of select({
       extra: async function* () {
         yield 1
@@ -214,7 +214,7 @@ it('preserves native abort propagation and isolates lazily bound operations', as
       expect(child.fork).not.toBe(fork)
       expect(child.fork).toBe(child.fork)
       return right(1)
-    })
+    }).join()
     /* oxlint-enable typescript/unbound-method */
     yield* saved
     parent.abort(reason)

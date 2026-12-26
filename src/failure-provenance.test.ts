@@ -58,13 +58,13 @@ it('keeps release provenance through identity-preserving operations and local jo
           case 'deadline':
             return yield* deadline({ signal: s, ms: 60000 }, sale)
           case 'attempt':
-            return yield* attempt(s.fork(sale))
+            return yield* attempt(s.fork(sale).join())
           case 'capture':
-            return yield* capture(s.fork(sale))
+            return yield* capture(s.fork(sale).join())
           case 'recover':
-            return yield* recover(s.fork(sale), {})
+            return yield* recover(s.fork(sale).join(), {})
           case 'all':
-            return yield* all([s.fork(sale)])
+            return yield* all([s.fork(sale).join()])
           case 'either':
             return yield* either(async function* () {
               return yield* s.fork(sale)
@@ -231,7 +231,7 @@ it('distinguishes selecting one outcome from owning a group during retry', async
           writes++
           written.resolve()
         }
-        if (join === 'all') return yield* all([refuse(), s.fork(write)])
+        if (join === 'all') return yield* all([refuse(), s.fork(write).join()])
         return yield* s.forkAll([refuse, write])
       },
     )

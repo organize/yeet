@@ -198,7 +198,7 @@ it('joins earlier children when a later task getter fails', async () => {
     () => right(2),
   ]
   const result = await scoped(async function* (signal) {
-    const jobs = await signal.forkAll(unreadable(tasks, '1', 'launch'))
+    const jobs = await signal.forkAll(unreadable(tasks, '1', 'launch')).join()
     events.push('observed')
     return yield* jobs
   })
@@ -329,11 +329,11 @@ it('preserves one-sided wire and stream payloads', async () => {
 it('settles a group when reading the completed child outcome fails', async () => {
   const broken = () => unreadable(right(4), 'value', 'unreadable')
   const result = await scoped(async function* (signal) {
-    const first = await signal.forkFirst([broken])
+    const first = await signal.forkFirst([broken]).join()
     expect(first).toEqual(
       left({ _tag: 'AllFailed', errors: [rejected('unreadable')] }),
     )
-    return yield* await signal.forkAll([broken])
+    return yield* signal.forkAll([broken])
   })
   expect(result).toEqual(left(rejected('unreadable')))
 })

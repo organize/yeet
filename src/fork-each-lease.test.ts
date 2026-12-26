@@ -139,7 +139,7 @@ async function run(ending: Ending, order: Order, firstDefect: 1 | 3) {
           await once(worker, 'abort')
         }
         if (trouble && page === 3) {
-          yield* await worker.fork(async (encoder) => {
+          yield* worker.fork(async (encoder) => {
             arrive('encoder running')
             await once(encoder, 'abort')
             touch()

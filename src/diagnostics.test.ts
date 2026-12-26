@@ -32,7 +32,7 @@ it('explains why a sibling was cancelled and what still holds the scope open', a
         await gate.promise
       },
     )
-    return yield* await scope.forkAll([
+    return yield* scope.forkAll([
       () => failure,
       async (child) => {
         await new Promise<void>((resolve) =>
@@ -210,7 +210,7 @@ it.each([1, 4])(
   async (count) => {
     for (let turns = 0; turns < 40; turns++) {
       async function* body(scope: ScopeSignal) {
-        return yield* await scope.forkRace([
+        return yield* scope.forkRace([
           async function* () {
             for (let index = 0; index < count; index++)
               yield* acquire(
@@ -262,8 +262,8 @@ it('does not attribute a cached failure to an arbitrary sibling', async () => {
   const trace = createTrace()
   const cached = left({ _tag: 'Unavailable' })
   await scoped(trace.signal, async function* (owner) {
-    const first = await owner.fork(() => cached)
-    await owner.fork(() => cached)
+    const first = await owner.fork(() => cached).join()
+    await owner.fork(() => cached).join()
     return yield* first
   })
   const { events } = trace.snapshot()

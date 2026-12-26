@@ -46,7 +46,7 @@ function fixture(mode: Mode) {
       if (mode === 'missing' || mode === 'both') return yield* left(missing)
       return 'member'
     })
-    return yield* recover(lookup, {
+    return yield* recover(lookup.join(), {
       Missing: () => right('guest'),
       Jammed: () => right('repair'),
     })

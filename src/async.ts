@@ -372,12 +372,11 @@ export type SpawnedTask<E, A, Release = never> = TaskHandle<
   ExitError<E, unknown, unknown, Release>,
   A
 >
-export type Forked<T extends Either<unknown, unknown>> = PromiseLike<T> &
-  Delegation &
+export type Forked<T extends Either<unknown, unknown>> = Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>> & {
     /**
      * Take responsibility for the exit and return the same native promise on
-     * every call. Awaiting or delegating the fork directly also claims it.
+     * every call. Delegating the fork directly also claims it.
      *
      * @example
      * ```ts
@@ -735,7 +734,7 @@ export interface ScopeSignal extends AbortSignal {
   readonly broadcast: import('./broadcast.ts').Broadcast
 
   /**
-   * Start a child immediately. Await its exit to handle failure locally or
+   * Start a child immediately. Await `job.join()` to handle failure locally or
    * delegate with `yield*` to propagate it after child cleanup. If nobody
    * takes the result, the parent retains cleanup failures. Call `join()`
    * when a native promise is needed.
@@ -747,7 +746,7 @@ export interface ScopeSignal extends AbortSignal {
    * @example
    * ```ts
    * await scoped(async function* (s) {
-   *   const exit = await s.fork(() => left("Busy"))
+   *   const exit = await s.fork(() => left("Busy")).join()
    *   if (exit._tag === "Left") console.log(exit.error)
    * })
    * ```
@@ -757,7 +756,7 @@ export interface ScopeSignal extends AbortSignal {
   ): Forked<ScopedExit<TaskErrors<R>, TaskValue<R>>>
 
   /**
-   * Start a child immediately. Await its exit to handle failure locally or
+   * Start a child immediately. Await `job.join()` to handle failure locally or
    * delegate with `yield*` to propagate it after child cleanup. If nobody
    * takes the result, the parent retains cleanup failures. Call `join()`
    * when a native promise is needed.
@@ -769,7 +768,7 @@ export interface ScopeSignal extends AbortSignal {
    * @example
    * ```ts
    * await scoped(async function* (s) {
-   *   const exit = await s.fork(() => left("Busy"))
+   *   const exit = await s.fork(() => left("Busy")).join()
    *   if (exit._tag === "Left") console.log(exit.error)
    * })
    * ```
@@ -829,7 +828,7 @@ export interface ScopeSignal extends AbortSignal {
    * @example
    * ```ts
    * await scoped(async function* (s) {
-   *   const result = await s.forkRace([() => left("Busy"), () => right(1)])
+   *   const result = await s.forkRace([() => left("Busy"), () => right(1)]).join()
    * })
    * ```
    */

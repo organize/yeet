@@ -32,7 +32,7 @@ const job = scoped(trace.signal, async function* (scope) {
     },
   )
 
-  return yield* await scope.fork(() => left({ _tag: 'Declined' }))
+  return yield* scope.fork(() => left({ _tag: 'Declined' }))
 })
 
 await flushing.promise
@@ -119,7 +119,7 @@ const payment = await scoped(
       named('ledger', () => right('open')),
       async () => Promise.reject('disk offline'),
     )
-    return yield* await owner.fork(charge)
+    return yield* owner.fork(charge)
   }),
 )
 // payment: Exit<{ readonly _tag: 'Declined' }, never>

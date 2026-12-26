@@ -210,7 +210,7 @@ async function runNestedScenario(scenario: NestedScenario, traced: boolean) {
   const resultPromise = scoped(
     trace?.signal ?? controller.signal,
     async function* (signal) {
-      return yield* await signal.fork(
+      return yield* signal.fork(
         createNestedTask(records, leaf, 0, scenario.depth),
       )
     },
@@ -276,7 +276,9 @@ function createNestedTask(
     }
 
     if (level === depth - 1) return leaf.task(signal)
-    return await signal.fork(createNestedTask(records, leaf, level + 1, depth))
+    return await signal
+      .fork(createNestedTask(records, leaf, level + 1, depth))
+      .join()
   }
 }
 
@@ -288,19 +290,19 @@ async function* runScopedMode(
   const scopedTasks = tasks.map((task) => task.task)
 
   if (mode === 'forkRace') {
-    const value = yield* await signal.forkRace(scopedTasks)
+    const value = yield* signal.forkRace(scopedTasks)
     const after = yield* right('after' as const)
     return { mode, value, after }
   }
 
   if (mode === 'forkFirst') {
-    const value = yield* await signal.forkFirst(scopedTasks)
+    const value = yield* signal.forkFirst(scopedTasks)
     const after = yield* right('after' as const)
     return { mode, value, after }
   }
 
   if (mode === 'forkAll') {
-    const values = yield* await signal.forkAll(scopedTasks)
+    const values = yield* signal.forkAll(scopedTasks)
     return { mode, values }
   }
 

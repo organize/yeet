@@ -52,7 +52,7 @@ export type ScopedTaskHandle<E, A> = {
 type Ticket = { pending: Set<Ticket>; errors: readonly Rejected[] }
 
 /**
- * Observe a fork by awaiting it, delegating it or requesting its native
+ * Observe a fork by delegating it or requesting its native
  * promise. Until then the scope is responsible for undelivered cleanup.
  *
  * @param outcome - The child's one shared exit.
@@ -94,16 +94,6 @@ class Fork<E, A> {
     if (claim && claim !== true) claim.pending.delete(claim)
     this.#claim = true
     return this.#outcome
-  }
-
-  // Native await bypasses Promise.prototype.then on a native promise.
-  // This handle must see the handoff even if the child has already closed.
-  // oxlint-disable-next-line unicorn/no-thenable
-  then<T = Exit<E, A>, U = never>(
-    resolve?: ((value: Exit<E, A>) => T | PromiseLike<T>) | null,
-    reject?: ((reason: unknown) => U | PromiseLike<U>) | null,
-  ) {
-    return this.take().then(resolve, reject)
   }
 
   [Symbol.asyncIterator]() {

@@ -26,7 +26,7 @@ Read the line that starts the work, then find the owner that waits for it.
 | `await using file = open()`             | At the call to `open`  | The lexical block waits for disposal when it exits.                 |
 
 A fork separates **joining work** from **reading its result**.
-The editor always joins the printer. Reading the fork with `await`,
+The editor always joins the printer. Reading the fork with
 `yield*` or `.join()` takes responsibility for the result. Until then,
 the editor keeps unread cleanup failures. An ordinary refusal stays
 local to the fork. [The busy wire](nightmare-press.md#when-the-wire-is-busy)
@@ -136,7 +136,7 @@ const answer = await scoped(async function* (parent) {
   const job = parent.fork(async function* () {
     return yield* request
   })
-  return yield* recover(job, { Jammed: () => right(2) })
+  return yield* recover(job.join(), { Jammed: () => right(2) })
 })
 // Right(2)
 ```

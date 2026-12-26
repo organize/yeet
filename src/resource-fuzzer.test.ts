@@ -115,7 +115,7 @@ async function runScenario(
     }
 
     if (scenario.nested) {
-      yield* await signal.fork(
+      yield* signal.fork(
         async (childSignal) =>
           await scoped(childSignal, async function* () {
             const child = yield* acquire(

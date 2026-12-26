@@ -49,7 +49,7 @@ async function dispatch(mode: 'shift' | 'stop' | 'jam') {
       { concurrency: 4 },
       async function* (id, worker) {
         // The airport database only knows about yesterday's flights.
-        const route = yield* await worker.forkFirst([
+        const route = yield* worker.forkFirst([
           () => left({ _tag: 'FlightNotFound', id }),
           () => right({ id, gate: 'Lost property' }),
         ])

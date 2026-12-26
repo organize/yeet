@@ -82,7 +82,7 @@ async function* blocked() {
   return yield* busy
 }
 async function* group(signal: ScopeSignal) {
-  const result = yield* await signal.forkAll(jobs)
+  const result = yield* signal.forkAll(jobs)
   return result[0]
 }
 async function* forked(signal: ScopeSignal) {
@@ -101,9 +101,12 @@ async function* local(signal: ScopeSignal) {
   const answer = await signal.fork(success).join()
   return yield* answer
 }
-async function* joined(signal: ScopeSignal) {
-  const answer = await signal.fork(success)
-  return yield* answer
+async function start(signal: ScopeSignal) {
+  return signal.fork(success)
+}
+async function* extracted(signal: ScopeSignal) {
+  const job = await start(signal)
+  return yield* job
 }
 async function* spawned() {
   const handle = yield* spawn(success)
@@ -203,7 +206,7 @@ for (const [name, run, expected] of [
   ['singleton', () => scoped(singleton), 1],
   ['fork-pair', () => scoped(forkPair), 2],
   ['fork-native', () => scoped(local), 1],
-  ['join', () => scoped(joined), 1],
+  ['fork-helper', () => scoped(extracted), 1],
   ['spawn', () => scoped(spawned), 1],
   ['lease', () => scoped(leased), 1],
   ['disposable-direct', () => scoped(openDirect), 1],
@@ -393,7 +396,7 @@ if (process.argv[2] === 'retained') {
     for (let i = 0; i < 20_000; i++) {
       const result = await scoped(async function* (signal) {
         if (i % 100 === 0) signals.push(new WeakRef(signal))
-        return yield* await signal.fork(success)
+        return yield* signal.fork(success)
       })
       assert.equal(result._tag, 'Right')
     }

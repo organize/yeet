@@ -30,7 +30,8 @@ it('infers every sibling in a worker even after a nested group', async () => {
       { concurrency: 1 },
       async function* (id, worker) {
         const [ticket, number] = yield* worker.forkAll([
-          (child) => child.forkFirst([() => left('missing'), () => right(id)]),
+          (child) =>
+            child.forkFirst([() => left('missing'), () => right(id)]).join(),
           lease,
         ])
         expectTypeOf(number).toEqualTypeOf<1>()

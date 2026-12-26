@@ -62,7 +62,8 @@ Bun does not expose the equivalent V8 allocation counter.
 
 ### Reading a fork
 
-Node 26.14.0, five pairs of fresh processes alternating against `9b5af5a`.
+These measurements compare 0.15 (`2f1b7a1`) against `9b5af5a` on Node 26.14.0 in five pairs of fresh processes.
+Use the 0.15 checkout to reproduce the direct `await` fixture.
 Run `node bench/allocations.mts fork --long` with each fixture name. Each
 process warms up three times and reports the median of seven batches of
 16,384 scopes. The table shows medians across processes. Use the same
@@ -84,6 +85,9 @@ its caller reads the exit. A scope stores a single active child directly
 and builds a set only when children overlap. Awaiting a thenable adds
 promise machinery. The direct `await` row ends up close to the old byte
 count. These success cases exclude the cost of retaining unread failures.
+
+The current harness replaces `join` with `fork-helper`, which returns a handle
+through an async function and delegates it. Use `fork-native` for `await job.join()`.
 
 ### Reader shutdown
 

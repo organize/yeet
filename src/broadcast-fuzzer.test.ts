@@ -57,7 +57,7 @@ it('delivers ordered prefixes and bounds lag across consumer schedules', async (
         )
         const result = await scheduler.waitFor(
           scoped(async function* (signal) {
-            return yield* await signal.broadcast(source, consumers, { maxLag })
+            return yield* signal.broadcast(source, consumers, { maxLag })
           }),
         )
         expect(result._tag === 'Right' && Object.values(result.value)).toEqual(
@@ -83,7 +83,7 @@ async function shutdown(
   let released = 0
   let rolledBack = 0
   const job = scoped(parent.signal, async function* (signal) {
-    return yield* await signal.broadcast(
+    return yield* signal.broadcast(
       (child) => ({
         [Symbol.asyncIterator]() {
           return {

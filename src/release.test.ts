@@ -172,7 +172,7 @@ it('preserves release failures from a cancelled unjoined child without widening 
 
 it('carries a joined release through a fork and completes successful releases', async () => {
   const result = await scoped(async function* (owner) {
-    return yield* await owner.fork(async function* () {
+    return yield* owner.fork(async function* () {
       yield* acquire(() => 1, { release: () => right(undefined) })
       return yield* acquire(() => right(7), {
         release: () => left(flush),
@@ -222,7 +222,7 @@ it('preserves a release that finishes after child cancellation wins the parent s
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   const result = scoped(parent.signal, async function* (owner) {
-    return yield* await owner.fork(async function* () {
+    return yield* owner.fork(async function* () {
       return yield* acquire(() => right(7), {
         release: async () => {
           started.resolve()
@@ -246,7 +246,7 @@ it('preserves a release that finishes after child cancellation wins the parent s
 
 it('keeps domain errors out of void cleanup across groups and bounds', async () => {
   const outcome = await deadline({ ms: 5000 }, async function* (owner) {
-    const [value] = yield* await owner.forkAll([
+    const [value] = yield* owner.forkAll([
       async function* () {
         yield* acquire(
           () => 1,
@@ -275,7 +275,7 @@ it('propagates only release errors into secondary positions through owned tasks'
   }
   type Failed = Exit<typeof invalid, never, unknown, unknown, typeof flush>
   const grouped = await scoped(async function* (owner) {
-    const [value] = yield* await owner.forkAll([task])
+    const [value] = yield* owner.forkAll([task])
     return value
   })
   expectTypeOf(grouped).toEqualTypeOf<Failed>()

@@ -22,3 +22,7 @@ export const monitor = () => spawn(print)
 export const plain = await scoped(async function* () {
   return yield* open()
 })
+
+export async function start(office: import('@big-time/yeet').ScopeSignal) {
+  return office.fork(print)
+}

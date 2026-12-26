@@ -140,6 +140,11 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  asyncFork: `
+${concurrency('const edition = await retry(')}
+assert.equal(copies, 1)
+assert.deepEqual(edition, y.left(y.suppressed({_tag:'Busy'}, [y.rejected({_tag:'Jam'})])))
+`,
   childOwnership: `
 ${snippets('docs/architecture.md')('const job = parent.fork')}
 type DirectJam = Check<Same<Extract<y.InferE<typeof answer>,{_tag:'Jammed'}>,never>>

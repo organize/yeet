@@ -5,7 +5,7 @@ import { left, right } from './either.ts'
 
 it('keeps named results and domain errors inferred', async () => {
   const result = await scoped(async function* (signal) {
-    return yield* await signal.broadcast(
+    return yield* signal.broadcast(
       async function* () {
         yield 1
       },
@@ -31,7 +31,7 @@ it('rejects invalid limits and skips acquisition without readers', async () => {
   }
   for (const limit of [0, -1, 1.5, Infinity, 1]) {
     const result = await scoped(async function* (signal) {
-      return yield* await signal.broadcast(source, {}, { maxLag: limit })
+      return yield* signal.broadcast(source, {}, { maxLag: limit })
     })
     if (limit === 1) expect(result).toEqual(right({}))
     else
@@ -46,7 +46,7 @@ it('retains a source read error alongside a failing iterator return', async () =
   const broken = new Error('read')
   const cleanup = new Error('close')
   const result = await scoped(async function* (signal) {
-    return yield* await signal.broadcast(
+    return yield* signal.broadcast(
       () => ({
         [Symbol.asyncIterator]() {
           return {
@@ -94,7 +94,7 @@ it('aborts a pending pull and joins its cleanup before parent settlement', async
     }
   }
   const job = scoped(parent.signal, async function* (signal) {
-    return yield* await signal.broadcast(
+    return yield* signal.broadcast(
       source,
       {
         async worker(items) {
@@ -128,7 +128,7 @@ it('drains a compacted backlog in order, including undefined items', async () =>
     }
   }
   const outcome = await scoped(async function* (signal) {
-    return yield* await signal.broadcast(
+    return yield* signal.broadcast(
       source,
       {
         async slow(items) {
@@ -147,7 +147,7 @@ it('drains a compacted backlog in order, including undefined items', async () =>
 it('resumes a full broadcast when a stalled reader retires without pulling', async () => {
   const retire = Promise.withResolvers<void>()
   const outcome = await scoped(async function* ({ broadcast }) {
-    return yield* await broadcast(
+    return yield* broadcast(
       async function* () {
         yield 1
         yield 2

@@ -12,7 +12,7 @@ const concurrency = 8
 const now = () => performance.now()
 
 async function* burst(scope: ScopeSignal) {
-  const values = yield* await scope.forkAll(jobs)
+  const values = yield* scope.forkAll(jobs)
   return values.reduce((a, b) => a + b, 0)
 }
 
@@ -47,19 +47,21 @@ async function cancel(traced: boolean) {
     trace?.signal ?? controller.signal,
     async function* (owner) {
       const tasks = inputs.map(() =>
-        owner.fork(async (child) => {
-          await new Promise<void>((resolve) =>
-            child.addEventListener(
-              'abort',
-              () => {
-                aborted++
-                resolve()
-              },
-              { once: true },
-            ),
-          )
-          return right(0)
-        }),
+        owner
+          .fork(async (child) => {
+            await new Promise<void>((resolve) =>
+              child.addEventListener(
+                'abort',
+                () => {
+                  aborted++
+                  resolve()
+                },
+                { once: true },
+              ),
+            )
+            return right(0)
+          })
+          .join(),
       )
       return yield* (await Promise.all(tasks))[0]!
     },

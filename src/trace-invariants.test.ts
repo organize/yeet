@@ -22,7 +22,7 @@ import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 it('settles an immediate race once even when both tasks finish before notification', async () => {
   const trace = createTrace()
   const outcome = await scoped(trace.signal, async function* (owner) {
-    return yield* await owner.forkRace([() => right(1), () => right(2)])
+    return yield* owner.forkRace([() => right(1), () => right(2)])
   })
   expect(outcome).toEqual(right(1))
   const snapshot = trace.snapshot()
@@ -64,7 +64,7 @@ async function run(mode: Mode, plans: Job[], trace?: Trace) {
     }),
   )
   async function* body(owner: ScopeSignal) {
-    return yield* await owner[mode](tasks)
+    return yield* owner[mode](tasks)
   }
   const outcome = await (trace ? scoped(trace.signal, body) : scoped(body))
   return { outcome, effects }
@@ -129,7 +129,7 @@ it('allows a failing observer to start another job and inspect the same recorder
     },
   })
   const result = await scoped(trace.signal, async function* (owner) {
-    return yield* await owner.fork(() => right('outer'))
+    return yield* owner.fork(() => right('outer'))
   })
   expect(result).toEqual(right('outer'))
   expect(await Promise.all(nested)).toEqual([right('inner')])

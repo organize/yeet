@@ -367,10 +367,12 @@ async function* refundDesk(
         // The quay office is underwater. The other register still needs a stamped copy.
         const [quote] = yield* worker.forkAll([
           (registers) =>
-            registers.forkFirst([
-              () => left({ _tag: 'OfficeSubmerged' }),
-              () => right(expectedRefunds.get(ticket.id)),
-            ]),
+            registers
+              .forkFirst([
+                () => left({ _tag: 'OfficeSubmerged' }),
+                () => right(expectedRefunds.get(ticket.id)),
+              ])
+              .join(),
           (owner) =>
             index < shift.linesArchived
               ? stamped

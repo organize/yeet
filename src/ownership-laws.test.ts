@@ -615,7 +615,7 @@ it('observes a broadcast value once and shares the same reference', async () => 
 
 // A release that finished before the refusal and one that finishes during
 // the shutdown join must carry the same obligation into retry.
-it.each(['inline', 'helper', 'builder', 'shared'] as const)(
+it.each(['inline', 'helper', 'builder', 'shared', 'async helper'] as const)(
   'preserves an unread fork release across both completion orders (%s)',
   async (path) => {
     for (const tracing of [false, true]) {
@@ -643,17 +643,22 @@ it.each(['inline', 'helper', 'builder', 'shared'] as const)(
               const description = resource(async function* () {
                 return yield* lease()
               })
-              const writer = s.fork(async function* () {
-                if (path === 'inline') yield* acquire(open, options)
+              async function* write() {
+                if (path === 'inline' || path === 'async helper')
+                  yield* acquire(open, options)
                 else if (path === 'helper') yield* lease()
                 else
                   yield* path === 'shared' ? description.shared() : description
                 return ++writes
-              })
+              }
+              async function start() {
+                return s.fork(write)
+              }
+              const writer = path === 'async helper' ? start() : s.fork(write)
               await ready.promise
               await gate('refuse')
               if (writes === 1) return yield* left(busy)
-              return yield* writer
+              return yield* await writer
             },
           )
           if (trace) assertTraceLifetimes(trace.snapshot())
@@ -673,7 +678,36 @@ it.each(['inline', 'helper', 'builder', 'shared'] as const)(
   },
 )
 
-it.each(['await', 'delegate', 'join'] as const)(
+it('passes handles through Promise.all without reading their exits', async () => {
+  const result = await scoped(async function* (s) {
+    const read = () => right(1)
+    const jobs = [
+      s.fork(read),
+      s.forkAll([read]),
+      s.forkFirst([read]),
+      s.forkRace([read]),
+      s.broadcast(
+        async function* () {
+          yield 1
+        },
+        {},
+        { maxLag: 1 },
+      ),
+    ] as const
+    // Deliberately pass bare handles to test native promise assimilation.
+    // oxlint-disable-next-line typescript/await-thenable
+    const saved = await Promise.all(jobs)
+    expectTypeOf(saved).toEqualTypeOf<[...typeof jobs]>()
+    for (const [i, job] of jobs.entries()) {
+      expect('then' in job).toBe(false)
+      expect(saved[i]).toBe(job)
+    }
+    return yield* saved[0]
+  })
+  expect(result).toEqual(right(1))
+})
+
+it.each(['delegate', 'join'] as const)(
   'hands off a settled release exactly once via %s',
   async (mode) => {
     const outcome = await scoped(async function* (s) {
@@ -683,13 +717,13 @@ it.each(['await', 'delegate', 'join'] as const)(
       })
       await new Promise<void>((resolve) => setImmediate(resolve))
       if (mode === 'delegate') return yield* job
-      const answer = mode === 'await' ? await job : await job.join()
+      const answer = await job.join()
       expectTypeOf(answer).toEqualTypeOf<
         Exit<never, number, unknown, unknown, ReturnType<typeof flush>>
       >()
       expect(answer).toEqual(left(flush(1)))
       expect(job.join()).toBe(job.join())
-      expect(await job).toBe(answer)
+      expect(await job.join()).toBe(answer)
       return 7
     })
     expect(outcome).toEqual(mode === 'delegate' ? left(flush(1)) : right(7))

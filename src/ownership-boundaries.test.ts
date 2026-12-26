@@ -45,7 +45,7 @@ it('recovers a release only after its child closes', async () => {
       const lease = yield* open()
       return lease.length
     })
-    return yield* recover(receipt, { Jammed: () => right('repair') })
+    return yield* recover(receipt.join(), { Jammed: () => right('repair') })
   })
   expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
   expect(result).toEqual(right('repair'))
@@ -98,10 +98,10 @@ it('owns acquisition at delegation', async () => {
       expect(yield* use()).toBe(child)
       return 1
     })
-    expectTypeOf(await job).toEqualTypeOf<
+    expectTypeOf(await job.join()).toEqualTypeOf<
       Exit<never, number, unknown, unknown, typeof jam>
     >()
-    return yield* recover(job, {
+    return yield* recover(job.join(), {
       Jammed: () => {
         events.push('repair')
         return right(2)
@@ -120,7 +120,7 @@ it('owns spawn at delegation', async () => {
       yield* request
       return 1
     })
-    return yield* recover(job, { Expired: () => right(2) })
+    return yield* recover(job.join(), { Expired: () => right(2) })
   })
   expectTypeOf<Extract<InferE<typeof result>, typeof expired>>().toBeNever()
   expect(result).toEqual(right(2))
@@ -147,7 +147,7 @@ it('cancels a captured monitor and releases its lease before the child can be re
       yield* monitor
       return 1
     })
-    return yield* recover(job, {
+    return yield* recover(job.join(), {
       Jammed: () => {
         events.push('repair')
         return right(2)

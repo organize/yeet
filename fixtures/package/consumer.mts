@@ -104,7 +104,7 @@ assert(
 
 const trace = createTrace({ capacity: 4 })
 const traced = await scoped(trace.signal, async function* (owner) {
-  return yield* await owner.fork(
+  return yield* owner.fork(
     named('lookup', (child) => right(child.aborted ? 0 : 42)),
   )
 })
@@ -180,7 +180,8 @@ const deskReads = scoped(async function* (owner) {
     { concurrency: 1 },
     async function* (id, worker) {
       const [available] = yield* worker.forkAll([
-        (child) => child.forkFirst([() => left('missing'), () => right(id)]),
+        (child) =>
+          child.forkFirst([() => left('missing'), () => right(id)]).join(),
         (child) => stamp(child),
       ])
       return available
@@ -265,6 +266,14 @@ export type LibraryContracts = [
 
 // Drive the emitted generator and requests in a new scope. Both the literal
 // success and the typed cleanup must survive the trip through declarations.
+const forwarded = await scoped(async function* (office) {
+  const job = await library.start(office)
+  const joined: OutcomePromise<Edition> = job.join()
+  assert(!('then' in job) && joined === job.join())
+  return yield* job
+})
+assert(isLeft(forwarded) && forwarded.error._tag === 'Jam')
+
 const reprint = await scoped(async function* () {
   const id = yield* library.open()
   const job = yield* library.monitor()
@@ -368,18 +377,16 @@ const local = await scoped(async function* (s) {
     Exit<never, number, unknown, unknown, { readonly _tag: 'Jammed' }>
   > = job.join()
   assert(job.join() === joined)
-  assert((await job) === (await joined))
-  return yield* recover(job, { Jammed: () => right(7) })
+  assert((await Promise.resolve(job)) === job)
+  assert((await job.join()) === (await joined))
+  return yield* recover(job.join(), { Jammed: () => right(7) })
 })
 assert(isRight(local) && local.value === 7)
 
 async function* readGuest(s: import('@big-time/yeet').ScopeSignal) {
-  return yield* recover(
-    s.fork(() => left({ _tag: 'Missing' })),
-    {
-      Missing: () => right('guest'),
-    },
-  )
+  return yield* recover(s.fork(() => left({ _tag: 'Missing' })).join(), {
+    Missing: () => right('guest'),
+  })
 }
 
 const guests = await scoped(async function* () {
@@ -679,6 +686,10 @@ export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
   const child = s.fork(() => right(42))
   // @ts-expect-error a fork is a step, not a source of items
   void consume(child, { each() {} })
+  // @ts-expect-error forks cannot implicitly hand off their exit
+  child.then(() => {})
+  // @ts-expect-error selecting an outcome requires an explicit join
+  void all([child])
   // @ts-expect-error use child.join() for a native promise
   void child.finally(() => {})
   const job = capture(Promise.resolve(right(42)))

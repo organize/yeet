@@ -18,14 +18,16 @@ it('preserves task inference and inline contextual types', async () => {
     trace.signal,
     named('checkout', async function* (owner) {
       expectTypeOf(owner).toEqualTypeOf<ScopeSignal>()
-      const outcome = await owner.fork(
-        named('payment', (child) => {
-          expectTypeOf(child).toEqualTypeOf<ScopeSignal>()
-          return child.aborted
-            ? left({ _tag: 'Cancelled' })
-            : right(42 as const)
-        }),
-      )
+      const outcome = await owner
+        .fork(
+          named('payment', (child) => {
+            expectTypeOf(child).toEqualTypeOf<ScopeSignal>()
+            return child.aborted
+              ? left({ _tag: 'Cancelled' })
+              : right(42 as const)
+          }),
+        )
+        .join()
       expectTypeOf(outcome).toEqualTypeOf<
         Exit<{ readonly _tag: 'Cancelled' }, 42>
       >()
@@ -93,7 +95,7 @@ it('links the domain failure through cleanup, and reports cancellation separatel
         named('ledger', () => right(1)),
         async () => Promise.reject('offline'),
       )
-      return yield* await owner.forkAll([
+      return yield* owner.forkAll([
         named('charge', () => left({ _tag: 'Declined' })),
         named('reserve', async (child) => {
           await new Promise<void>((resolve) =>
@@ -128,7 +130,7 @@ it('links a winner even when a sibling fails during cleanup', async () => {
   const trace = createTrace()
   const ready = Promise.withResolvers<void>()
   await scoped(trace.signal, async function* (scope) {
-    return yield* await scope.forkAll([
+    return yield* scope.forkAll([
       named('primary', async () => {
         await ready.promise
         return left({ _tag: 'Recount' })
@@ -173,7 +175,7 @@ it('keeps failures local to their root and ignores recovered attempts and race l
     }),
   )
   await scoped(trace.signal, async function* (owner) {
-    return yield* await owner.forkRace([
+    return yield* owner.forkRace([
       () => right(1),
       async (child) => {
         await new Promise<void>((resolve) =>
@@ -229,13 +231,13 @@ it('does not read a task label when diagnostics are disabled', async () => {
   })
   expect(
     await scoped(async function* (owner) {
-      return yield* await owner.fork(task)
+      return yield* owner.fork(task)
     }),
   ).toEqual(right(1))
   expect(reads).toBe(0)
   expect(
     await scoped(createTrace().signal, async function* (owner) {
-      return yield* await owner.fork(task)
+      return yield* owner.fork(task)
     }),
   ).toEqual(right(1))
 })

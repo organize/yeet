@@ -405,7 +405,7 @@ async function yeetFirst(
   tasks: readonly Candidate[],
 ): Promise<Either<unknown, unknown>> {
   return await scoped(async function* (signal) {
-    return yield* await signal.forkFirst(tasks)
+    return yield* signal.forkFirst(tasks)
   })
 }
 

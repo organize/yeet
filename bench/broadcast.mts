@@ -36,7 +36,7 @@ for (const [width, maxLag, stall] of scenarios) {
       ),
     )
     const result = await scoped(async function* (signal) {
-      return yield* await signal.broadcast(source, consumers, { maxLag })
+      return yield* signal.broadcast(source, consumers, { maxLag })
     })
     assert.equal(result._tag, 'Right')
     assert.deepEqual(

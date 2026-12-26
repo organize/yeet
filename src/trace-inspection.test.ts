@@ -27,7 +27,7 @@ it('retains the chronological suffix across repeated wraps and streams every tra
         })
         const result = await scoped(trace.signal, async function* (owner) {
           for (const fail of failures) {
-            await owner.fork(() => (fail ? left('busy') : right(1)))
+            await owner.fork(() => (fail ? left('busy') : right(1))).join()
             const snapshot = trace.snapshot()
             expect(snapshot.events).toEqual(
               feed.slice(Math.max(0, feed.length - capacity)),
@@ -62,7 +62,7 @@ it('keeps elapsed time and causal IDs after eviction, even in a synchronous sink
       },
     })
     await scoped(trace.signal, async function* (scope) {
-      return yield* await scope.fork(() => left({ _tag: 'Missing' }))
+      return yield* scope.fork(() => left({ _tag: 'Missing' }))
     })
     expect(observed[0]).toEqual([1])
     expect(observed[1]).toEqual([1, 2])
@@ -113,7 +113,7 @@ it('samples a full broadcast queue without emitting per item or retaining payloa
   const opened = Promise.withResolvers<void>()
   let reads = 0
   const job = scoped(trace.signal, async function* (owner) {
-    return yield* await owner.broadcast(
+    return yield* owner.broadcast(
       async function* () {
         for (let i = 0; i < 100; i++) {
           reads++

@@ -1463,7 +1463,7 @@ either(function* () { return 1 })`
             yield* acquire(() => 1, async () => { events.push('close') })
             return yield* left({_tag:'Missing'})
           })
-          return yield* recover(child, {Missing: () => {
+          return yield* recover(child.join(), {Missing: () => {
             events.push('recover')
             return right('guest')
           }})

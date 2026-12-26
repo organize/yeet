@@ -73,8 +73,8 @@ This works for async `either`, `capture`, `recover`, `all`, `parse`, `scoped`, `
 `for await` for streams of items.
 
 The handles returned by [forks](concurrency.md#scoped-forks), fork groups and
-`broadcast` also support `await` and `yield*`.
-Call `job.join()` to claim its result as a native `OutcomePromise`.
+`broadcast` support `yield* job`. Call `job.join()` to claim the exit as a
+native `OutcomePromise`. Awaiting the handle itself leaves it unread.
 
 A delegated operation returns its success value when iteration finishes.
 A stream emits each item before finishing. Passing an operation to a stream

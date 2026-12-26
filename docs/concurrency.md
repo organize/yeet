@@ -41,7 +41,7 @@ and binds eager operations on first access, so `const { fork } = signal`
 keeps the original owner. These methods are inherited, non-enumerable
 properties. Use `'fork' in signal` when testing for their presence.
 
-Awaiting the runner or a fork gives you an `Exit<E, A>`. A success carries `A`.
+Awaiting the runner or `job.join()` gives you an `Exit<E, A>`. A success carries `A`.
 The error is `ExitError<E>`: the task's domain error, cancellation
 (`Aborted`), a rejection (`Rejected`), or a primary failure accompanied by
 cleanup failures (`Suppressed`). A parent signal can carry a reason of any
@@ -131,7 +131,7 @@ quote is recoverable. A missing order stops the job.
 const invoice = await scoped(async function* (s) {
   const quote = s.fork(loadQuote)
   const order = yield* loadOrder(s)
-  const rate = yield* recover(quote, {
+  const rate = yield* recover(quote.join(), {
     Unavailable: () => cachedQuote(order),
   })
   return price(order, rate)
@@ -166,16 +166,52 @@ failures contribute to the task's error type. The same rules apply to `spawn`, `
 `forkFirst`, `forkRace` and `forkEach`. A separate `scoped(child, …)`
 is useful when a resource must close partway through a longer task.
 
-**Migration from 0.14.** `fork`, `forkAll`, `forkFirst`, `forkRace` and
-`broadcast` return handles. Each supports `await job` and
-`yield* job` as before. Both take responsibility for the result. Calling
-`job.join()` explicitly makes the same handoff and returns a native
-`OutcomePromise` for APIs that require a promise, including `.catch()`
-and `.finally()`. Repeated joins share one promise. The handle itself is
-thenable, so `Promise.all`, `all` and `recover` also take its result.
-Creating a fork iterator leaves cleanup with the scope until the first
-`next()`. Closing an unpulled iterator leaves the result unread.
-Use the result once claimed. Discarding it can hide a failed release.
+### Passing a fork through an async helper
+
+`fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast` return handles.
+An async helper can return a handle while the child is still running.
+
+```ts
+import { acquire, left, retry } from '@big-time/yeet'
+
+let copies = 0
+const edition = await retry(
+  { attempts: 2, on: ['Busy'] },
+  async function* (office) {
+    async function start() {
+      return office.fork(async function* () {
+        yield* acquire(() => 'press', { release: () => left({ _tag: 'Jam' }) })
+        return ++copies
+      })
+    }
+
+    const job = await start()
+    // The wire answers on the next turn, after the press has closed.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    if (copies === 1) return yield* left({ _tag: 'Busy' })
+    return yield* job
+  },
+)
+// One copy. Busy carries the jam as a suppressed failure.
+```
+
+If the wire refuses, the office still owns any unread failure to flush
+the press. In 0.15, JavaScript called the handle's `then` when the helper
+returned. That claimed the result before the caller chose to read it.
+A retry could print a second copy.
+
+**Moving from 0.15**
+
+Use `yield* job` to propagate failure or `await job.join()` to inspect
+the exit. A bare `await job` now returns the handle immediately, even
+if the child is still working. `Promise.all([job])` also preserves the
+handle. Pass `job.join()` to `recover`, `all` or a promise consumer
+when you want the exit.
+
+Calling `join()` claims the result immediately. Repeated calls return the
+same native outcome promise. Delegation claims it on the first iterator
+pull. Closing an unpulled iterator leaves the result unread.
+Discarding a claimed exit can still hide a failed release.
 
 The [press](nightmare-press.md#when-the-wire-is-busy) demonstrates why
 the handoff matters. A scope waits for active children during shutdown
@@ -681,7 +717,7 @@ key order. It stays synchronous for synchronous inputs.
 
 This choice matters under `retry`. Suppose a check returns `Busy` while a
 sibling writes a receipt and fails to flush it. With
-`yield* all([check(), s.fork(write)])`, the first slot can select `Busy`
+`yield* all([check(), s.fork(write).join()])`, the first slot can select `Busy`
 and discard the failed flush. Retrying `Busy` repeats the write.
 `yield* s.forkAll([check, write])` owns the sibling's cleanup. When
 `Busy` wins, the failed flush accompanies it and prevents that retry.

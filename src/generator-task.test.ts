@@ -74,13 +74,13 @@ it('preserves tuple positions across ordinary and generator tasks', async () => 
         return 'ready' as const
       },
     ] as const
-    const all = await signal.forkAll(tasks)
+    const all = await signal.forkAll(tasks).join()
     expectTypeOf(all).toEqualTypeOf<Exit<'Stopped', [1, 'ready']>>()
-    const first = await signal.forkFirst(tasks)
+    const first = await signal.forkFirst(tasks).join()
     expectTypeOf(first).toEqualTypeOf<
       Exit<AllFailed<[ExitError<never>, ExitError<'Stopped'>]>, 1 | 'ready'>
     >()
-    const race = await signal.forkRace(tasks)
+    const race = await signal.forkRace(tasks).join()
     expectTypeOf(race).toEqualTypeOf<Exit<'Stopped', 1 | 'ready'>>()
     return yield* all
   })
@@ -89,10 +89,12 @@ it('preserves tuple positions across ordinary and generator tasks', async () => 
 
 it('keeps fork failures local and propagates an unjoined generator spawn', async () => {
   const report = await scoped(async function* (signal) {
-    const local = await signal.fork(async function* (child) {
-      yield* ensure(child.aborted, () => 'Local' as const)
-      return 1
-    })
+    const local = await signal
+      .fork(async function* (child) {
+        yield* ensure(child.aborted, () => 'Local' as const)
+        return 1
+      })
+      .join()
     expectTypeOf(local).toEqualTypeOf<Exit<'Local', number>>()
     expect(local).toEqual(left('Local'))
     expect(signal.aborted).toBe(false)
@@ -155,7 +157,7 @@ it('treats a stop during an attempt as cancellation and joins the losing worker'
   const ready = Promise.withResolvers<void>()
   const reasons: unknown[] = []
   const report = await scoped(async function* (signal) {
-    return yield* await signal.forkRace([
+    return yield* signal.forkRace([
       async function* (worker) {
         ready.resolve()
         await once(worker, 'abort')
@@ -186,12 +188,14 @@ it('reports release failures in the same order as an explicit inner scope', asyn
     return yield* left('primary')
   }
   const report = await scoped(async function* (signal) {
-    const original = await signal.fork(async (child) =>
-      scoped(child, async function* () {
-        return yield* job()
-      }),
-    )
-    const direct = await signal.fork(job)
+    const original = await signal
+      .fork(async (child) =>
+        scoped(child, async function* () {
+          return yield* job()
+        }),
+      )
+      .join()
+    const direct = await signal.fork(job).join()
     expect(direct).toEqual(original)
     return yield* direct
   })
@@ -206,8 +210,8 @@ it('keeps immediate outcomes and synchronous defects in launch order', async () 
     throw 'broken'
   }
   const outcome = await scoped(async function* (scope) {
-    const first = await scope.forkRace([decline, defect])
-    const second = await scope.forkRace([defect, decline])
+    const first = await scope.forkRace([decline, defect]).join()
+    const second = await scope.forkRace([defect, decline]).join()
     yield* right(undefined)
     return [first, second]
   })

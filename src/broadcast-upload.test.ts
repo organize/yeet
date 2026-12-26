@@ -53,7 +53,7 @@ async function upload(mode: 'archive' | 'forgery' | 'full') {
         if (mode === 'forgery') throw eject
       },
     )
-    const catalog = yield* await signal.broadcast(
+    const catalog = yield* signal.broadcast(
       scan,
       {
         async format(chunks) {
