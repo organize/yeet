@@ -6,6 +6,7 @@ import {
   all,
   attempt,
   capture,
+  collect,
   deadline,
   either,
   firstOf,
@@ -435,8 +436,15 @@ it('preserves ordinary and forwarded annotations through the same generic batch'
   >()
   expect(forwarded(left('Busy'))).toEqual(plain(left('Busy')))
 })
+
 it('keeps a failed release through aggregation under retry', async () => {
-  for (const path of ['direct', 'fallback', 'validate', 'ordinary']) {
+  for (const path of [
+    'direct',
+    'fallback',
+    'validate',
+    'collect',
+    'ordinary',
+  ]) {
     let writes = 0
     const result = await retry(
       { attempts: 2, on: ['Busy'] },
@@ -453,6 +461,10 @@ it('keeps a failed release through aggregation under retry', async () => {
           })
           .join()
         if (path === 'direct') return yield* all([left(busy), exit])
+        if (path === 'collect') {
+          const { failures } = collect([exit])
+          return yield* all([left(busy), ...failures])
+        }
         if (path === 'fallback')
           return yield* all([left(busy), firstOf([exit])])
         const checks = validate(function* (check) {
@@ -603,4 +615,87 @@ it('keeps the validation payload type independent of release provenance', () => 
   })
   expectTypeOf(explicit).not.toMatchTypeOf<Either<unknown, void>>()
   expect(firstOf([explicit, right(7)])).toEqual(left(rejected(flush)))
+})
+
+it('partitions like a loop that keeps each original failure for the caller', async () => {
+  const exit = await scoped(sale)
+  const refusal = left(busy)
+  const inputs = [right(1), refusal, exit, right(2), exit]
+  const failures = []
+  const values = []
+  for (const item of inputs) {
+    if (item._tag === 'Left') failures.push(item)
+    else values.push(item.value)
+  }
+  for (const parts of [
+    collect(inputs),
+    collect(inputs.values()),
+    collect(function* () {
+      yield* inputs
+    }),
+    await collect([
+      right(1),
+      refusal,
+      Promise.resolve(exit),
+      right(2),
+      () => exit,
+    ]),
+  ]) {
+    expect(parts.values).toEqual(values)
+    expect(parts.failures).toHaveLength(failures.length)
+    failures.forEach((failure, i) => expect(parts.failures[i]).toBe(failure))
+    expect(parts.failures.map((f) => f.error)).toEqual([busy, busy, busy])
+    expect(all([left(flush), ...parts.failures])).toEqual(
+      left(suppressed(flush, [rejected(busy)])),
+    )
+  }
+})
+
+it('leaves the choice to report, propagate or rebuild a joined failure with the caller', async () => {
+  for (const action of ['report', 'forward', 'rebuild']) {
+    let calls = 0
+    const result = await retry(
+      { attempts: 2, on: ['Busy'] },
+      async function* (s) {
+        calls++
+        const { failures } = await collect([s.fork(sale).join()])
+        for (const failure of failures) {
+          if (action === 'report') return failure.error
+          if (action === 'rebuild') return yield* left(failure.error)
+          return yield* failure
+        }
+        return 42
+      },
+    )
+    expect(calls, action).toBe(action === 'rebuild' ? 2 : 1)
+    expect(result, action).toEqual(
+      action === 'report' ? right(busy) : left(busy),
+    )
+  }
+})
+
+it('partitions without reading the failure payload', () => {
+  let reads = 0
+  const refusal = Object.defineProperty(left(busy), 'error', {
+    get() {
+      reads++
+      return busy
+    },
+  })
+  expect(collect([refusal]).failures[0]).toBe(refusal)
+  expect(collect(new Set([refusal])).failures[0]).toBe(refusal)
+  expect(reads).toBe(0)
+})
+
+it('keeps ordinary partitions free of speculative cleanup', () => {
+  function regroup<T extends Outcome<'Busy', number>>(input: T) {
+    return all([left('Missing'), ...collect([input]).failures])
+  }
+  type Failure = 'Missing' | 'Busy' | Rejected
+  expectTypeOf(regroup<Either<'Busy', number>>).returns.toEqualTypeOf<
+    Either<Failure, [never, ...never[]]>
+  >()
+  expectTypeOf(regroup<Outcome<'Busy', number>>).returns.toEqualTypeOf<
+    Outcome<Failure | Suppressed<Failure, Rejected>, [never, ...never[]]>
+  >()
 })

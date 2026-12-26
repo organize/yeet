@@ -80,13 +80,13 @@ and [the two printing presses](nightmare-press.md).
 
 ## One answer or many?
 
-| Keep                                                          | What the shorter program loses                                                                                                                                                      |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `all`, `collect`, `firstOf`                                   | Independent jobs can preserve tuple or record shape with input-ordered failure, or partition successes and errors. Ordered fallback stops pulling on success and closes the source. |
-| `validate`                                                    | A later check can need an earlier value. A partition loses that dependency. [Resumable checks](../src/sequences.test.ts) keep independent checks running after a refusal.           |
-| `forkEach`, `select`, `broadcast`                             | Bounded workers deliver completions. Fair selection keeps each item correlated with its source. Broadcasting reads once and bounds how far consumers can fall behind.               |
-| `/stream` • `chunks`, `lines`, `ndjson`, `sse`                | Incremental decoding must respect split characters, record boundaries, limits and early close.                                                                                      |
-| `/stream` • `bytes`, `text`, `json`, `collectText`, `consume` | Whole-body readers enforce limits and report read, decoding or parsing failures. Text pieces need their own bound. A fallible consumer can stop the next pull and await teardown.   |
+| Keep                                                          | What the shorter program loses                                                                                                                                                          |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `all`, `collect`, `firstOf`                                   | Independent jobs can preserve tuple or record shape with input-ordered failure, or partition values and live failures. Ordered fallback stops pulling on success and closes the source. |
+| `validate`                                                    | A later check can need an earlier value. A partition loses that dependency. [Resumable checks](../src/sequences.test.ts) keep independent checks running after a refusal.               |
+| `forkEach`, `select`, `broadcast`                             | Bounded workers deliver completions. Fair selection keeps each item correlated with its source. Broadcasting reads once and bounds how far consumers can fall behind.                   |
+| `/stream` • `chunks`, `lines`, `ndjson`, `sse`                | Incremental decoding must respect split characters, record boundaries, limits and early close.                                                                                          |
+| `/stream` • `bytes`, `text`, `json`, `collectText`, `consume` | Whole-body readers enforce limits and report read, decoding or parsing failures. Text pieces need their own bound. A fallible consumer can stop the next pull and await teardown.       |
 
 ## What survived cleanup?
 

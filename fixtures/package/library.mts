@@ -1,5 +1,6 @@
 import {
   all,
+  collect,
   firstOf,
   validate,
   either,
@@ -64,4 +65,8 @@ export function verify<T extends Outcome<unknown, unknown>>(input: T) {
     yield* check(input)
     return 7
   })
+}
+
+export function partition<T extends Outcome<unknown, unknown>>(input: T) {
+  return collect([input])
 }

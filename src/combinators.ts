@@ -4,7 +4,6 @@ import {
   type AllFailed,
   type Rejected,
   type Suppressed,
-  rejected,
   toRejectedLeft,
 } from './async.ts'
 import {
@@ -48,32 +47,31 @@ type Outcomes<T> = SyncSequence<T, void> | (() => SyncSequence<T, void>)
 
 // A partition has a destination for successes. A search returns the
 // first success instead. Both consume each step once and close on exit.
-function scan<E, A>(
-  source: Outcomes<Outcome<E, A>>,
-  errors: (E | Rejected)[],
-  destination: A[] | ((failure: Left<E>) => void),
-): Right<A> | undefined {
+function scan(
+  source: Outcomes<Outcome<unknown, unknown>>,
+  onFailure: (failure: Left<unknown>) => void,
+  values?: unknown[],
+): Right<unknown> | undefined {
   try {
     const items = typeof source === 'function' ? source() : source
     const iterator = items[Symbol.iterator]()
     for (;;) {
       const step = iterator.next()
       if (step.done) return
-      let winner: Right<A> | undefined
+      let winner: Right<unknown> | undefined
       try {
         const outcome = step.value
         if (outcome._tag === 'Left') {
-          errors.push(outcome.error)
-          if (typeof destination === 'function') destination(outcome)
+          onFailure(outcome)
           continue
         }
-        if (typeof destination !== 'function') {
-          destination.push(outcome.value)
+        if (values) {
+          values.push(outcome.value)
           continue
         }
         winner = right(outcome.value)
       } catch (cause) {
-        errors.push(rejected(cause))
+        onFailure(toRejectedLeft(cause))
       }
       // A winner or an unreadable outcome ends iteration. A generator
       // can suspend while closing. Never treat cleanup yields as items.
@@ -82,7 +80,7 @@ function scan<E, A>(
       return winner
     }
   } catch (cause) {
-    errors.push(rejected(cause))
+    onFailure(toRejectedLeft(cause))
     return
   }
 }
@@ -118,7 +116,8 @@ export function firstOf(
 ): Outcome<unknown, unknown> {
   const errors: unknown[] = []
   let cleanup: RetainedCleanup | undefined
-  const winner = scan(source, errors, (failure) => {
+  const winner = scan(source, (failure) => {
+    errors.push(failure.error)
     cleanup = retainCleanup(cleanup, failure)
   })
   if (winner && !cleanup) return winner
@@ -130,28 +129,16 @@ export function firstOf(
 }
 
 /**
- * The result of a {@link collect} computation, partitioned into errors and
- * success values.
+ * Success payloads and live failures, each in input order. Forward the
+ * failures directly to preserve cleanup, or read their errors for reporting.
  *
- * @typeParam E - The error type.
- * @typeParam A - The success type.
+ * @typeParam T - The settled outcome type of an input.
  */
-export type Collected<E, A> = { errors: E[]; values: A[] }
+export type Collected<T extends Outcome<unknown, unknown>> = {
+  failures: (Extract<T, Left<unknown>> | Left<Rejected, never>)[]
+  values: InferA<T>[]
+}
 
-/**
- * Partition a batch into `values` and `errors` in input order. Pending inputs
- * are observed concurrently. Throws and rejections join the errors as `Rejected`.
- *
- * @param inputs - Outcomes, promises of outcomes or thunks producing either.
- *
- * @example
- * ```ts
- * const { values, errors } = await collect([right(1), () => left("missing")])
- * ```
- */
-export function collect<const T extends readonly AllInput<any, any>[]>(
-  inputs: T,
-): Settled<T, Collected<AllError<T[number]> | Rejected, AllValue<T[number]>>>
 /**
  * Partition synchronous outcomes in one pass, retaining order in each list.
  * A producer defect ends the sequence and leaves earlier results intact.
@@ -161,12 +148,26 @@ export function collect<const T extends readonly AllInput<any, any>[]>(
  * @example
  * ```ts
  * const items = new Set([right(1), left("missing")])
- * const { values, errors } = collect(items)
+ * const { values, failures } = collect(items)
  * ```
  */
 export function collect<Eff extends Outcome<any, any>>(
-  source: Outcomes<Eff>,
-): Collected<InferE<Eff> | Rejected, InferA<Eff>>
+  source: readonly Eff[] | Outcomes<Eff>,
+): Collected<Eff>
+/**
+ * Partition a batch into `values` and `failures` in input order. Pending inputs
+ * are observed concurrently. Throws and rejections produce `Left<Rejected>`.
+ *
+ * @param inputs - Outcomes, promises of outcomes or thunks producing either.
+ *
+ * @example
+ * ```ts
+ * const { values, failures } = await collect([right(1), () => left("missing")])
+ * ```
+ */
+export function collect<const T extends readonly AllInput<any, any>[]>(
+  inputs: T,
+): Settled<T, Collected<AwaitedAllInput<T[number]>>>
 export function collect(
   source: Outcomes<Outcome<unknown, unknown>> | AllInput[],
 ): unknown {
@@ -175,12 +176,12 @@ export function collect(
       return settleInputs(source, finishBatchCollection)
   } catch (cause) {
     // Even Array.isArray can throw for a revoked proxy.
-    return { errors: [rejected(cause)], values: [] }
+    return { failures: [toRejectedLeft(cause)], values: [] }
   }
-  const errors: unknown[] = []
+  const failures: Left<unknown>[] = []
   const values: unknown[] = []
-  scan(source, errors, values)
-  return { errors, values }
+  scan(source, (failure) => failures.push(failure), values)
+  return { failures, values }
 }
 
 /**
@@ -426,26 +427,26 @@ function selectFailure(
 
 function finishBatchCollection(
   results: Outcome<any, any>[],
-): Collected<any, any> {
-  const errors: any[] = []
+): Collected<Outcome<unknown, unknown>> {
+  const failures: Left<unknown>[] = []
   const values: any[] = results
   let successes = 0
 
   for (let index = 0; index < results.length; index++) {
     const result = results[index] as Outcome<any, any>
     try {
-      if (result._tag === 'Left') errors.push(result.error)
+      if (result._tag === 'Left') failures.push(result)
       else {
         values[successes] = result.value
         successes++
       }
     } catch (cause) {
-      errors.push(rejected(cause))
+      failures.push(toRejectedLeft(cause))
     }
   }
 
   values.length = successes
-  return { errors, values }
+  return { failures, values }
 }
 
 export { ensure } from './guards.ts'

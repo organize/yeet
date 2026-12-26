@@ -469,11 +469,15 @@ const user = firstOf(sources.values().map(read => read(id))) // Either<AllFailed
 
 ## collect — partition without short-circuiting
 
+`Collected<T>` takes a settled outcome type. It keeps each original Left in
+`failures` so it can be forwarded with cleanup intact. Use `failure.error` for reports.
+
 Pass a synchronous iterable of outcomes or a factory for one. In a generator, yield each item. A single outcome is a step and must be wrapped in a collection.
 
 ```ts
-const { values, errors } = collect(items.values().map(processItem))
+const { values, failures } = collect(items.values().map(processItem))
 // values: ProcessedItem[]
+const errors = failures.map(f => f.error)
 // errors: (ItemError | Rejected)[]
 ```
 
@@ -481,7 +485,7 @@ const { values, errors } = collect(items.values().map(processItem))
 
 Include Rejected even for immediate inputs because reading an accessor can throw.
 
-`all` accepts `Either`, `Promise<Either>`, or thunks returning either. Async inputs are observed concurrently. `all` keeps the first failure by input order and attaches later cleanup failures in `Suppressed`, or returns all success values. `collect` never short-circuits and partitions into `{ values, errors }`.
+`all` accepts `Either`, `Promise<Either>`, or thunks returning either. Async inputs are observed concurrently. `all` keeps the first failure by input order and attaches later cleanup failures in `Suppressed`, or returns all success values. `collect` never short-circuits and partitions into `{ values, failures }`.
 
 ```ts
 const result = await either(async function* () {
@@ -501,8 +505,9 @@ const r2 = await either(async function* () {
 })
 // r2: Either<Rejected, { u: Response; s: Response }>
 
-const { values, errors } = await collect(ids.map((id) => () => fetchUser(id)))
+const { values, failures } = await collect(ids.map((id) => () => fetchUser(id)))
 // values: User[]
+const errors = failures.map(f => f.error)
 // errors: (FetchUserError | Rejected)[]
 ```
 

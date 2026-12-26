@@ -24,7 +24,7 @@ For several checks or independent jobs, choose what should run after a failure.
 | [`parse(schema, input)`](#parse-with-an-existing-schema)      | The schema checks unknown input                        | Its transformed output or the original issues        |
 | [`validate(generator)`](#accumulate-errors-with-validate)     | Checks run in sequence                                 | The final return value or all errors                 |
 | [`firstOf`](#ordered-fallback-with-firstof)                   | One synchronous alternative at a time                  | First success or all failures                        |
-| [`collect(iterable)`](#partition-a-batch-with-collect)        | Pull synchronous outcomes until exhaustion or a defect | Separate lists of values and errors                  |
+| [`collect(iterable)`](#partition-a-batch-with-collect)        | Pull synchronous outcomes until exhaustion or a defect | Separate lists of values and live failures           |
 | [`all`](#independent-inputs-with-all-and-collect)             | All inputs, including thunks                           | Tuple or record, or the first failure in input order |
 | [`collect(inputs)`](#independent-inputs-with-all-and-collect) | All inputs, including thunks                           | Separate lists after all inputs settle               |
 | `signal.forkAll`                                              | Concurrent child tasks                                 | Tuple or record, or the first observed failure       |
@@ -496,10 +496,11 @@ The auditor doing a month-end inventory wants both lists instead:
 ```ts
 import { collect } from '@big-time/yeet'
 
-const { values, errors } = await collect(
+const { values, failures } = await collect(
   ids.map((id) => () => fetchReceipt(id)),
 )
 // values: Receipt[]
+const errors = failures.map((failure) => failure.error)
 // errors: (ReceiptError | Rejected)[]
 ```
 
@@ -558,10 +559,33 @@ a tagged domain failure explicitly.
 ```ts
 import { collect } from '@big-time/yeet'
 
-const { values, errors } = collect(claims.values().map(approve))
+const { values, failures } = collect(claims.values().map(approve))
 // values: number[]
+const errors = failures.map((failure) => failure.error)
 // errors: (ReviewRequired | Rejected)[]
 ```
+
+The caller decides what to do with each failure. For a report, read
+`failure.error` as above. To propagate a failure, keep the original
+`Left`. Rebuilding it with `left(failure.error)` loses any record of a
+failed release.
+
+```ts
+import { acquire, all, collect, left, right, scoped } from '@big-time/yeet'
+
+const receipt = await scoped(async function* () {
+  yield* acquire(() => 'press', { release: () => left('Jam') })
+  return 42
+})
+const parts = collect([right(7), left('Jam'), receipt])
+// parts.values is [7]. Both failures have the same 'Jam' payload.
+const decision = all([left('Busy'), ...parts.failures])
+// Left(Suppressed('Busy', [Rejected('Jam')]))
+```
+
+The first `Jam` is a fresh refusal. The second came from closing the press.
+Passing both failures to `all` lets it preserve the failed release. Inside
+a generator, `yield* failure` forwards a single failure directly.
 
 Both consumers accept an array, a set, a generator instance or another
 synchronous iterable of outcomes. Pass a factory such as `function* () { … }`

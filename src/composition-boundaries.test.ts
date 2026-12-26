@@ -17,6 +17,7 @@ import {
   ensure,
   type AllFailed,
   type ChecksFailed,
+  type Left,
   type Either,
   type Exit,
   type ExitError,
@@ -38,7 +39,7 @@ it('accounts for a synchronous failure before an async operation starts', async 
   const defect = { _tag: 'Rejected', cause: failure }
   expect(job).toEqual(left(defect))
   expect(batch).toEqual(left(defect))
-  expect(partition).toEqual({ values: [], errors: [defect] })
+  expect(partition).toEqual({ values: [], failures: [left(defect)] })
   expectTypeOf<InferA<typeof job>>().toEqualTypeOf<number>()
   expectTypeOf<InferE<typeof job>>().toEqualTypeOf<Rejected | 'Missing'>()
   expectTypeOf<InferA<typeof batch>>().toEqualTypeOf<[number]>()
@@ -274,7 +275,10 @@ it('collects independent work concurrently and partitions by input order', async
     Promise.resolve(right(2)),
   ])
   expectTypeOf(batch).toEqualTypeOf<
-    Promise<{ errors: ('a' | 'b' | Rejected)[]; values: number[] }>
+    Promise<{
+      failures: (Left<'a', never> | Left<'b', never> | Left<Rejected, never>)[]
+      values: number[]
+    }>
   >()
   expect(started).toEqual([1, 2])
   first.resolve(left('a'))

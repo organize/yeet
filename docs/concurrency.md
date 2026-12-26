@@ -749,7 +749,7 @@ Writes still need their own idempotency policy.
 
 Both `all` and `forkAll` read own enumerable string and symbol keys in JavaScript enumeration
 order. Use plain records. An empty record succeeds with `{}`. For separate
-arrays of errors and successes use `collect([...])`.
+arrays of live failures and success values use `collect([...])`.
 
 ### Take the first success
 

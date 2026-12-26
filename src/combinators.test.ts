@@ -9,6 +9,7 @@ import {
   type Rejected,
   type ScopeSignal,
   type ScopeTask,
+  rejected,
   forkEachStopped,
   capture,
   siblingSettled,
@@ -3070,7 +3071,7 @@ describe('collect(inputs)', () => {
     ])
 
     expect(result.values).toEqual([1, 2])
-    expect(result.errors).toEqual(['first', 'second'])
+    expect(result.failures).toEqual([left('first'), left('second')])
   })
 
   it('partitions async results and captures thrown or rejected failures', async () => {
@@ -3090,16 +3091,11 @@ describe('collect(inputs)', () => {
     ])
 
     expect(result.values).toEqual([1, 2])
-    expect(result.errors).toHaveLength(3)
-    expect(result.errors[0]).toBe('plain-error')
-    expect(result.errors[1]).toEqual({
-      _tag: 'Rejected',
-      cause: rejectedCause,
-    })
-    expect(result.errors[2]).toEqual({
-      _tag: 'Rejected',
-      cause: thrownCause,
-    })
+    expect(result.failures).toEqual([
+      left('plain-error'),
+      left(rejected(rejectedCause)),
+      left(rejected(thrownCause)),
+    ])
   })
 })
 
@@ -3310,7 +3306,7 @@ describe('firstOf', () => {
 })
 
 describe('collect', () => {
-  it('partitions all results into errors and values', () => {
+  it('partitions all results into failures and values', () => {
     const items = [
       right(1),
       left('err1' as const),
@@ -3324,13 +3320,13 @@ describe('collect', () => {
     })
 
     expect(result.values).toEqual([1, 2, 3])
-    expect(result.errors).toEqual(['err1', 'err2'])
+    expect(result.failures).toEqual([left('err1'), left('err2')])
   })
 
   it('returns empty arrays when given no items', () => {
     const result = collect(function* () {})
     expect(result.values).toEqual([])
-    expect(result.errors).toEqual([])
+    expect(result.failures).toEqual([])
   })
 
   it('handles all Rights', () => {
@@ -3340,7 +3336,7 @@ describe('collect', () => {
     })
 
     expect(result.values).toEqual([10, 20])
-    expect(result.errors).toEqual([])
+    expect(result.failures).toEqual([])
   })
 
   it('handles all Lefts', () => {
@@ -3350,7 +3346,7 @@ describe('collect', () => {
     })
 
     expect(result.values).toEqual([])
-    expect(result.errors).toEqual(['a', 'b'])
+    expect(result.failures).toEqual([left('a'), left('b')])
   })
 })
 

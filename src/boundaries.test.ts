@@ -113,7 +113,7 @@ it('retains the input position of a failed getter and still observes remaining p
   expect(await all(items)).toEqual(left(rejected(cause)))
   expect(await collect(items)).toEqual({
     values: [1],
-    errors: [rejected(cause), rejected('later')],
+    failures: [left(rejected(cause)), left(rejected('later'))],
   })
   const bad = unreadable(right(42), 'value', cause)
   expect(all([bad])).toEqual(left(rejected(cause)))
@@ -125,7 +125,7 @@ it('retains the input position of a failed getter and still observes remaining p
   )
   expect(await collect([right(1), Promise.resolve(bad), right(3)])).toEqual({
     values: [1, 3],
-    errors: [rejected(cause)],
+    failures: [left(rejected(cause))],
   })
   expect(all(unreadable([right(1)], 'length', cause))).toEqual(
     left(rejected(cause)),

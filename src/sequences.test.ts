@@ -28,7 +28,7 @@ it('infers both branches across ordinary sources and keeps undefined as a win', 
     AllFailed<('miss' | 'offline' | Rejected)[]>,
     number | undefined
   >
-  type Parts = Collected<'miss' | 'offline' | Rejected, number | undefined>
+  type Parts = Collected<(typeof rows)[number]>
   const set = new Set(rows)
   expectTypeOf(firstOf(rows)).toEqualTypeOf<Search>()
   expectTypeOf(firstOf(set)).toEqualTypeOf<Search>()
@@ -39,7 +39,7 @@ it('infers both branches across ordinary sources and keeps undefined as a win', 
   >()
   expect(firstOf(set)).toEqual(right(undefined))
   expect(collect(set)).toEqual({
-    errors: ['miss', 'offline'],
+    failures: [left('miss'), left('offline')],
     values: [undefined, 42],
   })
   expect(firstOf([])).toEqual(left({ _tag: 'AllFailed', errors: [] }))
@@ -62,7 +62,7 @@ it('pulls a lazy lookup exactly through the winner and closes its source', () =>
   })
   expect(firstOf(lookups)).toEqual(right(7))
   expect(events).toEqual(['cache', 'archive', 'close'])
-  expect(collect(lookups)).toEqual({ values: [], errors: [] })
+  expect(collect(lookups)).toEqual({ values: [], failures: [] })
 })
 
 it('accepts a bare iterator without return and preserves its receiver', () => {
@@ -112,7 +112,10 @@ it('retains the prefix across failures opening or pulling a sequence', () => {
   expect(firstOf(broken)).toEqual(
     left({ _tag: 'AllFailed', errors: [rejected('open')] }),
   )
-  expect(collect(broken)).toEqual({ values: [], errors: [rejected('open')] })
+  expect(collect(broken)).toEqual({
+    values: [],
+    failures: [left(rejected('open'))],
+  })
   function* rows() {
     yield left('a')
     yield right(42)
@@ -120,7 +123,7 @@ it('retains the prefix across failures opening or pulling a sequence', () => {
   }
   expect(collect(rows())).toEqual({
     values: [42],
-    errors: ['a', rejected('pull')],
+    failures: [left('a'), left(rejected('pull'))],
   })
   expect(collect(rows)).toEqual(collect(rows()))
 })
@@ -142,12 +145,12 @@ it('records both an unreadable outcome and a broken disposer in order', () => {
   }
   const errors = ['earlier', rejected('read'), rejected('close')]
   expect(firstOf(rows())).toEqual(left({ _tag: 'AllFailed', errors }))
-  expect(collect(rows())).toEqual({ values: [], errors })
+  expect(collect(rows())).toEqual({ values: [], failures: errors.map(left) })
   const proxy = Proxy.revocable([right(1)], {})
   proxy.revoke()
   expect(collect(proxy.proxy)).toEqual({
     values: [],
-    errors: [rejected(expect.any(TypeError))],
+    failures: [left(rejected(expect.any(TypeError)))],
   })
 })
 
@@ -168,7 +171,7 @@ it('agrees across arrays, lazy iterators and extracted generators', async () => 
         expect(firstOf(source)).toEqual(winner)
       }
       for (const source of [outcomes, items, items(), outcomes.values()]) {
-        expect(collect(source)).toEqual({ values, errors })
+        expect(collect(source)).toEqual({ values, failures: errors.map(left) })
       }
     }),
   )

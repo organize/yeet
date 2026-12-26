@@ -479,6 +479,13 @@ assert.deepEqual(policy,findPolicy(id))
 // @ts-expect-error firstOf only accepts yielded candidates
 if (false) firstOf(function*(){return {allowed:true}})
 `,
+  partitionRelease: `
+${compose('const parts = collect([right(7)')}
+assert.deepEqual(parts.values, [7])
+assert.deepEqual(parts.failures.map(f => f.error), ['Jam', 'Jam'])
+assert.equal(parts.failures[1], receipt)
+assert.deepEqual(decision, left(y.suppressed('Busy', [y.rejected('Jam')])))
+`,
   fallbackRelease: `
 ${compose('const cached = right(7)')}
 assert.deepEqual(miss, right(7))

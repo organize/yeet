@@ -115,7 +115,7 @@ it('preserves disjoint names in selected items and broadcast failures', async ()
 it('distinguishes possibly asynchronous batches from guaranteed promises', async () => {
   type E = Either<never, number>
   type Result = Either<Rejected, [number]>
-  type Partition = Collected<Rejected, number>
+  type Partition = Collected<E>
   function batch(value: E | Promise<E>) {
     return all([value])
   }
@@ -128,7 +128,7 @@ it('distinguishes possibly asynchronous batches from guaranteed promises', async
   >()
   expect(batch(right(1))).toEqual(right([1]))
   expect(await batch(Promise.resolve(right(2)))).toEqual(right([2]))
-  expect(partition(right(1))).toEqual({ values: [1], errors: [] })
+  expect(partition(right(1))).toEqual({ values: [1], failures: [] })
   function named(asyncJob: boolean) {
     return all(
       asyncJob ? { a: Promise.resolve(right(1)) } : { b: left('missing') },

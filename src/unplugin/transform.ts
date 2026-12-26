@@ -434,7 +434,12 @@ function lowerCombinatorCall(
       if (reason) return reason
       if (name === 'firstOf')
         lowerFirstOfCall(callPath, fn, program, source, state)
-      else lowerCollectCall(callPath, fn)
+      else
+        lowerCollectCall(
+          callPath,
+          fn,
+          getHelper(ensureHelpers(program, source, state, ['left']), 'left'),
+        )
     }
   }
   return undefined
@@ -509,7 +514,7 @@ function aggregate(
 // run first. Accumulators must remain visible when the body fails.
 function captureDefects(
   path: NodePath<t.FunctionExpression>,
-  left: t.Identifier | undefined,
+  left: t.Identifier,
   {
     errors,
     values,
@@ -572,7 +577,7 @@ function captureDefects(
     recovery.push(
       t.expressionStatement(
         t.callExpression(t.memberExpression(target, t.identifier('push')), [
-          defect,
+          values ? t.callExpression(t.cloneNode(left), [defect]) : defect,
         ]),
       ),
     )
@@ -581,7 +586,7 @@ function captureDefects(
     t.returnStatement(
       values && errors
         ? collectedObject(errors, values)
-        : t.callExpression(t.cloneNode(left!), [
+        : t.callExpression(t.cloneNode(left), [
             errors && tag ? aggregate(tag, t.cloneNode(errors)) : failure,
           ]),
     ),
@@ -782,18 +787,21 @@ function lowerFirstOfCall(
 function lowerCollectCall(
   callPath: NodePath<t.CallExpression>,
   fnPath: NodePath<t.FunctionExpression>,
+  left: t.Identifier,
 ): void {
-  const errors = fnPath.scope.generateUidIdentifier('yeetErrors')
+  const failures = fnPath.scope.generateUidIdentifier('yeetFailures')
   const values = fnPath.scope.generateUidIdentifier('yeetValues')
 
-  rewriteCollectYields(fnPath, errors, values)
-  rewriteCollectReturns(fnPath, errors, values)
-  fnPath.node.body.body.push(t.returnStatement(collectedObject(errors, values)))
-  captureDefects(fnPath, undefined, { errors, values })
+  rewriteCollectYields(fnPath, failures, values)
+  rewriteCollectReturns(fnPath, failures, values)
+  fnPath.node.body.body.push(
+    t.returnStatement(collectedObject(failures, values)),
+  )
+  captureDefects(fnPath, left, { errors: failures, values })
 
   fnPath.node.body.body.unshift(
     t.variableDeclaration('const', [
-      t.variableDeclarator(t.cloneNode(errors), t.arrayExpression([])),
+      t.variableDeclarator(t.cloneNode(failures), t.arrayExpression([])),
     ]),
     t.variableDeclaration('const', [
       t.variableDeclarator(t.cloneNode(values), t.arrayExpression([])),
@@ -1734,7 +1742,7 @@ function rewriteFirstOfYields(
 
 function rewriteCollectYields(
   fnPath: NodePath<t.FunctionExpression>,
-  errors: t.Identifier,
+  failures: t.Identifier,
   values: t.Identifier,
 ): void {
   const rewrites: {
@@ -1767,7 +1775,7 @@ function rewriteCollectYields(
       ]),
       t.ifStatement(
         isTag(rewrite.temp, 'Left'),
-        t.expressionStatement(callPush(errors, member(rewrite.temp, 'error'))),
+        t.expressionStatement(callPush(failures, t.cloneNode(rewrite.temp))),
         t.expressionStatement(callPush(values, member(rewrite.temp, 'value'))),
       ),
     ])
@@ -1992,7 +2000,7 @@ function rewriteFinalizingReturns(
 
 function rewriteCollectReturns(
   fnPath: NodePath<t.FunctionExpression>,
-  errors: t.Identifier,
+  failures: t.Identifier,
   values: t.Identifier,
 ): void {
   fnPath.traverse({
@@ -2002,24 +2010,24 @@ function rewriteCollectReturns(
     ReturnStatement(path: NodePath<t.ReturnStatement>) {
       const argument = path.node.argument
       if (argument === null || argument === undefined) {
-        path.node.argument = collectedObject(errors, values)
+        path.node.argument = collectedObject(failures, values)
         return
       }
 
       path.node.argument = t.sequenceExpression([
         argument,
-        collectedObject(errors, values),
+        collectedObject(failures, values),
       ])
     },
   })
 }
 
 function collectedObject(
-  errors: t.Identifier,
+  failures: t.Identifier,
   values: t.Identifier,
 ): t.ObjectExpression {
   return t.objectExpression([
-    t.objectProperty(t.identifier('errors'), t.cloneNode(errors)),
+    t.objectProperty(t.identifier('failures'), t.cloneNode(failures)),
     t.objectProperty(t.identifier('values'), t.cloneNode(values)),
   ])
 }

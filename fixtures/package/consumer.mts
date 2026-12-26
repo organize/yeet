@@ -621,6 +621,25 @@ assert(
     ChecksFailed: ({ errors }) => errors[0]?._tag === 'Missing',
   }),
 )
+const ordinaryParts = library.partition(checkOnly())
+const liveParts = library.partition(library.edition)
+export type PartitionContracts = [
+  Check<
+    Same<
+      typeof ordinaryParts.failures,
+      (Left<'Offline', never> | Left<Rejected, never>)[]
+    >
+  >,
+  Check<
+    Same<
+      typeof liveParts.failures,
+      (Extract<Edition, Left<unknown>> | Left<Rejected, never>)[]
+    >
+  >,
+]
+assert(liveParts.failures[0] === library.edition)
+const partitionBatch = all([wireFailure, ...liveParts.failures])
+assert(isLeft(partitionBatch) && partitionBatch.error._tag === 'Suppressed')
 const ordinaryChecks = library.verify(checkOnly())
 const forwardedChecks = library.verify(library.edition)
 export type ValidationContracts = [
@@ -684,7 +703,7 @@ export type SequenceInference = [
   Check<
     Same<
       typeof partition,
-      import('@big-time/yeet').Collected<'Missing' | Rejected, number>
+      import('@big-time/yeet').Collected<Either<'Missing', number>>
     >
   >,
   Check<Same<InferA<typeof lazy>, number>>,

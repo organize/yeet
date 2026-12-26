@@ -455,7 +455,10 @@ describe('yeet unplugin transform', () => {
       const errors = ['earlier', expected]
       const outcome =
         runner === 'collect'
-          ? { errors, values: [1] }
+          ? {
+              failures: errors.map((error) => ({ _tag: 'Left', error })),
+              values: [1],
+            }
           : {
               _tag: 'Left',
               error:
@@ -2151,6 +2154,35 @@ either(function* () { return 1 })`
     })
   })
 
+  it('keeps live failures through lowered partitions, including a producer defect', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import { scoped, acquire, all, isOutcome } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run() {
+        const exit = await scoped(async function* () {
+          yield* acquire(() => 1, { release: () => left('jam') })
+        })
+        const { failures } = collect(function* () {
+          yield exit
+          throw 'broken'
+        })
+        return [failures[0] === exit, isOutcome(failures[1]), all([left('busy'), ...failures])]
+      }
+    `)
+    expect(code).not.toContain('collect(function*')
+    expect(optimized).toEqual(runtime)
+    expect(optimized).toMatchObject([
+      true,
+      true,
+      {
+        error: {
+          _tag: 'Suppressed',
+          error: 'busy',
+          suppressed: [{ _tag: 'Rejected', cause: 'jam' }],
+        },
+      },
+    ])
+  })
+
   it('matches runtime behavior for collect partitioning', async () => {
     const body = `
       function parseItem(item) {
@@ -2181,7 +2213,7 @@ either(function* () { return 1 })`
 
     expect(simplify(optimized)).toEqual(simplify(runtime))
     expect(simplify(optimized)).toEqual({
-      result: { errors: ['Nope'], values: [1, 2] },
+      result: { failures: [{ _tag: 'Left', error: 'Nope' }], values: [1, 2] },
       events: ['return evaluated'],
     })
   })
@@ -2210,7 +2242,10 @@ either(function* () { return 1 })`
 
     expect(simplify(optimized)).toEqual(simplify(runtime))
     expect(simplify(optimized)).toEqual({
-      collected: { errors: ['cache', 'db'], values: ['api'] },
+      collected: {
+        failures: ['cache', 'db'].map((error) => ({ _tag: 'Left', error })),
+        values: ['api'],
+      },
       first: { _tag: 'Right', value: 'api' },
     })
   })

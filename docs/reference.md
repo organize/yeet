@@ -146,10 +146,10 @@ Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
 
 ## Synchronous outcome sequences
 
-| API                                                                | Description                                                         |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| [`firstOf(source)`](composition.md#ordered-fallback-with-firstof)  | Stop at the first success, retaining earlier failed releases        |
-| [`collect(source)`](composition.md#partition-a-batch-with-collect) | Partition all outcomes into `{ errors, values }` in encounter order |
+| API                                                                | Description                                                  |
+| ------------------------------------------------------------------ | ------------------------------------------------------------ |
+| [`firstOf(source)`](composition.md#ordered-fallback-with-firstof)  | Stop at the first success, retaining earlier failed releases |
+| [`collect(source)`](composition.md#partition-a-batch-with-collect) | Partition into `{ failures, values }` in encounter order     |
 
 Pass a synchronous iterable of outcomes or a zero-argument factory for one.
 The consumers read items once. A generator publishes them with `yield` and
@@ -162,6 +162,13 @@ failures in `Suppressed`. On exhaustion, `AllFailed` keeps errors in order
 and forwards release failures. A close that throws fails the search. Both helpers append defects to
 previous errors. A producer defect ends iteration. To capture a throw
 during setup, pass the factory itself.
+
+`Collected<T>` takes the settled input outcome type, for example
+`Collected<Either<Missing, User>>`. Each failure is the original live
+`Left`, including repeated occurrences. Defects become fresh `Left<Rejected>`
+values. To migrate from `const { errors } = collect(items)`, read
+`const errors = collect(items).failures.map(f => f.error)` for reporting.
+Forward the failures themselves to retain cleanup.
 
 Arrays passed to `collect` use the batch path below. It also accepts
 promises and thunks and continues observing later jobs after a defect.

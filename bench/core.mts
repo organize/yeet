@@ -116,7 +116,7 @@ if (process.argv.includes('--all')) {
         let total = 0
         for (let i = 0; i < iterations; i++) {
           const parts = collect(source())
-          total += parts.values[29]! + parts.errors.length
+          total += parts.values[29]! + parts.failures.length
         }
         return total
       },
