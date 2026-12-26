@@ -173,6 +173,8 @@ is useful when a resource must close partway through a longer task.
 `OutcomePromise` for APIs that require a promise, including `.catch()`
 and `.finally()`. Repeated joins share one promise. The handle itself is
 thenable, so `Promise.all`, `all` and `recover` also take its result.
+Creating a fork iterator leaves cleanup with the scope until the first
+`next()`. Closing an unpulled iterator leaves the result unread.
 Use the result once claimed. Discarding it can hide a failed release.
 
 The [press](nightmare-press.md#when-the-wire-is-busy) demonstrates why
@@ -269,13 +271,21 @@ const result = await scoped(async function* () {
 ```
 
 **Migration from 0.14.** Import `acquire` and `spawn` from `@big-time/yeet`.
-Remove the signal receiver from both calls. The scope driving `yield*`
+Replace `yield* s.acquire(description)` with `yield* description`. For
+factories and child tasks, remove the signal receiver from both calls. The scope driving `yield*`
 owns the work, even if a callback captured a different signal. To give
 a lease or monitor to the parent, delegate there before starting the child.
 A manual iterator pull now produces an inert request. Use `yield* acquire(open, close)`
 or `const child = yield* spawn(task)` to start work. Delegate each request
 once. For repeated opens, keep a resource description. For repeated joins,
 keep the task handle. Reusing an exhausted request produces `Rejected`.
+
+Register cleanup while the scope is running. If a delegated failure or
+cancellation sends the runner through `finally`, it can still await existing
+work. A new `yield* acquire(…)`, `yield* description` or `yield* spawn(…)`
+cannot start during that forced close. The original failure stays primary,
+with a `Rejected` carrying a `TypeError` in its suppressed list.
+[Why the runner keeps closing](architecture.md#what-can-a-failed-generator-still-do).
 
 The factory may return a raw value, an `Either`, a promise, or a promised
 `Either`. An already-aborted scope skips the factory. Throws during acquisition

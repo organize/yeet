@@ -9,6 +9,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { isEither, type Either, Left, Right, left } from './either.ts'
+import { blockedStep } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
 import { Request, type Result } from './request.ts'
 import {
@@ -203,8 +204,9 @@ function closeBuilder(
     let step = iterator.return(undefined)
     while (!step.done) {
       // Never start new dependencies once the builder has failed.
-      if (step.value instanceof Left)
-        result = withSuppressed(result, [transfer(step.value.error)])
+      result = withSuppressed(result, [
+        step.value instanceof Left ? transfer(step.value.error) : blockedStep(),
+      ])
       step = iterator.return(undefined)
     }
     if (step.value instanceof Left)

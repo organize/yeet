@@ -166,3 +166,9 @@ using a language feature or improving inference before adding an operation.
       Replay both orders of the wire refusal and the jam in [the press](nightmare-press.md#when-the-wire-is-busy).
       Check direct, extracted and shared acquisitions against the same
       [retry invariant](../src/ownership-laws.test.ts).
+- [x] [Report blocked work in finally](architecture.md#what-can-a-failed-generator-still-do).
+      Preserve the original failure, outer finalizers and typed releases.
+- [x] [Stop a child at block exit](architecture.md#can-a-block-stop-a-child).
+      Compare disposal, an explicit join and nested scope shutdown.
+- [x] [Delegate descriptions without a wrapper](concurrency.md#compose-reusable-resources).
+      Keep eager groups on their owner and claim a fork on the first pull.

@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import {
   acquire,
+  spawn,
   either,
   scoped,
   left,
@@ -237,4 +238,114 @@ it('closes a fallback search without considering finally yields as candidates', 
     }),
   ).toEqual(right(1))
   expect(events).toEqual(['outer'])
+})
+
+it('reports blocked ownership without starting work or resuming a failed caller', async () => {
+  const events: string[] = []
+  function open() {
+    events.push('open')
+    return new DisposableStack()
+  }
+  const lease = resource(open)
+  const blocked = rejected(
+    new TypeError(
+      'Cannot start a resource or child while unwinding. Register cleanup before failure.',
+    ),
+  )
+  async function* child() {
+    try {
+      return yield* left('primary')
+    } finally {
+      try {
+        yield* acquire(open)
+        events.push('resumed')
+      } finally {
+        yield* spawn(() => right(open()))
+      }
+    }
+  }
+  const result = await scoped(async function* () {
+    yield* acquire(() => 1, { release: () => left('flush') })
+    try {
+      yield* child()
+      events.push('continued')
+    } finally {
+      events.push('outer')
+      yield* lease
+    }
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Exit<'primary', void, unknown, unknown, 'flush'>
+  >()
+  expect(result).toEqual(
+    left(suppressed('primary', [blocked, blocked, blocked, 'flush'])),
+  )
+  expect(events).toEqual(['outer'])
+
+  for (const builder of [
+    resource(function* () {
+      try {
+        return yield* left('primary')
+      } finally {
+        yield* lease
+      }
+    }),
+    resource(async function* () {
+      try {
+        return yield* left('primary')
+      } finally {
+        yield* lease
+      }
+    }),
+  ]) {
+    expect(
+      await scoped(async function* () {
+        return yield* builder
+      }),
+    ).toEqual(left(suppressed('primary', [blocked])))
+  }
+  expect(events).toEqual(['outer'])
+})
+
+it('allows ownership in finally on ordinary completion', async () => {
+  const events: string[] = []
+  const result = await scoped(async function* () {
+    try {
+      return 42
+    } finally {
+      yield* acquire(
+        () => events.push('open'),
+        () => {
+          events.push('close')
+        },
+      )
+    }
+  })
+  expect(result).toEqual(right(42))
+  expect(events).toEqual(['open', 'close'])
+})
+
+it('reports a blocked child during cancellation without replacing the reason', async () => {
+  const parent = new AbortController()
+  let started = false
+  const result = await scoped(parent.signal, async function* () {
+    try {
+      parent.abort('stop')
+      yield right(undefined)
+    } finally {
+      yield* spawn(() => {
+        started = true
+        return right(1)
+      })
+    }
+  })
+  expectTypeOf(result).toEqualTypeOf<Exit<never, void>>()
+  expect(result).toEqual(
+    left(
+      suppressed({ _tag: 'Aborted', reason: 'stop' }, [
+        rejected(expect.any(TypeError)),
+      ]),
+    ),
+  )
+  expect(started).toBe(false)
 })

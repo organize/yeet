@@ -40,7 +40,7 @@ const longBath = Temporal.Duration.from({ milliseconds: 6 })
 type Damper = 'smooth' | 'stuck'
 
 // Who is responsible for putting the fire out?
-type Keeper = 'the block' | 'the sauna'
+type Keeper = 'the block' | 'the sauna' | 'the attendant'
 
 function evening(keeper: Keeper) {
   return async ({ signal, choose, sleep, now }: Controls, damper: Damper) => {
@@ -62,7 +62,7 @@ function evening(keeper: Keeper) {
       )
       // The damper is closed last, once the embers are dark.
       return damper === 'stuck'
-        ? left({ _tag: 'DamperStuck' as const })
+        ? left({ _tag: 'DamperStuck' })
         : right(undefined)
     }
 
@@ -85,10 +85,7 @@ function evening(keeper: Keeper) {
         { signal: sauna, attempts: 3, on: ['WetWood'], backoffMs: strike },
         async function* (hearth) {
           await sleep(strike, hearth)
-          return yield* choose(
-            right('crackle'),
-            left({ _tag: 'WetWood' as const }),
-          )
+          return yield* choose(right('crackle'), left({ _tag: 'WetWood' }))
         },
       )
     }
@@ -103,7 +100,7 @@ function evening(keeper: Keeper) {
       say(
         corner.aborted ? 'Joulupukki is fetched' : 'Joulupukki has had enough',
       )
-      return right('warm' as const)
+      return right('warm')
     }
 
     // An elf sits for two minutes and leaves in one of three moods. Too hot
@@ -116,10 +113,9 @@ function evening(keeper: Keeper) {
         const mood = await choose('content', 'too hot', 'whistling')
         if (mood === 'whistling') {
           say(`${elf} whistles`)
-          return yield* left({ _tag: 'Whistled' as const, elf })
+          return yield* left({ _tag: 'Whistled', elf })
         }
-        if (mood === 'too hot')
-          return yield* left({ _tag: 'TooHot' as const, elf })
+        if (mood === 'too hot') return yield* left({ _tag: 'TooHot', elf })
         return elf
       } finally {
         bench.delete(elf)
@@ -129,7 +125,7 @@ function evening(keeper: Keeper) {
     const evening = deadline({ signal, ms: dinner }, async function* (sauna) {
       yield* light(sauna)
 
-      // Here the two keepers part ways.
+      // Who keeps the stove?
       //
       // The block keeps the stove with `await using`. The fire goes out when
       // this generator finishes, whichever way it finishes.
@@ -137,10 +133,24 @@ function evening(keeper: Keeper) {
       // The sauna keeps the stove with `acquire`. The fire goes out when the
       // sauna closes, and the sauna closes after the last person in it,
       // whoever brought them in.
-      await using _ = keeper === 'the block' ? stove() : undefined
+      await using _ = keeper === 'the sauna' ? undefined : stove()
       if (keeper === 'the sauna') yield* acquire(stove, { release: putOut })
 
-      const santa = yield* spawn(joulupukki)
+      // A third keeper can fetch Santa before the block puts out the fire.
+      // The child still belongs to the sauna if he fails.
+      const stop =
+        keeper === 'the attendant' ? new AbortController() : undefined
+      const santa = yield* spawn(
+        stop
+          ? (s) => joulupukki(AbortSignal.any([s, stop.signal]))
+          : joulupukki,
+      )
+      await using _attendant = stop && {
+        async [Symbol.asyncDispose]() {
+          stop.abort()
+          await santa.join()
+        },
+      }
 
       // Three to a bench, in order of arrival. Whoever is too hot rolls in
       // the snow and counts as bathed. A whistle ends the evening for all.
@@ -179,9 +189,9 @@ type Evening = Awaited<ReturnType<ReturnType<typeof evening>>>
 
 // The saunatonttu's second rule, and what it implies.
 function saunatonttu({ cold, bench, burning }: Evening) {
-  if (cold.length) return left({ _tag: 'ColdBench' as const, who: cold })
-  if (bench.size) return left({ _tag: 'StillInside' as const })
-  if (burning) return left({ _tag: 'FireLeftBurning' as const })
+  if (cold.length) return left({ _tag: 'ColdBench', who: cold })
+  if (bench.size) return left({ _tag: 'StillInside' })
+  if (burning) return left({ _tag: 'FireLeftBurning' })
   return right(undefined)
 }
 
@@ -241,7 +251,7 @@ for (const keeper of [lastYear, thisYear]) {
 
 // Replay both orders with a stuck damper. The whistle changes where
 // the release failure belongs. It must never silence it.
-const stuck = { _tag: 'DamperStuck' } as const
+const stuck = { _tag: 'DamperStuck' }
 const both = {
   _tag: 'Suppressed',
   error: { _tag: 'Whistled', elf: 'Eero' },
@@ -257,6 +267,19 @@ for (const [night, failure] of [
   assert.equal(run._tag, 'Right')
   assert.equal(saunatonttu(run.value.outcome)._tag, 'Right')
   assert.deepEqual(run.value.outcome.result, left(failure))
+}
+
+// Fetching Santa early fixes the cold bench. A native disposer still
+// cannot return the stuck damper to the caller.
+for (const night of [quiet, broken]) {
+  const run = await schedule(evening('the attendant'), {
+    replay: { input: 'stuck', replay: night.replay },
+    trace: true,
+  })
+  assert.equal(run._tag, 'Right')
+  assert.deepEqual(run.value.snapshot?.pending, [])
+  assert.equal(saunatonttu(run.value.outcome)._tag, 'Right')
+  assert.deepEqual(run.value.outcome.result, night.outcome.result)
 }
 
 // Now every kind of evening, kept by the sauna. In the morning the

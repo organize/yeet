@@ -24,7 +24,7 @@ accord at 7 ms and the fire goes out in an empty sauna.
 The stove can close itself, so both versions use the same object.
 
 ```ts
-await using _ = keeper === 'the block' ? stove() : undefined
+await using _ = keeper === 'the sauna' ? undefined : stove()
 if (keeper === 'the sauna') yield * acquire(stove, { release: putOut })
 ```
 
@@ -45,6 +45,17 @@ this year   3ms Eero whistles → 3ms Joulupukki is fetched → 3ms the fire goe
 The elves were never in danger. The `forkEach` loop closes before the block
 does, and closing it waits for every elf to leave. Only work owned by the
 scope, not by the loop, outlives the block.
+
+## Send an attendant
+
+Can the block keep the stove if somebody promises to fetch Joulupukki?
+The attendant gives him a second signal with `AbortSignal.any`. An
+`await using` declaration after the stove runs its disposer first.
+It signals him to leave and waits for `santa.join()`.
+
+Replay Eero's whistle and the quiet evening with the damper stuck. Both
+end with an empty sauna. Both return exactly what they did with a working
+damper. The attendant solved the timing problem and missed the repair bill.
 
 ## The damper
 

@@ -1,6 +1,6 @@
 import type { Owned, ScopedStep } from './iteration.ts'
 
-import { rejected, suppressed, toRejectedLeft } from './async.ts'
+import { type Rejected, rejected, suppressed, toRejectedLeft } from './async.ts'
 import { type Either, isEither, Left, right } from './either.ts'
 
 export function finishEither(ret: unknown): Either<any, any> {
@@ -80,9 +80,22 @@ export async function runAsync<Eff extends ScopedStep, Ret>(
   }
 }
 
+export function blockedStep(): Rejected {
+  return rejected(
+    new TypeError(
+      'Cannot start a resource or child while unwinding. Register cleanup before failure.',
+    ),
+  )
+}
+
 // return() can suspend in a delegated finally. Even on a bare Right,
 // next() would let the caller of yield* resume past the failed step.
 // Keep returning through enclosing finally blocks until the frame closes.
+function recordStep(step: ScopedStep<unknown, unknown>, failures: unknown[]) {
+  if (step._tag === 'Left') failures.push(step.error)
+  else if (step._tag !== 'Right') failures.push(blockedStep())
+}
+
 function drainSync(
   gen: Generator<Either<unknown, unknown>, unknown, unknown>,
   step: IteratorResult<Either<unknown, unknown>, unknown>,
@@ -90,7 +103,7 @@ function drainSync(
   const failures: unknown[] = []
   try {
     while (!step.done) {
-      if (step.value._tag === 'Left') failures.push(step.value.error)
+      recordStep(step.value, failures)
       step = gen.return(undefined)
     }
     if (step.value instanceof Left) failures.push(step.value.error)
@@ -107,7 +120,7 @@ export async function drainAsync(
   const failures: unknown[] = []
   try {
     while (!step.done) {
-      if (step.value._tag === 'Left') failures.push(step.value.error)
+      recordStep(step.value, failures)
       step = await gen.return(undefined)
     }
     if (step.value instanceof Left) failures.push(step.value.error)

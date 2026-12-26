@@ -89,7 +89,10 @@ or a promise of one.
 
 Import `acquire` and `spawn` from `@big-time/yeet`. The scope running `yield*` owns the work, even if a helper
 captured another signal. To share a lease, delegate in the parent and
-pass the handle to workers. Pulling an iterator manually starts nothing.
+pass the handle to workers. Delegate resource descriptions directly with
+`yield* description`. Use `acquire` for factories only. During forced
+unwinding a new ownership request adds a suppressed Rejected(TypeError).
+Register cleanup before failure. Pulling a request manually starts nothing.
 
 Use `const handle = yield* spawn(task)` for a child whose failure must
 cancel its owner. Read the value later with `yield* handle.join()`.

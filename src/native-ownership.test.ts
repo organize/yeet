@@ -262,3 +262,69 @@ it('rejects unowned resource delegation before opening and unwinds either genera
   }
   expect(events).toEqual(['sync', 'async'])
 })
+
+it.each(['block', 'nested', 'join'] as const)(
+  'joins a monitor before the outer scope continues (%s)',
+  async (owner) => {
+    for (const mode of ['success', 'child failure', 'cancel'] as const) {
+      const events: string[] = []
+      const parent = new AbortController()
+      async function monitor(signal: AbortSignal) {
+        if (!signal.aborted)
+          await new Promise<void>((resolve) =>
+            signal.addEventListener('abort', () => resolve(), { once: true }),
+          )
+        await Promise.resolve()
+        events.push('joined')
+        return mode === 'child failure' ? left('lost') : right(undefined)
+      }
+      const result = await scoped(parent.signal, async function* (s) {
+        await using _ticket = ticket(events)
+        if (owner !== 'nested') {
+          const stop = new AbortController()
+          const child = yield* spawn((signal) =>
+            monitor(AbortSignal.any([signal, stop.signal])),
+          )
+          await using _watch =
+            owner === 'block'
+              ? {
+                  async [Symbol.asyncDispose]() {
+                    stop.abort()
+                    await child.join()
+                  },
+                }
+              : undefined
+          if (mode === 'cancel') parent.abort('stop')
+          if (owner === 'join') {
+            stop.abort()
+            yield* child.join()
+          }
+        } else {
+          yield* scoped(s, async function* () {
+            yield* spawn(monitor)
+            if (mode === 'cancel') parent.abort('stop')
+          })
+        }
+        events.push('continued')
+      })
+      expectTypeOf(result).toEqualTypeOf<Exit<'lost', void>>()
+      // Shutdown cancels the nested child before its late domain refusal.
+      // An explicit stop leaves the child scope alive to publish that refusal.
+      const lost = mode === 'child failure' && owner !== 'nested'
+      expect(result).toEqual(
+        mode === 'cancel'
+          ? left({ _tag: 'Aborted', reason: 'stop' })
+          : lost
+            ? left('lost')
+            : right(undefined),
+      )
+      // Disposal waits but cannot short-circuit the enclosing function.
+      const continued = owner === 'block' || (mode !== 'cancel' && !lost)
+      expect(events).toEqual(
+        continued
+          ? ['joined', 'continued', 'close ticket']
+          : ['joined', 'close ticket'],
+      )
+    }
+  },
+)

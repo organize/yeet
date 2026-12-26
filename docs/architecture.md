@@ -95,6 +95,25 @@ mistakes. An outstanding request and an already joined `Left` have
 different types, even when they carry the same failure tag. Sequential
 runners reject the request before starting work and unwind the generator.
 
+### What can a failed generator still do?
+
+After a delegated failure, the runner closes the generator with `return()`.
+An enclosing `finally` can await a flush, dispose a local handle or delegate
+an outcome. A successful `yield* right(value)` completes in the generator.
+An acquisition needs the runner to send a handle back.
+
+Resuming with `next(handle)` would also let an extracted generator finish
+normally and its caller continue past the failed step. Starting the work
+and withholding the handle would leave a half-executed cleanup. TypeScript
+sees the same generator on normal return and failure, so it cannot tell
+which path entered `finally`.
+
+During this forced close, a suspended acquisition, resource description
+or spawn contributes a suppressed `Rejected(TypeError)`. The runner keeps
+closing outer frames and releases what the scope already owns. A normal
+return still allows all three. The [unwind tests](../src/unwind.test.ts)
+check both paths, including cancellation and synchronous builders.
+
 ### Which signal owns the failure?
 
 The scope running `yield*` owns the work. A request can travel through
@@ -174,6 +193,29 @@ A native disposable is an excellent way to **describe how to close**.
 The scope can call that same method **after the last child**. The first
 two rows differ even though both programs return the same failure.
 
+### Can a block stop a child?
+
+Yes. Pass `AbortSignal.any([child, stop.signal])` to an ordinary monitor.
+A local async disposer can call `stop.abort()` and await the spawned
+child's join. [Joulusauna](nightmare-joulusauna.md) uses this to fetch
+the last bather before the stove closes.
+
+We also tried a monitor that returns `left('lost')` after seeing the stop
+request. The [three programs](../src/native-ownership.test.ts) all wait
+for it. What happens immediately after the block differs.
+
+| How the monitor stops                                          | Next statement runs? | Outer result   |
+| -------------------------------------------------------------- | -------------------- | -------------- |
+| Disposer calls `stop.abort()` and awaits the join              | Yes                  | `Left('lost')` |
+| Ordinary code calls `stop.abort()`, then `yield* child.join()` | No                   | `Left('lost')` |
+| Nested scope returns and cancels its child                     | Yes                  | Success        |
+
+The first two ask the monitor to finish while its scope is live. A native
+disposer cannot propagate a returned outcome through the surrounding
+generator. Use the explicit join before acting on success. In the third
+case cancellation already won before the child produced its domain
+refusal. A failed release still travels through cleanup.
+
 ### Build locally and hand off once
 
 The method is [`AsyncDisposableStack.prototype.move()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncDisposableStack/move).
@@ -200,6 +242,12 @@ before transfer, and a live handle in the caller after transfer. This is
 a useful alternative to a resource builder for one-off assembly. Often
 two direct `acquire` calls are even simpler. Staging earns its keep
 when rollback should occur on leaving the helper block.
+
+In a local variant of [the ferry](nightmare-ferry.md), the bank helper
+adopted the connection into a temporary stack and delegated
+`acquire(() => stage.move())`. All 108 incidents reconciled on Node and
+Bun, including late opens. The helper needed an extra signal argument
+and a stack for one handle. The example keeps `acquire(open, release)`.
 
 **What moves?** Disposal callbacks. A child monitor, its cancellation
 signal, the shared cache and the authority to stop the parent still
