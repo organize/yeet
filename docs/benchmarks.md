@@ -366,6 +366,24 @@ changes which gates remain, so fewer decisions can be shared. The
 [reference search](../src/schedule-search.test.ts) checks complete paths
 and enabled sets against an independent depth-first traversal.
 
+### Shrinking cost
+
+The last three rows of `bench/schedules.mts` count extra runs after a
+failure. Seed 12 selects 26 non-default answers among 64 binary choices.
+Node 26.14.0 and Bun 1.5.0 gave the same counts with this fixture on
+`17c9c18` and with grouped deletion.
+
+| What preserves the failure         | Single edits | Grouped edits |
+| ---------------------------------- | -----------: | ------------: |
+| Any answers                        |           26 |             1 |
+| The third answer stays non-default |           51 |            13 |
+| All 26 stay non-default            |           26 |            53 |
+
+When every answer matters, the extra group probes spend more of the
+same `maxShrinks` budget. A differential check also replays the second
+program for each completed trial. These counts exclude the original
+search and optional passing contrasts.
+
 ## Diagnostics under load
 
 Run `bun run bench:diagnostics` to compare the same jobs with tracing off

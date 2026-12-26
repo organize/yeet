@@ -56,3 +56,29 @@ for (const [name, scenario, maxRuns, checkpoint] of [
   const ms = await run(false)
   console.log(name, bytes, ms.toFixed(2))
 }
+
+// Count additional scenario executions independently of engine speed.
+// Seed 12 puts 26 non-default answers in the first run, starting at index 2.
+async function answers({ choose }: Controls) {
+  const selected: number[] = []
+  for (let i = 0; i < 64; i++) if (await choose(false, true)) selected.push(i)
+  return selected
+}
+for (const required of [0, 1, 26]) {
+  const report = await checkSchedules(
+    answers,
+    (selected) => {
+      const fails =
+        required === 1 ? selected.includes(2) : selected.length >= required
+      return fails ? left('hit') : right(undefined)
+    },
+    { seed: 12, maxRuns: 1, shrink: true },
+  )
+  assert.equal(report._tag, 'Left')
+  assert.equal(report.error._tag, 'Violation')
+  const { original, outcome, shrinkRuns, shrinkLimitReached } = report.error
+  assert.equal(original?.outcome.length, 26)
+  assert.equal(outcome.length, required)
+  assert.equal(shrinkLimitReached, false)
+  console.log('shrink', required, 'required answers,', shrinkRuns, 'trials')
+}

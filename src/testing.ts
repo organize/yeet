@@ -282,15 +282,33 @@ function priorities(decisions: readonly Decision[]) {
 }
 
 // Prefer the earliest saved occurrence still enabled. One ranking serves
-// all trials, including each attempt to drop a single preference.
-function follow(ranks: ReadonlyMap<string, number>, omit = -1): Choose {
-  return (enabled) => {
+// all trials, including each attempt to drop a block of preferences.
+function follow(
+  ranks: ReadonlyMap<string, number>,
+  path?: readonly Decision[],
+  omit = 0,
+  count = 0,
+): Choose {
+  function rankOf(name: string) {
+    const position = ranks.get(preference(name))
+    return position === undefined ||
+      (position >= omit && position < omit + count)
+      ? Infinity
+      : position
+  }
+  return (enabled, index) => {
     if (enabled.length === 1) return enabled[0]!
+    // A gate may be enabled long before it wins. Keep a default decision
+    // at an unchanged boundary instead of promoting that later winner.
+    const step = path?.[index]
+    if (step && sameEnabled(step.enabled, enabled)) {
+      return rankOf(step.selected) === Infinity ? enabled[0]! : step.selected
+    }
     let best = enabled[0]!
     let rank = Infinity
     for (const name of enabled) {
-      const position = ranks.get(preference(name))
-      if (position !== undefined && position !== omit && position < rank) {
+      const position = rankOf(name)
+      if (position < rank) {
         best = name
         rank = position
       }
@@ -320,8 +338,18 @@ async function minimize<E, T, P>(
     const choices = priorities(
       decisions.filter((d) => d.selected !== d.enabled[0]),
     )
-    for (let i = 0; i < choices.size; i++)
-      yield { value: current.input, choose: follow(choices, i) }
+    // Two desks can switch rolls together even when changing either one
+    // alone hides the race. Try whole blocks before individual preferences.
+    for (let width = choices.size; width > 0; width = Math.ceil(width / 2)) {
+      for (let i = 0; i < choices.size; i += width) {
+        const start = Math.min(i, choices.size - width)
+        yield {
+          value: current.input,
+          choose: follow(choices, decisions, start, width),
+        }
+      }
+      if (width === 1) break
+    }
   }
   search: for (;;) {
     for (const candidate of candidates()) {
