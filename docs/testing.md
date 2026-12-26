@@ -186,6 +186,34 @@ to `choose` can silently change the experiment.
 The [internal differential tests](../src/differential.test.ts) also compare
 traced resource builders against direct acquisition.
 
+### Which printer jammed?
+
+Two desks check their printers concurrently. A refactor starts West
+first. If each read calls `choose('ready', 'jam')`, the first answer
+moves from East to West. The [desk experiment](../src/choice-correspondence.test.ts)
+found a worse surprise. A second mistake swapped the results back.
+All four replays agreed with the original while the correct refactor
+appeared to fail.
+
+Keep the alternatives in one shared dependency. Decide when the answer
+belongs to a desk.
+
+- **Fixed for the run.** Before starting either desk, create
+  `const printers = { east: status(), west: status() }` where
+  `status = () => choose('ready', 'jam')`. Inject `desk => printers[desk]`.
+  Repeated reads share an answer. Both choices count even if one desk
+  never opens. A generated input with named fields works too.
+- **Fresh on each read.** Inject
+  `async desk => { await gate(desk); return status() }`.
+  Each gate identifies the request just before its choice. The two
+  possible gate orders double the four answer combinations to eight.
+  Use this when the order itself matters.
+
+Both fixtures caught the swapped results. A gate alone cannot detect
+reversed alternatives. Shrinking also needs a precise check. If East
+missed a jam, report `MissedJam` separately from `FalseAlarm`. A check
+that only reports `ChangedEast` allows one to shrink into the other.
+
 ## Race a retry against a deadline
 
 A warehouse has 30 ms to reserve a parcel. The first request takes 10 ms.
