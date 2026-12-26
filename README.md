@@ -10,7 +10,7 @@ the resources they use. When the order matters, you can test it and replay it.
 npm install @big-time/yeet
 ```
 
-ESM · TypeScript declarations · zero runtime dependencies · Node 26+ or Bun 1.4.5+
+ESM · TypeScript declarations · zero runtime dependencies · Node 26+ or Bun 1.5.0+
 
 [What's new in 0.14](docs/releases/v0.14.0.md) · [Migrating from 0.13](docs/releases/v0.14.0.md#moving-from-013)
 
