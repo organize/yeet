@@ -7,7 +7,7 @@ import {
   type DirectError,
   type Rejected,
 } from './async.ts'
-import { isEither, type CleanupOf, type Left } from './either.ts'
+import { isOutcome, type CleanupOf, type Left } from './either.ts'
 import { pendingValue } from './outcome-promise.ts'
 
 type Work = (() => unknown) | PromiseLike<unknown>
@@ -46,7 +46,7 @@ class Attempt {
   async #settle(work: Work): Promise<Step> {
     try {
       let result = await (typeof work === 'function' ? work() : work)
-      if (isEither(result)) {
+      if (isOutcome(result)) {
         if (result._tag === 'Left') return { done: false, value: result }
         result = result.value
         const pending = pendingValue(result)

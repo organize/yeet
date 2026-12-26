@@ -1,6 +1,6 @@
 import { toRejectedLeft } from './async.ts'
 import {
-  isEither,
+  isOutcome,
   left,
   right,
   type Either,
@@ -536,7 +536,7 @@ async function explore<P, T, C extends Outcome<unknown, unknown>>(
     const replay =
       maxFaults === undefined ? { decisions } : { decisions, maxFaults }
     const verdict = await check(outcome, replay, input)
-    if (!isEither(verdict))
+    if (!isOutcome(verdict))
       return toRejectedLeft(
         new TypeError('Expected the invariant to return an Either'),
       )

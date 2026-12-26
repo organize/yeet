@@ -68,7 +68,7 @@ export type YeetTransformResult = {
 
 type CombinatorName = 'recover' | 'either' | 'validate' | 'firstOf' | 'collect'
 type EitherIntrinsicName = 'attempt' | 'ensure' | 'left' | 'right'
-type HelperKey = 'capture' | 'either' | 'isEither' | 'left' | 'right'
+type HelperKey = 'capture' | 'either' | 'isOutcome' | 'left' | 'right'
 type StreamItemHelperName = 'chunks' | 'lines' | 'ndjson' | 'sse'
 
 type HelperIds = {
@@ -129,7 +129,7 @@ const STREAM_ITEM_HELPERS = new Set<StreamItemHelperName>([
 const HELPER_IMPORTS = {
   capture: 'capture',
   either: 'either',
-  isEither: 'isEither',
+  isOutcome: 'isOutcome',
   left: 'left',
   right: 'right',
 } satisfies Record<HelperKey, string>
@@ -630,7 +630,7 @@ function lowerEitherCall(
     lowerAsyncBody(fnPath, helper)
   } else {
     rewriteYieldExpressions(fnPath, source, helper, primary)
-    rewriteEitherReturns(fnPath, rightHelper, () => helper('isEither'))
+    rewriteEitherReturns(fnPath, rightHelper, () => helper('isOutcome'))
     appendFallthroughReturn(fnPath, rightHelper)
   }
   captureDefects(fnPath, helper('left'), { primary })
@@ -689,7 +689,9 @@ function lowerAsyncBody(
     ),
     t.returnStatement(
       t.conditionalExpression(
-        t.callExpression(t.cloneNode(helper('isEither')), [t.cloneNode(value)]),
+        t.callExpression(t.cloneNode(helper('isOutcome')), [
+          t.cloneNode(value),
+        ]),
         t.cloneNode(value),
         t.callExpression(t.cloneNode(helper('right')), [t.cloneNode(value)]),
       ),
@@ -1852,7 +1854,7 @@ function finishWithErrors(
 function rewriteEitherReturns(
   fnPath: NodePath<t.FunctionExpression>,
   rightHelper: t.Identifier,
-  isEither: () => t.Identifier,
+  isOutcome: () => t.Identifier,
 ): void {
   fnPath.traverse({
     Function(path: NodePath<t.Function>) {
@@ -1886,7 +1888,7 @@ function rewriteEitherReturns(
         constDeclaration(ret, argument),
         generatedReturn(
           t.conditionalExpression(
-            t.callExpression(t.cloneNode(isEither()), [t.cloneNode(ret)]),
+            t.callExpression(t.cloneNode(isOutcome()), [t.cloneNode(ret)]),
             t.cloneNode(ret),
             t.callExpression(t.cloneNode(rightHelper), [t.cloneNode(ret)]),
           ),

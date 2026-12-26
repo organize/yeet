@@ -18,7 +18,7 @@ import {
   type InferA,
   type Left,
   type Right,
-  isEither,
+  isOutcome,
   left,
   right,
 } from './either.ts'
@@ -312,7 +312,7 @@ export const capture: Capture = ((
   let value: unknown
   try {
     value = typeof input === 'function' ? (input as () => unknown)() : input
-    if (isEither(value)) return value
+    if (isOutcome(value)) return value
 
     const pending = pendingValue(value)
     if (pending) {
@@ -336,7 +336,7 @@ function rejectionHandler(map: (cause: unknown) => unknown) {
 }
 
 function finishCaptured(value: unknown): Outcome<unknown, unknown> {
-  return isEither(value) ? value : right(value)
+  return isOutcome(value) ? value : right(value)
 }
 
 type TaskBody<E, A, Release> =

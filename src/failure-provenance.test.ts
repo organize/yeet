@@ -9,6 +9,7 @@ import {
   deadline,
   either,
   firstOf,
+  isOutcome,
   left,
   match,
   recover,
@@ -36,6 +37,21 @@ async function* sale() {
   yield* acquire(() => 1, { release: () => left(busy) })
   return 42
 }
+
+it('recognizes both sources of Busy without losing release provenance', async () => {
+  function batch(value: unknown) {
+    if (!isOutcome(value)) throw new TypeError('Expected a live outcome')
+    expectTypeOf(value).toEqualTypeOf<Outcome<unknown, unknown>>()
+    expectTypeOf(value).not.toMatchTypeOf<Either<unknown, unknown>>()
+    return all([left(flush), value])
+  }
+
+  const refusal = left(busy)
+  const release = await scoped(sale)
+  expect(release).toEqual(refusal)
+  expect(batch(refusal)).toEqual(left(flush))
+  expect(batch(release)).toEqual(left(suppressed(flush, [rejected(busy)])))
+})
 
 it('keeps release provenance through identity-preserving operations and local joins', async () => {
   for (const path of [

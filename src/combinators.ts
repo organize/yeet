@@ -14,7 +14,7 @@ import {
   type Forwarded,
   type Left,
   type Right,
-  isEither,
+  isOutcome,
   isLeft,
   type InferA,
   type InferE,
@@ -343,7 +343,7 @@ function settleInputs<T>(
         keys?.[index] ?? index
       ]!
       const value = typeof input === 'function' ? input() : input
-      if (!isEither(value)) {
+      if (!isOutcome(value)) {
         // Leave a hole. Only actual promises need to participate in the join.
         const job = Promise.resolve(value).then(undefined, toRejectedLeft)
         ;(pending ??= []).push(job)

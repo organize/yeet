@@ -14,7 +14,7 @@ package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 Use `Either<E, A>` for ordinary results and `Outcome<E, A>` when a helper
 can forward a release failure, including results from scopes and stream
 readers. Every `Either` fits an `Outcome`. Both share the same runtime
-branches. `isEither` narrows unknown input to a live `Outcome`.
+branches. `isOutcome` narrows unknown input to a live `Outcome`.
 
 ## Install
 
@@ -618,7 +618,7 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 ## API index
 
 ```
-root: left right isEither
+root: left right isOutcome
       attempt capture recover match either scoped acquire spawn resource deadline retry validate firstOf
       collect all ensure siblingSettled forkEachStopped
       aborted rejected suppressed
@@ -626,7 +626,7 @@ root types: Either Outcome OutcomePromise Left Right InferE InferA Rejected Abor
             Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
             SpawnedTask ForkEachOptions ForkEachTask ForkEachCompletion
             ForkEachIterator Selected SelectSource Check ChecksFailed Collected AllInput AllFailed
-/result: Left Right left right isEither isLeft isRight outcomeTag fromJSON isSerializedEither
+/result: Left Right left right isOutcome isLeft isRight outcomeTag fromJSON isSerializedEither
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
 /schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema

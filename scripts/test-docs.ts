@@ -586,7 +586,7 @@ function checkDeclarationExamples(cwd: string) {
   const dist = join(root, 'dist')
   const imports = `
 import { type Either, type ScopeTask, type ForkEachTask, aborted, acquire, spawn, all, attempt, capture, collect,
-  deadline, either, ensure, firstOf, isEither, left, match, recover, rejected,
+  deadline, either, ensure, firstOf, isOutcome, left, match, recover, rejected,
   resource, retry, right, scoped, suppressed, validate } from '@big-time/yeet'
 import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, outcomeTag } from '@big-time/yeet/result'
 import { parse, serializedEitherSchema, eitherSchema, exitSchema, serializedExitSchema, exitErrorSchema } from '@big-time/yeet/schema'

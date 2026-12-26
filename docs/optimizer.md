@@ -269,7 +269,7 @@ arguments once in order. It calls the guard and only invokes the factory
 on failure. A throw from either callback becomes `Rejected`.
 
 A returned `Left` bypasses the mapper. A returned `Right` supplies its
-payload. The generated code checks live outcomes with `isEither`, so
+payload. The generated code checks live outcomes with `isOutcome`, so
 a serialized envelope remains ordinary data. The `scoped` runner always retains its runtime driver.
 
 Recovery accepts pending inputs and handlers. The static switch handles

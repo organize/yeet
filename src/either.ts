@@ -68,11 +68,11 @@ export type SerializedEither<E, A> =
  *
  * @example
  * ```ts
- * isEither(right(42)) // true
- * isEither({ _tag: "Right", value: 42 }) // false
+ * isOutcome(right(42)) // true
+ * isOutcome({ _tag: "Right", value: 42 }) // false
  * ```
  */
-export function isEither(value: unknown): value is Outcome<unknown, unknown> {
+export function isOutcome(value: unknown): value is Outcome<unknown, unknown> {
   if (typeof value !== 'object' || value === null) return false
   try {
     return value instanceof Left || value instanceof Right

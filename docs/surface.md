@@ -49,14 +49,21 @@ what the scope owes if nobody takes the result.
 | Keep                      | What the shorter program loses                                                                                                                                                                                                                                                                 |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `left`, `right`, `either` | A plain tagged object can be inspected. Delegating it also needs an iterator, a typed success return and a runner that unwinds on failure.                                                                                                                                                     |
-| `isEither`                | A JSON envelope can have exactly the same fields as a live outcome. Only the latter participates in delegation.                                                                                                                                                                                |
+| `isOutcome`               | A JSON envelope can have exactly the same fields as a live outcome. Only the latter participates in delegation.                                                                                                                                                                                |
 | `ensure`                  | A guard can narrow the success type across an extracted step. A failing predicate or error factory can itself throw.                                                                                                                                                                           |
 | `capture`, `attempt`      | [Capture](composition.md#capture-instead-of-short-circuit) starts a thunk once now and preserves an existing branch by identity. [Attempt](composition.md#map-a-rejection-with-attempt) starts a thunk per delegation. An existing promise is already running and both observe it immediately. |
 | `recover`, `match`        | Recovery removes just the handled tags from the inferred failure union. Matching requires every remaining case and returns an ordinary answer.                                                                                                                                                 |
 
 The sequential entry `/flow` exposes those same eight operations plus
-`isEither` in a smaller module graph. Generated helpers stay on the
+`isOutcome` in a smaller module graph. Generated helpers stay on the
 chosen entry. Use the root throughout a program that also needs scopes.
+
+A fresh `left(busy)` and a failed release can look identical. Both pass
+`isOutcome`. In `all([left(flush), value])`, the fresh refusal loses to
+`flush`, while the failed release survives under `Suppressed`. A guard
+that accepted only outcomes without recorded cleanup would silently drop
+the failed release in `values.filter(isEither)`. Keep the original value
+and let `all` account for cleanup.
 
 ## Who owns the work?
 

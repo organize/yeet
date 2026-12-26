@@ -1,7 +1,7 @@
 import type { Controls } from './schedule.ts'
 
 import { type Clock, milliseconds } from './clock.ts'
-import { isEither, type Outcome } from './either.ts'
+import { isOutcome, type Outcome } from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 
 // Test the whole union. A mixed choice has no safe delegation protocol.
@@ -86,7 +86,7 @@ export class ScheduleQueue implements Clock {
     ...values: V
   ): Selection<V[number]> => {
     return (
-      values.every(isEither)
+      values.every(isOutcome)
         ? delegable(this.#pick(values))
         : this.#pick(values)
     ) as Selection<V[number]>

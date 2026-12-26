@@ -12,7 +12,7 @@ export { attempt } from './attempt.ts'
 export { capture, type Rejected } from './async.ts'
 export { ensure } from './guards.ts'
 export {
-  isEither,
+  isOutcome,
   left,
   right,
   type Either,

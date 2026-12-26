@@ -33,8 +33,9 @@ A bare `Left<E>` can come from either source. See [batch inference](composition.
 
 When migrating a helper that accepts arbitrary live results, change
 `Either<E, A>` to `Outcome<E, A>` on its input and on any return that
-forwards that input. `isEither` checks whether a value is a live result.
-It cannot prove where a failure came from.
+forwards that input. Replace `isEither(value)` with `isOutcome(value)`.
+The guard accepts both ordinary refusals and failed releases. Pass the
+original value to `all` so it can retain any cleanup attached to that failure.
 
 If you publish declarations, you can export an inferred scoped result or
 an extracted generator directly. TypeScript can name `ScopedExit`,
@@ -68,7 +69,7 @@ The root exports `Left` and `Right` as types. Import the constructors for
 | -------------------- | ------------------------------------------------------ |
 | `left(error)`        | Create a fresh `Left<E, never>`                        |
 | `right(value)`       | Create a `Right<A>`                                    |
-| `isEither(value)`    | Narrow an unknown value to `Outcome<unknown, unknown>` |
+| `isOutcome(value)`   | Narrow an unknown value to `Outcome<unknown, unknown>` |
 | `isLeft(value)`      | Narrow to `Left`                                       |
 | `isRight(value)`     | Narrow to `Right`                                      |
 | `outcomeTag(result)` | Get a display label for a result                       |
@@ -106,7 +107,7 @@ waits for that payload.
 | `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`    |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
-The sequential entry also exports `left`, `right`, `isEither`, `ensure`,
+The sequential entry also exports `left`, `right`, `isOutcome`, `ensure`,
 `capture`, `attempt`, `recover`, `match` and their supporting types.
 
 The `either` callback takes no arguments. In a sequential or scoped generator,

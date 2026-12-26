@@ -13,7 +13,7 @@ import type { Delegation, PlainReturn, ScopedStep, Owned } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft } from './async.ts'
-import { left, isEither, type Left, type Outcome } from './either.ts'
+import { left, isOutcome, type Left, type Outcome } from './either.ts'
 import {
   inputKeys,
   namedValues,
@@ -249,7 +249,7 @@ function* compose<E, A, R>(
   if (Symbol.asyncIterator in iterator)
     return (yield nestedBuilder<E, R>(iterator)) as A
   let value = yield* iterator
-  if (isEither(value)) value = yield* value
+  if (isOutcome(value)) value = yield* value
   const pending = pendingValue(value)
   return pending ? ((yield resolveBuilder(pending)) as A) : value
 }

@@ -145,13 +145,13 @@ it('preserves explicitly typed tasks and ordinary outcome values', async () => {
 it('keeps the runtime entry points focused and shares constructor identities', () => {
   const names = (entry: object) => Object.keys(entry).sort().join(' ')
   expect(names(yeet)).toBe(
-    'aborted acquire all attempt capture collect deadline either ensure firstOf forkEachStopped isEither left match recover rejected resource retry right scoped siblingSettled spawn suppressed validate',
+    'aborted acquire all attempt capture collect deadline either ensure firstOf forkEachStopped isOutcome left match recover rejected resource retry right scoped siblingSettled spawn suppressed validate',
   )
   expect(names(flow)).toBe(
-    'attempt capture either ensure isEither left match recover right',
+    'attempt capture either ensure isOutcome left match recover right',
   )
   expect(names(result)).toBe(
-    'Left Right fromJSON isEither isLeft isRight isSerializedEither left outcomeTag right',
+    'Left Right fromJSON isLeft isOutcome isRight isSerializedEither left outcomeTag right',
   )
   expect(names(schema)).toBe(
     'eitherSchema exitErrorSchema exitSchema parse serializedEitherSchema serializedExitSchema',
@@ -163,7 +163,7 @@ it('keeps the runtime entry points focused and shares constructor identities', (
   )
   expect(yeet.left).toBe(result.left)
   expect(flow.right).toBe(result.right)
-  expect(flow.isEither).toBe(result.isEither)
+  expect(flow.isOutcome).toBe(result.isOutcome)
 })
 
 it('keeps detached signal methods bound to their original scope', async () => {

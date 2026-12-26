@@ -1224,7 +1224,7 @@ either(function* () { return 1 })`
 
     expect(transformed?.optimized).toBe(2)
     expect(transformed?.code).toContain('_yeetRight(value + 1)')
-    expect(transformed?.code).toMatch(/_yeetIsEither\d*\(_yeetReturn\d*\)/)
+    expect(transformed?.code).toMatch(/_yeetIsOutcome\d*\(_yeetReturn\d*\)/)
   })
 
   it('matches runtime behavior for sync success, Left, and return left()', async () => {

@@ -2,7 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import {
   either,
-  isEither,
+  isOutcome,
   left,
   capture,
   ensure,
@@ -80,10 +80,10 @@ it('checks live outcomes without reading a user tag or throwing on revoked proxi
   const proxy = Proxy.revocable({}, {})
   proxy.revoke()
 
-  expect(isEither(proxy.proxy)).toBe(false)
-  expect(isEither(serialized)).toBe(false)
-  expect(isEither(right(42))).toBe(true)
-  expect(isEither(left('missing'))).toBe(true)
+  expect(isOutcome(proxy.proxy)).toBe(false)
+  expect(isOutcome(serialized)).toBe(false)
+  expect(isOutcome(right(42))).toBe(true)
+  expect(isOutcome(left('missing'))).toBe(true)
 
   const result = either(function* () {
     yield* right(undefined)
