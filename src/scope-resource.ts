@@ -327,12 +327,10 @@ function dominantFailure(owner: Scope): Left<any> | undefined {
 }
 
 function acquireResource(
-  factory: ((signal: ScopeSignal) => unknown) | Resource<any, any, any>,
+  factory: Factory,
   release?: ResourceRelease,
 ): Acquisition {
   if (typeof factory !== 'function') {
-    if (factory instanceof Resource && release === undefined)
-      return new Acquisition(factory)
     return new Acquisition(() =>
       toRejectedLeft(new TypeError('acquire() requires a resource factory')),
     )
@@ -352,7 +350,7 @@ function acquireResource(
  * Cleanup runs when that scope closes, even if the request was prepared elsewhere.
  * Delegate once. Keep a resource description for repeated acquisitions.
  *
- * @param factory - A description or a function that opens the resource.
+ * @param factory - A function that opens the resource.
  * @param release - Cleanup callback or an object with a typed release.
  * @example
  * ```ts

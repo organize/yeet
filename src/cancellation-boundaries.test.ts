@@ -105,23 +105,17 @@ it.each([
               () => {},
             )
           case 'builder':
-            return yield* acquire(
-              resource(async function* (owner) {
-                return yield* attempt(() => work(owner))
-              }),
-            )
+            return yield* resource(async function* (owner) {
+              return yield* attempt(() => work(owner))
+            })
           case 'nested acquisition':
-            return yield* acquire(
-              resource(async function* () {
-                return yield* acquire(work, () => {})
-              }),
-            )
+            return yield* resource(async function* () {
+              return yield* acquire(work, () => {})
+            })
           case 'joined child':
-            return yield* acquire(
-              resource(async function* (owner) {
-                return yield* owner.fork(work)
-              }),
-            )
+            return yield* resource(async function* (owner) {
+              return yield* owner.fork(work)
+            })
           case 'worker':
             for await (const { result } of s.forkEach(
               [0],

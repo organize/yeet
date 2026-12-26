@@ -125,7 +125,7 @@ async function* leasedTyped() {
   return yield* acquire(openTyped, typed)
 }
 async function* composedTyped() {
-  return yield* acquire(typedBuilder)
+  return yield* typedBuilder
 }
 const openFile = () => ({ value: 1, [Symbol.dispose]() {} })
 const file = resource(openFile)
@@ -133,7 +133,7 @@ async function* openDirect() {
   return (yield* acquire(openFile)).value
 }
 async function* openDescription() {
-  return (yield* acquire(file)).value
+  return (yield* file).value
 }
 const database = resource(
   () => ready,
@@ -150,11 +150,11 @@ const connection = database.shared()
 const freshPair = resource([database, database])
 const sharedPair = resource([connection, connection])
 async function* fresh() {
-  const [a, b] = yield* acquire(freshPair)
+  const [a, b] = yield* freshPair
   return a + b
 }
 async function* shared() {
-  const [a, b] = yield* acquire(sharedPair)
+  const [a, b] = yield* sharedPair
   return a + b
 }
 async function* composed() {
@@ -162,7 +162,7 @@ async function* composed() {
 }
 const sharedTransaction = transaction.shared()
 async function* sharedBuilder() {
-  return yield* acquire(sharedTransaction)
+  return yield* sharedTransaction
 }
 const monitored = resource(async function* () {
   yield* spawn(success)
@@ -448,7 +448,7 @@ for (const width of [2, 8, 32]) {
         let delivered = 0
         for (let i = 0; i < count; i++) {
           const outcome = await scoped(async function* () {
-            const value = yield* acquire(search)
+            const value = yield* search
             assert.equal(closed, (i + 1) * expected - 1)
             return value
           })
@@ -486,7 +486,7 @@ if (process.argv[2] === 'first-retained') {
       }
     }
     const result = await scoped(async function* () {
-      for (let i = 0; i < 128; i++) yield* acquire(search)
+      for (let i = 0; i < 128; i++) yield* search
       return await sample()
     })
     assert.equal(result._tag, 'Right')

@@ -384,18 +384,23 @@ export function checkAcquisitionTypes() {
   const typed = { release: (id: 42) => left({ _tag: 'FlushFailed', id }) }
   const plain = acquire(open, close)
   const checked = acquire(open, typed)
-  const plainBuilder = acquire(
-    resource(function* () {
-      return yield* resource(open, close)
-    }),
-  )
-  const typedBuilder = acquire(
-    resource(function* () {
-      return yield* resource(open, typed)
-    }),
-  )
-  const samePlain: Check<Same<typeof plain, typeof plainBuilder>> = true
-  const sameTyped: Check<Same<typeof checked, typeof typedBuilder>> = true
+  const plainBuilder = resource(function* () {
+    return yield* resource(open, close)
+  })
+  const typedBuilder = resource(function* () {
+    return yield* resource(open, typed)
+  })
+  // @ts-expect-error delegate descriptions directly
+  acquire(plainBuilder)
+  type Cursor<T extends AsyncIterable<unknown>> = ReturnType<
+    T[typeof Symbol.asyncIterator]
+  >
+  const samePlain: Check<
+    Same<Cursor<typeof plain>, Cursor<typeof plainBuilder>>
+  > = true
+  const sameTyped: Check<
+    Same<Cursor<typeof checked>, Cursor<typeof typedBuilder>>
+  > = true
   return [samePlain, sameTyped]
 }
 
@@ -417,7 +422,7 @@ const session = resource(function* () {
   })
 })
 const closed = await scoped(async function* () {
-  return yield* acquire(session)
+  return yield* session
 })
 if (closed._tag !== 'Left' || closed.error._tag !== 'CloseFailed')
   throw new Error('Expected typed release failure')
@@ -427,7 +432,7 @@ assert(closed.error.value === 42)
 const sharedSession = session.shared()
 const desks = resource({ east: sharedSession, west: sharedSession })
 const sold = await scoped(async function* () {
-  return yield* acquire(desks)
+  return yield* desks
 })
 export type DeskValues = Check<
   Same<InferA<typeof sold>, { east: number; west: number }>
@@ -438,7 +443,7 @@ assert(sold.error.value === 42)
 
 async function chooseDesk(both: boolean) {
   return scoped(async function* () {
-    return yield* acquire(both ? desks : connection)
+    return yield* both ? desks : connection
   })
 }
 const chosen = await chooseDesk(false)
@@ -661,7 +666,7 @@ export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error no worker would receive the success value
   s.forkEach(right(1), { concurrency: 1 }, () => right(1))
   // @ts-expect-error an acquisition must be delegated
-  s.select({ bad: () => acquire(file) })
+  s.select({ bad: () => acquire(() => new DisposableStack()) })
   const source = () => job
   // @ts-expect-error promises of outcomes are not broadcast sources
   void s.broadcast(source, {}, { maxLag: 1 })
@@ -769,7 +774,7 @@ export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error a manual pull could hide Flush from the enclosing Exit
   void step.next()
   // @ts-expect-error descriptions have the same delegation-only contract
-  void acquire(leaf).return()
+  void leaf.return()
   // @ts-expect-error a manual launch could hide Lost
   void launch.next()
   const task = spawn(async function* () {
@@ -779,13 +784,11 @@ export function delegationOnly(s: import('@big-time/yeet').ScopeSignal) {
   void task.throw('stop')
   return async function* () {
     const a = yield* step
-    const b = yield* acquire(leaf)
+    const b = yield* leaf
     const c = yield* attempt(open)
-    const d = yield* acquire(
-      resource(function* () {
-        return yield* leaf
-      }),
-    )
+    const d = yield* resource(function* () {
+      return yield* leaf
+    })
     const same: Check<
       Same<[typeof a, typeof b, typeof c, typeof d], [42, 42, 42, 42]>
     > = true

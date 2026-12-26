@@ -215,7 +215,7 @@ it('closes nested resource builders even when their guard and cleanup both fail'
     }
   })
   const result = await scoped(async function* () {
-    return yield* acquire(item)
+    return yield* item
   })
   expect(result).toEqual(left(suppressed('denied', [rejected('cleanup')])))
   expect(events).toEqual(['outer'])

@@ -107,11 +107,9 @@ async function runScenario(
       const handle =
         path === 'direct'
           ? yield* acquire(open, close)
-          : yield* acquire(
-              resource(function* () {
-                return yield* resource(open, close)
-              }),
-            )
+          : yield* resource(function* () {
+              return yield* resource(open, close)
+            })
       events.push(`use parent:${handle.index}`)
       values.push(handle.index)
     }

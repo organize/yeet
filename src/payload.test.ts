@@ -64,10 +64,10 @@ it('delivers the resolved handle and releases the original payload through every
   })
   const result = await scoped(async function* () {
     const one = yield* acquire(open, close)
-    const two = yield* acquire(db)
-    const three = yield* acquire(pair)
-    const [four, five] = yield* acquire(resource([db.shared(), db]))
-    const six = yield* acquire(resource.first([db]))
+    const two = yield* db
+    const three = yield* pair
+    const [four, five] = yield* resource([db.shared(), db])
+    const six = yield* resource.first([db])
     return [one, two, three.value, four, five, six] as const
   })
   if (result._tag === 'Left') throw result.error
@@ -100,13 +100,11 @@ it.each(['direct', 'leaf', 'composed'] as const)(
     const job = scoped(trace.signal, async function* () {
       if (path === 'direct') yield* acquire(open, close)
       else
-        yield* acquire(
-          path === 'leaf'
-            ? leaf
-            : resource(function* () {
-                return yield* leaf
-              }),
-        )
+        yield* path === 'leaf'
+          ? leaf
+          : resource(function* () {
+              return yield* leaf
+            })
       events.push('used')
     })
     await new Promise<void>((resolve) => setImmediate(resolve))
@@ -146,11 +144,9 @@ it('observes stateful thenables once per open and once per eager attempt', async
     const c = yield* acquire(open, (raw) => {
       expect(raw).toBe(payload)
     })
-    const d = yield* acquire(
-      resource(open, (raw) => {
-        expect(raw).toBe(payload)
-      }),
-    )
+    const d = yield* resource(open, (raw) => {
+      expect(raw).toBe(payload)
+    })
     return [a, b, c, d] as const
   })
   expectTypeOf(outcome).toEqualTypeOf<Exit<never, readonly [42, 42, 42, 42]>>()

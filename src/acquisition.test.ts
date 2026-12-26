@@ -20,7 +20,6 @@ const flush = { _tag: 'Flush' } as const
 const paths = [
   'direct',
   'description',
-  'delegated',
   'async builder',
   'composed',
   'parallel',
@@ -77,19 +76,17 @@ it.each([
           case 'direct':
             return yield* acquire(open, release)
           case 'description':
-            return yield* acquire(db)
-          case 'delegated':
             return yield* db
           case 'async builder':
             return yield* resource(async function* () {
               return yield* db
             })
           case 'composed':
-            return yield* acquire(composed)
+            return yield* composed
           case 'shared':
-            return yield* acquire(db.shared())
+            return yield* db.shared()
           case 'parallel':
-            return (yield* acquire(resource([db])))[0]
+            return (yield* resource([db]))[0]
         }
       }
       expectTypeOf(result).toEqualTypeOf<
@@ -125,7 +122,7 @@ it.each([
   },
 )
 
-it.each(paths.filter((path) => path !== 'delegated'))(
+it.each(paths)(
   'cannot start the same %s acquisition twice during its own factory',
   async (path) => {
     let opens = 0
@@ -152,16 +149,19 @@ it.each(paths.filter((path) => path !== 'delegated'))(
         shared: db.shared(),
       }
       const cursor =
-        path === 'direct' ? acquire(open, close) : acquire(descriptions[path])
+        path === 'direct' ? acquire(open, close) : descriptions[path]
       return yield* cursor
     })
     expect(result).toEqual(right(path === 'parallel' ? [1] : 1))
     expect(await nested).toMatchObject({
       done: false,
-      value: {
-        _tag: 'Left',
-        error: { _tag: 'Rejected', cause: expect.any(TypeError) },
-      },
+      value:
+        path === 'direct'
+          ? {
+              _tag: 'Left',
+              error: { _tag: 'Rejected', cause: expect.any(TypeError) },
+            }
+          : { _tag: 'Owned' },
     })
     expect([opens, closes]).toEqual([1, 1])
   },
@@ -175,9 +175,7 @@ it.each(['return', 'throw'] as const)(
       const result = await scoped(async function* () {
         const open = () => ++calls
         const close = () => {}
-        const step = direct
-          ? acquire(open, close)
-          : acquire(resource(open, close))
+        const step = direct ? acquire(open, close) : resource(open, close)
         const cursor = step[Symbol.asyncIterator]()
         const read = cursor.next()
         const interrupted =

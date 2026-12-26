@@ -233,7 +233,7 @@ it('retains a monitor and the typed release of a shared async builder', async ()
     return yield* lease
   })
   const outcome = await scoped(async function* (s) {
-    const pair = yield* acquire(resource([lease, nested]))
+    const pair = yield* resource([lease, nested])
     events.push('use')
     gate.resolve()
     await new Promise<void>((resolve) =>
@@ -251,14 +251,14 @@ it('retains a monitor and the typed release of a shared async builder', async ()
 it('rejects a cycle across suspended shared builders', async () => {
   const a: Resource<never, number> = resource(async function* () {
     await Promise.resolve()
-    return yield* acquire(b)
+    return yield* b
   }).shared()
   const b: Resource<never, number> = resource(async function* () {
     await Promise.resolve()
-    return yield* acquire(a)
+    return yield* a
   }).shared()
   const result = await scoped(async function* () {
-    return yield* acquire(resource([a, b]))
+    return yield* resource([a, b])
   })
   expect(result).toMatchObject({
     error: { _tag: 'Rejected', cause: expect.any(TypeError) },
@@ -283,7 +283,7 @@ it.each(['echo', 'defect', 'success'] as const)(
       throw mode === 'echo' ? 'stop' : 'other'
     })
     const outcome = await scoped(parent.signal, async function* () {
-      yield* acquire(desc)
+      yield* desc
       release.push('used')
     })
     const primary = { _tag: 'Aborted', reason: 'stop' }
@@ -394,4 +394,24 @@ it('keeps a published refusal through cancellation in a suspended finally', asyn
     await unwinding.promise
   })
   expect(outcome).toEqual(left(expired))
+})
+
+it('starts grouped work on the named owner before the result is delegated elsewhere', async () => {
+  const events: string[] = []
+  const result = await scoped(async function* (parent) {
+    const group = parent.forkAll({
+      print: () => {
+        events.push('print')
+        return right(42)
+      },
+    })
+    events.push('prepared')
+    return yield* parent.fork(async function* () {
+      events.push('read')
+      return yield* group
+    })
+  })
+  expectTypeOf(result).toEqualTypeOf<Exit<never, { print: number }>>()
+  expect(result).toEqual(right({ print: 42 }))
+  expect(events).toEqual(['print', 'prepared', 'read'])
 })

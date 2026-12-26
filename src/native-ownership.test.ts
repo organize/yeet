@@ -178,7 +178,7 @@ it('distinguishes a published failure from a pending return when disposal throws
 it('two registrations of one disposable really do close it twice', async () => {
   const events: string[] = []
   const result = await scoped(async function* () {
-    await using t = yield* acquire(resource(() => ticket(events)))
+    await using t = yield* resource(() => ticket(events))
     return t.read()
   })
   expect(result).toEqual(right('ticket'))

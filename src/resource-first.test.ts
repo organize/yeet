@@ -31,7 +31,7 @@ it('preserves empty tuples and reads dynamic choices at acquisition time', async
     Resource<AllFailed<ExitError<string>[]>, number>
   >()
   const miss = await scoped(async function* () {
-    return yield* acquire(empty)
+    return yield* empty
   })
   expect(miss).toEqual(left({ _tag: 'AllFailed', errors: [] }))
   choices.push(
@@ -41,11 +41,9 @@ it('preserves empty tuples and reads dynamic choices at acquisition time', async
     ),
   )
   const hit = await scoped(async function* () {
-    return yield* acquire(
-      resource(function* () {
-        return (yield* dynamic) + 1
-      }),
-    )
+    return yield* resource(function* () {
+      return (yield* dynamic) + 1
+    })
   })
   expect(hit).toEqual(right(43))
 })
@@ -74,9 +72,7 @@ it('keeps only the winning dependency graph alive until its last user closes', a
         })
       }
       const result = await scoped(signal, async function* () {
-        const id = yield* acquire(
-          resource.first([replica('east'), replica('west')]),
-        )
+        const id = yield* resource.first([replica('east'), replica('west')])
         expectTypeOf(id).toEqualTypeOf<string>()
         expect([...live]).toEqual([id])
         yield* acquire(
@@ -115,7 +111,7 @@ it('preserves ordered failures after partial acquisition', async () => {
     })
   }
   const result = await scoped(async function* () {
-    return yield* acquire(resource.first([offline('a'), offline('b')]))
+    return yield* resource.first([offline('a'), offline('b')])
   })
   expect(result).toEqual(left({ _tag: 'AllFailed', errors: ['a', 'b'] }))
   expect(closed.sort()).toEqual(['a', 'b'])
@@ -141,7 +137,7 @@ it('joins late opens and keeps both release failures across cancellation', async
       )
     }
     const result = await scoped(signal, async function* () {
-      yield* acquire(resource.first([replica('east'), replica('west')]))
+      yield* resource.first([replica('east'), replica('west')])
       throw new Error('must not expose a handle after failed loser cleanup')
     })
     await cancel
@@ -201,7 +197,7 @@ it('retains failed cleanup from an earlier rejected candidate and closes the win
         },
       )
       return scoped(signal, async function* () {
-        return yield* acquire(resource.first([east, west]))
+        return yield* resource.first([east, west])
       })
     },
     (result) => {
@@ -234,7 +230,7 @@ it('infers mixed values, per-slot errors and release failures independently', as
   type Cleanup = typeof flush | typeof release
   expectTypeOf(db).toEqualTypeOf<Resource<Miss, number | string, Cleanup>>()
   const result = await scoped(async function* () {
-    return yield* acquire(db)
+    return yield* db
   })
   expectTypeOf(result).toEqualTypeOf<
     Exit<Miss, number | string, unknown, unknown, Cleanup>
@@ -247,7 +243,7 @@ it('infers mixed values, per-slot errors and release failures independently', as
     () => {},
   )
   const value = await scoped(async function* () {
-    return yield* acquire(resource.first([plain]))
+    return yield* resource.first([plain])
   })
   expectTypeOf(value).toEqualTypeOf<Exit<AllFailed<[ExitError<never>]>, 42>>()
   expect(value).toEqual(right(42))
@@ -263,7 +259,7 @@ it('preserves release provenance and never retries a failed loser cleanup', asyn
   const west = resource(() => 2, { release: () => left(busy) })
   const result = await retry({ attempts: 2, on: ['Busy'] }, async function* () {
     calls++
-    return yield* acquire(resource.first([east, west]))
+    return yield* resource.first([east, west])
   })
   expect(calls).toBe(1)
   expect(result).toEqual(left(busy))
@@ -305,7 +301,7 @@ async function connectionRace({ signal, gate }: Controls) {
     })
   }
   const result = await scoped(signal, async function* () {
-    const id = yield* acquire(resource.first([open('east'), open('west')]))
+    const id = yield* resource.first([open('east'), open('west')])
     order.push(`use ${id}`)
     yield* acquire(
       () => id,
@@ -371,7 +367,7 @@ it('propagates a retained monitor failure through nested winners with its origin
     return 17
   })
   const result = await scoped(trace.signal, async function* (s) {
-    const value = yield* acquire(resource.first([resource.first([connection])]))
+    const value = yield* resource.first([resource.first([connection])])
     trigger.resolve()
     await waitForAbort(s)
     return value
@@ -399,9 +395,7 @@ it.each([true, false])(
       () => {},
     )
     const result = await scoped(trace.signal, async function* () {
-      return yield* acquire(
-        resource.first(winner ? [faulty, normal] : [normal, faulty]),
-      )
+      return yield* resource.first(winner ? [faulty, normal] : [normal, faulty])
     })
     expect(result).toEqual(left(flush))
     const snapshot = trace.snapshot()
@@ -435,7 +429,7 @@ it('shows a live winner while loser cleanup blocks delivery', async () => {
   ])
   let used = false
   const output = scoped(trace.signal, async function* () {
-    const value = yield* acquire(pick)
+    const value = yield* pick
     used = true
     return value
   })
@@ -487,7 +481,7 @@ it('never delivers a winner whose monitor dies during loser cleanup', async () =
         await waitForAbort(parent)
       },
     )
-    used.push(yield* acquire(resource.first([winner, loser])))
+    used.push(yield* resource.first([winner, loser]))
   })
   expect(result).toEqual(left(rejected(dead)))
   expect(used).toEqual([])
@@ -505,7 +499,7 @@ it('reports child failure during parent disposal once and keeps the original bod
 
       return s
     })
-    const branch = yield* acquire(resource.first([leaf]))
+    const branch = yield* resource.first([leaf])
     yield* acquire(
       () => 1,
       async () => {
@@ -534,9 +528,7 @@ it('retains the inner failure when a healthy outer candidate arrives later', asy
           },
           () => {},
         )
-        return yield* acquire(
-          resource.first([resource.first([partial]), healthy]),
-        )
+        return yield* resource.first([resource.first([partial]), healthy])
       }),
     { trace: true },
   )
@@ -554,7 +546,7 @@ it('rejects cycles across private caches but allows independent uses of the same
   const cyclic = resource.first(entries).shared()
   entries.push(cyclic)
   const failure = await scoped(async function* () {
-    return yield* acquire(cyclic)
+    return yield* cyclic
   })
   expect(failure).toMatchObject({
     error: {
@@ -571,7 +563,7 @@ it('rejects cycles across private caches but allows independent uses of the same
   ])
   expect(
     await scoped(async function* () {
-      return yield* acquire(resource([pick, pick]))
+      return yield* resource([pick, pick])
     }),
   ).toEqual(right([1, 2]))
 })
@@ -597,7 +589,7 @@ it('joins speculative teardown when its child outlives the caller', async () => 
           },
         )
         void s.fork(async function* () {
-          yield* acquire(resource.first([db]))
+          yield* resource.first([db])
         })
         await started.promise
         return yield* right('done')
@@ -621,7 +613,7 @@ it('isolates speculative caches but shares one completed selection between paren
   ).shared()
   const pick = resource.first([db, db]).shared()
   const result = await scoped(async function* () {
-    const pair = yield* acquire(resource({ left: pick, right: pick }))
+    const pair = yield* resource({ left: pick, right: pick })
     expect(released).toEqual([2])
     return pair
   })
@@ -647,7 +639,7 @@ it('rejects a failed monitor locally while another connection can still win', as
           },
           () => {},
         )
-        return yield* acquire(resource.first([east, west]))
+        return yield* resource.first([east, west])
       }),
     { trace: true },
   )
@@ -667,7 +659,7 @@ it('keeps monitor cleanup defects separate from declared resource releases', asy
     return yield* acquire(() => 17, { release: () => left(flush) })
   })
   const result = await scoped(async function* () {
-    yield* acquire(resource.first([lease]))
+    yield* resource.first([lease])
     return yield* left('primary')
   })
   expectTypeOf(result).toEqualTypeOf<
@@ -722,7 +714,7 @@ it('keeps failure slots local through nested selection, sharing and named compos
     Resource<Miss, { send: Site; confirm: Site }, typeof jam>
   >()
   const outcome = await scoped(async function* () {
-    return yield* acquire(workflow)
+    return yield* workflow
   })
   expectTypeOf(outcome).toEqualTypeOf<
     Exit<Miss, { send: Site; confirm: Site }, unknown, unknown, typeof jam>

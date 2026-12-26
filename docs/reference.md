@@ -146,9 +146,9 @@ promises and thunks and continues observing later jobs after a defect.
 ## Concurrency
 
 Delegate a reusable resource with `yield* description`. Each delegation
-creates a fresh request. The explicit `yield* acquire(description)` also
-works. The scope running the generator owns the resource. The same rule
-applies to `spawn(task)`. Import both functions from the package root.
+creates a fresh request. For a one-off factory use `yield* acquire(open, close)`.
+The scope running the generator owns the resource. The same rule
+applies to `yield* spawn(task)`. Import both functions from the package root.
 
 Tasks passed to `fork`, `spawn`, the fork groups and `forkEach` can return
 an outcome synchronously or asynchronously. They can also be async

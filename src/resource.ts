@@ -24,7 +24,6 @@ import { pendingValue } from './outcome-promise.ts'
 import {
   type Leaf,
   Acquisition,
-  acquire,
   driveBuilder,
   failedAcquisition,
   type Started,
@@ -182,7 +181,11 @@ export class Resource<out E, out A, out R = never> {
    */
   [Symbol.asyncIterator](): Delegation &
     AsyncIterator<Owned<ScopedError<E, R>>, A, unknown> {
-    return acquire(this)[Symbol.asyncIterator]()
+    return new Acquisition(this) as unknown as AsyncIterator<
+      Owned<ScopedError<E, R>>,
+      A,
+      unknown
+    >
   }
 
   // Resolve a description only on first pull. Internal branches don't need

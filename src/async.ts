@@ -7,12 +7,7 @@ import type {
   PlainReturn,
 } from './iteration.ts'
 import type { NamedInputs, NamedMember } from './named-inputs.ts'
-import type {
-  Resource,
-  OpenError,
-  CloseError,
-  ResourceValue,
-} from './resource.ts'
+import type { Resource } from './resource.ts'
 import type { Selected, SelectSource } from './select.ts'
 
 import {
@@ -591,39 +586,6 @@ type Spawn<R, Failure = ScopedError<TaskErrors<R>>> = OwnedStep<
 type ReleaseResult = Either<unknown, void>
 
 export interface Acquire {
-  /**
-   * Open a description on delegation. The scope owns cleanup until it closes.
-   *
-   * @param description - Lazy resource to open.
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* () {
-   *   const lease = resource(() => new DisposableStack())
-   *   const stack = yield* acquire(lease)
-   * })
-   * ```
-   */
-  <E, A, R>(description: Resource<E, A, R>): OwnedStep<ScopedError<E, R>, A>
-
-  /**
-   * Open a dynamically chosen description, preserving the union of possible failures.
-   *
-   * @param description - One of several possible resources.
-   *
-   * @example
-   * ```ts
-   * await scoped(async function* () {
-   *   const lease = resource(() => new DisposableStack())
-   *   const other = resource(() => new AsyncDisposableStack())
-   *   const stack = yield* acquire(Math.random() < 0.5 ? lease : other)
-   * })
-   * ```
-   */
-  <D extends Resource<unknown, unknown, unknown>>(
-    description: D,
-  ): OwnedStep<ScopedError<OpenError<D>, CloseError<D>>, ResourceValue<D>>
-
   /**
    * Open a disposable on delegation. Children finish before the scope calls
    * the async or synchronous disposer.

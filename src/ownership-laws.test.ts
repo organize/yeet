@@ -433,7 +433,7 @@ it.each(['success', 'echo', 'defect'] as const)(
       return pending.promise
     })
     const job = scoped(parent.signal, async function* () {
-      const value = yield* acquire(description)
+      const value = yield* description
       events.push('use')
       return value
     })
@@ -475,7 +475,7 @@ it.each(['echo', 'defect'] as const)(
       () => {},
     )
     const result = await scoped(async function* () {
-      const value = yield* acquire(resource.first([winner, loser]))
+      const value = yield* resource.first([winner, loser])
       events.push('use')
       return value
     })

@@ -120,6 +120,11 @@ function night(grip: Grip) {
       missing: [] as string[],
       unmakeable: [] as string[],
     }
+    const filedAway = right(undefined)
+    function file(bin: string[], entry: string) {
+      bin.push(entry)
+      return filedAway
+    }
     let flying = false
 
     // There is one Book. Opening it twice causes a paradox, so the sleigh
@@ -146,7 +151,7 @@ function night(grip: Grip) {
             await sleep(incident === 'fog' ? tick : noseLight, watch)
             if (watch.aborted) return right(undefined)
             say(`${name}'s nose dims`)
-            return left({ _tag: 'NoseDimmed' as const })
+            return left({ _tag: 'NoseDimmed' })
           })
         return yield* acquire(
           async (s) => {
@@ -161,7 +166,7 @@ function night(grip: Grip) {
               harnessed.delete(name)
               say(`unharness ${name}`)
               return tangled && flying
-                ? left({ _tag: 'TangledReins' as const, team: name })
+                ? left({ _tag: 'TangledReins', team: name })
                 : right(undefined)
             },
           },
@@ -204,8 +209,7 @@ function night(grip: Grip) {
       say(`${sleigh.harness} waits at the door`)
 
       function take(toy: string) {
-        if (where.get(toy) !== 'stock')
-          return left({ _tag: 'OutOfStock' as const, toy })
+        if (where.get(toy) !== 'stock') return left({ _tag: 'OutOfStock', toy })
         move(toy, 'stock', 'bench')
         return right({ name: toy, wrapped: false })
       }
@@ -225,10 +229,7 @@ function night(grip: Grip) {
 
       // One elf, one letter.
       // A row is whatever the sack produced, smudges included.
-      async function* elf<E = never>(
-        row: Either<E, unknown>,
-        bench: ScopeSignal,
-      ) {
+      async function* elf<E>(row: Either<E, unknown>, bench: ScopeSignal) {
         const letter = yield* parse(letterSchema, yield* row)
         yield* ensure(!sleigh.nice.naughty.has(letter.child), () => ({
           _tag: 'CoalReview',
@@ -251,13 +252,12 @@ function night(grip: Grip) {
               say(`wet glue on the ${toy.name}`)
               // Every elf knows to put the toy back when the glue is wet.
               if (grip === 'bare hands') move(toy.name, 'bench', 'stock')
-              return yield* left({ _tag: 'GlueWet' as const, toy: toy.name })
+              return yield* left({ _tag: 'GlueWet', toy: toy.name })
             }
             toy.wrapped = true
             if (grip === 'bare hands') move(toy.name, 'bench', 'shelf')
             say(`wrap ${toy.name} for ${letter.child}`)
-            const gift: Gift = { ...letter, route }
-            return gift
+            return { ...letter, route }
           },
         )
       }
@@ -292,7 +292,7 @@ function night(grip: Grip) {
                     say(
                       `the archivist finds a letter from ${String(from.child)}`,
                     )
-                    return yield* left({ _tag: 'Forgery' as const })
+                    return yield* left({ _tag: 'Forgery' })
                   }
                 }
                 return archive.nice.naughty.size
@@ -307,25 +307,23 @@ function night(grip: Grip) {
                   { concurrency: 3 },
                   elf,
                 )) {
-                  const handed = yield* recover(result, {
-                    ParseError: () => right({ bin: 'smudged' as const }),
-                    InvalidInput: () => right({ bin: 'vague' as const }),
-                    CoalReview: ({ child }) =>
-                      right({ bin: 'coal' as const, child }),
-                    NotInCatalogue: ({ toy }) =>
-                      right({ bin: 'unmakeable' as const, toy }),
-                    OutOfStock: ({ toy }) =>
-                      right({ bin: 'missing' as const, toy }),
-                    GlueWet: ({ toy }) =>
-                      right({ bin: 'sticky' as const, toy }),
+                  const gift = yield* recover(result, {
+                    ParseError: () => {
+                      filed.smudged++
+                      return filedAway
+                    },
+                    InvalidInput: () => {
+                      filed.vague++
+                      return filedAway
+                    },
+                    CoalReview: ({ child }) => file(filed.coal, child),
+                    NotInCatalogue: ({ toy }) => file(filed.unmakeable, toy),
+                    OutOfStock: ({ toy }) => file(filed.missing, toy),
+                    GlueWet: ({ toy }) => file(filed.sticky, toy),
                   })
-                  if (!('bin' in handed)) {
-                    move(handed.toy, 'shelf', 'sleigh')
-                    filed.sleigh.push(handed)
-                  } else if (handed.bin === 'smudged') filed.smudged++
-                  else if (handed.bin === 'vague') filed.vague++
-                  else if (handed.bin === 'coal') filed.coal.push(handed.child)
-                  else filed[handed.bin].push(handed.toy)
+                  if (!gift) continue
+                  move(gift.toy, 'shelf', 'sleigh')
+                  filed.sleigh.push(gift)
                 }
                 return filed.sleigh.length
               },
@@ -357,16 +355,16 @@ function firstLaw({ where, harnessed, book, filed }: Night) {
   const on = (place: Place) =>
     [...where].filter(([, p]) => p === place).map(([toy]) => toy)
   if (on('bench').length)
-    return left({ _tag: 'GluedToBench' as const, toys: on('bench') })
+    return left({ _tag: 'GluedToBench', toys: on('bench') })
   if (filed.sleigh.length !== on('sleigh').length)
-    return left({ _tag: 'PhantomGift' as const })
+    return left({ _tag: 'PhantomGift' })
   if (new Set(filed.sleigh.map((g) => g.child)).size !== filed.sleigh.length)
-    return left({ _tag: 'TwoStockings' as const })
+    return left({ _tag: 'TwoStockings' })
   if (filed.sleigh.some((g) => g.child === 'Ilmari'))
-    return left({ _tag: 'DrumKitDelivered' as const })
-  if (harnessed.size) return left({ _tag: 'ReindeerLeftOut' as const })
+    return left({ _tag: 'DrumKitDelivered' })
+  if (harnessed.size) return left({ _tag: 'ReindeerLeftOut' })
   if (book.opened !== 1 || book.closed !== 1)
-    return left({ _tag: 'Paradox' as const, ...book })
+    return left({ _tag: 'Paradox', ...book })
   return right(undefined)
 }
 

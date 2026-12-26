@@ -159,7 +159,7 @@ it('keeps a new release failure even when a child handled the same tag', async (
     return yield* acquire(() => name, { release: () => left(jam) })
   })
   const result = await scoped(async function* () {
-    return yield* acquire(lease)
+    return yield* lease
   })
   expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toEqualTypeOf<
     typeof jam
@@ -174,7 +174,7 @@ it('preserves recovered tags inside ordered failure reports', async () => {
     return yield* s.forkFirst([read])
   })
   const chosen = await scoped(async function* () {
-    return yield* acquire(resource.first([resource(read)]))
+    return yield* resource.first([resource(read)])
   })
   expectTypeOf<
     Extract<InferE<typeof group>, AllFailed<readonly unknown[]>>
