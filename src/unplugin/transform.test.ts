@@ -2030,6 +2030,38 @@ either(function* () { return 1 })`
     }
   })
 
+  it('keeps checked outcomes on the runtime when a helper can forward a release', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import { scoped, acquire, all, suppressed } from ${JSON.stringify(YEET_SOURCE)}
+      function relay(input) { return input }
+      export async function run() {
+        const exit = await scoped(async function* () {
+          yield* acquire(() => 1, { release: () => left('jam') })
+        })
+        const check = either(function* () { return yield* left('busy') })
+        const receipt = validate(function* (check) {
+          yield* check(relay(exit))
+        })
+        const explicit = validate(function* (check) {
+          yield* check(left(suppressed('miss', ['flush'])))
+        })
+        return all([check, receipt, explicit])
+      }
+    `)
+    expect(code.match(/validate\(function\*/g)).toHaveLength(2)
+    expect(optimized).toEqual(runtime)
+    expect(optimized).toMatchObject({
+      error: {
+        _tag: 'Suppressed',
+        error: 'busy',
+        suppressed: [
+          { _tag: 'Rejected', cause: 'jam' },
+          { _tag: 'Rejected', cause: 'flush' },
+        ],
+      },
+    })
+  })
+
   it('matches runtime behavior for validate accumulation', async () => {
     const body = `
       function validateName(name) {

@@ -10,6 +10,7 @@ import {
   retry,
   resource,
   scoped,
+  type ChecksFailed,
   type Either,
   type Outcome,
   type OutcomePromise,
@@ -620,6 +621,24 @@ assert(
     ChecksFailed: ({ errors }) => errors[0]?._tag === 'Missing',
   }),
 )
+const ordinaryChecks = library.verify(checkOnly())
+const forwardedChecks = library.verify(library.edition)
+export type ValidationContracts = [
+  Check<
+    Same<
+      typeof ordinaryChecks,
+      Either<ChecksFailed<'Offline' | Rejected>, number>
+    >
+  >,
+  Check<
+    Same<
+      typeof forwardedChecks,
+      Outcome<ChecksFailed<InferE<Edition> | Rejected>, number>
+    >
+  >,
+]
+const checkedBatch = all([wireFailure, forwardedChecks])
+assert(isLeft(checkedBatch) && checkedBatch.error._tag === 'Suppressed')
 const exhausted = library.fallback(library.edition)
 const ordinarySearch = library.fallback(checkOnly())
 export type SearchContracts = [

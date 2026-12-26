@@ -20,7 +20,7 @@ const reasons = {
   position:
     'This yield position requires the runtime. Check evaluation order before moving it to a separate initializer.',
   check: 'Use check only as a direct yield* check(outcome) step.',
-  cleanup: 'A fallback candidate may carry release failures.',
+  cleanup: 'A check or fallback candidate may carry release failures.',
   statement: 'Use a standalone yield outcome statement inside a block.',
   handlers:
     'Use an inline object with distinct, non-reserved literal keys and arrow handlers.',
@@ -420,7 +420,8 @@ function lowerCombinatorCall(
     }
     case 'validate': {
       const checkName = check?.isIdentifier() ? check.node.name : undefined
-      if (!isSafeValidateGenerator(fn, checkName)) return 'check'
+      const reason = analyzeValidation(fn, checkName, source)
+      if (reason) return reason
       lowerValidateCall(callPath, fn, program, source, state, checkName)
       break
     }
@@ -842,28 +843,27 @@ function analyzeSteps(
   return { reason, primary }
 }
 
-function isSafeValidateGenerator(
+function analyzeValidation(
   fnPath: NodePath<t.FunctionExpression>,
   checkName: string | undefined,
-): boolean {
+  source: string,
+): Reason | undefined {
   const checkBinding =
     checkName === undefined ? undefined : fnPath.scope.getBinding(checkName)
-  let safe = true
+  let reason: Reason | undefined
 
   fnPath.traverse({
     Function(path: NodePath<t.Function>) {
       if (path !== fnPath) path.skip()
     },
     Identifier(path: NodePath<t.Identifier>) {
-      if (!safe) return
-
       if (
         checkName !== undefined &&
         path.node.name === checkName &&
         path.scope.getBinding(checkName)?.path === path &&
         path !== checkBinding?.path
       ) {
-        safe = false
+        reason = 'check'
         path.stop()
         return
       }
@@ -875,22 +875,40 @@ function isSafeValidateGenerator(
         path.scope.getBinding(checkName) === checkBinding &&
         !isAllowedCheckReference(path)
       ) {
-        safe = false
+        reason = 'check'
         path.stop()
       }
     },
     YieldExpression(path: NodePath<t.YieldExpression>) {
-      if (!isValidateYield(path, checkBinding)) {
-        safe = false
-        path.stop()
-      }
+      const input = validationInput(path, checkBinding)
+      if (!input) reason = 'check'
+      else if (!plainCheck(input, source)) reason = 'cleanup'
+      if (reason) path.stop()
     },
   })
 
-  return safe
+  return reason
 }
 
-// Lowered searches only retain payloads. An existing Left may carry
+// A local validator with a single return can prove the same thing as an
+// inline constructor. Stop at one call so recursive helpers stay on the runtime.
+function plainCheck(input: NodePath<t.Expression>, source: string): boolean {
+  if (plainCandidate(input, source)) return true
+  const call = skipTransparentExpressionPath(input)
+  if (!call.isCallExpression()) return false
+  const callee = call.get('callee')
+  if (!callee.isIdentifier()) return false
+  const binding = callee.scope.getBinding(callee.node.name)
+  if (!binding?.constant || !binding.path.isFunctionDeclaration()) return false
+  const fn = binding.path
+  if (fn.node.async || fn.node.generator) return false
+  const body = fn.get('body').get('body')
+  if (body.length !== 1 || !body[0]?.isReturnStatement()) return false
+  const value = body[0].get('argument')
+  return value.isExpression() && plainCandidate(value, source)
+}
+
+// Lowered searches and validations only retain payloads. An existing Left may carry
 // cleanup by identity, and even a fresh one may wrap Suppressed.
 function plainCandidate(path: NodePath<t.Expression>, source: string): boolean {
   const expression = skipTransparentExpressionPath(path)
@@ -937,31 +955,24 @@ function analyzeCandidates(
   return reason
 }
 
-function isValidateYield(
+function validationInput(
   path: NodePath<t.YieldExpression>,
   checkBinding: ReturnType<
     NodePath<t.FunctionExpression>['scope']['getBinding']
   >,
-): boolean {
-  if (checkBinding === undefined) return false
-  const argument = path.node.argument
-  if (!path.node.delegate || !t.isCallExpression(argument)) return false
-  if (argument.arguments.length !== 1) return false
-
-  const input = argument.arguments[0]
-  if (!t.isExpression(input) || !isPlausibleEitherExpression(input)) {
-    return false
-  }
-
-  const callee = argument.callee
-  if (!t.isIdentifier(callee)) return false
-  const callPath = path.get('argument')
-  if (!callPath.isCallExpression()) return false
-  const calleePath = callPath.get('callee')
-  if (!calleePath.isIdentifier()) return false
-  if (calleePath.scope.getBinding(callee.name) !== checkBinding) return false
-
-  return isDirectLowerableYieldPosition(path, path.getStatementParent())
+): NodePath<t.Expression> | undefined {
+  const call = path.get('argument')
+  if (!checkBinding || !path.node.delegate || !call.isCallExpression()) return
+  const callee = call.get('callee')
+  if (
+    !callee.isIdentifier() ||
+    callee.scope.getBinding(callee.node.name) !== checkBinding
+  )
+    return
+  const args = call.get('arguments')
+  if (args.length !== 1 || !args[0]?.isExpression()) return
+  if (!isDirectLowerableYieldPosition(path, path.getStatementParent())) return
+  return args[0]
 }
 
 function isAllowedCheckReference(path: NodePath<t.Identifier>): boolean {
@@ -1000,18 +1011,6 @@ function yieldReason(
   }
 
   return undefined
-}
-
-function isPlausibleEitherExpression(node: t.Expression): boolean {
-  const expression = skipTransparentExpressionNode(node)
-  if (t.isCallExpression(expression)) return true
-  if (
-    t.isAwaitExpression(expression) &&
-    t.isCallExpression(expression.argument)
-  ) {
-    return true
-  }
-  return false
 }
 
 // An extracted helper may return an iterator. Its return slot is invisible

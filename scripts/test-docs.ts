@@ -433,6 +433,17 @@ assert.deepEqual(payment, y.left({_tag:'ChecksFailed',errors:['MissingAccount','
 assert.deepEqual(authorizePayment(y.right({available:500}), false, 700),y.left({_tag:'ChecksFailed',errors:['OverBudget','Unsigned']}))
 assert.deepEqual(authorizePayment(y.right({available:700}), true, 700), y.right(700))
 `,
+  checkedRelease: `
+${compose('const review = validate')}
+assert.deepEqual(review, left({_tag:'ChecksFailed', errors:['Jam','Unsigned']}))
+assert.deepEqual(decision, left(y.suppressed('Busy', [y.rejected('Jam')])))
+const ordinary = validate(function* (check) {
+  yield* check(left('Jam'))
+  yield* check(left('Unsigned'))
+})
+assert.deepEqual(ordinary, review)
+assert.deepEqual(all([left('Busy'), ordinary]), left('Busy'))
+`,
   guard: `
 ${compose('function filedBy')}
 type Clerk = Check<Same<y.InferA<ReturnType<typeof filedBy>>, string>>

@@ -1,6 +1,7 @@
 import {
   all,
   firstOf,
+  validate,
   either,
   type Either,
   type Outcome,
@@ -56,4 +57,11 @@ export const forwardedBatch = all([decline(), edition])
 
 export function fallback<T extends Outcome<unknown, unknown>>(input: T) {
   return firstOf([input])
+}
+
+export function verify<T extends Outcome<unknown, unknown>>(input: T) {
+  return validate(function* (check) {
+    yield* check(input)
+    return 7
+  })
 }

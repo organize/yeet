@@ -137,6 +137,9 @@ produces a `Left<Rejected>` at the step itself.
 
 `validate` appends defects to the errors already observed. A delegated
 `check` resumes with the value or `undefined` so later checks can still run.
+Ordinary checks infer `Either<ChecksFailed<E | Rejected>, A>`. A check
+that may carry cleanup gives `Outcome<ChecksFailed<E | Rejected>, A>`.
+Repeated checks keep every error position and forward cleanup once per exit.
 
 Import `scoped` from the root for resources, child work and cancellation.
 Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.

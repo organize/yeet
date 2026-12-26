@@ -1,5 +1,16 @@
-import { type Rejected, rejected, suppressed } from './async.ts'
-import { type Outcome, type Left, left } from './either.ts'
+import {
+  type Suppressed,
+  type Rejected,
+  rejected,
+  suppressed,
+} from './async.ts'
+import {
+  type Either,
+  type InferE,
+  type Outcome,
+  type Left,
+  left,
+} from './either.ts'
 
 export const NO_CLEANUP_FAILURES: readonly Rejected[] = []
 
@@ -121,6 +132,32 @@ export function cleanupFailuresFromDispose(cause: unknown): Rejected[] {
   }
   failures.push(rejected(cause))
   return failures
+}
+
+// A fresh Left may still contain an explicit Suppressed envelope, even
+// when its payload has been widened to an object or unknown.
+export type PossibleCleanup<T, E = InferE<T>> =
+  | Exclude<T, Either<unknown, unknown>>
+  | (unknown extends E ? unknown : E extends object ? E & Suppressed : never)
+
+export type RetainedCleanup = {
+  seen: Set<Left<unknown>>
+  failures: Rejected[]
+}
+
+// Each occurrence keeps its slot in the aggregate, but multiple joins
+// of one exit transfer its cleanup only once.
+export function retainCleanup(
+  retained: RetainedCleanup | undefined,
+  outcome: Left<unknown>,
+): RetainedCleanup | undefined {
+  if (retained?.seen.has(outcome)) return retained
+  const releases = cleanupFailuresFromOutcome(outcome, 'batch')
+  if (!releases.length) return retained
+  retained ??= { seen: new Set(), failures: [] }
+  retained.seen.add(outcome)
+  for (const release of releases) retained.failures.push(release)
+  return retained
 }
 
 export function cleanupFailuresFromOutcome(

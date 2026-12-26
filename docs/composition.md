@@ -297,6 +297,31 @@ On failure it records the error and resumes with `undefined`. A successful
 `undefined` also resumes with `undefined`, so inspect the original outcome
 if the distinction matters. Only a run with no errors returns the amount.
 
+Checking a failed release records its error in the same position as any
+other refusal. The live `ChecksFailed` outcome also remembers which check
+carried cleanup. That matters if another operation selects a different failure.
+
+```ts
+import { acquire, all, left, scoped, validate } from '@big-time/yeet'
+
+const receipt = await scoped(async function* () {
+  yield* acquire(() => 'press', { release: () => left('Jam') })
+  return 42
+})
+const review = validate(function* (check) {
+  yield* check(receipt)
+  yield* check(left('Unsigned'))
+})
+// Left(ChecksFailed(['Jam', 'Unsigned']))
+
+const decision = all([left('Busy'), review])
+// Left(Suppressed('Busy', [Rejected('Jam')]))
+```
+
+With a fresh `left('Jam')` in place of `receipt`, the list of errors looks
+identical. The batch returns just `Left('Busy')`. When the press failed to
+close, the suppressed failure prevents `retry` from repeating the write.
+
 Use `validate` when one check decides which others make sense and you
 need a single result. To keep every successful item alongside failures,
 use [`collect`](#partition-a-batch-with-collect). To stop on the first failure,

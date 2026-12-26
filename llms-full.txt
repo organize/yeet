@@ -440,11 +440,10 @@ and paths. A validator throw or rejection becomes Rejected. Parsing a valid
 serialized failure with eitherSchema returns Right(Left(error)).
 Use generator validation for independent domain errors, loops or dependent checks.
 
-Use the injected `check` helper. Failures don't stop the run; every check executes. Returns `Left<ChecksFailed<E>>` if any failed, else `Right<Ret>`. `check(...)` returns `undefined` inside the generator when its input was a `Left`.
-
-```ts
-validate(fn: (check: Check) => Generator<...>): Either<ChecksFailed<E | Rejected>, Ret>
-```
+Use `yield* check(outcome)` to resume with the success value or `undefined` on failure.
+Validation keeps every failure in order, forwarding cleanup once per exit.
+Ordinary checks infer `Either<ChecksFailed<E | Rejected>, Ret>`. Checks that can
+carry cleanup infer `Outcome<ChecksFailed<E | Rejected>, Ret>`.
 
 ```ts
 const result = validate(function* (check) {

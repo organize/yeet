@@ -125,7 +125,9 @@ The following patterns qualify for lowering, with async cases requiring the opt-
   `const payments = ndjson(body, { reviver })`. Record recovery and exact JSON
   integers use the same stream parser in both execution paths.
 - statically primitive final returns without a redundant outcome check
-- direct `yield* check(someEither())` steps in `validate`
+- direct `yield* check(...)` steps in `validate` with fresh successes or
+  statically plain refusals. The optimizer also recognizes local function
+  declarations with a single return of those candidates.
 - direct `yield someEither` statements in inline `collect` generators
 - inline `firstOf` searches yielding fresh `right(...)` or `left(...)` with a
   statically plain failure payload, including conditional choices between them.
@@ -188,7 +190,7 @@ and show `message` to the developer. Import `YeetBailout` from
 | `frame`, `finally`                  | Generator state or control flow that must be preserved            |
 | `delegation`, `operand`, `position` | How and where the step is delegated                               |
 | `check`, `statement`                | Validation checks or standalone yields in `firstOf` and `collect` |
-| `cleanup`                           | A `firstOf` candidate may carry release failures                  |
+| `cleanup`                           | A `validate` or `firstOf` input may carry release failures        |
 | `handlers`                          | Recovery map keys and handler expressions                         |
 
 Unrelated functions, shadowed imports and runtime-only APIs such as `scoped`

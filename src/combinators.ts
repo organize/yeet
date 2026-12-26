@@ -29,7 +29,9 @@ import {
 } from './named-inputs.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import {
-  cleanupFailuresFromOutcome,
+  type PossibleCleanup,
+  type RetainedCleanup,
+  retainCleanup,
   leftFromCleanupFailures,
   recordReleaseOutcome,
   withSuppressed,
@@ -85,12 +87,6 @@ function scan<E, A>(
   }
 }
 
-// A fresh Left may still contain an explicit Suppressed envelope, even
-// when its payload has been widened to an object or unknown.
-type PossibleCleanup<T, E = InferE<T>> =
-  | Exclude<T, Either<unknown, unknown>>
-  | (unknown extends E ? unknown : E extends object ? E & Suppressed : never)
-
 type SearchResult<T, E = AllFailed<(InferE<T> | Rejected)[]>> = [
   PossibleCleanup<T>,
 ] extends [never]
@@ -121,22 +117,15 @@ export function firstOf(
   source: Outcomes<Outcome<unknown, unknown>>,
 ): Outcome<unknown, unknown> {
   const errors: unknown[] = []
-  let seen: Set<Left<unknown>> | undefined
-  let cleanup: Rejected[] | undefined
+  let cleanup: RetainedCleanup | undefined
   const winner = scan(source, errors, (failure) => {
-    if (seen?.has(failure)) return
-    const releases = cleanupFailuresFromOutcome(failure, 'batch')
-    if (!releases.length) return
-    // Repeated candidates keep their slots in AllFailed but owe one release.
-    ;(seen ??= new Set()).add(failure)
-    cleanup ??= []
-    for (const release of releases) cleanup.push(release)
+    cleanup = retainCleanup(cleanup, failure)
   })
   if (winner && !cleanup) return winner
   const failure = winner
-    ? leftFromCleanupFailures(cleanup!)!
+    ? leftFromCleanupFailures(cleanup!.failures)!
     : left({ _tag: 'AllFailed', errors })
-  if (cleanup) recordReleaseOutcome(failure, cleanup)
+  if (cleanup) recordReleaseOutcome(failure, cleanup.failures)
   return failure
 }
 
@@ -426,19 +415,13 @@ function selectFailure(
   index: number,
   primary: Left<unknown>,
 ) {
-  let seen: Set<Left<unknown>> | undefined
-  let failures: Rejected[] | undefined
+  let cleanup: RetainedCleanup | undefined
   for (let i = index + 1; i < results.length; i++) {
     const result = results[i]!
-    if (result === primary || !isLeft(result) || seen?.has(result)) continue
-    const cleanup = cleanupFailuresFromOutcome(result, 'batch')
-    if (!cleanup.length) continue
-    // Multiple joins of the same handle deliver the same exit.
-    if (i + 1 < results.length) (seen ??= new Set()).add(result)
-    failures ??= []
-    for (const error of cleanup) failures.push(error)
+    if (result !== primary && isLeft(result))
+      cleanup = retainCleanup(cleanup, result)
   }
-  return failures ? withSuppressed(primary, failures) : primary
+  return cleanup ? withSuppressed(primary, cleanup.failures) : primary
 }
 
 function finishBatchCollection(

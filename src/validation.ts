@@ -9,6 +9,12 @@ import {
   left,
   right,
 } from './either.ts'
+import {
+  type PossibleCleanup,
+  type RetainedCleanup,
+  recordReleaseOutcome,
+  retainCleanup,
+} from './scope-cleanup.ts'
 
 // Only check can yield a resumable step. A delegated Left from an ordinary
 // Either assumes it will never resume. Branding costs no runtime allocation.
@@ -52,10 +58,17 @@ function* check<E, A>(
 /** The type of the {@link check} function, for use in generator signatures. */
 export type Check = typeof check
 
+type ValidationResult<T, A, E = ChecksFailed<InferE<T> | Rejected>> = [
+  PossibleCleanup<T>,
+] extends [never]
+  ? Either<E, A>
+  : Outcome<E, A>
+
 /**
  * Accumulate independent failures into `ChecksFailed` in encounter order.
  * Delegate each outcome through `check`. Failed checks resume with `undefined`.
- * The return value is used only when every check succeeds.
+ * The return value is used only when every check succeeds. The aggregate
+ * forwards any failed releases observed by the checks.
  *
  * @param fn - Synchronous generator receiving the resumable `check` helper.
  *
@@ -67,25 +80,32 @@ export type Check = typeof check
  * }) // Both errors are retained.
  * ```
  */
-export function validate<Eff extends Checked<Outcome<any, any>>, Ret>(
-  fn: (check: Check) => Generator<Eff, Ret> & PlainReturn<Ret>,
-): Either<ChecksFailed<InferE<Eff> | Rejected>, Ret> {
-  let errors: (InferE<Eff> | Rejected)[] | undefined
+export function validate<Eff extends Outcome<any, any>, Ret>(
+  fn: (check: Check) => Generator<Checked<Eff>, Ret> & PlainReturn<Ret>,
+): ValidationResult<Eff, Ret>
+export function validate(
+  fn: (check: Check) => Generator<Checked<Outcome<unknown, unknown>>, unknown>,
+): Outcome<ChecksFailed<unknown>, unknown> {
+  let cleanup: RetainedCleanup | undefined
+  let errors: unknown[] | undefined
   try {
     const gen = fn(check)
     let next = gen.next()
 
     while (!next.done) {
       const eff = next.value
-      if (eff._tag === 'Left') (errors ??= []).push(eff.error)
+      if (eff._tag === 'Left') {
+        ;(errors ??= []).push(eff.error)
+        cleanup = retainCleanup(cleanup, eff)
+      }
       next = gen.next()
     }
 
-    return errors === undefined
-      ? right(next.value)
-      : left({ _tag: 'ChecksFailed', errors })
+    if (!errors) return right(next.value)
   } catch (cause) {
     ;(errors ??= []).push(rejected(cause))
-    return left({ _tag: 'ChecksFailed', errors })
   }
+  const failure = left({ _tag: 'ChecksFailed', errors })
+  if (cleanup) recordReleaseOutcome(failure, cleanup.failures)
+  return failure
 }

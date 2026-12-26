@@ -28,6 +28,7 @@ import {
   type Suppressed,
   type ExitError,
   type AllFailed,
+  type ChecksFailed,
 } from './index.ts'
 import { consume } from './stream.ts'
 
@@ -434,8 +435,8 @@ it('preserves ordinary and forwarded annotations through the same generic batch'
   >()
   expect(forwarded(left('Busy'))).toEqual(plain(left('Busy')))
 })
-it('keeps a failed release through an exhausted fallback under retry', async () => {
-  for (const path of ['direct', 'fallback', 'ordinary']) {
+it('keeps a failed release through aggregation under retry', async () => {
+  for (const path of ['direct', 'fallback', 'validate', 'ordinary']) {
     let writes = 0
     const result = await retry(
       { attempts: 2, on: ['Busy'] },
@@ -451,10 +452,13 @@ it('keeps a failed release through an exhausted fallback under retry', async () 
             return 42
           })
           .join()
-        return yield* all([
-          left(busy),
-          path === 'direct' ? exit : firstOf([exit]),
-        ])
+        if (path === 'direct') return yield* all([left(busy), exit])
+        if (path === 'fallback')
+          return yield* all([left(busy), firstOf([exit])])
+        const checks = validate(function* (check) {
+          yield* check(exit)
+        })
+        return yield* all([left(busy), checks])
       },
     )
     expect(writes, path).toBe(path === 'ordinary' ? 2 : 1)
@@ -536,4 +540,67 @@ it('distinguishes plain and cleanup-bearing fallback inputs', () => {
   expectTypeOf(search<Outcome<'Busy', number>>).returns.toEqualTypeOf<
     Outcome<Failed | Rejected | Suppressed<Rejected, Rejected>, number>
   >()
+})
+
+it('resumes validation and retains cleanup once per exit even if a later check throws', async () => {
+  const exit = await scoped(sale)
+  const another = await scoped(sale)
+  const explicit = left(suppressed('miss', [flush]))
+  const cause = new Error('check')
+  const resumed: unknown[] = []
+  const checks = validate(function* (check) {
+    resumed.push(yield* check(exit))
+    resumed.push(yield* check(right(7)))
+    yield* check(explicit)
+    yield* check(exit)
+    yield* check(another)
+    throw cause
+  })
+  expect(resumed).toEqual([undefined, 7])
+  expect(checks).toEqual(
+    left({
+      _tag: 'ChecksFailed',
+      errors: [busy, explicit.error, busy, busy, rejected(cause)],
+    }),
+  )
+  expect(all([left('offline'), checks])).toEqual(
+    left(
+      suppressed('offline', [rejected(busy), rejected(flush), rejected(busy)]),
+    ),
+  )
+})
+
+it('forwards release failures across validation and fallback in either order', async () => {
+  const exit = await scoped(sale)
+  const checked = validate(function* (check) {
+    yield* check(firstOf([exit]))
+  })
+  expect(firstOf([checked, right(7)])).toEqual(left(rejected(busy)))
+  expect(recover(checked, { ChecksFailed: () => right(7) })).toEqual(right(7))
+})
+
+it('keeps the validation payload type independent of release provenance', () => {
+  function verify<T extends Outcome<'Busy', number>>(input: T) {
+    return validate(function* (check) {
+      yield* check(input)
+      return 7
+    })
+  }
+  type Failed = ChecksFailed<'Busy' | Rejected>
+  // oxlint-disable-next-line require-yield -- no checks means no cleanup
+  const empty = validate(function* () {
+    return 7
+  })
+  expectTypeOf(empty).toEqualTypeOf<Either<ChecksFailed<Rejected>, number>>()
+  expectTypeOf(verify<Either<'Busy', number>>).returns.toEqualTypeOf<
+    Either<Failed, number>
+  >()
+  expectTypeOf(verify<Outcome<'Busy', number>>).returns.toEqualTypeOf<
+    Outcome<Failed, number>
+  >()
+  const explicit = validate(function* (check) {
+    yield* check(left(suppressed('miss', [flush])))
+  })
+  expectTypeOf(explicit).not.toMatchTypeOf<Either<unknown, void>>()
+  expect(firstOf([explicit, right(7)])).toEqual(left(rejected(flush)))
 })

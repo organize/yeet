@@ -295,6 +295,7 @@ for concurrent tuple inputs,
 A win after a failed release reports Rejected (with further failures in Suppressed).
 An exhausted search preserves failed releases on its ordered AllFailed outcome.
 `validate` resumes failed domain checks and accumulates errors in ChecksFailed.errors.
+The aggregate forwards cleanup from checked outcomes, once per exit.
 Use `suppressed(error, failures)` only when manually constructing the scoped
 cleanup-failure shape yeet normally creates for you.
 
