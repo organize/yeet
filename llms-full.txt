@@ -179,9 +179,10 @@ pass the handle to workers. Pulling an iterator manually starts nothing.
 
 Use `const handle = yield* spawn(task)` for a child whose failure must
 cancel its owner. Read the value later with `yield* handle.join()`.
-With `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast`,
-inspect the outcome locally or propagate it with `yield*`. Groups
-still cancel their own losing tasks. The parent joins children on exit.
+`fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast` return awaitable handles.
+Unread release failures stay with the owner. Awaiting, delegating or calling `job.join()` claims the result.
+Use `job.join()` for a native outcome promise.
+Groups still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary
 failure remains primary and cleanup rejections are attached as `Suppressed`
 Exit-error data. If a `forkFirst` / `forkRace` `Right` wins but a loser rejects
@@ -192,20 +193,17 @@ discarded. Honor the signal and let yeet surface `Aborted` / `SiblingSettled`.
 
 ```ts
 const result = await scoped(async function* (signal) {
-  const user = signal.fork((signal) => fetchUser(id, signal))
-  const settings = signal.fork((signal) => fetchSettings(id, signal))
-  return {
-    user: yield* user,
-    settings: yield* settings,
-  }
+  return yield* signal.forkAll({
+    user: (child) => fetchUser(id, child),
+    settings: (child) => fetchSettings(id, child),
+  })
 })
 // Exit<FetchUserError | FetchSettingsError, { user: User; settings: Settings }>
 ```
 
-For clean inferred error unions, `yield* await` the fork promises you care
-about. Runtime failures from detached forks still cancel the scope, but
-TypeScript cannot infer an error type from a promise that is started and never
-referenced.
+Delegate a child with `yield* job` to propagate its inferred failure types.
+A plain unread domain refusal stays local. A failed release from an unread
+child reaches the parent as a `Rejected` cause.
 
 Use `yield* signal.broadcast(source, { header, digest }, { maxLag: 2 })` to feed named consumers from one async iterable. Each consumer receives its branch and a child signal and returns a value or Either. A full branch pauses source pulls. An early successful consumer retires independently.
 

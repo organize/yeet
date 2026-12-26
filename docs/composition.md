@@ -62,16 +62,19 @@ const label = await either(async function* () {
 })
 ```
 
-Yeet returns an `OutcomePromise<T>` for async operations producing an
-`Either` or `Exit`. It is a native `Promise<T>` with a shared async iterator
+An `OutcomePromise<T>` carries an asynchronous `Either` or `Exit`. It is a native `Promise<T>` with a shared async iterator
 method. `Promise.resolve(account)` retains identity, and each delegation
 gets its own cursor. Reusing the operation never restarts it.
 
 This works for async `either`, `capture`, `recover`, `all`, `parse`, `scoped`, `deadline`,
-`retry`, forks, group joins, `handle.join()`, `broadcast`, stream drains
+`retry`, `handle.join()`, stream drains
 (`bytes`, `text`, `json`, `consume`, `collectText`), `schedule` and
 `checkSchedules`. Keep using `await` for `collect` partitions and
 `for await` for streams of items.
+
+The handles returned by [forks](concurrency.md#scoped-forks), fork groups and
+`broadcast` also support `await` and `yield*`.
+Call `job.join()` to claim its result as a native `OutcomePromise`.
 
 A delegated operation returns its success value when iteration finishes.
 A stream emits each item before finishing. Passing an operation to a stream

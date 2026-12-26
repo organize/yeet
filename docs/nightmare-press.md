@@ -91,3 +91,28 @@ publication at all.
 [Follow a candidate in diagnostics](diagnostics.md#which-failure-escaped) ·
 [Control time and faults](testing.md#race-a-retry-against-a-deadline) ·
 [Keep a connection alive](concurrency.md#keep-the-first-working-connection)
+
+## When the wire is busy
+
+The paper is already printed. The wire reports `Busy` and the press jams
+while flushing. Should the editor run the job again?
+
+```ts
+const approval = office.fork(check)
+const edition = office.fork(print)
+return { check: yield * approval, print: yield * edition }
+```
+
+The first refusal prevents the editor from reading the second result.
+Previously a fast jam could disappear before the editor heard `Busy`.
+The scheduler reproduced a second print by letting the press close first.
+
+| First event  | Read approval first        | Delegate `office.forkAll({ check, print })` |
+| ------------ | -------------------------- | ------------------------------------------- |
+| Wire refuses | Busy with the jam attached | Busy with the jam attached                  |
+| Press jams   | Busy with the jam attached | Jam                                         |
+
+The two approaches disagree about which failure leads. Both must print
+once and close once. The program checks both orders, then replays each
+with tracing enabled. The earlier lost-receipt incident still needs an
+idempotency key. A clean release cannot tell us whether the wire published.

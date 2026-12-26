@@ -448,8 +448,9 @@ releases all return typed failures.
 The smallest race needs two releases. Let the ledger fail to flush, cancel
 the parent while it waits for the audit, then let the audit fail to close.
 The parent reports `Aborted`. Both release failures must survive exactly
-once as `Rejected` causes. The audit reports directly after cancellation.
-The interrupted join supplies the earlier ledger failure. If both closes
+once as `Rejected` causes. The group now reports the ledger failure
+first and the audit failure second. Previously the audit could report
+directly to the parent ahead of the interrupted join. If both closes
 finish before cancellation, the first failure stays primary.
 
 ## Check ownership across a cancellation

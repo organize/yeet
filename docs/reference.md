@@ -176,7 +176,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `yield* description`                                   | Open in the current scope or reuse its shared instance                                                                  |
 | `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
 | `collect(inputs)`                                      | Run independent inputs concurrently and partition all outcomes                                                          |
-| `signal.fork(task)`                                    | Start a child and inspect its outcome locally or propagate it with `yield*`                                             |
+| `signal.fork(task)`                                    | Start a [child](concurrency.md#scoped-forks). Use `await`, `yield*` or `.join()` to claim its exit                      |
 | `yield* spawn(task)`                                   | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                                | Run signal-aware child tasks and cancel siblings on first failure                                                       |
 | `signal.forkFirst(tasks)`                              | Return the first child `Right` or `AllFailed` with an ordered error tuple                                               |

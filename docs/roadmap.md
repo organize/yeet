@@ -162,3 +162,7 @@ using a language feature or improving inference before adding an operation.
       Check the [installed declarations](../fixtures/package/consumer.mts)
       and keep a [child's published failure](../src/ownership-boundaries.test.ts)
       through the parent's final step, shutdown and typed release.
+- [x] [Keep unread fork cleanup until delivery](concurrency.md#scoped-forks).
+      Replay both orders of the wire refusal and the jam in [the press](nightmare-press.md#when-the-wire-is-busy).
+      Check direct, extracted and shared acquisitions against the same
+      [retry invariant](../src/ownership-laws.test.ts).

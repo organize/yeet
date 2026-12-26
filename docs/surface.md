@@ -25,6 +25,23 @@ The [entry point tests](../src/public-api.test.ts) lock the runtime names.
 The [packed consumer](../fixtures/package/consumer.mts) checks narrowing,
 constructor identity and which operations TypeScript exposes.
 
+## Could we delete `fork`?
+
+For two required results use `forkAll`. For a monitor whose failure must
+stop its owner use `spawn`. A single fork earns its place when a child
+must start now, stay owned and still allow the caller to recover locally.
+
+- A nested `scoped(signal, read)` receives cancellation. Leaving its promise
+  unattended allows the caller to exit before `read` releases its handle.
+- A spawned child can fail its owner even when the caller recovers its join.
+- A one-element group can do the job. `forkAll([read])` adds a tuple and
+  [costs more](benchmarks.md#reading-a-fork). `forkRace([read])` asks the
+  reader to reason about a race with one entrant.
+
+One handle implementation now covers a single fork, a group and a
+broadcast. The [press](nightmare-press.md#when-the-wire-is-busy) shows
+what the scope owes if nobody takes the result.
+
 ## Can this operation refuse?
 
 | Keep                      | What the shorter program loses                                                                                                                                                                                                                                                                 |

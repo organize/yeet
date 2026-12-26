@@ -177,3 +177,63 @@ assert.equal(checked.value.runs, 20)
 console.log(
   `${checked.value.runs} schedules replayed. One evening edition at most.`,
 )
+
+// The wire is busy after the ink is on the page. A failed flush must
+// prevent retry even if it finishes before the editor reads the refusal.
+async function printRun({ signal, gate }: Controls, grouped: boolean) {
+  let copies = 0
+  let closes = 0
+  const result = await retry(
+    { signal, attempts: 2, on: ['Busy'] },
+    async function* (office) {
+      const printed = Promise.withResolvers<void>()
+      async function check() {
+        await printed.promise
+        await gate('check')
+        return copies === 1 ? left({ _tag: 'Busy' }) : right(undefined)
+      }
+      async function* print() {
+        yield* acquire(() => 'press', {
+          release: async () => {
+            await gate('flush')
+            closes++
+            return left({ _tag: 'Jam' })
+          },
+        })
+        copies++
+        printed.resolve()
+        return copies
+      }
+      if (grouped) return yield* office.forkAll({ check, print })
+      const approval = office.fork(check)
+      const edition = office.fork(print)
+      return { check: yield* approval, print: yield* edition }
+    },
+  )
+  return { copies, closes, result }
+}
+
+for (const grouped of [false, true]) {
+  const run = (controls: Controls) => printRun(controls, grouped)
+  const audit = await checkSchedules(run, async (outcome, replay) => {
+    const traced = await schedule(run, { replay, trace: true })
+    assert.equal(traced._tag, 'Right')
+    assert.deepEqual(traced.value.outcome, outcome)
+    assert.deepEqual(traced.value.snapshot?.pending, [])
+    const { copies, closes, result } = outcome
+    assert.equal(closes, copies)
+    if (copies !== 1) return left({ _tag: 'Reprinted', copies })
+    assert.equal(result._tag, 'Left')
+    // A group can report the jam first. Reading approval first keeps
+    // Busy primary, with the unread printer's jam attached exactly once.
+    if (grouped && result.error._tag === 'Jam') return right(undefined)
+    assert.deepEqual(result.error, {
+      _tag: 'Suppressed',
+      error: { _tag: 'Busy' },
+      suppressed: [{ _tag: 'Rejected', cause: { _tag: 'Jam' } }],
+    })
+    return right(undefined)
+  })
+  assert.deepEqual(audit, right({ runs: 2 }))
+}
+console.log('Busy wire, jammed press. Both release orders print one copy.')

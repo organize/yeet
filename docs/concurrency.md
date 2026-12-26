@@ -41,7 +41,7 @@ and binds eager operations on first access, so `const { fork } = signal`
 keeps the original owner. These methods are inherited, non-enumerable
 properties. Use `'fork' in signal` when testing for their presence.
 
-The runner and a fork promise both give you `Promise<Exit<E, A>>`. A success carries `A`.
+Awaiting the runner or a fork gives you an `Exit<E, A>`. A success carries `A`.
 The error is `ExitError<E>`: the task's domain error, cancellation
 (`Aborted`), a rejection (`Rejected`), or a primary failure accompanied by
 cleanup failures (`Suppressed`). A parent signal can carry a reason of any
@@ -111,24 +111,37 @@ busy connection released before the second lookup and a missing receipt
 
 ## Scoped forks
 
-`signal.fork(task)` starts work immediately and gives the task its own
-`ScopeSignal`. Start both requests before awaiting either one.
+If you need both results, give the tasks to one owner. A failure stops
+the other task and the group waits for cleanup.
 
 ```ts
-const result = await scoped(async function* (signal) {
-  const user = signal.fork((signal) => fetchUser(id, signal))
-  const settings = signal.fork((signal) => fetchSettings(id, signal))
-
-  return {
-    user: yield* user,
-    settings: yield* settings,
-  }
+const result = await scoped(async function* (s) {
+  return yield* s.forkAll({
+    user: (signal) => fetchUser(id, signal),
+    settings: (signal) => fetchSettings(id, signal),
+  })
 })
-
-// inferred:
-// Exit<FetchUserError | FetchSettingsError,
-//   { user: User; settings: Settings }>
 ```
+
+Use `signal.fork(task)` to start work now and decide how to handle its
+exit later. For example, start a quote before reading the order. A missing
+quote is recoverable. A missing order stops the job.
+
+```ts
+const invoice = await scoped(async function* (s) {
+  const quote = s.fork(loadQuote)
+  const order = yield* loadOrder(s)
+  const rate = yield* recover(quote, {
+    Unavailable: () => cachedQuote(order),
+  })
+  return price(order, rate)
+})
+```
+
+If the order fails, the scope still joins the quote. Even if the quote
+already finished, an unread failed release follows the order failure as
+a `Rejected` cause. The scope can report this without adding the quote's
+domain errors to the order's type. An ordinary unread refusal stays local.
 
 A task can return an `Either`, a promise of one, or an async generator.
 Use a generator when the child needs several steps or owns a resource.
@@ -153,10 +166,18 @@ failures contribute to the task's error type. The same rules apply to `spawn`, `
 `forkFirst`, `forkRace` and `forkEach`. A separate `scoped(child, …)`
 is useful when a resource must close partway through a longer task.
 
-The promise resolves to an outcome you can inspect,
-recover from, or propagate with `yield*`. The same rule applies to
-`forkAll`, `forkFirst`, `forkRace` and `broadcast`. Each group still cancels
-its own losing tasks. An ignored result can lose a domain error.
+**Migration from 0.14.** `fork`, `forkAll`, `forkFirst`, `forkRace` and
+`broadcast` return handles. Each supports `await job` and
+`yield* job` as before. Both take responsibility for the result. Calling
+`job.join()` explicitly makes the same handoff and returns a native
+`OutcomePromise` for APIs that require a promise, including `.catch()`
+and `.finally()`. Repeated joins share one promise. The handle itself is
+thenable, so `Promise.all`, `all` and `recover` also take its result.
+Use the result once claimed. Discarding it can hide a failed release.
+
+The [press](nightmare-press.md#when-the-wire-is-busy) demonstrates why
+the handoff matters. A scope waits for active children during shutdown
+even if a caller requested their results earlier.
 
 Use **`yield* spawn(task)`** when a child failure must immediately
 cancel the parent and siblings, even while the parent awaits another task.
@@ -189,7 +210,7 @@ a direct failure. Moving that helper into `spawn`, a `forkEach` worker or
 an async resource builder preserves this distinction in the inferred type. A new
 release in the enclosing scope can still fail with its own `Missing`.
 
-Delegate a fork promise with `yield*` to include its failures in the enclosing
+Delegate a fork handle with `yield*` to include its failures in the enclosing
 generator's type. For work whose value you may never read, use `spawn`.
 
 ### Start a child with typed failures

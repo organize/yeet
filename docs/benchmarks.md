@@ -60,6 +60,31 @@ To investigate retention, use the separate `retained` run. It holds weak
 references to sampled signals and reports how many remain live after GC.
 Bun does not expose the equivalent V8 allocation counter.
 
+### Reading a fork
+
+Node 26.14.0, five pairs of fresh processes alternating against `9b5af5a`.
+Run `node bench/allocations.mts fork --long` with each fixture name. Each
+process warms up three times and reports the median of seven batches of
+16,384 scopes. The table shows medians across processes. Use the same
+harness for the baseline, replacing `signal.fork(success).join()` in
+`fork-native` with the original native promise `signal.fork(success)`.
+
+| Fixture       | Operation                         | V8 bytes before | V8 bytes after | ns before | ns after |
+| ------------- | --------------------------------- | --------------: | -------------: | --------: | -------: |
+| `fork`        | Delegate one child                |           5,024 |          4,689 |     1,123 |    1,000 |
+| `join`        | Await the child directly          |           5,013 |          5,019 |     1,154 |    1,090 |
+| `fork-native` | Await its native promise          |           5,010 |          4,671 |     1,169 |    1,125 |
+| `fork-pair`   | Start two, delegate in order      |           7,376 |          7,326 |     1,678 |    1,555 |
+| `singleton`   | A one-element `forkAll`           |           6,277 |          5,929 |     1,201 |    1,155 |
+| `group`       | Four immediate tasks in `forkAll` |          11,573 |         10,712 |     2,522 |    2,518 |
+| `spawn`       | Start and join a dependent task   |           5,620 |          5,349 |     1,238 |    1,150 |
+
+The new handle needs to observe the handoff even if a child closes before
+its caller reads the exit. A scope stores a single active child directly
+and builds a set only when children overlap. Awaiting a thenable adds
+promise machinery. The direct `await` row ends up close to the old byte
+count. These success cases exclude the cost of retaining unread failures.
+
 ### Reader shutdown
 
 Run `node bench/allocations.mts worker-stop --long`, substituting any
