@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { rejected, suppressed, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
-import { type Either, left, right } from './either.ts'
+import { type Outcome, left, right } from './either.ts'
 import { acquire } from './index.ts'
 import { mulberry32 } from './random.ts'
 import { resource } from './resource.ts'
@@ -174,7 +174,7 @@ async function runScenario(
 }
 
 function expectLeftOutcome(
-  outcome: Either<unknown, unknown>,
+  outcome: Outcome<unknown, unknown>,
   error: unknown,
 ): void {
   expect(outcome._tag).toBe('Left')

@@ -22,16 +22,16 @@ import {
   all,
   ensure,
 } from './combinators.ts'
-import { left, right, type Either, type Left } from './either.ts'
+import { left, right, type Either, type Outcome, type Left } from './either.ts'
 import { acquire, spawn } from './index.ts'
 import { exitSchema, type StandardSchemaV1 } from './schema.ts'
 
-function expectLeft<E>(result: Either<E, unknown>, error: E) {
+function expectLeft<E>(result: Outcome<E, unknown>, error: E) {
   expect(result._tag).toBe('Left')
   if (result._tag === 'Left') expect(result.error).toEqual(error)
 }
 
-function expectRight<A>(result: Either<unknown, A>, value: A) {
+function expectRight<A>(result: Outcome<unknown, A>, value: A) {
   expect(result._tag).toBe('Right')
   if (result._tag === 'Right') expect(result.value).toEqual(value)
 }
@@ -558,7 +558,7 @@ describe('scoped', () => {
       }
     })
     const typed: Promise<
-      Either<
+      Outcome<
         ExitError<never>,
         {
           user: { id: 'user-1' }
@@ -599,7 +599,7 @@ describe('scoped', () => {
       },
     )
 
-    expectLeft(result as Either<unknown, unknown>, 'Boom')
+    expectLeft(result as Outcome<unknown, unknown>, 'Boom')
     expect(events).toEqual(['slow:start', 'fail', 'slow:aborted'])
     expect(reasons).toEqual(['Boom'])
   })
@@ -645,7 +645,7 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result as Either<unknown, unknown>, 'Boom')
+    expectLeft(result as Outcome<unknown, unknown>, 'Boom')
     expect(events).toEqual(['slow:start', 'fail', 'slow:aborted'])
     expect(reasons).toEqual(['Boom'])
   })
@@ -881,7 +881,7 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result as Either<unknown, unknown>, {
+    expectLeft(result as Outcome<unknown, unknown>, {
       _tag: 'Suppressed',
       error: { _tag: 'Rejected', cause: first },
       suppressed: [{ _tag: 'Rejected', cause: second }],
@@ -1052,7 +1052,7 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result as Either<unknown, unknown>, 'RaceFailed')
+    expectLeft(result as Outcome<unknown, unknown>, 'RaceFailed')
     expect(events).toEqual(['slow:start', 'fail', 'slow:aborted'])
     expect(reasons).toEqual(['RaceFailed'])
   })
@@ -1220,7 +1220,7 @@ describe('scoped', () => {
   it('emits domain failures, mapper throws, and mapper rejections as data', async () => {
     const thrown = new Error('mapper threw')
     const rejectedCause = new Error('mapper rejected')
-    const seen: Either<unknown, unknown>[] = []
+    const seen: Outcome<unknown, unknown>[] = []
 
     const result = await scoped(
       // oxlint-disable-next-line require-yield
@@ -1251,7 +1251,7 @@ describe('scoped', () => {
 
   it('keeps nested cleanup failure Suppressed inside its forkEach completion', async () => {
     const cleanupCause = new Error('nested cleanup')
-    let completionResult: Either<unknown, unknown> | undefined
+    let completionResult: Outcome<unknown, unknown> | undefined
 
     const result = await scoped(
       // oxlint-disable-next-line require-yield
@@ -1724,7 +1724,7 @@ describe('scoped', () => {
       return 'done' as const
     })
 
-    expectLeft(result as Either<unknown, unknown>, 'ParentFailed')
+    expectLeft(result as Outcome<unknown, unknown>, 'ParentFailed')
     expect(events).toEqual([
       'parent:start',
       'grandchild:start',
@@ -1959,7 +1959,7 @@ describe('acquire', () => {
       events.push(`use ${resource.id}`)
       return resource.id
     })
-    const typed: Promise<Either<ExitError<never>, 'conn'>> = resultPromise
+    const typed: Promise<Outcome<ExitError<never>, 'conn'>> = resultPromise
 
     expect(typed).toBe(resultPromise)
     expectRight(await resultPromise, 'conn')
@@ -2238,7 +2238,7 @@ describe('acquire', () => {
       )
     })
 
-    expectLeft(result as Either<unknown, unknown>, 'OpenFailed')
+    expectLeft(result as Outcome<unknown, unknown>, 'OpenFailed')
     expect(reasons).toEqual(['OpenFailed'])
   })
 
@@ -2457,7 +2457,7 @@ describe('acquire', () => {
       )
       return resource.id
     })
-    const expected: Promise<Either<ExitError<'OpenFailed'>, 'typed'>> = typed
+    const expected: Promise<Outcome<ExitError<'OpenFailed'>, 'typed'>> = typed
 
     const invalid = async () =>
       await scoped(async function* () {
@@ -3036,7 +3036,7 @@ it.each([true, false])(
   'keeps settlement order when a pending step and parent abort coincide (step first: %s)',
   async (stepFirst) => {
     const parent = new AbortController()
-    const step = deferred<IteratorResult<Left<string>, void>>()
+    const step = deferred<IteratorResult<Left<string, never>, void>>()
     const run = scoped(parent.signal, () => {
       const gen = (async function* () {
         yield left<string>('input')

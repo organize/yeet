@@ -1,4 +1,4 @@
-import type { Either, InferA, InferE } from './either.ts'
+import type { CleanupOf, Forwarded, Outcome, InferA, InferE } from './either.ts'
 
 import { capture, toRejectedLeft, type Rejected } from './async.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
@@ -28,8 +28,8 @@ export function domainTag(error: unknown): string | undefined {
   return undefined
 }
 
-type Outcome = Either<unknown, unknown>
-type Input = Outcome | PromiseLike<Outcome>
+type AnyOutcome = Outcome<unknown, unknown>
+type Input = AnyOutcome | PromiseLike<AnyOutcome>
 type Handlers<E> = {
   [K in DomainTag<E>]?: (error: E & { readonly _tag: K }) => Input
 }
@@ -56,15 +56,16 @@ type Result<H> = H extends unknown
   ? ReturnType<Extract<H[keyof H], (...args: never[]) => unknown>>
   : never
 
-type Recovered<T, H> = Either<
+type Recovered<T, H> = Forwarded<
   | Exclude<InferE<T>, { readonly _tag: Handled<H> }>
   | InferE<Result<H>>
   | Rejected,
-  InferA<T> | InferA<Result<H>>
+  InferA<T> | InferA<Result<H>>,
+  CleanupOf<Awaited<T | Result<H>>>
 >
 
 // A handler may be skipped or throw before returning its promise.
-type Recovery<T, H, R extends Outcome = Recovered<T, H>> = [T] extends [
+type Recovery<T, H, R extends AnyOutcome = Recovered<T, H>> = [T] extends [
   PromiseLike<unknown>,
 ]
   ? OutcomePromise<R>
@@ -103,7 +104,7 @@ export function recover(outcome: Input, handlers: MapOfHandlers): Input {
   }
 }
 
-function dispatch(outcome: Outcome, handlers: MapOfHandlers): Input {
+function dispatch(outcome: AnyOutcome, handlers: MapOfHandlers): Input {
   if (outcome._tag === 'Right') return outcome
   const tag = domainTag(outcome.error)
   if (tag === undefined || !Object.hasOwn(handlers, tag)) return outcome
@@ -111,9 +112,9 @@ function dispatch(outcome: Outcome, handlers: MapOfHandlers): Input {
 }
 
 async function recoverPending(
-  outcome: PromiseLike<Outcome>,
+  outcome: PromiseLike<AnyOutcome>,
   handlers: MapOfHandlers,
-): Promise<Outcome> {
+): Promise<AnyOutcome> {
   try {
     return await dispatch(await outcome, handlers)
   } catch (cause) {

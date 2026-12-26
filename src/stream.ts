@@ -1,7 +1,14 @@
 import type { AsyncSequence } from './iteration.ts'
 
 import { type Aborted, aborted, rejected } from './async.ts'
-import { type Either, Left, Right, left, right } from './either.ts'
+import {
+  type Either,
+  type Outcome,
+  Left,
+  Right,
+  left,
+  right,
+} from './either.ts'
 import { runAsync, runSync } from './generator.ts'
 import {
   delegable,
@@ -113,7 +120,7 @@ export type CollectTextOptions = StreamOptions & {
   readonly tee?: ((chunk: string) => void | Promise<void>) | undefined
 }
 
-type Consumed<E> = void | Either<E, unknown>
+type Consumed<E> = void | Outcome<E, unknown>
 export type ConsumeOptions<T, E = never> = StreamOptions & {
   /**
    * Handle one item at a time. Returning or delegating a Left ends consumption.
@@ -130,8 +137,8 @@ export type ConsumeOptions<T, E = never> = StreamOptions & {
   ) =>
     | Consumed<E>
     | PromiseLike<Consumed<E>>
-    | Generator<Either<E, unknown>, void, unknown>
-    | AsyncGenerator<Either<E, unknown>, void, unknown>
+    | Generator<Outcome<E, unknown>, void, unknown>
+    | AsyncGenerator<Outcome<E, unknown>, void, unknown>
 }
 
 export type LineOptions = ByteOptions & {
@@ -221,14 +228,14 @@ const CONTINUE_ON_MAPPED_LEFT: MapLinesBehavior = {
 function bytes(
   source: ByteSource,
   options?: ByteOptions,
-): OutcomePromise<Either<Aborted | StreamError, Uint8Array>> {
+): OutcomePromise<Outcome<Aborted | StreamError, Uint8Array>> {
   return delegable(readBytes(source, options))
 }
 
 async function readBytes(
   source: ByteSource,
   options: ByteOptions = {},
-): Promise<Either<Aborted | StreamError, Uint8Array>> {
+): Promise<Outcome<Aborted | StreamError, Uint8Array>> {
   const stop = createStopState(options)
   if (stop.current !== undefined) return left(stop.current)
 
@@ -307,14 +314,14 @@ async function readBytes(
 function text(
   source: ByteSource,
   options?: TextOptions,
-): OutcomePromise<Either<Aborted | StreamError, string>> {
+): OutcomePromise<Outcome<Aborted | StreamError, string>> {
   return delegable(readText(source, options))
 }
 
 async function readText(
   source: ByteSource,
   options: TextOptions = {},
-): Promise<Either<Aborted | StreamError, string>> {
+): Promise<Outcome<Aborted | StreamError, string>> {
   const body = await readBytes(source, options)
   if (body._tag === 'Left') return body
   try {
@@ -339,14 +346,14 @@ async function readText(
 function json(
   source: ByteSource,
   options?: JsonOptions,
-): OutcomePromise<Either<Aborted | StreamError, unknown>> {
+): OutcomePromise<Outcome<Aborted | StreamError, unknown>> {
   return delegable(readJson(source, options))
 }
 
 async function readJson(
   source: ByteSource,
   options: JsonOptions = {},
-): Promise<Either<Aborted | StreamError, unknown>> {
+): Promise<Outcome<Aborted | StreamError, unknown>> {
   const body = await readText(source, options)
   if (body._tag === 'Left') return body
   try {
@@ -374,7 +381,7 @@ export function chunks(
   source: ByteSource,
   options: ByteOptions = {},
 ): AsyncGenerator<
-  Either<Aborted | StreamError, Uint8Array>,
+  Outcome<Aborted | StreamError, Uint8Array>,
   void | Left<StreamReadError>,
   unknown
 > {
@@ -390,7 +397,7 @@ async function* chunksGenerator(
   options: ByteOptions,
   returnReason: ReturnReason,
 ): AsyncGenerator<
-  Either<Aborted | StreamError, Uint8Array>,
+  Outcome<Aborted | StreamError, Uint8Array>,
   void | Left<StreamReadError>,
   unknown
 > {
@@ -492,9 +499,9 @@ async function* chunksGenerator(
  * ```
  */
 function consume<T = never, E = never, E2 = never>(
-  source: AsyncSequence<Either<E, T>>,
+  source: AsyncSequence<Outcome<E, T>>,
   options: ConsumeOptions<T, E2>,
-): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
+): OutcomePromise<Outcome<Aborted | StreamError | E | E2, void>>
 /**
  * Process raw items sequentially without buffering the stream. A returned
  * or delegated Left stops consumption. Callback throws and rejections
@@ -512,7 +519,7 @@ function consume<T = never, E = never, E2 = never>(
 function consume<T, E = never>(
   source: StreamSource<T>,
   options: ConsumeOptions<T, E>,
-): OutcomePromise<Either<Aborted | StreamError | E, void>>
+): OutcomePromise<Outcome<Aborted | StreamError | E, void>>
 /**
  * Drain a source that can produce raw items or outcomes. Each callback
  * and its generator cleanup finish before the next pull.
@@ -529,24 +536,24 @@ function consume<T, E = never>(
  * ```
  */
 function consume<T, E, E2 = never>(
-  source: StreamSource<T> | AsyncSequence<Either<E, T>>,
+  source: StreamSource<T> | AsyncSequence<Outcome<E, T>>,
   options: ConsumeOptions<T, E2>,
-): OutcomePromise<Either<Aborted | StreamError | E | E2, void>>
+): OutcomePromise<Outcome<Aborted | StreamError | E | E2, void>>
 function consume<T, E, E2 = never>(
-  source: StreamSource<T> | AsyncSequence<Either<E, T>>,
+  source: StreamSource<T> | AsyncSequence<Outcome<E, T>>,
   options: ConsumeOptions<T, E2>,
-): OutcomePromise<Either<Aborted | StreamError | E | E2, void>> {
+): OutcomePromise<Outcome<Aborted | StreamError | E | E2, void>> {
   return delegable(readConsume(source, options))
 }
 
 async function readConsume<T, E, E2 = never>(
-  source: StreamSource<T> | AsyncSequence<Either<E, T>>,
+  source: StreamSource<T> | AsyncSequence<Outcome<E, T>>,
   options: ConsumeOptions<T, E2>,
-): Promise<Either<Aborted | StreamError | E | E2, void>> {
+): Promise<Outcome<Aborted | StreamError | E | E2, void>> {
   const stop = createStopState(options)
   if (stop.current !== undefined) return left(stop.current)
 
-  const iterator = streamIterator<T | Either<E, T>>(source)
+  const iterator = streamIterator<T | Outcome<E, T>>(source)
   if (iterator instanceof Left) {
     return stop.cleanup() ?? iterator
   }
@@ -556,7 +563,7 @@ async function readConsume<T, E, E2 = never>(
   try {
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
-      let result: IteratorResult<T | Either<E, T>>
+      let result: IteratorResult<T | Outcome<E, T>>
       if (stop.promise !== undefined) {
         const next = await nextOrStop(iterator, stop)
         if (next.done) {
@@ -627,20 +634,20 @@ async function readConsume<T, E, E2 = never>(
  * ```
  */
 function collectText<E = never>(
-  source: StreamSource<string> | AsyncSequence<Either<E, string>>,
+  source: StreamSource<string> | AsyncSequence<Outcome<E, string>>,
   options?: CollectTextOptions,
-): OutcomePromise<Either<Aborted | StreamError | E, string>> {
+): OutcomePromise<Outcome<Aborted | StreamError | E, string>> {
   return delegable(readCollectText(source, options))
 }
 
 async function readCollectText<E = never>(
-  source: StreamSource<string> | AsyncSequence<Either<E, string>>,
+  source: StreamSource<string> | AsyncSequence<Outcome<E, string>>,
   options: CollectTextOptions = {},
-): Promise<Either<Aborted | StreamError | E, string>> {
+): Promise<Outcome<Aborted | StreamError | E, string>> {
   const stop = createStopState(options)
   if (stop.current !== undefined) return left(stop.current)
 
-  const iterator = streamIterator<string | Either<E, string>>(source)
+  const iterator = streamIterator<string | Outcome<E, string>>(source)
   if (iterator instanceof Left) {
     return stop.cleanup() ?? iterator
   }
@@ -654,7 +661,7 @@ async function readCollectText<E = never>(
     const tee = options.tee
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     while (true) {
-      let result: IteratorResult<string | Either<E, string>>
+      let result: IteratorResult<string | Outcome<E, string>>
       if (stop.promise !== undefined) {
         const next = await nextOrStop(iterator, stop)
         if (next.done) {
@@ -728,7 +735,7 @@ export function lines(
   source: ByteSource,
   options: LineOptions = {},
 ): AsyncGenerator<
-  Either<Aborted | StreamError, string>,
+  Outcome<Aborted | StreamError, string>,
   void | Left<StreamReadError>,
   unknown
 > {
@@ -753,7 +760,7 @@ export function ndjson(
   source: ByteSource,
   options: NdjsonOptions = {},
 ): AsyncGenerator<
-  Either<Aborted | StreamError, unknown>,
+  Outcome<Aborted | StreamError, unknown>,
   void | Left<StreamReadError>,
   unknown
 > {
@@ -793,7 +800,7 @@ export function sse(
   source: ByteSource,
   options: LineOptions = {},
 ): AsyncGenerator<
-  Either<Aborted | StreamError, SseEvent>,
+  Outcome<Aborted | StreamError, SseEvent>,
   void | Left<StreamReadError>,
   unknown
 > {
@@ -879,7 +886,7 @@ function mapLines<A>(
   finish?: () => Either<StreamError, A> | undefined,
   behavior: MapLinesBehavior = STOP_ON_MAPPED_LEFT,
 ): AsyncGenerator<
-  Either<Aborted | StreamError, A>,
+  Outcome<Aborted | StreamError, A>,
   void | Left<StreamReadError>,
   unknown
 > {
@@ -898,7 +905,7 @@ async function* mapLinesGenerator<A>(
   behavior: MapLinesBehavior,
   returnReason: ReturnReason,
 ): AsyncGenerator<
-  Either<Aborted | StreamError, A>,
+  Outcome<Aborted | StreamError, A>,
   void | Left<StreamReadError>,
   unknown
 > {

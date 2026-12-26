@@ -44,7 +44,7 @@ const remaining = current.until(midnight)
 Pass that `Temporal.Duration` to `deadline` as `ms`. A fresh eleven
 milliseconds here would let the workshop run past midnight.
 
-The elf accepts `row: Either<E, unknown>`. The workshop supplies `E`
+The elf accepts `row: Outcome<E, unknown>`. The workshop supplies `E`
 from the sack when it passes `elf` to `forkEach`. A smudged letter still
 arrives as `ParseError`, a vague wish as `InvalidInput`. The elf can change
 jobs without carrying a list of everything that can go wrong in the post.

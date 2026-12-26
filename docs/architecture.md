@@ -54,7 +54,7 @@ Can the caller still use exactly that line? Inspect the return channel.
 
 | Implementation of `lookup`                              | What the caller receives                                                                                                              |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Function returning a live `Either`                      | `yield*` unwraps a success or publishes a failure.                                                                                    |
+| Function returning `Either` or `Outcome`                | `yield*` unwraps a success or publishes a failure.                                                                                    |
 | Function returning a Yeet `OutcomePromise`              | The async caller delegates directly. An extra JS `async` wrapper produces an ordinary promise and loses that protocol.                |
 | Raw generator ending in `return yield* left('missing')` | The failure reaches the runner. Code after the delegation stays unreachable.                                                          |
 | Raw generator ending in `return left('missing')`        | The delegator receives a **value** of type `Left<'missing'>` and can continue. TypeScript rejects passing that generator to `either`. |

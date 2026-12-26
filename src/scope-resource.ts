@@ -8,7 +8,7 @@ import {
   type ScopeSignal,
   toRejectedLeft,
 } from './async.ts'
-import { isEither, type Either, Left, Right, left } from './either.ts'
+import { isEither, type Outcome, Left, Right, left } from './either.ts'
 import { blockedStep } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
 import { Request, type Result } from './request.ts'
@@ -22,7 +22,7 @@ import {
 } from './resource.ts'
 import { isCancellation, transfer, withSuppressed } from './scope-cleanup.ts'
 
-type ReleaseResult = Either<unknown, void>
+type ReleaseResult = Outcome<unknown, void>
 type TypedRelease = (
   resource: any,
 ) => ReleaseResult | PromiseLike<ReleaseResult>

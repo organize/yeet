@@ -11,7 +11,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer } from './clock.ts'
-import { type Either, Left, left } from './either.ts'
+import { type Outcome, Left, left } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
 import { Spawn } from './request.ts'
@@ -43,10 +43,10 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
   // Builders borrow the scope. A shared builder also carries its place
   // in the dependency graph across every suspension.
   builder?: Pending | null,
-): Promise<Either<any, any>> {
+): Promise<Outcome<any, any>> {
   const ownsScope = builder === undefined
   const trace = scope.trace
-  let result: Either<any, any> | undefined
+  let result: Outcome<any, any> | undefined
   let closeFailure: Left<any> | undefined
   let timeout: ReturnType<typeof timer> | undefined
   try {

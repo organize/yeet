@@ -468,6 +468,14 @@ assert.deepEqual(policy,findPolicy(id))
 // @ts-expect-error firstOf only accepts yielded candidates
 if (false) firstOf(function*(){return {allowed:true}})
 `,
+  batchOrigin: `
+import type { Either } from '@big-time/yeet'
+${checked(compose('const plain = all([check'), 'Plain', 'typeof plain')}
+type Broad = y.InferE<ReturnType<typeof forward>>
+type HasCleanup = Check<Same<Extract<Broad, y.Suppressed>, y.Suppressed<'Busy'|'Flush'|Rejected, Rejected>>>
+assert.equal(plain, check)
+assert.equal(forward(refusal), check)
+`,
   inputs: `
 import type {Either} from '@big-time/yeet'
 type ReceiptError = 'Missing'
@@ -522,7 +530,7 @@ parent.abort('closed')
 assert.deepEqual(await pending, y.left(y.aborted('closed')))
 `,
   consumeRows: `
-import type {Either, Aborted} from '@big-time/yeet'
+import type {Outcome, Aborted} from '@big-time/yeet'
 import type {InvalidInput} from '@big-time/yeet/schema'
 import type {StreamError} from '@big-time/yeet/stream'
 ${checked(stream('function importClaims'), 'ImportResult', 'ReturnType<typeof importClaims>')}

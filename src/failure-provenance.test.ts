@@ -18,6 +18,8 @@ import {
   scoped,
   suppressed,
   validate,
+  type Either,
+  type Outcome,
   type Exit,
   type InferE,
   type Left,
@@ -26,6 +28,7 @@ import {
   type ExitError,
   type AllFailed,
 } from './index.ts'
+import { consume } from './stream.ts'
 
 const busy = { _tag: 'Busy' } as const
 const flush = { _tag: 'Flush' } as const
@@ -313,4 +316,105 @@ it('retains the same release after narrowing and reports only real cleanup', asy
   >()
   expect(result).toEqual(left(suppressed(flush, [rejected(busy)])))
   expect(all([left(flush), left(busy)])).toEqual(left(flush))
+})
+
+it('keeps fresh refusals narrow through helpers and nested batches', async () => {
+  const miss = left(busy)
+  const direct = all([left(flush), miss])
+  type Failure = typeof busy | typeof flush | Rejected
+  expectTypeOf<InferE<typeof direct>>().toEqualTypeOf<Failure>()
+  async function check() {
+    return recover(capture(Promise.resolve(miss)), {})
+  }
+  const combined = await all({
+    wire: left(flush),
+    check,
+    nested: () => direct,
+    reader: either(async function* () {
+      return yield* attempt(check)
+    }),
+  })
+  expectTypeOf<InferE<typeof combined>>().toEqualTypeOf<Failure>()
+  expect(combined).toEqual(left(flush))
+  expect(Object.keys(miss)).toEqual(['_tag', 'error'])
+})
+
+it('preserves hidden releases across a typed identity and through the first batch slot', async () => {
+  const job = await scoped(sale)
+  const read = either(async function* () {
+    return yield* attempt(() => recover(capture(job), {}))
+  })
+  const inner = await all([read, right(1)])
+  const result = all([left(flush), inner])
+  if (result._tag !== 'Left' || result.error._tag !== 'Suppressed')
+    throw new Error('expected cleanup from the inner batch')
+  expect(result.error).toEqual(suppressed(flush, [rejected(busy)]))
+  expectTypeOf<
+    Extract<typeof result.error.error, typeof flush>
+  >().toEqualTypeOf<typeof flush>()
+})
+
+it('distinguishes hidden cleanup from a Suppressed payload and a broken tag', () => {
+  const primary = left(flush)
+  const explicit = left(suppressed(busy, [flush]))
+  const result = all([primary, explicit])
+  expect(result).toEqual(left(suppressed(flush, [rejected(flush)])))
+  const opaque: object = explicit.error
+  const widened = all([primary, left(opaque)])
+  expect(widened).toEqual(result)
+  const broken = left({
+    get _tag(): 'Busy' {
+      throw new Error('tag')
+    },
+  })
+  expect(all([primary, broken])).toBe(primary)
+  const cause = new Error('unreadable cleanup')
+  const damaged = left({
+    _tag: 'Suppressed',
+    error: busy,
+    get suppressed(): readonly unknown[] {
+      throw cause
+    },
+  })
+  expect(all([primary, damaged])).toEqual(
+    left(suppressed(flush, [rejected(cause)])),
+  )
+})
+
+it('keeps a reader close defect visible through an Outcome helper', async () => {
+  const cause = new Error('jam')
+  async function* rows() {
+    try {
+      yield 1
+    } finally {
+      await Promise.reject(cause)
+    }
+  }
+  function forward<E, A>(result: Outcome<E, A>) {
+    return all([left(busy), result])
+  }
+  const drained = await consume(rows(), { each: () => left('stop') })
+  const batch = forward(drained)
+  expectTypeOf(drained).not.toMatchTypeOf<
+    Either<InferE<typeof drained>, void>
+  >()
+  expect(batch).toEqual(left(suppressed(busy, [rejected(cause)])))
+})
+
+it('preserves ordinary and forwarded annotations through the same generic batch', () => {
+  function pair<T extends Outcome<'Busy', number>>(second: T) {
+    return all([left('Missing'), second])
+  }
+  function plain(second: Either<'Busy', number>) {
+    return pair(second)
+  }
+  function forwarded(second: Outcome<'Busy', number>) {
+    return pair(second)
+  }
+  type Failure = 'Missing' | 'Busy' | Rejected
+  expectTypeOf(plain).returns.toEqualTypeOf<Either<Failure, [never, number]>>()
+  expectTypeOf(forwarded).returns.toEqualTypeOf<
+    Outcome<Failure | Suppressed<Failure, Rejected>, [never, number]>
+  >()
+  expect(forwarded(left('Busy'))).toEqual(plain(left('Busy')))
 })

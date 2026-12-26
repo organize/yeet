@@ -13,7 +13,7 @@ import {
   retry,
   right,
   scoped,
-  type Either,
+  type Outcome,
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
@@ -229,7 +229,7 @@ function night(grip: Grip) {
 
       // One elf, one letter.
       // A row is whatever the sack produced, smudges included.
-      async function* elf<E>(row: Either<E, unknown>, bench: ScopeSignal) {
+      async function* elf<E>(row: Outcome<E, unknown>, bench: ScopeSignal) {
         const letter = yield* parse(letterSchema, yield* row)
         yield* ensure(!sleigh.nice.naughty.has(letter.child), () => ({
           _tag: 'CoalReview',

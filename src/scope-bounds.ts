@@ -8,7 +8,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer, milliseconds, type Delay } from './clock.ts'
-import { type Either, type Left, left } from './either.ts'
+import { type Outcome, type Left, left } from './either.ts'
 import {
   delegable,
   withObserver,
@@ -99,7 +99,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 // Aggregates can include cancellation, defects and failed releases.
 type AggregateTag = 'AllFailed' | 'ChecksFailed'
 type RetryTag<Eff> =
-  Either<any, any> extends Eff
+  Outcome<any, any> extends Eff
     ? string
     : Exclude<DomainTag<DirectError<Eff>>, AggregateTag>
 

@@ -24,6 +24,7 @@ import {
   suppressed,
   validate,
   type Either,
+  type Outcome,
   type Rejected,
   type ScopeTask,
 } from './index.ts'
@@ -325,7 +326,7 @@ it('preserves one-sided wire and stream payloads', async () => {
     },
   )
   expectTypeOf(result).toEqualTypeOf<
-    Either<
+    Outcome<
       import('./async.ts').Aborted | import('./stream.ts').StreamError,
       void
     >

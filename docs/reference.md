@@ -14,8 +14,9 @@ Import from `@big-time/yeet` unless a section names a subpath.
 | Type                | Meaning                                                                  |
 | ------------------- | ------------------------------------------------------------------------ |
 | `OutcomePromise<T>` | [Await or delegate an async outcome](composition.md#delegate-or-inspect) |
-| `Either<E, A>`      | `Left<E>` or `Right<A>`                                                  |
-| `Exit<E, A>`        | `Either<ExitError<E>, A>` for scoped work                                |
+| `Either<E, A>`      | An ordinary refusal or success                                           |
+| `Outcome<E, A>`     | A result that may carry a failed release                                 |
+| `Exit<E, A>`        | `Outcome<ExitError<E>, A>` for scoped work                               |
 | `ExitError<E>`      | Domain errors plus `Aborted`, `Rejected` and `Suppressed`                |
 | `InferE<Result>`    | All failures a caller can observe                                        |
 | `InferA<Result>`    | The success payload                                                      |
@@ -24,6 +25,16 @@ For a sync or async function `load`, use `InferA<ReturnType<typeof load>>`
 and `InferE<ReturnType<typeof load>>`. For scoped work the latter includes
 cancellation and cleanup. A `Resource<E, A, R>` describes what can fail
 while opening, the acquired value and any typed release failures, respectively.
+
+Use `Either` for fresh refusals and `Outcome` for code that can forward
+a scoped result. `Exit` includes the scope's cancellation, defect and cleanup
+errors. All three use the same `Left` and `Right` values at runtime.
+A bare `Left<E>` can come from either source. See [batch inference](composition.md#independent-inputs-with-all-and-collect).
+
+When migrating a helper that accepts arbitrary live results, change
+`Either<E, A>` to `Outcome<E, A>` on its input and on any return that
+forwards that input. `isEither` checks whether a value is a live result.
+It cannot prove where a failure came from.
 
 If you publish declarations, you can export an inferred scoped result or
 an extracted generator directly. TypeScript can name `ScopedExit`,
@@ -53,14 +64,14 @@ The root exports `Left` and `Right` as types. Import the constructors for
 `instanceof`, the two branch predicates and `outcomeTag` from
 `@big-time/yeet/result`. [Migration notes and rationale](surface.md).
 
-| API                  | Description                                         |
-| -------------------- | --------------------------------------------------- |
-| `left(error)`        | Create a `Left<E>`                                  |
-| `right(value)`       | Create a `Right<A>`                                 |
-| `isEither(value)`    | Recognize a live Yeet outcome from an unknown input |
-| `isLeft(value)`      | Narrow to `Left`                                    |
-| `isRight(value)`     | Narrow to `Right`                                   |
-| `outcomeTag(result)` | Get a display label for a result                    |
+| API                  | Description                                            |
+| -------------------- | ------------------------------------------------------ |
+| `left(error)`        | Create a fresh `Left<E, never>`                        |
+| `right(value)`       | Create a `Right<A>`                                    |
+| `isEither(value)`    | Narrow an unknown value to `Outcome<unknown, unknown>` |
+| `isLeft(value)`      | Narrow to `Left`                                       |
+| `isRight(value)`     | Narrow to `Right`                                      |
+| `outcomeTag(result)` | Get a display label for a result                       |
 
 `outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
 `String(error._tag)` when the error is a tagged object and `String(error)`
@@ -75,7 +86,7 @@ available from `@big-time/yeet/schema`. Both subpaths share the root entry's
 constructors, including when imported directly in Node or Bun.
 
 [`recover(outcome, handlers)`](composition.md#recover-selected-tags) handles
-selected domain tags. Both the input and handlers may supply an `Either`
+selected domain tags. Both the input and handlers may supply an `Outcome`
 or a promise of one. Use `await` or `yield*` if either may be pending.
 Available from the root and
 `@big-time/yeet/flow`.
@@ -234,17 +245,17 @@ Import serialized payload types, `fromJSON` and `isSerializedEither` from `/resu
 
 Import these from `@big-time/yeet/stream`.
 
-| API                             | Description                                                                                         |
-| ------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `bytes(source, options?)`       | Read a bounded byte source into `Uint8Array`                                                        |
-| `text(source, options?)`        | Read and UTF-8 decode a byte source                                                                 |
-| `json(source, options?)`        | Read, decode, and `JSON.parse` a byte source                                                        |
-| `chunks(source, options?)`      | Yield byte chunks as `Either` values                                                                |
-| `consume(source, options)`      | Drain raw or `Either` streams with a callback or [generator](streams.md#delegate-work-for-each-row) |
-| `collectText(source, options?)` | Drain text deltas and join once                                                                     |
-| `lines(source, options?)`       | Yield UTF-8 lines as `Either` values                                                                |
-| `ndjson(source, options?)`      | Yield parsed NDJSON records as `Either` values                                                      |
-| `sse(source, options?)`         | Yield server-sent events as `Either` values                                                         |
+| API                             | Description                                                                                          |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `bytes(source, options?)`       | Read a bounded byte source into `Uint8Array`                                                         |
+| `text(source, options?)`        | Read and UTF-8 decode a byte source                                                                  |
+| `json(source, options?)`        | Read, decode, and `JSON.parse` a byte source                                                         |
+| `chunks(source, options?)`      | Yield byte chunks as `Outcome` values                                                                |
+| `consume(source, options)`      | Drain raw or `Outcome` streams with a callback or [generator](streams.md#delegate-work-for-each-row) |
+| `collectText(source, options?)` | Drain text deltas and join once                                                                      |
+| `lines(source, options?)`       | Yield UTF-8 lines as `Outcome` values                                                                |
+| `ndjson(source, options?)`      | Yield parsed NDJSON records as `Outcome` values                                                      |
+| `sse(source, options?)`         | Yield server-sent events as `Outcome` values                                                         |
 
 ## Diagnostics
 

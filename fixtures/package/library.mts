@@ -1,4 +1,14 @@
-import { acquire, left, resource, scoped, spawn } from '@big-time/yeet'
+import {
+  all,
+  either,
+  type Either,
+  type Outcome,
+  acquire,
+  left,
+  resource,
+  scoped,
+  spawn,
+} from '@big-time/yeet'
 
 // Leave every export inferred. An annotation here can hide a non-portable
 // alias or a private symbol from the declaration emitter.
@@ -26,3 +36,19 @@ export const plain = await scoped(async function* () {
 export async function start(office: import('@big-time/yeet').ScopeSignal) {
   return office.fork(print)
 }
+
+export function decline() {
+  return left({ _tag: 'Jam' })
+}
+
+export function plainBatch<E, A>(input: Either<E, A>) {
+  return all([decline(), input])
+}
+
+export function relay<E, A>(input: Outcome<E, A>) {
+  return either(function* () {
+    return { value: yield* input }
+  })
+}
+
+export const forwardedBatch = all([decline(), edition])

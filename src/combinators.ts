@@ -9,6 +9,9 @@ import {
 } from './async.ts'
 import {
   type Either,
+  type Outcome,
+  type CleanupOf,
+  type Forwarded,
   type Left,
   type Right,
   isEither,
@@ -39,7 +42,7 @@ type Outcomes<T> = SyncSequence<T, void> | (() => SyncSequence<T, void>)
 // A partition has a destination for successes. A search returns the
 // first success instead. Both consume each step once and close on exit.
 function scan<E, A>(
-  source: Outcomes<Either<E, A>>,
+  source: Outcomes<Outcome<E, A>>,
   errors: (E | Rejected)[],
   values?: A[],
 ): Right<A> | undefined {
@@ -91,7 +94,7 @@ function scan<E, A>(
  * })
  * ```
  */
-export function firstOf<Eff extends Either<any, any>>(
+export function firstOf<Eff extends Outcome<any, any>>(
   source: Outcomes<Eff>,
 ): Either<AllFailed<(InferE<Eff> | Rejected)[]>, InferA<Eff>> {
   const errors: (InferE<Eff> | Rejected)[] = []
@@ -133,11 +136,11 @@ export function collect<const T extends readonly AllInput<any, any>[]>(
  * const { values, errors } = collect(items)
  * ```
  */
-export function collect<Eff extends Either<any, any>>(
+export function collect<Eff extends Outcome<any, any>>(
   source: Outcomes<Eff>,
 ): Collected<InferE<Eff> | Rejected, InferA<Eff>>
 export function collect(
-  source: Outcomes<Either<unknown, unknown>> | AllInput[],
+  source: Outcomes<Outcome<unknown, unknown>> | AllInput[],
 ): unknown {
   try {
     if (Array.isArray(source))
@@ -159,9 +162,9 @@ export function collect(
  * are captured as `Left<Rejected>`.
  */
 export type AllInput<E = unknown, A = unknown> =
-  | Either<E, A>
-  | PromiseLike<Either<E, A>>
-  | (() => Either<E, A> | PromiseLike<Either<E, A>>)
+  | Outcome<E, A>
+  | PromiseLike<Outcome<E, A>>
+  | (() => Outcome<E, A> | PromiseLike<Outcome<E, A>>)
 
 type AwaitedAllInput<T> = T extends () => infer R ? Awaited<R> : Awaited<T>
 
@@ -192,13 +195,19 @@ type LaterInput<T> = T extends readonly [unknown, ...infer Rest]
       ? LaterField<T>
       : never
 
-type BatchError<
-  T,
-  E = AllError<T extends readonly unknown[] ? T[number] : NamedMember<T>>,
-> =
+type BatchMember<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
+type BatchCleanup<T> = CleanupOf<AwaitedAllInput<BatchMember<T>>>
+
+// A fresh Left may still contain an explicit Suppressed envelope, even
+// when its payload has been widened to an object or unknown.
+type PossibleCleanup<T, E = InferE<T>> =
+  | CleanupOf<T>
+  | (unknown extends E ? unknown : E extends object ? E & Suppressed : never)
+
+type BatchError<T, E = AllError<BatchMember<T>>> =
   | E
   | Rejected
-  | ([AllError<LaterInput<T>>] extends [never]
+  | ([PossibleCleanup<AwaitedAllInput<LaterInput<T>>>] extends [never]
       ? never
       : Suppressed<Primary<E> | Rejected, Secondary<E> | Rejected>)
 
@@ -218,7 +227,7 @@ type IsAsyncAllInput<T> = T extends () => infer R
     ? true
     : false
 
-type AsyncResult<R> = [R] extends [Either<unknown, unknown>]
+type AsyncResult<R> = [R] extends [Outcome<unknown, unknown>]
   ? OutcomePromise<R>
   : Promise<R>
 
@@ -260,7 +269,7 @@ type Settled<T, R> = T extends unknown
  */
 export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
-): Settled<T, Either<BatchError<T>, AllValues<T>>>
+): Settled<T, Forwarded<BatchError<T>, AllValues<T>, BatchCleanup<T>>>
 /**
  * Wait for the whole batch. Keep the first failure in input order or the
  * successful record. Pending inputs run concurrently. Later cleanup
@@ -277,7 +286,9 @@ export function all<const T extends readonly AllInput<any, any>[]>(
  */
 export function all<
   const T extends object & { [K in keyof T]: AllInput<any, any> },
->(inputs: NamedInputs<T>): Settled<T, Either<BatchError<T>, AllValues<T>>>
+>(
+  inputs: NamedInputs<T>,
+): Settled<T, Forwarded<BatchError<T>, AllValues<T>, BatchCleanup<T>>>
 export function all(
   inputs:
     | readonly AllInput<any, any>[]
@@ -304,7 +315,7 @@ export function all(
   }
 }
 
-function batchResult<T extends Either<unknown, unknown>>(
+function batchResult<T extends Outcome<unknown, unknown>>(
   result: T | Promise<T>,
 ): T | OutcomePromise<T> {
   return result instanceof Promise ? delegable(result) : result
@@ -314,11 +325,11 @@ function settleInputs<T>(
   inputs:
     | readonly AllInput<any, any>[]
     | Record<PropertyKey, AllInput<any, any>>,
-  finish: (results: Either<any, any>[]) => T,
+  finish: (results: Outcome<any, any>[]) => T,
   keys?: readonly PropertyKey[],
 ): T | Promise<T> {
-  const results: Either<any, any>[] = []
-  let pending: Promise<Either<any, any>>[] | undefined
+  const results: Outcome<any, any>[] = []
+  let pending: Promise<Outcome<any, any>>[] | undefined
   let lastPending = -1
   let length: number
   try {
@@ -360,7 +371,7 @@ function settleInputs<T>(
   })
 }
 
-function finishAll(results: Either<any, any>[]): Either<any, any[]> {
+function finishAll(results: Outcome<any, any>[]): Outcome<any, any[]> {
   const values: any[] = results
   let index = 0
   try {
@@ -378,7 +389,7 @@ function finishAll(results: Either<any, any>[]): Either<any, any[]> {
 // Input order selects the primary. Later tasks have already settled, so
 // keep their cleanup without taking ownership of their ordinary refusals.
 function selectFailure(
-  results: Either<any, any>[],
+  results: Outcome<any, any>[],
   index: number,
   primary: Left<unknown>,
 ) {
@@ -387,7 +398,7 @@ function selectFailure(
   for (let i = index + 1; i < results.length; i++) {
     const result = results[i]!
     if (result === primary || !isLeft(result) || seen?.has(result)) continue
-    const cleanup = cleanupFailuresFromOutcome(result, 'cleanup')
+    const cleanup = cleanupFailuresFromOutcome(result, 'batch')
     if (!cleanup.length) continue
     // Multiple joins of the same handle deliver the same exit.
     if (i + 1 < results.length) (seen ??= new Set()).add(result)
@@ -398,14 +409,14 @@ function selectFailure(
 }
 
 function finishBatchCollection(
-  results: Either<any, any>[],
+  results: Outcome<any, any>[],
 ): Collected<any, any> {
   const errors: any[] = []
   const values: any[] = results
   let successes = 0
 
   for (let index = 0; index < results.length; index++) {
-    const result = results[index] as Either<any, any>
+    const result = results[index] as Outcome<any, any>
     try {
       if (result._tag === 'Left') errors.push(result.error)
       else {

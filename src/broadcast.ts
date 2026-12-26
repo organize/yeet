@@ -9,7 +9,7 @@ import {
   type TaskValue,
   toRejectedLeft,
 } from './async.ts'
-import { type Either, type InferA, Left, Right, right } from './either.ts'
+import { type Outcome, type InferA, Left, Right, right } from './either.ts'
 import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { acquire } from './scope-resource.ts'
@@ -19,7 +19,7 @@ import { traceOf, type TraceNode } from './trace-context.ts'
 type Consumer<T> = (items: AsyncIterable<T>, child: ScopeSignal) => unknown
 type Value<R> = R extends AsyncGenerator
   ? TaskValue<R>
-  : R extends Either<any, any>
+  : R extends Outcome<any, any>
     ? InferA<R>
     : R
 

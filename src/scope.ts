@@ -17,7 +17,7 @@ import {
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
-import { type Either, type Left, left } from './either.ts'
+import { type Outcome, type Left, left } from './either.ts'
 import {
   Cursor,
   delegable,
@@ -103,7 +103,7 @@ class Fork<E, A> {
 
 type Callback = { value: unknown; release: VoidRelease }
 
-type Child = Promise<Either<any, any>>
+type Child = Promise<Outcome<any, any>>
 type StopReader = (reason: unknown) => Promise<void>
 
 type Operation = Exclude<keyof ScopeSignal, keyof AbortSignal>
@@ -608,7 +608,7 @@ export class Scope {
     return handle
   }
 
-  #recordLateCleanupFailures(result: Either<any, any>): void {
+  #recordLateCleanupFailures(result: Outcome<any, any>): void {
     if (this.closing) return
 
     const currentFailure = this.#failure
@@ -681,7 +681,7 @@ function scoped<Eff extends ScopedStep, Ret>(
 function scoped<Eff extends ScopedStep, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
-): Promise<Either<any, any>> {
+): Promise<Outcome<any, any>> {
   return delegable(runScope(parentOrBody, body))
 }
 
@@ -709,7 +709,7 @@ export { scopedWithObserver as scoped }
 function runScope<Eff extends ScopedStep, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
-): Promise<Either<any, any>> {
+): Promise<Outcome<any, any>> {
   const run = typeof parentOrBody === 'function' ? parentOrBody : body
   if (!run)
     return Promise.resolve(

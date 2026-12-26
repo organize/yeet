@@ -7,7 +7,7 @@ import {
   rejected,
 } from './async.ts'
 import { scoped } from './combinators.ts'
-import { type Either, left, right } from './either.ts'
+import { type Either, type Outcome, left, right } from './either.ts'
 
 type TaskError = { readonly _tag: 'TaskFailed'; readonly index: number }
 type TaskValue = { readonly index: number }
@@ -401,8 +401,8 @@ async function flushAsyncWork(): Promise<void> {
 }
 
 function expectEither(
-  actual: Either<unknown, unknown>,
-  expected: Either<unknown, unknown>,
+  actual: Outcome<unknown, unknown>,
+  expected: Outcome<unknown, unknown>,
 ): void {
   expect(actual._tag).toBe(expected._tag)
   if (actual._tag === 'Left' && expected._tag === 'Left') {

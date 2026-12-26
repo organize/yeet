@@ -1,4 +1,4 @@
-import type { Either, InferA, InferE, Left } from './either.ts'
+import type { CleanupOf, Outcome, InferA, InferE, Left } from './either.ts'
 import type { Delegation } from './iteration.ts'
 
 /**
@@ -14,12 +14,12 @@ import type { Delegation } from './iteration.ts'
  * const doubled = await either(async function* () { return (yield* pending) * 2 })
  * ```
  */
-export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
+export type OutcomePromise<T extends Outcome<unknown, unknown>> = Promise<T> &
   Delegation &
-  AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
+  AsyncIterable<Left<InferE<T>, CleanupOf<T>>, Awaited<InferA<T>>>
 
 // Only pulling the cursor transfers cleanup responsibility to the reader.
-type Pending<E, A> = Promise<Either<E, A>> | { take(): Promise<Either<E, A>> }
+type Pending<E, A> = Promise<Outcome<E, A>> | { take(): Promise<Outcome<E, A>> }
 
 // Match the suspension points of yield* await outcome.
 // Async-from-sync awaits both the yielded Left and the iterator return.
@@ -61,7 +61,7 @@ export class Cursor<E, A> {
   }
 }
 
-function cursor<E, A>(this: Promise<Either<E, A>>) {
+function cursor<E, A>(this: Promise<Outcome<E, A>>) {
   return new Cursor(this)
 }
 
@@ -108,7 +108,7 @@ function assimilate(value: object, then: Function): Promise<unknown> {
   return promise
 }
 
-export function delegable<T extends Either<unknown, unknown>>(
+export function delegable<T extends Outcome<unknown, unknown>>(
   owned: Promise<T>,
 ): OutcomePromise<T> {
   Object.setPrototypeOf(owned, prototype)

@@ -11,6 +11,7 @@ import {
   resource,
   scoped,
   type Either,
+  type Outcome,
   type OutcomePromise,
   type Exit,
   type Rejected,
@@ -274,7 +275,52 @@ const forwarded = await scoped(async function* (office) {
 })
 assert(isLeft(forwarded) && forwarded.error._tag === 'Jam')
 
-const selected = all([left({ _tag: 'Busy' }), library.edition])
+// The exact domain tag does not prove that a live failure is fresh.
+export function checkOrigin(existing: Left<Jam>) {
+  const ordinary: Either<Jam, number> = library.decline()
+  // @ts-expect-error a narrowed exit may carry a failed release
+  const erased: Either<Jam, number> = existing
+  return [ordinary, erased]
+}
+
+function checkOnly(): Either<'Offline', number> {
+  return left('Offline')
+}
+const independent = library.plainBatch(checkOnly())
+const relayed = library.relay(library.edition)
+export type BatchContracts = [
+  Check<
+    Same<
+      typeof independent,
+      Either<'Offline' | Jam | Rejected, [never, number]>
+    >
+  >,
+  Check<
+    Same<typeof relayed, Outcome<InferE<Edition> | Rejected, { value: 1 }>>
+  >,
+  Check<
+    Same<
+      typeof relayed,
+      import('@big-time/yeet/flow').Outcome<
+        InferE<Edition> | Rejected,
+        { value: 1 }
+      >
+    >
+  >,
+]
+assert(relayed === library.edition)
+assert(
+  isLeft(library.forwardedBatch) &&
+    library.forwardedBatch.error._tag === 'Suppressed',
+)
+
+const wireFailure = left({ _tag: 'Busy' })
+const refusal = all([wireFailure, library.decline()])
+export type Refusal = Check<
+  Same<InferE<typeof refusal>, typeof wireFailure.error | Jam | Rejected>
+>
+assert(refusal === wireFailure)
+const selected = all([wireFailure, library.edition])
 const jam = isLeft(library.edition) && library.edition.error
 assert(
   isLeft(selected) &&
@@ -321,7 +367,9 @@ export type Contracts = [
     >
   >,
   Check<Same<typeof successes, import('@big-time/yeet').Right<number>[]>>,
-  Check<Same<typeof failures, import('@big-time/yeet').Left<'Missing'>[]>>,
+  Check<
+    Same<typeof failures, import('@big-time/yeet').Left<'Missing', never>[]>
+  >,
   Check<Same<Extract<keyof typeof hit, 'done' | 'next'>, never>>,
   Check<
     Same<
@@ -338,7 +386,7 @@ export type Contracts = [
       never
     >
   >,
-  Check<Same<typeof miss, Left<'Missing'>>>,
+  Check<Same<typeof miss, Left<'Missing', never>>>,
   Check<Same<typeof hit, Right<number>>>,
   Check<Same<typeof flow, Either<'Missing' | Rejected, number>>>,
   Check<Same<InferA<typeof flow>, number>>,
@@ -351,7 +399,7 @@ export type Contracts = [
   Check<
     Same<
       typeof drain,
-      Either<import('@big-time/yeet').Aborted | StreamError, void>
+      Outcome<import('@big-time/yeet').Aborted | StreamError, void>
     >
   >,
 ]

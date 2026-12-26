@@ -11,7 +11,9 @@ import type { Resource } from './resource.ts'
 import type { Selected, SelectSource } from './select.ts'
 
 import {
-  type Either,
+  type CleanupOf,
+  type Forwarded,
+  type Outcome,
   type InferE,
   type InferA,
   type Left,
@@ -55,7 +57,7 @@ export const rejected = <const Cause>(cause: Cause): Rejected<Cause> => ({
 })
 
 /** Wrap a thrown value in the failure branch used by the runners. */
-export const toRejectedLeft = (cause: unknown): Left<Rejected> =>
+export const toRejectedLeft = (cause: unknown): Left<Rejected, never> =>
   left(rejected(cause))
 
 /** Call the error factory and wrap its result in `Left`. If the factory
@@ -63,7 +65,7 @@ export const toRejectedLeft = (cause: unknown): Left<Rejected> =>
 export function failureFrom<E, Args extends unknown[]>(
   factory: (...args: Args) => E,
   ...args: Args
-): Left<E | Rejected> {
+): Left<E | Rejected, never> {
   try {
     return left(factory(...args))
   } catch (cause) {
@@ -220,7 +222,7 @@ export type Exit<
   Reason = unknown,
   Cause = unknown,
   Release = never,
-> = Either<ExitError<E, Reason, Cause, Release>, A>
+> = Outcome<ExitError<E, Reason, Cause, Release>, A>
 
 /** Inspect a synchronous return without awaiting promises held as data. */
 export type DirectError<T> =
@@ -234,11 +236,15 @@ type OutcomeValue<T> =
  * Inspect a result locally before deciding whether to propagate it.
  * A thrown value or rejected promise becomes `Left<Rejected>`.
  */
-type Captured<T, E> = Either<InferE<T> | E | Rejected, OutcomeValue<T>>
+type Captured<T, E> = Forwarded<
+  InferE<T> | E | Rejected,
+  OutcomeValue<T>,
+  CleanupOf<T>
+>
 type CapturedWork<T, E> = [Extract<T, PromiseLike<unknown>>] extends [never]
   ? Captured<T, E>
   : // A promise-returning function can throw before producing its promise.
-    | Left<E | Rejected>
+    | Left<E | Rejected, never>
     | (T extends PromiseLike<unknown>
         ? OutcomePromise<Captured<Awaited<T>, E>>
         : Captured<T, E>)
@@ -255,7 +261,7 @@ type Capture = {
    * capture(hit) === hit
    * ```
    */
-  <T extends Either<unknown, unknown>>(value: T): T
+  <T extends Outcome<unknown, unknown>>(value: T): T
   /**
    * Start work once now. A synchronous throw produces an immediate Left.
    * Await the result when the operation may be asynchronous.
@@ -329,12 +335,12 @@ function rejectionHandler(map: (cause: unknown) => unknown) {
   return (cause: unknown) => failureFrom(map, cause)
 }
 
-function finishCaptured(value: unknown): Either<unknown, unknown> {
+function finishCaptured(value: unknown): Outcome<unknown, unknown> {
   return isEither(value) ? value : right(value)
 }
 
 type TaskBody<E, A, Release> =
-  | Either<E, A>
+  | Outcome<E, A>
   | (AsyncGenerator<
       ScopedStep<ExitError<E, unknown, unknown, Release>, unknown>,
       A,
@@ -372,7 +378,7 @@ export type SpawnedTask<E, A, Release = never> = TaskHandle<
   ExitError<E, unknown, unknown, Release>,
   A
 >
-export type Forked<T extends Either<unknown, unknown>> = Delegation &
+export type Forked<T extends Outcome<unknown, unknown>> = Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>> & {
     /**
      * Take responsibility for the exit and return the same native promise on
@@ -402,7 +408,7 @@ type TaskHandle<out Failure, out A> = {
    * })
    * ```
    */
-  readonly join: () => OutcomePromise<Either<Failure, A>>
+  readonly join: () => OutcomePromise<Outcome<Failure, A>>
 }
 
 /** Limits for a single {@link ScopeSignal.forkEach} iterator. */
@@ -453,7 +459,7 @@ type Completion<out Input, out Failure, out A> = {
   readonly index: number
 
   /** The worker outcome after its scope has closed. */
-  readonly result: Either<Failure, A>
+  readonly result: Outcome<Failure, A>
 }
 
 /**
@@ -496,7 +502,7 @@ export type ScopedError<E, Release = never> =
   | Release
   | ScopeFailure<PrimaryError<E>, unknown, unknown, ReleaseError<E> | Release>
 
-export type ScopedExit<E, A> = Either<ScopedError<E>, A>
+export type ScopedExit<E, A> = Outcome<ScopedError<E>, A>
 
 // A description splits opening and cleanup for later composition. Keep
 // envelopes that carry more information than the ordinary exit would.
@@ -570,7 +576,7 @@ export type AcquisitionError<T> = DirectError<Awaited<T>>
 export type DisposableResult =
   | Disposable
   | AsyncDisposable
-  | Either<unknown, Disposable | AsyncDisposable>
+  | Outcome<unknown, Disposable | AsyncDisposable>
 type OwnedStep<Failure, A> = Delegation &
   AsyncIterable<Owned<Failure>, A, unknown>
 type AcquisitionEffect<T, R = void> = OwnedStep<
@@ -582,7 +588,7 @@ type Spawn<R, Failure = ScopedError<TaskErrors<R>>> = OwnedStep<
   TaskHandle<Failure, TaskValue<R>>
 >
 
-type ReleaseResult = Either<unknown, void>
+type ReleaseResult = Outcome<unknown, void>
 
 export interface Acquire {
   /**
@@ -662,7 +668,7 @@ export interface StartDependent {
    * })
    * ```
    */
-  <R extends Either<unknown, unknown>>(
+  <R extends Outcome<unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
   ): Spawn<R>
   /**

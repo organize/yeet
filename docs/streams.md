@@ -65,7 +65,7 @@ const payments = ndjson(body, {
     return value
   },
 })
-// payments: AsyncGenerator<Either<Aborted | StreamError, unknown>, void | Left<StreamReadError>, unknown>
+// payments: AsyncGenerator<Outcome<Aborted | StreamError, unknown>, void | Left<StreamReadError>, unknown>
 ```
 
 A token of `9007199254740993` becomes `9007199254740993n`. A token of
@@ -113,7 +113,7 @@ const result = await consume(generation.textStream, {
   },
 })
 
-// result: Either<Aborted | StreamError | 'QuotaReached', void>
+// result: Outcome<Aborted | StreamError | 'QuotaReached', void>
 ```
 
 ## Delegate work for each row
@@ -142,7 +142,7 @@ function importClaims(response: Response, signal: AbortSignal) {
     },
   })
 }
-// importClaims(…) → OutcomePromise<Either<Aborted | StreamError | InvalidInput | Rejected, void>>
+// importClaims(…) → OutcomePromise<Outcome<Aborted | StreamError | InvalidInput | Rejected, void>>
 ```
 
 A synchronous `*each` works too. Ordinary callbacks can return a `Left`.
@@ -160,14 +160,14 @@ The outer `yield*` delivers the validated claim. The desk decides which
 failures to forgive after the worker closes.
 
 ```ts
-import { recover, right, scoped, type Either } from '@big-time/yeet'
+import { recover, right, scoped, type Outcome } from '@big-time/yeet'
 import { parse } from '@big-time/yeet/schema'
 import { ndjson } from '@big-time/yeet/stream'
 import { z } from 'zod'
 
 const claim = z.object({ cents: z.number().int().positive() })
 
-async function* readClaim<E = never>(row: Either<E, unknown>) {
+async function* readClaim<E = never>(row: Outcome<E, unknown>) {
   return yield* parse(claim, yield* row)
 }
 
@@ -194,7 +194,7 @@ function readClaims(response: Response, parent: AbortSignal) {
 `readClaim` only needs to know that a row can fail. TypeScript infers
 `E` from the source passed to `forkEach`. The default `never` covers an
 input of only `Right` values. Keep the payload `unknown` until the schema
-checks it. Writing `Either<unknown, unknown>` instead would absorb every
+checks it. Writing `Outcome<unknown, unknown>` instead would absorb every
 worker failure into `unknown`, including `InvalidInput`.
 
 Workers finish in completion order. Use the completion's `index` if you

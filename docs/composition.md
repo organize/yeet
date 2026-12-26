@@ -427,11 +427,11 @@ Suppose the receipt store and the policy service each return a promised
 `Either`. A reviewer needs both values in their original positions.
 
 ```ts
-import { all, type Suppressed } from '@big-time/yeet'
+import { all } from '@big-time/yeet'
 
 type Failure = ReceiptError | PolicyError | Rejected
 const packet = await all([() => fetchReceipt(id), () => fetchPolicy(id)])
-// Either<Failure | Suppressed<Failure, Rejected>, [Receipt, Policy]>
+// Either<Failure, [Receipt, Policy]>
 ```
 
 Passing thunks lets `all` capture an exception thrown while starting a
@@ -439,9 +439,29 @@ request. Async inputs settle concurrently. If several fail, the first failure
 by input position leads. A later exit can carry a failed release even if
 its domain tag also occurs in the body. `all` keeps that cleanup as a
 `Rejected` cause under [`Suppressed`](concurrency.md#what-if-the-receipt-fails-to-flush).
-The inferred error includes this possibility when a later input can fail.
-Even a narrowed `Left<E>` can be a release. A tuple with only successes
-after its first slot needs no additional error type.
+
+Use `Either<E, A>` for a lookup that makes its own refusals. Use
+`Outcome<E, A>` when a helper can pass along a failure from closing a
+resource. Every `Either` fits an `Outcome`. In the other direction the
+caller needs to account for cleanup.
+
+```ts
+import { all, left, type Outcome } from '@big-time/yeet'
+
+const check = left('Busy')
+const refusal = left('Flush')
+const plain = all([check, refusal])
+// Either<'Busy' | 'Flush' | Rejected, [never, never]>
+
+function forward(result: Outcome<'Flush', number>) {
+  return all([check, result])
+}
+```
+
+The same `'Flush'` can come from the body or from closing the press.
+Returning an existing outcome preserves that distinction. Constructing
+a new `left(error)` creates a new refusal. An explicit `Suppressed`
+payload still reports cleanup in either case.
 
 For signal-aware siblings that should cancel one
 another, use [`signal.forkAll`](concurrency.md#scoped-forks).

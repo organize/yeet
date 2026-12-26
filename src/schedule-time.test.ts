@@ -102,8 +102,8 @@ it('explores the product of concurrent choices in request order', async () => {
       expectTypeOf(a).toEqualTypeOf<
         OutcomePromise<
           | Right<number>
-          | Left<{ readonly _tag: 'Busy' }>
-          | Left<{ readonly _tag: 'Missing' }>
+          | Left<{ readonly _tag: 'Busy' }, never>
+          | Left<{ readonly _tag: 'Missing' }, never>
         >
       >()
       const [first, second] = await Promise.all([a, choose('ok', 'broken')])
@@ -275,8 +275,10 @@ it('preserves ordinary, mixed and promised choices as plain native promises', as
     const pending = choose(borrowed, left('late'))
     const data = choose({ _tag: 'Right', value: 1 })
     expectTypeOf(plain).toEqualTypeOf<Promise<'ready' | 'busy' | 0>>()
-    expectTypeOf(mixed).toEqualTypeOf<Promise<Left<'no'> | 'yes'>>()
-    expectTypeOf(pending).toEqualTypeOf<Promise<Right<number> | Left<'late'>>>()
+    expectTypeOf(mixed).toEqualTypeOf<Promise<Left<'no', never> | 'yes'>>()
+    expectTypeOf(pending).toEqualTypeOf<
+      Promise<Right<number> | Left<'late', never>>
+    >()
     expectTypeOf(data).toEqualTypeOf<
       Promise<{ readonly _tag: 'Right'; readonly value: 1 }>
     >()

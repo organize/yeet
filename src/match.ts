@@ -1,4 +1,4 @@
-import type { Either, InferA, InferE } from './either.ts'
+import type { Outcome, InferA, InferE } from './either.ts'
 
 type Tagged = { readonly _tag: string }
 type Cases<E extends Tagged, A> = {
@@ -22,7 +22,7 @@ type Cases<E extends Tagged, A> = {
  * ```
  */
 export function match<
-  T extends Either<Tagged, unknown>,
+  T extends Outcome<Tagged, unknown>,
   H extends Cases<InferE<T>, InferA<T>>,
 >(
   outcome: T,
@@ -34,7 +34,7 @@ export function match<
     >,
 ): ReturnType<Extract<H[keyof H], (...args: never[]) => unknown>>
 export function match(
-  outcome: Either<Tagged, unknown>,
+  outcome: Outcome<Tagged, unknown>,
   handlers: Record<string, (value: unknown) => unknown>,
 ): unknown {
   if (outcome._tag === 'Right') return handlers['Right']!(outcome.value)

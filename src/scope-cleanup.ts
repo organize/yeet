@@ -1,5 +1,5 @@
 import { type Rejected, rejected, suppressed } from './async.ts'
-import { type Either, type Left, left } from './either.ts'
+import { type Outcome, type Left, left } from './either.ts'
 
 export const NO_CLEANUP_FAILURES: readonly Rejected[] = []
 
@@ -65,7 +65,7 @@ export function hasRecordedCleanup(outcome: Left<unknown>): boolean {
 }
 
 export function cleanupFailuresFromSettledChildren(
-  settled: readonly PromiseSettledResult<Either<any, any>>[],
+  settled: readonly PromiseSettledResult<Outcome<any, any>>[],
   primary?: Left<unknown>,
 ): Rejected[] {
   const failures: Rejected[] = []
@@ -81,7 +81,7 @@ export function cleanupFailuresFromSettledChildren(
 
 export function appendSettledCleanup(
   failures: Rejected[],
-  result: PromiseSettledResult<Either<any, any>>,
+  result: PromiseSettledResult<Outcome<any, any>>,
 ): void {
   if (result.status === 'rejected') failures.push(rejected(result.reason))
   else appendChildCleanup(failures, result.value)
@@ -89,13 +89,13 @@ export function appendSettledCleanup(
 
 export function appendChildCleanup(
   failures: Rejected[],
-  outcome: Either<any, any>,
+  outcome: Outcome<any, any>,
 ): void {
   const errors = childCleanup(outcome)
   if (errors.length) failures.push(...errors)
 }
 
-export function childCleanup(outcome: Either<any, any>): readonly Rejected[] {
+export function childCleanup(outcome: Outcome<any, any>): readonly Rejected[] {
   try {
     return outcome._tag === 'Left'
       ? cleanupFailuresFromOutcome(outcome)
@@ -125,26 +125,33 @@ export function cleanupFailuresFromDispose(cause: unknown): Rejected[] {
 
 export function cleanupFailuresFromOutcome(
   outcome: Left<unknown>,
-  mode?: 'cleanup' | AbortSignal,
+  mode?: 'batch' | 'cleanup' | AbortSignal,
 ): readonly Rejected[] {
+  let entry = cleanup?.get(outcome)
+  // An unreadable tag on an unselected refusal is an input defect.
+  // Once cleanup is known, a defect reading it must accompany the primary.
+  let inspectingRefusal = mode === 'batch' && !entry
   try {
-    let entry = cleanup?.get(outcome)
     if (!entry) {
       const error = outcome.error
       // A late rejection is a defect unless the operation merely echoed
       // cancellation. Recorded releases above are never cancellation echoes.
-      if (mode !== 'cleanup' && isRejectedError(error))
+      if (typeof mode !== 'string' && isRejectedError(error))
         return mode?.aborted && isCancellation(error.cause, mode.reason)
           ? NO_CLEANUP_FAILURES
           : [error]
-      if (!isSuppressedError(error)) return NO_CLEANUP_FAILURES
-      entry = { failures: error.suppressed }
+      if (!hasSuppressedTag(error)) return NO_CLEANUP_FAILURES
+      inspectingRefusal = false
+      const failures = error.suppressed
+      if (!Array.isArray(failures)) return NO_CLEANUP_FAILURES
+      entry = { failures }
       ;(cleanup ??= new WeakMap()).set(outcome, entry)
     }
     // A cancelled generator step and the child observer may both see
     // this outcome. Keep identity stable for deduplication.
     return (entry.transferred ??= Array.from(entry.failures, transfer))
   } catch (cause) {
+    if (inspectingRefusal) return NO_CLEANUP_FAILURES
     return [rejected(cause)]
   }
 }
@@ -194,15 +201,21 @@ function isRejectedError(error: unknown): error is Rejected {
   )
 }
 
+function hasSuppressedTag(error: unknown): error is {
+  readonly _tag: 'Suppressed'
+  readonly suppressed?: unknown
+} {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { readonly _tag?: unknown })._tag === 'Suppressed'
+  )
+}
+
 function isSuppressedError(error: unknown): error is {
   readonly _tag: 'Suppressed'
   readonly error: unknown
   readonly suppressed: readonly unknown[]
 } {
-  return (
-    error !== null &&
-    typeof error === 'object' &&
-    (error as { readonly _tag?: unknown })._tag === 'Suppressed' &&
-    Array.isArray((error as { readonly suppressed?: unknown }).suppressed)
-  )
+  return hasSuppressedTag(error) && Array.isArray(error.suppressed)
 }

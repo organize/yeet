@@ -1,6 +1,14 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
-import { attempt, either, left, right, capture, type Either } from './flow.ts'
+import {
+  attempt,
+  either,
+  left,
+  right,
+  capture,
+  type Either,
+  type Outcome,
+} from './flow.ts'
 import {
   acquire,
   attempt as rootAttempt,
@@ -202,7 +210,7 @@ it('preserves one live outcome layer and leaves tagged data alone', async () => 
     return { saved, raw }
   })
   expectTypeOf(result).toEqualTypeOf<
-    Either<Rejected, { saved: typeof nested.value; raw: typeof data }>
+    Outcome<Rejected, { saved: typeof nested.value; raw: typeof data }>
   >()
   expect(result).toEqual(right({ saved: nested.value, raw: data }))
   expect(

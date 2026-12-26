@@ -1,5 +1,12 @@
 import { toRejectedLeft } from './async.ts'
-import { isEither, left, right, type Either, type InferE } from './either.ts'
+import {
+  isEither,
+  left,
+  right,
+  type Either,
+  type Outcome,
+  type InferE,
+} from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import { mulberry32 } from './random.ts'
 import {
@@ -444,7 +451,7 @@ type Report<E, T, P = undefined> = OutcomePromise<
  * )
  * ```
  */
-export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
+export function checkSchedules<P, T, C extends Outcome<unknown, unknown>>(
   scenario: (controls: Controls, input: P) => Promise<T>,
   check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
   options: GeneratedOptions<P>,
@@ -467,12 +474,12 @@ export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
  * ) // The second choice violates the check.
  * ```
  */
-export function checkSchedules<T, C extends Either<unknown, unknown>>(
+export function checkSchedules<T, C extends Outcome<unknown, unknown>>(
   scenario: Scenario<T>,
   check: (outcome: T, schedule: Schedule) => Verdict<C>,
   options?: CheckOptions,
 ): Report<InferE<C>, T>
-export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
+export function checkSchedules<P, T, C extends Outcome<unknown, unknown>>(
   scenario: (controls: Controls, input: P) => Promise<T>,
   check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
   options: CheckOptions & Partial<GeneratedOptions<P>> = {},
@@ -480,7 +487,7 @@ export function checkSchedules<P, T, C extends Either<unknown, unknown>>(
   return delegable(explore(scenario, check, options))
 }
 
-async function explore<P, T, C extends Either<unknown, unknown>>(
+async function explore<P, T, C extends Outcome<unknown, unknown>>(
   scenario: (controls: Controls, input: P) => Promise<T>,
   check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
   options: CheckOptions & Partial<GeneratedOptions<P>> = {},

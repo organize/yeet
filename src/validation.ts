@@ -1,7 +1,14 @@
 import type { PlainReturn } from './iteration.ts'
 
 import { type Rejected, rejected } from './async.ts'
-import { type Either, type InferA, type InferE, left, right } from './either.ts'
+import {
+  type Either,
+  type Outcome,
+  type InferA,
+  type InferE,
+  left,
+  right,
+} from './either.ts'
 
 // Only check can yield a resumable step. A delegated Left from an ordinary
 // Either assumes it will never resume. Branding costs no runtime allocation.
@@ -28,7 +35,7 @@ export type ChecksFailed<E> = {
  * })
  * ```
  */
-function check<T extends Either<unknown, unknown>>(
+function check<T extends Outcome<unknown, unknown>>(
   e: T,
 ): Generator<
   Checked<T>,
@@ -36,8 +43,8 @@ function check<T extends Either<unknown, unknown>>(
   undefined
 >
 function* check<E, A>(
-  e: Either<E, A>,
-): Generator<Either<E, A>, A | undefined, undefined> {
+  e: Outcome<E, A>,
+): Generator<Outcome<E, A>, A | undefined, undefined> {
   yield e
   return e._tag === 'Right' ? e.value : undefined
 }
@@ -60,7 +67,7 @@ export type Check = typeof check
  * }) // Both errors are retained.
  * ```
  */
-export function validate<Eff extends Checked<Either<any, any>>, Ret>(
+export function validate<Eff extends Checked<Outcome<any, any>>, Ret>(
   fn: (check: Check) => Generator<Eff, Ret> & PlainReturn<Ret>,
 ): Either<ChecksFailed<InferE<Eff> | Rejected>, Ret> {
   let errors: (InferE<Eff> | Rejected)[] | undefined

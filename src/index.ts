@@ -27,7 +27,7 @@ export type { Resource } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
-export type { Either, InferE, InferA } from './either.ts'
+export type { Either, Outcome, InferE, InferA } from './either.ts'
 export { type Left, type Right, left, right, isEither } from './either.ts'
 
 export type {

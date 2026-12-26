@@ -4,7 +4,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import type { Aborted } from './async.ts'
 
 import { either, scoped } from './combinators.ts'
-import { type Either, left, right } from './either.ts'
+import { type Outcome, left, right } from './either.ts'
 import {
   type StreamError,
   bytes,
@@ -37,15 +37,15 @@ async function* stringChunks(
 }
 
 async function collectEither<E, A>(
-  source: AsyncIterable<Either<E, A>>,
-): Promise<Either<E, A>[]> {
-  const values: Either<E, A>[] = []
+  source: AsyncIterable<Outcome<E, A>>,
+): Promise<Outcome<E, A>[]> {
+  const values: Outcome<E, A>[] = []
   for await (const value of source) values.push(value)
   return values
 }
 
 async function collectRights<E, A>(
-  source: AsyncIterable<Either<E, A>>,
+  source: AsyncIterable<Outcome<E, A>>,
 ): Promise<A[]> {
   const values: A[] = []
   for await (const value of source) {
@@ -68,12 +68,12 @@ function hasTag<T extends string>(
   )
 }
 
-function expectRight<A>(result: Either<unknown, A>, value: A): void {
+function expectRight<A>(result: Outcome<unknown, A>, value: A): void {
   expect(result._tag).toBe('Right')
   if (result._tag === 'Right') expect(result.value).toEqual(value)
 }
 
-function expectLeftTag(result: Either<unknown, unknown>, tag: string): void {
+function expectLeftTag(result: Outcome<unknown, unknown>, tag: string): void {
   expect(result._tag).toBe('Left')
   if (result._tag === 'Left') expect(hasTag(result.error, tag)).toBe(true)
 }
@@ -306,7 +306,7 @@ describe('chunks', () => {
       Array.from({ length: 20 }, (_, index) => String(index)),
     )
     const iterator = chunks(stream) as AsyncIterator<
-      Either<unknown, unknown>,
+      Outcome<unknown, unknown>,
       unknown,
       unknown
     >
@@ -328,12 +328,12 @@ describe('consume', () => {
       },
     })
 
-    expectTypeOf(result).toEqualTypeOf<Either<Aborted | StreamError, void>>()
+    expectTypeOf(result).toEqualTypeOf<Outcome<Aborted | StreamError, void>>()
     expectRight(result, undefined)
     expect(seen).toEqual(['a', 'b'])
   })
 
-  it('unwraps Either chunks and stops on the first Left', async () => {
+  it('unwraps Outcome chunks and stops on the first Left', async () => {
     let closed = false
 
     async function* source() {
@@ -354,7 +354,7 @@ describe('consume', () => {
     })
 
     expectTypeOf(result).toEqualTypeOf<
-      Either<Aborted | StreamError | 'bad', void>
+      Outcome<Aborted | StreamError | 'bad', void>
     >()
     expect(result._tag).toBe('Left')
     if (result._tag === 'Left') expect(result.error).toBe('bad')
@@ -381,7 +381,7 @@ describe('consume', () => {
     })
 
     expectTypeOf(result).toEqualTypeOf<
-      Either<Aborted | StreamError | 'Stop', void>
+      Outcome<Aborted | StreamError | 'Stop', void>
     >()
     expect(result._tag).toBe('Left')
     if (result._tag === 'Left') expect(result.error).toBe('Stop')
@@ -453,7 +453,7 @@ describe('consume', () => {
       },
     })
     expectTypeOf(result).toEqualTypeOf<
-      Either<Aborted | StreamError | 'source' | typeof denied.error, void>
+      Outcome<Aborted | StreamError | 'source' | typeof denied.error, void>
     >()
     expect(result).toBe(denied)
     expect(events).toEqual(['1', 'release', 'next', 'release', 'close'])
@@ -469,7 +469,7 @@ describe('consume', () => {
       },
     })
     expectTypeOf(result).toEqualTypeOf<
-      Either<Aborted | StreamError | 'empty' | 'stop', void>
+      Outcome<Aborted | StreamError | 'empty' | 'stop', void>
     >()
     expect(result).toEqual(left('stop'))
   })
@@ -478,7 +478,7 @@ describe('consume', () => {
     const result = await consume(stringChunks(['ok']), {
       each: async (value) => right(value.length),
     })
-    expectTypeOf(result).toEqualTypeOf<Either<Aborted | StreamError, void>>()
+    expectTypeOf(result).toEqualTypeOf<Outcome<Aborted | StreamError, void>>()
     expect(result).toEqual(right(undefined))
   })
 
@@ -854,7 +854,7 @@ describe('lines and structured streams', () => {
       Array.from({ length: 20 }, (_, index) => `{"seq":${index}}\n`),
     )
     const iterator = ndjson(stream) as AsyncIterator<
-      Either<unknown, unknown>,
+      Outcome<unknown, unknown>,
       unknown,
       unknown
     >
@@ -875,7 +875,7 @@ describe('lines and structured streams', () => {
       },
     })
     const iterator = sse(stream) as AsyncIterator<
-      Either<unknown, unknown>,
+      Outcome<unknown, unknown>,
       unknown,
       unknown
     >
@@ -996,7 +996,7 @@ describe('lines and structured streams', () => {
 
 describe('yeet-style stream flows', () => {
   it('does not suppress an echoed stream cancellation beneath forkEach failure', async () => {
-    const primary = Promise.withResolvers<Either<'LiveDemoDetected', never>>()
+    const primary = Promise.withResolvers<Outcome<'LiveDemoDetected', never>>()
     const streamStarted = Promise.withResolvers<void>()
 
     const resultPromise = scoped(async function* (signal) {
@@ -1084,7 +1084,7 @@ describe('yeet-style stream flows', () => {
 
     const validateToolEvent = (
       value: unknown,
-    ): Either<'InvalidToolEvent', ToolEvent> => {
+    ): Outcome<'InvalidToolEvent', ToolEvent> => {
       if (
         value !== null &&
         typeof value === 'object' &&
@@ -1097,7 +1097,7 @@ describe('yeet-style stream flows', () => {
 
     const saveEvent = async (
       event: ToolEvent,
-    ): Promise<Either<'SaveError', void>> => {
+    ): Promise<Outcome<'SaveError', void>> => {
       saved.push(event)
       return right(undefined)
     }

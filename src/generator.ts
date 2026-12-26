@@ -1,16 +1,16 @@
 import type { Owned, ScopedStep } from './iteration.ts'
 
 import { type Rejected, rejected, suppressed, toRejectedLeft } from './async.ts'
-import { type Either, isEither, Left, right } from './either.ts'
+import { type Outcome, isEither, Left, right } from './either.ts'
 
-export function finishEither(ret: unknown): Either<any, any> {
+export function finishEither(ret: unknown): Outcome<any, any> {
   return isEither(ret) ? ret : right(ret)
 }
 
 // Stream callbacks discard successful values and classify their own
 // defects. Both consumers share delegation and iterator unwinding.
 type Completion = {
-  finish: (value: unknown) => Either<unknown, unknown>
+  finish: (value: unknown) => Outcome<unknown, unknown>
   defect: (cause: unknown) => Left<unknown>
 }
 const sequential: Completion = { finish: finishEither, defect: toRejectedLeft }
@@ -24,10 +24,10 @@ function sequentialFailure(step: Left<unknown> | Owned<unknown>) {
   )
 }
 
-export function runSync<Eff extends Either<any, any>, Ret>(
+export function runSync<Eff extends Outcome<any, any>, Ret>(
   gen: Generator<Eff, Ret, unknown>,
   completion: Completion = sequential,
-): Either<any, any> {
+): Outcome<any, any> {
   let next = gen.next()
   while (!next.done) {
     const step = next.value
@@ -53,7 +53,7 @@ export function runSync<Eff extends Either<any, any>, Ret>(
 export async function runAsync<Eff extends ScopedStep, Ret>(
   gen: AsyncGenerator<Eff, Ret, unknown>,
   completion: Completion = sequential,
-): Promise<Either<any, any>> {
+): Promise<Outcome<any, any>> {
   try {
     let next = await gen.next()
     while (!next.done) {
@@ -97,8 +97,8 @@ function recordStep(step: ScopedStep<unknown, unknown>, failures: unknown[]) {
 }
 
 function drainSync(
-  gen: Generator<Either<unknown, unknown>, unknown, unknown>,
-  step: IteratorResult<Either<unknown, unknown>, unknown>,
+  gen: Generator<Outcome<unknown, unknown>, unknown, unknown>,
+  step: IteratorResult<Outcome<unknown, unknown>, unknown>,
 ): unknown[] {
   const failures: unknown[] = []
   try {
