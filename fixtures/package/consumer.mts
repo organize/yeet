@@ -274,6 +274,17 @@ const forwarded = await scoped(async function* (office) {
 })
 assert(isLeft(forwarded) && forwarded.error._tag === 'Jam')
 
+const selected = all([left({ _tag: 'Busy' }), library.edition])
+const jam = isLeft(library.edition) && library.edition.error
+assert(
+  isLeft(selected) &&
+    selected.error._tag === 'Suppressed' &&
+    selected.error.error._tag === 'Busy' &&
+    selected.error.suppressed.some(
+      (e) => e._tag === 'Rejected' && e.cause === jam,
+    ),
+)
+
 const reprint = await scoped(async function* () {
   const id = yield* library.open()
   const job = yield* library.monitor()

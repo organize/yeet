@@ -3,13 +3,16 @@ import type { SyncSequence } from './iteration.ts'
 import {
   type AllFailed,
   type Rejected,
+  type Suppressed,
   rejected,
   toRejectedLeft,
 } from './async.ts'
 import {
   type Either,
+  type Left,
   type Right,
   isEither,
+  isLeft,
   type InferA,
   type InferE,
   left,
@@ -22,6 +25,7 @@ import {
   type NamedMember,
 } from './named-inputs.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import { cleanupFailuresFromOutcome, withSuppressed } from './scope-cleanup.ts'
 
 export { either } from './flow.ts'
 export { scoped } from './scope.ts'
@@ -164,6 +168,40 @@ type AwaitedAllInput<T> = T extends () => infer R ? Awaited<R> : Awaited<T>
 /** Extracts the error type from an {@link AllInput}. */
 type AllError<T> = InferE<AwaitedAllInput<T>>
 
+// A settled release can be narrowed to the very same Left<E> as a body
+// refusal. Its origin lives on the outcome, not in the domain tag.
+type Primary<E> = E extends Suppressed<infer P> ? P : E
+type Secondary<E> = E extends Suppressed<unknown, infer S> ? S : never
+// Records have no static key order. Any field can follow another one.
+// Ignore absent fields in unions such as { a: Job } | { b: Job }.
+type Fields<T> = keyof {
+  [K in keyof T as NonNullable<T[K]> extends never ? never : K]: unknown
+}
+type LaterField<T, K extends keyof T = Fields<T>> = K extends unknown
+  ? {} extends Record<K, unknown>
+    ? T[K] // index signature
+    : Exclude<Fields<T>, K> extends never
+      ? never
+      : T[K]
+  : never
+type LaterInput<T> = T extends readonly [unknown, ...infer Rest]
+  ? Rest[number]
+  : T extends readonly unknown[]
+    ? T[number]
+    : T extends unknown
+      ? LaterField<T>
+      : never
+
+type BatchError<
+  T,
+  E = AllError<T extends readonly unknown[] ? T[number] : NamedMember<T>>,
+> =
+  | E
+  | Rejected
+  | ([AllError<LaterInput<T>>] extends [never]
+      ? never
+      : Suppressed<Primary<E> | Rejected, Secondary<E> | Rejected>)
+
 /** Extracts the success type from an {@link AllInput}. */
 type AllValue<T> = InferA<AwaitedAllInput<T>>
 
@@ -207,9 +245,9 @@ type Settled<T, R> = T extends unknown
   : never
 
 /**
- * Wait for the whole batch. Return the first Left in input order or the
- * successful tuple. Pending inputs run concurrently. Throws and rejections
- * become `Rejected`.
+ * Wait for the whole batch. Keep the first failure in input order or the
+ * successful tuple. Pending inputs run concurrently. Later cleanup
+ * failures accompany the primary in `Suppressed`. Throws become `Rejected`.
  *
  * @param inputs - Tuple of outcomes, promises of outcomes or thunks.
  *
@@ -222,11 +260,11 @@ type Settled<T, R> = T extends unknown
  */
 export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
-): Settled<T, Either<AllError<T[number]> | Rejected, AllValues<T>>>
+): Settled<T, Either<BatchError<T>, AllValues<T>>>
 /**
- * Wait for the whole batch. Return the first Left in input order or the
- * successful record. Pending inputs run concurrently. Throws and rejections
- * become `Rejected`.
+ * Wait for the whole batch. Keep the first failure in input order or the
+ * successful record. Pending inputs run concurrently. Later cleanup
+ * failures accompany the primary in `Suppressed`. Throws become `Rejected`.
  *
  * @param inputs - Named group of outcomes, promises of outcomes or thunks.
  *
@@ -239,9 +277,7 @@ export function all<const T extends readonly AllInput<any, any>[]>(
  */
 export function all<
   const T extends object & { [K in keyof T]: AllInput<any, any> },
->(
-  inputs: NamedInputs<T>,
-): Settled<T, Either<AllError<NamedMember<T>> | Rejected, AllValues<T>>>
+>(inputs: NamedInputs<T>): Settled<T, Either<BatchError<T>, AllValues<T>>>
 export function all(
   inputs:
     | readonly AllInput<any, any>[]
@@ -325,18 +361,40 @@ function settleInputs<T>(
 }
 
 function finishAll(results: Either<any, any>[]): Either<any, any[]> {
-  // Read each branch and payload in input order, including accessor defects.
   const values: any[] = results
+  let index = 0
   try {
-    for (let index = 0; index < results.length; index++) {
+    for (; index < results.length; index++) {
       const result = results[index]!
-      if (result._tag === 'Left') return result
+      if (result._tag === 'Left') return selectFailure(results, index, result)
       values[index] = result.value
     }
     return right(values)
   } catch (cause) {
-    return toRejectedLeft(cause)
+    return selectFailure(results, index, toRejectedLeft(cause))
   }
+}
+
+// Input order selects the primary. Later tasks have already settled, so
+// keep their cleanup without taking ownership of their ordinary refusals.
+function selectFailure(
+  results: Either<any, any>[],
+  index: number,
+  primary: Left<unknown>,
+) {
+  let seen: Set<Left<unknown>> | undefined
+  let failures: Rejected[] | undefined
+  for (let i = index + 1; i < results.length; i++) {
+    const result = results[i]!
+    if (result === primary || !isLeft(result) || seen?.has(result)) continue
+    const cleanup = cleanupFailuresFromOutcome(result, 'cleanup')
+    if (!cleanup.length) continue
+    // Multiple joins of the same handle deliver the same exit.
+    if (i + 1 < results.length) (seen ??= new Set()).add(result)
+    failures ??= []
+    for (const error of cleanup) failures.push(error)
+  }
+  return failures ? withSuppressed(primary, failures) : primary
 }
 
 function finishBatchCollection(

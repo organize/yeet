@@ -140,6 +140,11 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  failedFlush: `
+${concurrency('const receipt = await retry(')}
+assert.equal(writes, 1)
+assert.deepEqual(receipt, y.left(y.suppressed({_tag:'Busy'}, [y.rejected({_tag:'Flush'})])))
+`,
   asyncFork: `
 ${concurrency('const edition = await retry(')}
 assert.equal(copies, 1)

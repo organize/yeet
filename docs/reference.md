@@ -180,7 +180,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `resource(async function* () { … })`                   | [Start scoped work during acquisition](concurrency.md#keep-the-owner-visible) and retain it with the owner              |
 | `yield* acquire(open, close)`                          | [Open a resource and register cleanup](concurrency.md#scoped-resources) before delivering its value                     |
 | `yield* description`                                   | Open in the current scope or reuse its shared instance                                                                  |
-| `all(inputs)`                                          | Wait for independent inputs and select the first failure in input order                                                 |
+| `all(inputs)`                                          | Keep the first failure in input order and attach later cleanup failures                                                 |
 | `collect(inputs)`                                      | Run independent inputs concurrently and partition all outcomes                                                          |
 | `signal.fork(task)`                                    | Start a [child](concurrency.md#scoped-forks). Use `yield*` or `.join()` to claim its exit                               |
 | `yield* spawn(task)`                                   | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |

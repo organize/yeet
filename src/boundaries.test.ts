@@ -21,6 +21,7 @@ import {
   retry,
   right,
   scoped,
+  suppressed,
   validate,
   type Either,
   type Rejected,
@@ -115,6 +116,12 @@ it('retains the input position of a failed getter and still observes remaining p
   })
   const bad = unreadable(right(42), 'value', cause)
   expect(all([bad])).toEqual(left(rejected(cause)))
+  const released = await scoped(async function* () {
+    yield* acquire(() => 1, { release: () => left('jam') })
+  })
+  expect(all([bad, released])).toEqual(
+    left(suppressed(rejected(cause), [rejected('jam')])),
+  )
   expect(await collect([right(1), Promise.resolve(bad), right(3)])).toEqual({
     values: [1, 3],
     errors: [rejected(cause)],

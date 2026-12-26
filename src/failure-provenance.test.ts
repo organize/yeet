@@ -19,6 +19,10 @@ import {
   suppressed,
   validate,
   type Exit,
+  type InferE,
+  type Left,
+  type Rejected,
+  type Suppressed,
   type ExitError,
   type AllFailed,
 } from './index.ts'
@@ -215,8 +219,8 @@ it('transfers earlier cleanup exactly once when cancellation interrupts the sear
   expect(result.error.suppressed).toContainEqual(rejected(busy))
 })
 
-it('distinguishes selecting one outcome from owning a group during retry', async () => {
-  for (const join of ['all', 'forkAll'] as const) {
+it('keeps a failed flush when selecting Busy under retry', async () => {
+  for (const join of ['native', 'all', 'forkAll'] as const) {
     let writes = 0
     const result = await retry(
       { attempts: 2, on: ['Busy'] },
@@ -231,11 +235,19 @@ it('distinguishes selecting one outcome from owning a group during retry', async
           writes++
           written.resolve()
         }
+        if (join === 'native') {
+          const [check, receipt] = await Promise.all([
+            refuse(),
+            s.fork(write).join(),
+          ])
+          yield* check
+          return yield* receipt
+        }
         if (join === 'all') return yield* all([refuse(), s.fork(write).join()])
         return yield* s.forkAll([refuse, write])
       },
     )
-    if (join === 'all') {
+    if (join === 'native') {
       expect(result).toEqual(left(busy))
       expect(writes).toBe(2)
     } else {
@@ -243,4 +255,62 @@ it('distinguishes selecting one outcome from owning a group during retry', async
       expect(writes).toBe(1)
     }
   }
+})
+
+it('selects by position and retains only later cleanup, once per exit', async () => {
+  const primary = left(busy)
+  const failed = await scoped(sale)
+  const other = await scoped(sale)
+  const ordinary = left(busy)
+  expect(all([primary, ordinary, left(rejected('body'))])).toBe(primary)
+  expect(all([failed, failed])).toBe(failed)
+  expect(all([primary, failed, failed, other])).toEqual(
+    left(suppressed(busy, [rejected(busy), rejected(busy)])),
+  )
+  const combined = all([failed, other])
+  expect(all([primary, combined])).toEqual(
+    left(suppressed(busy, [rejected(busy), rejected(busy)])),
+  )
+})
+
+it('preserves existing suppression and cleanup from later failed bodies in key order', async () => {
+  const cause = new Error('jam')
+  const later = await scoped(async function* () {
+    yield* acquire(() => 1, { release: () => left(flush) })
+    return yield* left('missing')
+  })
+  const broken = await scoped(async function* () {
+    yield* acquire(
+      () => 1,
+      () => {
+        throw cause
+      },
+    )
+  })
+  const primary = left(suppressed(busy, [rejected('earlier')]))
+  const result = await all({
+    primary,
+    later: () => Promise.resolve(later),
+    [Symbol()]: broken,
+  })
+  expect(result).toEqual(
+    left(
+      suppressed(busy, [rejected('earlier'), rejected(flush), rejected(cause)]),
+    ),
+  )
+})
+
+it('retains the same release after narrowing and reports only real cleanup', async () => {
+  const released = await scoped(sale)
+  function isBusy(outcome: typeof released): outcome is Left<typeof busy> {
+    return outcome._tag === 'Left' && outcome.error === busy
+  }
+  if (!isBusy(released)) throw new Error('expected Busy')
+  const result = all([left(flush), released])
+  type Failure = typeof busy | typeof flush | Rejected
+  expectTypeOf<InferE<typeof result>>().toEqualTypeOf<
+    Failure | Suppressed<Failure, Rejected>
+  >()
+  expect(result).toEqual(left(suppressed(flush, [rejected(busy)])))
+  expect(all([left(flush), left(busy)])).toEqual(left(flush))
 })

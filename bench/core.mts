@@ -60,7 +60,35 @@ async function measure(
   console.log(label, Math.round(rates.sort((a, b) => a - b)[3]!), 'units/s')
 }
 
-if (process.argv.includes('--sequences')) {
+if (process.argv.includes('--all')) {
+  // Isolate selection from the cost of running a scope. Use the same
+  // domain object for a refusal and a release to exercise provenance.
+  const busy = left({ _tag: 'Busy' })
+  const flush = { _tag: 'Flush' } as const
+  const released = await scoped(async function* () {
+    yield* acquire(() => 1, { release: () => left(flush) })
+  })
+  assert.equal(released._tag, 'Left')
+  for (const [label, batch] of [
+    ['success', inputs],
+    ['first-of-32', [busy, ...inputs.slice(1)]],
+    ['refusal', [busy, left(flush)]],
+    ['release', [busy, released]],
+  ] as const) {
+    await measure(
+      label,
+      async () => {
+        let count = 0
+        for (let i = 0; i < iterations; i++) {
+          const result = all(batch)
+          if (result._tag === 'Left') count++
+        }
+        return count
+      },
+      label === 'success' ? 0 : 1,
+    )
+  }
+} else if (process.argv.includes('--sequences')) {
   const rows = inputs.map((item, index) => (index < 2 ? left('miss') : item))
   function* candidates() {
     yield* rows

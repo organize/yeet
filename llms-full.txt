@@ -475,7 +475,7 @@ const { values, errors } = collect(items.values().map(processItem))
 
 Include Rejected even for immediate inputs because reading an accessor can throw.
 
-`all` accepts `Either`, `Promise<Either>`, or thunks returning either. Async inputs are observed concurrently. `all` returns the first `Left` by input order, or a tuple of all success values. `collect` never short-circuits and partitions into `{ values, errors }`.
+`all` accepts `Either`, `Promise<Either>`, or thunks returning either. Async inputs are observed concurrently. `all` keeps the first failure by input order and attaches later cleanup failures in `Suppressed`, or returns all success values. `collect` never short-circuits and partitions into `{ values, errors }`.
 
 ```ts
 const result = await either(async function* () {

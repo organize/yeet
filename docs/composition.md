@@ -427,15 +427,23 @@ Suppose the receipt store and the policy service each return a promised
 `Either`. A reviewer needs both values in their original positions.
 
 ```ts
-import { all } from '@big-time/yeet'
+import { all, type Suppressed } from '@big-time/yeet'
 
+type Failure = ReceiptError | PolicyError | Rejected
 const packet = await all([() => fetchReceipt(id), () => fetchPolicy(id)])
-// Either<ReceiptError | PolicyError | Rejected, [Receipt, Policy]>
+// Either<Failure | Suppressed<Failure, Rejected>, [Receipt, Policy]>
 ```
 
 Passing thunks lets `all` capture an exception thrown while starting a
 request. Async inputs settle concurrently. If several fail, the first failure
-by input position wins. For signal-aware siblings that should cancel one
+by input position leads. A later exit can carry a failed release even if
+its domain tag also occurs in the body. `all` keeps that cleanup as a
+`Rejected` cause under [`Suppressed`](concurrency.md#what-if-the-receipt-fails-to-flush).
+The inferred error includes this possibility when a later input can fail.
+Even a narrowed `Left<E>` can be a release. A tuple with only successes
+after its first slot needs no additional error type.
+
+For signal-aware siblings that should cancel one
 another, use [`signal.forkAll`](concurrency.md#scoped-forks).
 
 The auditor doing a month-end inventory wants both lists instead:

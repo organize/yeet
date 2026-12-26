@@ -89,6 +89,25 @@ count. These success cases exclude the cost of retaining unread failures.
 The current harness replaces `join` with `fork-helper`, which returns a handle
 through an async function and delegates it. Use `fork-native` for `await job.join()`.
 
+### Selecting a failure with `all`
+
+Run `node bench/core.mts --all`. To compare with `be835df`, copy the same
+benchmark into that checkout. Each process warms up three times and takes
+the median of seven batches of 16,384 calls. These are medians across three
+processes per version on Node 26.14.0, rounded to nanoseconds per call.
+
+| Settled inputs                   | 0.15 behavior at `be835df` | With cleanup retained |
+| -------------------------------- | -------------------------: | --------------------: |
+| 32 successes                     |                        157 |                   154 |
+| First refusal, then 31 successes |                        140 |                   167 |
+| Two ordinary refusals            |                         18 |                    29 |
+| Refusal and failed release       |                         18 |                    44 |
+
+The last two rows use the same domain payload. Scanning the remaining
+inputs costs time even when the first refusal wins unchanged. The last
+row also builds a combined failure. This fixture reuses settled exits
+and excludes running the tasks and closing the scope.
+
 ### Reader shutdown
 
 Run `node bench/allocations.mts worker-stop --long`, substituting any

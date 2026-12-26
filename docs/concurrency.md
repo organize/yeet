@@ -715,16 +715,39 @@ cleanup. Trace labels default to the key. An explicit `named` label takes
 precedence. `all` waits for every input and picks the first failure in
 key order. It stays synchronous for synchronous inputs.
 
-This choice matters under `retry`. Suppose a check returns `Busy` while a
-sibling writes a receipt and fails to flush it. With
-`yield* all([check(), s.fork(write).join()])`, the first slot can select `Busy`
-and discard the failed flush. Retrying `Busy` repeats the write.
-`yield* s.forkAll([check, write])` owns the sibling's cleanup. When
-`Busy` wins, the failed flush accompanies it and prevents that retry.
-[Run both cases](../src/failure-provenance.test.ts). Writes still need
-their own idempotency policy.
+### What if the receipt fails to flush?
 
-Both read own enumerable string and symbol keys in JavaScript enumeration
+Suppose a check returns `Busy` after a sibling writes a receipt. The
+printer then returns `Flush` during release. Only `Busy` is retryable.
+
+```ts
+import { acquire, all, left, retry } from '@big-time/yeet'
+
+let writes = 0
+const receipt = await retry({ attempts: 2, on: ['Busy'] }, async function* (s) {
+  const job = s.fork(async function* () {
+    yield* acquire(() => 'press', { release: () => left({ _tag: 'Flush' }) })
+    return ++writes
+  })
+  return yield* all([left({ _tag: 'Busy' }), job.join()])
+})
+// One write. Left(Suppressed(Busy, [Rejected(Flush)]))
+```
+
+In 0.15, selecting the first failure discarded the failed flush. The retry
+wrote a second receipt. With `all`, the first failure still leads. Later
+cleanup failures accompany it in input order, so the retry stops. A second
+ordinary refusal adds nothing. Joining the same job twice contributes its
+cleanup once.
+
+[Compare three programs](../src/failure-provenance.test.ts) on the same
+write. With `Promise.all`, both exits reach your code. Delegating the
+check first can skip the receipt entirely. With `forkAll`, the group
+owns both tasks and cancels unfinished siblings. With `all`, both inputs
+run to settlement and their positions decide which failure leads.
+Writes still need their own idempotency policy.
+
+Both `all` and `forkAll` read own enumerable string and symbol keys in JavaScript enumeration
 order. Use plain records. An empty record succeeds with `{}`. For separate
 arrays of errors and successes use `collect([...])`.
 

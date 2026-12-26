@@ -12,6 +12,7 @@ import {
   type Exit,
   type Rejected,
   type ScopeSignal,
+  type Suppressed,
 } from './index.ts'
 
 it('preserves independent types, symbols, and key order across named joins', async () => {
@@ -31,7 +32,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
   expectTypeOf(batch).toEqualTypeOf<
     OutcomePromise<
       Either<
-        Rejected | 'Missing',
+        Rejected | 'Missing' | Suppressed<'Missing' | Rejected, Rejected>,
         { first: number; second: string; last: boolean }
       >
     >

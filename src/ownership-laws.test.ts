@@ -4,6 +4,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 import { createTrace } from './diagnostics.ts'
 import {
   acquire,
+  all,
   aborted,
   type Exit,
   type ScopeSignal,
@@ -612,6 +613,52 @@ it('observes a broadcast value once and shares the same reference', async () => 
   if (outcome._tag === 'Right') expect(outcome.value.a).toBe(outcome.value.b)
   expect(reads).toBe(1)
 })
+
+it.each([false, true])(
+  'selects Busy and keeps both failed flushes in input order (tracing %s)',
+  async (tracing) => {
+    const report = await checkSchedules(
+      async ({ signal, gate }) => {
+        const trace = tracing ? createTrace({ signal }) : undefined
+        let writes = 0
+        const result = await retry(
+          { signal: trace?.signal ?? signal, attempts: 2, on: ['Busy'] },
+          async function* (s) {
+            const print = (id: number) =>
+              s.fork(async function* () {
+                yield* acquire(() => id, {
+                  async release() {
+                    await gate(`flush ${id}`)
+                    return left(flush(id))
+                  },
+                })
+                return ++writes
+              })
+            const east = print(1)
+            const west = print(2)
+            const check = async () => {
+              await gate('wire')
+              return left(busy)
+            }
+            return yield* all([check(), east.join(), west.join(), east.join()])
+          },
+        )
+        if (trace) assertTraceLifetimes(trace.snapshot())
+        return { result, writes }
+      },
+      (actual) =>
+        isDeepStrictEqual(actual, {
+          writes: 2,
+          result: left(
+            suppressed(busy, [rejected(flush(1)), rejected(flush(2))]),
+          ),
+        })
+          ? right(undefined)
+          : left(actual),
+    )
+    expect(report).toEqual(right({ runs: 6 }))
+  },
+)
 
 // A release that finished before the refusal and one that finishes during
 // the shutdown join must carry the same obligation into retry.
