@@ -3,7 +3,7 @@
 Structured control flow for TypeScript. See
 docs/architecture.md for the design and native ownership experiments.
 
-TypeScript ESM library for Node 26+ and Bun 1.4.5+. Use
+TypeScript ESM library for Node 26+ and Bun 1.5.0+. Use
 `@big-time/yeet` for sequential and scoped generators. The `either` callback
 takes no arguments. A `scoped` callback receives its owner's signal.
 Import constructors for instanceof, isLeft, isRight, fromJSON,

@@ -2,33 +2,42 @@
 
 # What runs a Yeet program?
 
-Consider an evening paper delivered twice. A TypeScript program picked a
-press, printed the paper, lost the receipt and tried again. Three questions
-about this incident lead to different designs.
+**Who is still using the press when the editor gets an answer?**
+The answer determines when the press may close, which failures can
+reach the editor and whether a retry is safe.
 
-| Question                                               | Where to look                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What does this program need in order to run?           | [Effect](https://effect.website/docs/v4/getting-started/the-effect-type) represents a lazy program as `Effect<Success, Error, Requirements>`. Its runtime interprets the description. [Scopes](https://effect.website/docs/v4/resource-management/scope) manage finalizers. |
-| What can a new process recover after a crash?          | [Restate](https://docs.restate.dev/foundations/key-concepts) journals durable operations. [Replay](https://docs.restate.dev/services/versioning) constrains which operations a handler can perform and in what order.                                                       |
-| What is still alive when this call gives me an answer? | Yeet tracks a local call, the work it owns, the value or failure that gets out and what happened while closing. The [press experiment](nightmare-press.md) makes the caller supply the publication key.                                                                     |
+Yeet is a library for structured control flow in TypeScript. JavaScript
+runs the program. A [generator driver](../src/generator.ts) resumes a
+successful step or unwinds a failure. A [scope](../src/scope.ts) joins
+children and readers before releasing the handles they borrow. Pass
+dependencies as ordinary arguments or capture them in a closure.
 
-These questions overlap. Effect also handles interruption. Restate also
-propagates failures. The choice for Yeet is **where to put the boundary**.
+## Follow the lifetime
 
-A Yeet program is ordinary executing JavaScript. Calling an async `either`
-starts work. An `OutcomePromise` lets multiple callers observe one operation.
-A thunk can start fresh work. A `Resource` is a lazy description because
-the owner has to be chosen later. Turning all four into one lazy program
-would erase distinctions the caller needs.
+Read the line that starts the work, then find the owner that waits for it.
 
-Yeet **has a runtime**. [Generator drivers](../src/generator.ts) decide
-whether to resume or unwind. [Scopes](../src/scope.ts) track children,
-readers, acquisitions and disposal. The [acquisition driver](../src/scope-resource.ts)
-also interprets a resource builder's small set of steps. In that limited sense Yeet
-handles effects. Its types track selected failures and results. An
-arbitrary call to `fetch`, a clock read or a write inside a generator has
-no entry in a general effect signature. Dependencies stay in parameters
-and closures.
+| Expression                              | When work starts       | Who waits for it                                                    |
+| --------------------------------------- | ---------------------- | ------------------------------------------------------------------- |
+| `const job = either(async function* …)` | At the call            | Callers can await or delegate the same outcome promise.             |
+| `const step = acquire(open, close)`     | At `yield* step`, once | The delegating scope joins opening and owns cleanup.                |
+| `const press = resource(open, close)`   | At each `yield* press` | The delegating scope. Use `.shared()` for one opening per owner.    |
+| `const step = spawn(watch)`             | At `yield* step`, once | The delegating scope. A child failure interrupts it.                |
+| `const job = editor.fork(print)`        | At the call            | The editor joins the child. Its caller can handle the exit locally. |
+| `await using file = open()`             | At the call to `open`  | The lexical block waits for disposal when it exits.                 |
+
+A fork separates **joining work** from **reading its result**.
+The editor always joins the printer. Reading the fork with `await`,
+`yield*` or `.join()` takes responsibility for the result. Until then,
+the editor keeps unread cleanup failures. An ordinary refusal stays
+local to the fork. [The busy wire](nightmare-press.md#when-the-wire-is-busy)
+shows why this distinction matters even after a child has finished.
+
+## Where the runtime ends
+
+Yeet tracks delegated failures. An arbitrary `fetch`, clock read or write
+in a generator has no entry in a general effect signature. For a model
+that also describes a program’s requirements, see [Effect](https://effect.website/docs/v4/getting-started/the-effect-type).
+For recovery across processes, see [Restate’s journal and replay rules](https://docs.restate.dev/services/versioning).
 
 Yeet's [scheduler](testing.md) explores choices exposed by a test. It
 runs the code again, including side effects. Keep durable operations at
@@ -162,9 +171,9 @@ If a child is still working, normal shutdown asks it to stop. Use
 
 ## Who should close the press?
 
-These probes run on Node and Bun in [native-ownership.test.ts](../src/native-ownership.test.ts).
-They deliberately include unsafe programs. The test names describe
-observations, including several we want to change.
+Use `await using` when the last reader finishes inside the block. When
+a child can outlive that block, let the scope close the press. The
+[lifetime tests](../src/native-ownership.test.ts) exercise both orders.
 
 ### Keep the handle inside a block
 
@@ -180,8 +189,8 @@ This is the first choice for a local read. Callers delegate
 and the caller receives a closed file. TypeScript accepts both. A delegated
 generator's lexical block ends before the outer generator resumes.
 
-Starting a child introduces a sharper distinction. We made the child
-read its ticket on cancellation after the parent failed.
+Starting a child introduces a sharper distinction. A child reads
+its ticket on cancellation after the parent fails.
 
 | Owner                                         | Observed order                          |
 | --------------------------------------------- | --------------------------------------- |
@@ -200,8 +209,7 @@ A local async disposer can call `stop.abort()` and await the spawned
 child's join. [Joulusauna](nightmare-joulusauna.md) uses this to fetch
 the last bather before the stove closes.
 
-We also tried a monitor that returns `left('lost')` after seeing the stop
-request. The [three programs](../src/native-ownership.test.ts) all wait
+Consider a monitor that returns `left('lost')` after a stop request. The [three programs](../src/native-ownership.test.ts) all wait
 for it. What happens immediately after the block differs.
 
 | How the monitor stops                                          | Next statement runs? | Outer result   |
@@ -237,17 +245,10 @@ acquisition callback. If it refuses to start after cancellation, the
 local stack still owns the handles. Moving before offering the stack
 would leave a gap if the receiver never called the factory.
 
-We observed local rollback on failure, reverse disposal on cancellation
-before transfer, and a live handle in the caller after transfer. This is
-a useful alternative to a resource builder for one-off assembly. Often
-two direct `acquire` calls are even simpler. Staging earns its keep
-when rollback should occur on leaving the helper block.
-
-In a local variant of [the ferry](nightmare-ferry.md), the bank helper
-adopted the connection into a temporary stack and delegated
-`acquire(() => stage.move())`. All 108 incidents reconciled on Node and
-Bun, including late opens. The helper needed an extra signal argument
-and a stack for one handle. The example keeps `acquire(open, release)`.
+Stage a group when partial assembly needs to roll back on leaving
+the helper. For a single handle, [the ferry](nightmare-ferry.md)
+can delegate `acquire(open, release)` directly. A connection that opens
+after cancellation still gets released.
 
 **What moves?** Disposal callbacks. A child monitor, its cancellation
 signal, the shared cache and the authority to stop the parent still
@@ -258,22 +259,21 @@ the value if forced. Yeet's explicit `{ release }` carries it into `Exit`.
 Keep `resource.first` for competition between live owners. Moving a stack
 alone cannot preserve a winner's monitor. See [the retained owner](../src/resource-first.ts)
 and the [tests for nested winners](../src/resource-first.test.ts).
-Do not add a public `move` method to Yeet on this evidence.
 
 ### Can a suspended generator be the resource?
 
 Yes, with a catch. An async generator can bind a file with `await using`,
 yield it once and stay suspended. A scope can acquire the generator as an
 async disposable. Closing the scope calls its return path and the file
-closes. This design still needs a first pull, an empty case, a rule for a
-second yield and a typed failure protocol.
+closes if the return completes. To keep the generator itself as a reader
+inside a description, use `resource(() => right(rows()))`. A directly
+returned generator is a builder.
 
 The [native async iterator disposer](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-asynciteratorprototype-asyncdispose)
-calls `return()` once. Our generator yielded again inside `finally`.
-After native disposal its ticket was **still open**. Another `return()`
-closed it. Awaiting a promise in `finally` is fine. Yielding another item
-is the boundary. Yeet's [unwind loop](../src/generator.ts) has a real job.
-Keep this experiment out of the API.
+calls `return()` once. If a `finally` block yields another item, the
+generator can remain suspended with its handle open. Awaiting a promise
+in `finally` is fine. Yeet’s [unwind loop](../src/generator.ts) keeps
+closing suspended frames until the generator finishes.
 
 ### Which failure survives?
 
@@ -293,34 +293,16 @@ exposes the return value. The throw replaces it. No runner can recover
 `offline` in this case. This is why the typed generator boundary rejects
 returned outcomes even when there is no visible cleanup in the body.
 
-## Restructuring order
+## Choosing a runner
 
-1. **Preserve an observed failure across every unwind.** Covered by the
-   [runtime](../src/unwind.test.ts), [stream](../src/stream.test.ts) and
-   [optimizer comparisons](../src/unplugin/transform.test.ts).
-2. **Make helpers safe to extract.** The [packed consumer](../fixtures/package/consumer.mts)
-   checks that sequential, scoped, worker, stream and resource generator
-   boundaries reject returned outcomes. Ordinary functions still return
-   `Either`. See [the extraction test](#the-extraction-test) for the limit.
-3. **Separate item consumers from step runners.** [One loop](../src/combinators.ts)
-   now pulls outcomes for both `firstOf` and `collect`. Generator functions
-   supply a lazy source and remain eligible for inline optimization.
-   [The extraction tests](../src/sequences.test.ts) show why `validate`
-   keeps its runner. A helper can delegate a check, receive a typed budget,
-   skip dependent work on failure and let the caller check the signature.
-   The yielded type carries every possible failure across that extraction.
-   A partition would lose the link between the budget and its use.
-   [Standard Schema](composition.md#parse-with-an-existing-schema) owns parsing.
-4. **Share the rules for opening and closing.** Use block ownership when
-   the handle stays local. A direct acquisition and a [description](../src/resource.ts)
-   both register cleanup with the owning scope before delivering a handle.
-   Both join work already started, even if opening it triggered cancellation.
-   The [driver](../src/scope-resource.ts) keeps each await in its caller's
-   frame. A single async loop for builders and one-off factories increased
-   allocation for ordinary calls. Parallel branches now skip the public
-   cursor entirely. Compare the [ownership tests](../src/acquisition.test.ts)
-   and [measurements](benchmarks.md#shared-acquisition-rules).
-5. **[Teach by execution boundary](surface.md).** A reader should be able to follow a
-   refusal from a helper through a stream, scope and trace. Put the
-   lifetime choice before the catalogue of methods. Keep the compiler
-   optional and test the packed consumer, including inferred types.
+Use [`either`](composition.md) for a sequence of fallible steps and
+[`scoped`](concurrency.md) when a lifetime spans those steps.
+For independent items, [`firstOf` and `collect`](reference.md) pull
+outcomes from a source. [`validate`](../src/sequences.test.ts) lets a
+helper delegate a check, use a successful value in a dependent step
+and skip that step on failure while the caller continues checking.
+[Standard Schema](composition.md#parse-with-an-existing-schema) owns parsing.
+
+The [public surface](surface.md) explains why these choices are separate.
+The [packed consumer](../fixtures/package/consumer.mts) checks the inferred
+types a caller actually receives.

@@ -77,6 +77,19 @@ const repairedFunction = repairedSales.slice(
 )
 
 const examples = {
+  eveningEdition: `
+${readme('async function evening(')}
+assert.deepEqual(report, y.right({ runs: 2 }))
+const orders: string[][] = []
+const audit = await checkSchedules(evening, ({ copies, result }, replay) => {
+  orders.push(replay.decisions.map(d => d.selected))
+  assert.equal(copies, 1)
+  assert.deepEqual(result, y.left(y.suppressed({ _tag: 'Busy' }, [y.rejected({ _tag: 'Jam' })])))
+  return y.right(undefined)
+})
+assert.deepEqual(audit, y.right({ runs: 2 }))
+assert.deepEqual(orders, [['flush#1','wire#1'], ['wire#1','flush#1']])
+`,
   ticketRace: `
 ${ticketExample}
 ${readme('const passing = failure.contrast')}

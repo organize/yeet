@@ -93,7 +93,7 @@ of the failure path. For shipped changes see the [release notes](https://github.
 
 ### Cohesion
 
-[Experiments and restructuring order](architecture.md#restructuring-order)
+[Choosing a runner](architecture.md#choosing-a-runner)
 
 Try removing a step,
 using a language feature or improving inference before adding an operation.

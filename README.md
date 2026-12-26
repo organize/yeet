@@ -14,109 +14,75 @@ ESM · TypeScript declarations · zero runtime dependencies · Node 26+ or Bun 1
 
 [What's new in 0.14](docs/releases/v0.14.0.md) · [Migrating from 0.13](docs/releases/v0.14.0.md#moving-from-013)
 
-These docs follow `main`. See the [matching tag](https://github.com/organize/yeet/tags)
-for an installed release.
+These docs follow `main`. See the [release notes](docs/releases) for earlier versions.
 
-## Two desks sold ticket number one
+## Stop the Presses
 
-One visitor wants her umbrella back. The other insists he checked a grand
-piano. Both have a receipt for ticket **1**.
+The evening paper is already in the tray. The wire service says `Busy`.
+The press jams while flushing. Should the editor try again?
 
-The museum has two desks and one roll of tickets. Each desk reads the next
-number, waits for its printer, then advances the roll. Can you make both
-desks print the same number?
+The editor starts the press and waits for the wire. A refusal ends the
+attempt before the editor reads the printer’s result. Does it matter
+which piece of bad news arrives first?
 
-Save this as `tickets.mts`. Each `gate` gives the test control over when
-a desk can continue. `forkAll` starts the two desks and returns their
-tickets by name, regardless of who finished first.
+Each `gate` pauses one operation so the test can try both orders.
+Save this as `press.mts` and run `node press.mts` or `bun press.mts`.
 
 ```ts
-import { ensure, right, scoped } from '@big-time/yeet'
+import { acquire, ensure, left, retry } from '@big-time/yeet'
 import { checkSchedules, type Controls } from '@big-time/yeet/testing'
 
-function sales({ gate, signal }: Controls) {
-  let next = 1
-  const desk = (name: string) => async () => {
-    await gate(`reserve ${name}`)
-    const ticket = next
-    await gate(`print ${name}`)
-    next++
-    return right(ticket)
+async function evening({ signal, gate }: Controls) {
+  let copies = 0
+
+  async function* print() {
+    const press = yield* acquire(() => ({ print: () => ++copies }), {
+      async release() {
+        await gate('flush')
+        return left({ _tag: 'Jam' })
+      },
+    })
+    return press.print()
   }
 
-  return scoped(signal, async function* (s) {
-    return yield* s.forkAll({ east: desk('east'), west: desk('west') })
-  })
+  const result = await retry(
+    { signal, attempts: 2, on: ['Busy'] },
+    async function* (office) {
+      const edition = office.fork(print)
+      await gate('wire')
+      if (copies === 1) return yield* left({ _tag: 'Busy' })
+      return yield* edition
+    },
+  )
+  return { copies, result }
 }
 
-const report = await checkSchedules(
-  sales,
-  (result) => {
-    if (result._tag === 'Left') return result
-    const { east, west } = result.value
-    return ensure(east !== west, () => ({ _tag: 'Duplicate', ticket: east }))
-  },
-  { maxContrasts: 8 },
+const report = await checkSchedules(evening, ({ copies }) =>
+  ensure(copies === 1, () => ({ _tag: 'Reprinted', copies })),
 )
-
-if (report._tag === 'Right') console.log(report.value.runs, 'orders passed')
-else if (report.error._tag === 'Violation') console.log(report.error.error)
-else console.log(report.error)
+console.log(JSON.stringify(report))
+// {"_tag":"Right","value":{"runs":2}}
 ```
 
-Run `node tickets.mts` or `bun tickets.mts`. Both sales succeeded.
-**The check failed.** It reports `{ _tag: 'Duplicate', ticket: 1 }`.
+The test passes twice. **The print job fails both times.**
 
-### What changed between a good sale and a bad one?
+| First gate to open | What the editor gets         | Copies |
+| ------------------ | ---------------------------- | -----: |
+| `wire`             | `Busy` with the jam attached |      1 |
+| `flush`            | `Busy` with the jam attached |      1 |
 
-`maxContrasts: 8` gives Yeet up to eight extra runs to find a passing
-order close to the failure. Append this to replay both with tracing on.
+`office.fork(print)` starts immediately. Each attempt waits for its printer.
+Until the editor reads the result, the attempt keeps the printer’s cleanup
+failure, even if the child has already closed.
+That makes the result `Suppressed(Busy, [Rejected(Jam)])`. The retry
+policy only retries a plain `Busy`.
 
-```ts
-import { formatTrace } from '@big-time/yeet/diagnostics'
-import { schedule } from '@big-time/yeet/testing'
+A lost receipt is a different problem. The wire may have published the
+paper even when the press closed cleanly. [Run the full story](docs/nightmare-press.md)
+to see why the edition needs its own idempotency key.
 
-if (report._tag === 'Left' && report.error._tag === 'Violation') {
-  const failure = report.error
-  const passing = failure.contrast?.passing
-  if (passing) {
-    const a = await schedule(sales, { replay: failure, trace: true })
-    const b = await schedule(sales, { replay: passing, trace: true })
-    if (a._tag === 'Right' && b._tag === 'Right')
-      console.log(formatTrace(a.value, b.value))
-  }
-}
-```
-
-The two timelines first differ here. The minus line is the duplicate
-sale and the plus line is the passing run.
-
-```diff
-- choose reserve west#1 from [print east#1, reserve west#1]
-+ choose print east#1 from [print east#1, reserve west#1]
-```
-
-East has read 1. If West reads now, it gets 1 too. If East prints first,
-West gets 2. Why should the printer decide when a number is taken?
-
-### Repair the race
-
-Reserve the number before waiting for the printer.
-
-```diff
--    const ticket = next
-+    const ticket = next++
-     await gate(`print ${name}`)
--    next++
-```
-
-Run the file again. Yeet reports **`6 orders passed`**. Those are all the ways to
-interleave four gates while each desk reserves before it prints.
-The test controls the boundaries you give it. Real printers, network
-traffic and arbitrary JavaScript scheduling remain outside the model.
-
-[Replay the original failure against the repair](docs/nightmare-museum.md) ·
-[Explore timers, cancellation and dependency failures](docs/testing.md)
+New to generators? [Start with one claim](#quick-start). Curious how
+Yeet found both orders? [Reproduce a ticket race](#two-desks-sold-ticket-number-one).
 
 ## Quick start
 
@@ -336,6 +302,112 @@ The workers stay exactly as they were. The caller now handles `AllFailed`
 with a failure for each replica in input order. Each batch acquires once.
 Use [`.shared()`](docs/concurrency.md#share-dependencies-across-parallel-acquisitions)
 when separate builders need to acquire the same description independently.
+
+</details>
+
+## Two desks sold ticket number one
+
+One visitor wants her umbrella back. The other insists he checked a grand
+piano. Both have a receipt for ticket **1**.
+
+The museum has two desks and one roll of tickets. Each desk reads the next
+number, waits for its printer, then advances the roll. Can you make both
+desks print the same number?
+
+<details>
+<summary>Find the race, compare two traces and repair it</summary>
+
+Save this as `tickets.mts`. Each `gate` gives the test control over when
+a desk can continue. `forkAll` starts the two desks and returns their
+tickets by name, regardless of who finished first.
+
+```ts
+import { ensure, right, scoped } from '@big-time/yeet'
+import { checkSchedules, type Controls } from '@big-time/yeet/testing'
+
+function sales({ gate, signal }: Controls) {
+  let next = 1
+  const desk = (name: string) => async () => {
+    await gate(`reserve ${name}`)
+    const ticket = next
+    await gate(`print ${name}`)
+    next++
+    return right(ticket)
+  }
+
+  return scoped(signal, async function* (s) {
+    return yield* s.forkAll({ east: desk('east'), west: desk('west') })
+  })
+}
+
+const report = await checkSchedules(
+  sales,
+  (result) => {
+    if (result._tag === 'Left') return result
+    const { east, west } = result.value
+    return ensure(east !== west, () => ({ _tag: 'Duplicate', ticket: east }))
+  },
+  { maxContrasts: 8 },
+)
+
+if (report._tag === 'Right') console.log(report.value.runs, 'orders passed')
+else if (report.error._tag === 'Violation') console.log(report.error.error)
+else console.log(report.error)
+```
+
+Run `node tickets.mts` or `bun tickets.mts`. Both sales succeeded.
+**The check failed.** It reports `{ _tag: 'Duplicate', ticket: 1 }`.
+
+### What changed between a good sale and a bad one?
+
+`maxContrasts: 8` gives Yeet up to eight extra runs to find a passing
+order close to the failure. Append this to replay both with tracing on.
+
+```ts
+import { formatTrace } from '@big-time/yeet/diagnostics'
+import { schedule } from '@big-time/yeet/testing'
+
+if (report._tag === 'Left' && report.error._tag === 'Violation') {
+  const failure = report.error
+  const passing = failure.contrast?.passing
+  if (passing) {
+    const a = await schedule(sales, { replay: failure, trace: true })
+    const b = await schedule(sales, { replay: passing, trace: true })
+    if (a._tag === 'Right' && b._tag === 'Right')
+      console.log(formatTrace(a.value, b.value))
+  }
+}
+```
+
+The two timelines first differ here. The minus line is the duplicate
+sale and the plus line is the passing run.
+
+```diff
+- choose reserve west#1 from [print east#1, reserve west#1]
++ choose print east#1 from [print east#1, reserve west#1]
+```
+
+East has read 1. If West reads now, it gets 1 too. If East prints first,
+West gets 2. Why should the printer decide when a number is taken?
+
+### Repair the race
+
+Reserve the number before waiting for the printer.
+
+```diff
+-    const ticket = next
++    const ticket = next++
+     await gate(`print ${name}`)
+-    next++
+```
+
+Run the file again. Yeet reports **`6 orders passed`**. Those are all the ways to
+interleave four gates while each desk reserves before it prints.
+The test controls the boundaries you give it. Real printers, network
+traffic and arbitrary JavaScript scheduling remain outside the model.
+
+[Replay the original failure against the repair](docs/nightmare-museum.md) ·
+[Explore timers, cancellation and dependency failures](docs/testing.md)
 
 </details>
 
