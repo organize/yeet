@@ -434,3 +434,106 @@ it('preserves ordinary and forwarded annotations through the same generic batch'
   >()
   expect(forwarded(left('Busy'))).toEqual(plain(left('Busy')))
 })
+it('keeps a failed release through an exhausted fallback under retry', async () => {
+  for (const path of ['direct', 'fallback', 'ordinary']) {
+    let writes = 0
+    const result = await retry(
+      { attempts: 2, on: ['Busy'] },
+      async function* (s) {
+        const exit = await s
+          .fork(async function* () {
+            yield* acquire(() => 1, {
+              release: () =>
+                path === 'ordinary' ? right(undefined) : left(flush),
+            })
+            writes++
+            if (path === 'ordinary') return yield* left(flush)
+            return 42
+          })
+          .join()
+        return yield* all([
+          left(busy),
+          path === 'direct' ? exit : firstOf([exit]),
+        ])
+      },
+    )
+    expect(writes, path).toBe(path === 'ordinary' ? 2 : 1)
+    expect(result, path).toEqual(
+      path === 'ordinary'
+        ? left(busy)
+        : left(suppressed(busy, [rejected(flush)])),
+    )
+  }
+})
+
+it('closes at the first win and reports earlier cleanup instead of resuming the caller', async () => {
+  const events: string[] = []
+  const result = await scoped(async function* (s) {
+    const exit = await s.fork(sale).join()
+    const value = yield* firstOf(function* () {
+      try {
+        yield left('miss')
+        yield exit
+        yield right(7)
+        events.push('extra lookup')
+      } finally {
+        events.push('closed')
+      }
+    })
+    events.push('continued')
+    return value
+  })
+  expect(events).toEqual(['closed'])
+  expect(result).toEqual(left(rejected(busy)))
+  expect(firstOf([left(busy), right(7)])).toEqual(right(7))
+  expect(firstOf([left(rejected(busy)), right(7)])).toEqual(right(7))
+})
+
+it('keeps ordered errors and transfers each observed release once through nested searches', async () => {
+  const released = await scoped(sale)
+  const explicit = left(suppressed('miss', [flush]))
+  const failed = firstOf([released, explicit, released])
+  expect(failed).toEqual(
+    left({ _tag: 'AllFailed', errors: [busy, explicit.error, busy] }),
+  )
+  const found = firstOf([failed, right(7)])
+  expect(found).toEqual(left(suppressed(rejected(busy), [rejected(flush)])))
+  expect(all([left('offline'), found])).toEqual(
+    left(suppressed('offline', [rejected(busy), rejected(flush)])),
+  )
+  expect(firstOf([explicit, right(7)])).toEqual(left(rejected(flush)))
+  expect(firstOf([right(7), released])).toEqual(right(7))
+})
+
+it('retains a failed release even when closing the winning iterator throws', async () => {
+  const exit = await scoped(sale)
+  const cause = new Error('close')
+  const failed = firstOf(function* () {
+    try {
+      yield exit
+      yield right(7)
+    } finally {
+      // oxlint-disable-next-line no-unsafe-finally -- exercise close failure
+      throw cause
+    }
+  })
+  expect(failed).toEqual(
+    left({ _tag: 'AllFailed', errors: [busy, rejected(cause)] }),
+  )
+  expect(all([left(flush), failed])).toEqual(
+    left(suppressed(flush, [rejected(busy)])),
+  )
+})
+
+it('distinguishes plain and cleanup-bearing fallback inputs', () => {
+  function search<T extends Outcome<'Busy', number>>(input: T) {
+    return firstOf([input])
+  }
+  type Failed = AllFailed<('Busy' | Rejected)[]>
+  expectTypeOf(search<Either<'Busy', number>>).returns.toEqualTypeOf<
+    Either<Failed, number>
+  >()
+  expectTypeOf(search<Outcome<'Busy', number>>).returns.toEqualTypeOf<
+    Outcome<Failed | Rejected | Suppressed<Rejected, Rejected>, number>
+  >()
+})

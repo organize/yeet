@@ -292,6 +292,8 @@ for concurrent tuple inputs,
 `collect(array)` to partition independent jobs including promises and thunks.
 `firstOf` and `collect` accept synchronous iterables of outcomes and factories for them.
 `firstOf(stores.values().map(read))` stops on the first success or reports AllFailed.
+A win after a failed release reports Rejected (with further failures in Suppressed).
+An exhausted search preserves failed releases on its ordered AllFailed outcome.
 `validate` resumes failed domain checks and accumulates errors in ChecksFailed.errors.
 Use `suppressed(error, failures)` only when manually constructing the scoped
 cleanup-failure shape yeet normally creates for you.

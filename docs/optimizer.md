@@ -126,7 +126,10 @@ The following patterns qualify for lowering, with async cases requiring the opt-
   integers use the same stream parser in both execution paths.
 - statically primitive final returns without a redundant outcome check
 - direct `yield* check(someEither())` steps in `validate`
-- direct `yield someEither` attempts in inline `firstOf` and `collect` generators
+- direct `yield someEither` statements in inline `collect` generators
+- inline `firstOf` searches yielding fresh `right(...)` or `left(...)` with a
+  statically plain failure payload, including conditional choices between them.
+  Forwarded outcomes stay on the runtime so a failed release survives fallback.
 
 Ordinary [iterable sources](composition.md#ordered-fallback-with-firstof)
 need no generator transformation. Passing one to `firstOf` or `collect`
@@ -185,6 +188,7 @@ and show `message` to the developer. Import `YeetBailout` from
 | `frame`, `finally`                  | Generator state or control flow that must be preserved            |
 | `delegation`, `operand`, `position` | How and where the step is delegated                               |
 | `check`, `statement`                | Validation checks or standalone yields in `firstOf` and `collect` |
+| `cleanup`                           | A `firstOf` candidate may carry release failures                  |
 | `handlers`                          | Recovery map keys and handler expressions                         |
 
 Unrelated functions, shadowed imports and runtime-only APIs such as `scoped`

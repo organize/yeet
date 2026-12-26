@@ -56,9 +56,6 @@ const BENCH_SOURCE = `
   const FAIL_AGES = [-1, 151]
   const PASS_NAMES = ["Axel", "Bea"]
   const FAIL_NAMES = ["", "x".repeat(101)]
-  const CACHE_ERRORS = ["CacheMissA", "CacheMissB"]
-  const DB_ERRORS = ["DbErrorA", "DbErrorB"]
-  const API_ERRORS = ["ApiErrorA", "ApiErrorB"]
   const API_VALUES = ["from-api-a", "from-api-b"]
   const MIXED_10_A = Array.from({ length: 10 }, (_, index) =>
     index % 2 === 0 ? right(index) : left("err-a-" + index),
@@ -221,17 +218,17 @@ const BENCH_SOURCE = `
 
   export function firstOfThirdSucceeds(index) {
     return firstOf(function* () {
-      yield left(CACHE_ERRORS[bit(index)])
-      yield left(DB_ERRORS[bit(index)])
+      yield left(bit(index) ? "CacheMissB" : "CacheMissA")
+      yield left(bit(index) ? "DbErrorB" : "DbErrorA")
       yield right(API_VALUES[bit(index)])
     })
   }
 
   export function firstOfAllFail(index) {
     return firstOf(function* () {
-      yield left(CACHE_ERRORS[bit(index)])
-      yield left(DB_ERRORS[bit(index)])
-      yield left(API_ERRORS[bit(index)])
+      yield left(bit(index) ? "CacheMissB" : "CacheMissA")
+      yield left(bit(index) ? "DbErrorB" : "DbErrorA")
+      yield left(bit(index) ? "ApiErrorB" : "ApiErrorA")
     })
   }
 

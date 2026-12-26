@@ -145,7 +145,7 @@ Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
 
 | API                                                                | Description                                                         |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| [`firstOf(source)`](composition.md#ordered-fallback-with-firstof)  | Take the first success or return `AllFailed` with ordered errors    |
+| [`firstOf(source)`](composition.md#ordered-fallback-with-firstof)  | Stop at the first success, retaining earlier failed releases        |
 | [`collect(source)`](composition.md#partition-a-batch-with-collect) | Partition all outcomes into `{ errors, values }` in encounter order |
 
 Pass a synchronous iterable of outcomes or a zero-argument factory for one.
@@ -154,7 +154,9 @@ returns void. A lone `Either` is a step. Put it in an array to publish it.
 
 `firstOf` closes the iterator on a win. If its `return()` suspends during
 cleanup, Yeet keeps closing that iterator and ignores cleanup yields.
-A close that throws fails the search. Both helpers append defects to
+A failed release seen before a win escapes as `Rejected`, with additional
+failures in `Suppressed`. On exhaustion, `AllFailed` keeps errors in order
+and forwards release failures. A close that throws fails the search. Both helpers append defects to
 previous errors. A producer defect ends iteration. To capture a throw
 during setup, pass the factory itself.
 

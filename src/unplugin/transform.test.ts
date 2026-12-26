@@ -2223,20 +2223,45 @@ either(function* () { return 1 })`
     )
   })
 
+  it('keeps fallback on the runtime when a candidate can carry cleanup', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import { scoped, acquire, all, suppressed } from ${JSON.stringify(YEET_SOURCE)}
+      export async function run() {
+        const exit = await scoped(async function* () {
+          yield* acquire(() => 1, { release: () => left('jam') })
+        })
+        const win = either(function* () { return 7 })
+        return [
+          firstOf(function* () { yield exit; yield win }),
+          firstOf(function* () { yield left(suppressed('miss', ['jam'])); yield right(7) }),
+          all([left('busy'), firstOf(function* () { yield exit })])
+        ]
+      }
+    `)
+    expect(code.match(/firstOf\(function\*/g)).toHaveLength(3)
+    expect(optimized).toEqual(runtime)
+    const jam = { _tag: 'Rejected', cause: 'jam' }
+    expect(optimized).toMatchObject([
+      { _tag: 'Left', error: jam },
+      { _tag: 'Left', error: jam },
+      {
+        _tag: 'Left',
+        error: { _tag: 'Suppressed', error: 'busy', suppressed: [jam] },
+      },
+    ])
+  })
+
   it('matches runtime behavior for firstOf success and all-failed paths', async () => {
     const body = `
-      function attempt(label, ok, events) {
-        events.push('attempt:' + label)
-        return ok ? right(label) : left(label + ':failed')
-      }
-
       export function run(dbWorks) {
         const events = []
         const result = firstOf(function* () {
-          yield attempt('cache', false, events)
+          events.push('attempt:cache')
+          yield left('cache:failed')
 
           try {
-            yield attempt('db', dbWorks, events)
+            events.push('attempt:db')
+            yield dbWorks ? right('db') : left('db:failed')
           } finally {
             events.push('finally')
           }

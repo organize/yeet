@@ -460,6 +460,8 @@ const result = validate(function* (check) {
 Pulls a synchronous iterable of outcomes or a factory for one until the first `Right`. If all fail, returns
 `Left<AllFailed<E[]>>` with every error. Use `signal.forkFirst` when the attempts should run
 concurrently under a scope. An empty firstOf returns AllFailed with empty errors. Only yield candidates, never return a default value.
+A win after a failed release reports Rejected (with further failures in Suppressed).
+An exhausted search preserves failed releases on its ordered AllFailed outcome.
 
 ```ts
 const sources = [getUserFromCache, getUserFromReplica, getUserFromPrimary]

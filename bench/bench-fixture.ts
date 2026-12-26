@@ -44,7 +44,15 @@ export async function importBenchPair<T extends Fixture>(
       ) {
         const binding = path.scope.getBinding(path.node.local.name)
         assert.equal(
-          binding?.referencePaths.length,
+          binding?.referencePaths.filter((ref) => {
+            // Lowered async bodies use either._async to decorate the promise.
+            const member = ref.parentPath
+            return !(
+              imported.name === 'either' &&
+              member.isMemberExpression({ computed: false }) &&
+              member.get('property').isIdentifier({ name: '_async' })
+            )
+          }).length,
           0,
           `${name} still calls ${imported.name}`,
         )

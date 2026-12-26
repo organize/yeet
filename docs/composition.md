@@ -498,6 +498,34 @@ pass the array directly.
 
 On exhaustion, `AllFailed.errors` holds the failures in lookup order. An
 empty source gives an empty list. A `Right(undefined)` is a win.
+
+A fallback can replace a missing value. It cannot undo a failed release.
+Here the writer produces a receipt, then closing the press fails with `Jam`.
+
+```ts
+import { acquire, all, firstOf, left, right, scoped } from '@big-time/yeet'
+
+const receipt = await scoped(async function* () {
+  yield* acquire(() => 'press', { release: () => left('Jam') })
+  return 42
+})
+const cached = right(7)
+const miss = firstOf([left('Jam'), cached]) // Right(7)
+const jam = firstOf([receipt, cached]) // Left(Rejected('Jam'))
+
+const exhausted = firstOf([receipt]) // Left(AllFailed(['Jam']))
+const batch = all([left('Busy'), exhausted])
+// Left(Suppressed('Busy', [Rejected('Jam')]))
+```
+
+Only candidates pulled through the first success count. The search closes
+the iterator at that point. One earlier failed release escapes as `Rejected`.
+With several, the first leads and the others follow in `Suppressed`.
+An exhausted search keeps release information on the live `AllFailed`
+outcome so an enclosing `all` can preserve it under retry.
+Use [`recover`](#recover-selected-tags) on the original outcome to handle
+a tagged domain failure explicitly.
+
 [`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 
 ## Partition a batch with `collect`

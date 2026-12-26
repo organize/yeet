@@ -20,6 +20,7 @@ const reasons = {
   position:
     'This yield position requires the runtime. Check evaluation order before moving it to a separate initializer.',
   check: 'Use check only as a direct yield* check(outcome) step.',
+  cleanup: 'A fallback candidate may carry release failures.',
   statement: 'Use a standalone yield outcome statement inside a block.',
   handlers:
     'Use an inline object with distinct, non-reserved literal keys and arrow handlers.',
@@ -424,11 +425,16 @@ function lowerCombinatorCall(
       break
     }
     case 'firstOf':
-    case 'collect':
-      if (!isSafeYieldStatementGenerator(fn, false)) return 'statement'
+    case 'collect': {
+      const reason = analyzeCandidates(
+        fn,
+        name === 'firstOf' ? source : undefined,
+      )
+      if (reason) return reason
       if (name === 'firstOf')
         lowerFirstOfCall(callPath, fn, program, source, state)
       else lowerCollectCall(callPath, fn)
+    }
   }
   return undefined
 }
@@ -884,31 +890,51 @@ function isSafeValidateGenerator(
   return safe
 }
 
-function isSafeYieldStatementGenerator(
-  fnPath: NodePath<t.FunctionExpression>,
-  delegate: boolean,
-): boolean {
-  let safe = true
+// Lowered searches only retain payloads. An existing Left may carry
+// cleanup by identity, and even a fresh one may wrap Suppressed.
+function plainCandidate(path: NodePath<t.Expression>, source: string): boolean {
+  const expression = skipTransparentExpressionPath(path)
+  if (expression.isConditionalExpression())
+    return (
+      plainCandidate(expression.get('consequent'), source) &&
+      plainCandidate(expression.get('alternate'), source)
+    )
+  if (!expression.isCallExpression()) return false
+  const callee = expression.get('callee')
+  if (!callee.isIdentifier()) return false
+  const name = getImportedName(callee, source)
+  if (name === 'right') return true
+  const payload = expression.node.arguments[0]
+  return (
+    name === 'left' &&
+    t.isExpression(payload) &&
+    isDefinitelyPlainValue(payload)
+  )
+}
 
+function analyzeCandidates(
+  fnPath: NodePath<t.FunctionExpression>,
+  searchSource?: string,
+): Reason | undefined {
+  let reason: Reason | undefined
   fnPath.traverse({
     Function(path: NodePath<t.Function>) {
       if (path !== fnPath) path.skip()
     },
     YieldExpression(path: NodePath<t.YieldExpression>) {
-      const argument = path.node.argument
+      const argument = path.get('argument')
       if (
-        path.node.delegate !== delegate ||
-        argument === null ||
-        argument === undefined ||
+        path.node.delegate ||
+        !argument.isExpression() ||
         !isDirectYieldExpressionStatement(path)
-      ) {
-        safe = false
-        path.stop()
-      }
+      )
+        reason = 'statement'
+      else if (searchSource && !plainCandidate(argument, searchSource))
+        reason = 'cleanup'
+      if (reason) path.stop()
     },
   })
-
-  return safe
+  return reason
 }
 
 function isValidateYield(

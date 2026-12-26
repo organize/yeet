@@ -1,5 +1,6 @@
 import {
   all,
+  firstOf,
   either,
   type Either,
   type Outcome,
@@ -52,3 +53,7 @@ export function relay<E, A>(input: Outcome<E, A>) {
 }
 
 export const forwardedBatch = all([decline(), edition])
+
+export function fallback<T extends Outcome<unknown, unknown>>(input: T) {
+  return firstOf([input])
+}

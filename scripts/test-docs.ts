@@ -468,6 +468,13 @@ assert.deepEqual(policy,findPolicy(id))
 // @ts-expect-error firstOf only accepts yielded candidates
 if (false) firstOf(function*(){return {allowed:true}})
 `,
+  fallbackRelease: `
+${compose('const cached = right(7)')}
+assert.deepEqual(miss, right(7))
+assert.deepEqual(jam, left(y.rejected('Jam')))
+assert.deepEqual(exhausted, left({_tag:'AllFailed', errors:['Jam']}))
+assert.deepEqual(batch, left(y.suppressed('Busy', [y.rejected('Jam')])))
+`,
   batchOrigin: `
 import type { Either } from '@big-time/yeet'
 ${checked(compose('const plain = all([check'), 'Plain', 'typeof plain')}

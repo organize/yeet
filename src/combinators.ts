@@ -28,7 +28,12 @@ import {
   type NamedMember,
 } from './named-inputs.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
-import { cleanupFailuresFromOutcome, withSuppressed } from './scope-cleanup.ts'
+import {
+  cleanupFailuresFromOutcome,
+  leftFromCleanupFailures,
+  recordReleaseOutcome,
+  withSuppressed,
+} from './scope-cleanup.ts'
 
 export { either } from './flow.ts'
 export { scoped } from './scope.ts'
@@ -44,7 +49,7 @@ type Outcomes<T> = SyncSequence<T, void> | (() => SyncSequence<T, void>)
 function scan<E, A>(
   source: Outcomes<Outcome<E, A>>,
   errors: (E | Rejected)[],
-  values?: A[],
+  destination: A[] | ((failure: Left<E>) => void),
 ): Right<A> | undefined {
   try {
     const items = typeof source === 'function' ? source() : source
@@ -57,10 +62,11 @@ function scan<E, A>(
         const outcome = step.value
         if (outcome._tag === 'Left') {
           errors.push(outcome.error)
+          if (typeof destination === 'function') destination(outcome)
           continue
         }
-        if (values) {
-          values.push(outcome.value)
+        if (typeof destination !== 'function') {
+          destination.push(outcome.value)
           continue
         }
         winner = right(outcome.value)
@@ -79,9 +85,23 @@ function scan<E, A>(
   }
 }
 
+// A fresh Left may still contain an explicit Suppressed envelope, even
+// when its payload has been widened to an object or unknown.
+type PossibleCleanup<T, E = InferE<T>> =
+  | Exclude<T, Either<unknown, unknown>>
+  | (unknown extends E ? unknown : E extends object ? E & Suppressed : never)
+
+type SearchResult<T, E = AllFailed<(InferE<T> | Rejected)[]>> = [
+  PossibleCleanup<T>,
+] extends [never]
+  ? Either<E, InferA<T>>
+  : Outcome<E | Rejected | Suppressed<Rejected, Rejected>, InferA<T>>
+
 /**
  * Pull synchronous outcomes until the first Right. Exhaustion produces
  * AllFailed with errors in encounter order. An empty source has no errors.
+ * A win ends the search, but earlier failed releases still escape as
+ * Rejected failures. Exhaustion keeps their provenance on AllFailed.
  * Use a lazy iterator when later lookups should only run on a miss.
  *
  * @param source - Iterable of outcomes or generator factory.
@@ -96,9 +116,28 @@ function scan<E, A>(
  */
 export function firstOf<Eff extends Outcome<any, any>>(
   source: Outcomes<Eff>,
-): Either<AllFailed<(InferE<Eff> | Rejected)[]>, InferA<Eff>> {
-  const errors: (InferE<Eff> | Rejected)[] = []
-  return scan(source, errors) ?? left({ _tag: 'AllFailed', errors })
+): SearchResult<Eff>
+export function firstOf(
+  source: Outcomes<Outcome<unknown, unknown>>,
+): Outcome<unknown, unknown> {
+  const errors: unknown[] = []
+  let seen: Set<Left<unknown>> | undefined
+  let cleanup: Rejected[] | undefined
+  const winner = scan(source, errors, (failure) => {
+    if (seen?.has(failure)) return
+    const releases = cleanupFailuresFromOutcome(failure, 'batch')
+    if (!releases.length) return
+    // Repeated candidates keep their slots in AllFailed but owe one release.
+    ;(seen ??= new Set()).add(failure)
+    cleanup ??= []
+    for (const release of releases) cleanup.push(release)
+  })
+  if (winner && !cleanup) return winner
+  const failure = winner
+    ? leftFromCleanupFailures(cleanup!)!
+    : left({ _tag: 'AllFailed', errors })
+  if (cleanup) recordReleaseOutcome(failure, cleanup)
+  return failure
 }
 
 /**
@@ -197,12 +236,6 @@ type LaterInput<T> = T extends readonly [unknown, ...infer Rest]
 
 type BatchMember<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
 type BatchCleanup<T> = CleanupOf<AwaitedAllInput<BatchMember<T>>>
-
-// A fresh Left may still contain an explicit Suppressed envelope, even
-// when its payload has been widened to an object or unknown.
-type PossibleCleanup<T, E = InferE<T>> =
-  | CleanupOf<T>
-  | (unknown extends E ? unknown : E extends object ? E & Suppressed : never)
 
 type BatchError<T, E = AllError<BatchMember<T>>> =
   | E

@@ -620,6 +620,32 @@ assert(
     ChecksFailed: ({ errors }) => errors[0]?._tag === 'Missing',
   }),
 )
+const exhausted = library.fallback(library.edition)
+const ordinarySearch = library.fallback(checkOnly())
+export type SearchContracts = [
+  Check<
+    Same<
+      typeof ordinarySearch,
+      Either<
+        import('@big-time/yeet').AllFailed<('Offline' | Rejected)[]>,
+        number
+      >
+    >
+  >,
+  Check<
+    Same<
+      typeof exhausted,
+      Outcome<
+        | import('@big-time/yeet').AllFailed<(InferE<Edition> | Rejected)[]>
+        | Rejected
+        | import('@big-time/yeet').Suppressed<Rejected, Rejected>,
+        1
+      >
+    >
+  >,
+]
+const retained = all([wireFailure, exhausted])
+assert(isLeft(retained) && retained.error._tag === 'Suppressed')
 const choices = firstOf(new Set([left('unavailable')]))
 const outcomes: Iterable<Either<'Missing', number>> = [
   left('Missing'),
