@@ -11,9 +11,7 @@ import type { Resource } from './resource.ts'
 import type { Selected, SelectSource } from './select.ts'
 
 import {
-  type CleanupOf,
-  type Forwarded,
-  type Outcome,
+  type Either,
   type InferE,
   type InferA,
   type Left,
@@ -57,7 +55,7 @@ export const rejected = <const Cause>(cause: Cause): Rejected<Cause> => ({
 })
 
 /** Wrap a thrown value in the failure branch used by the runners. */
-export const toRejectedLeft = (cause: unknown): Left<Rejected, never> =>
+export const toRejectedLeft = (cause: unknown): Left<Rejected> =>
   left(rejected(cause))
 
 /** Call the error factory and wrap its result in `Left`. If the factory
@@ -65,7 +63,7 @@ export const toRejectedLeft = (cause: unknown): Left<Rejected, never> =>
 export function failureFrom<E, Args extends unknown[]>(
   factory: (...args: Args) => E,
   ...args: Args
-): Left<E | Rejected, never> {
+): Left<E | Rejected> {
   try {
     return left(factory(...args))
   } catch (cause) {
@@ -74,41 +72,116 @@ export function failureFrom<E, Args extends unknown[]>(
 }
 
 /**
- * A primary failure accompanied by failures from teardown.
+ * One failed cleanup operation. Two releases can return the same cause.
+ * Each gets its own incident so that a join can distinguish them from
+ * two references to the same failure.
  *
- * Inspect `error` to decide why the operation stopped. Report each entry
- * in `suppressed` to account for failures while closing resources or
- * joining children. The order can differ from wall-clock order.
+ * @typeParam C - Error returned by a release or a captured {@link Rejected}.
  */
-export type Suppressed<out Error = unknown, out SuppressedError = unknown> = {
+export type Incident<C> = {
+  /** The error reported by this particular release. */
+  readonly cause: C
+}
+
+/**
+ * One or more cleanup incidents in reporting order.
+ *
+ * @typeParam C - Union of the causes in the list.
+ */
+export type Incidents<C> = readonly [Incident<C>, ...Incident<C>[]]
+
+/**
+ * Cleanup failed after the operation succeeded. Retrying the operation
+ * could repeat a write that already took effect.
+ *
+ * @typeParam C - Causes reported by the failed releases.
+ * @see {@link cleanupFailed} to construct a report.
+ */
+export type CleanupFailed<C = unknown> = {
+  readonly _tag: 'CleanupFailed'
+  /** Every failed release, including the first. */
+  readonly failures: Incidents<C>
+}
+
+/**
+ * The operation failed and cleanup failed as well. Inspect `error` for
+ * the original failure and `suppressed` for the additional incidents.
+ *
+ * @typeParam Error - Primary failure that stopped the operation.
+ * @typeParam C - Causes reported during cleanup.
+ * @see {@link suppressed} to construct a report.
+ */
+export type Suppressed<out Error = unknown, out C = unknown> = {
   readonly _tag: 'Suppressed'
-
-  /** The primary failure that stopped the operation. */
+  /** The failure that preceded cleanup. */
   readonly error: Error
+  /** Cleanup failures in reporting order. */
+  readonly suppressed: Incidents<C>
+}
 
-  /** Secondary failures in the order reported by the scope. */
-  readonly suppressed: readonly SuppressedError[]
+/**
+ * Record one failed release. Create an incident when the failure occurs
+ * and reuse it when forwarding that failure through another join.
+ *
+ * @param cause - Error returned by the release or a captured rejection.
+ * @returns A fresh incident, even if another release returned the same cause.
+ */
+export function incident<C>(cause: C): Incident<C> {
+  return { cause }
+}
+
+// A fixed item at either end proves that the list is nonempty.
+type Causes =
+  | readonly [unknown, ...unknown[]]
+  | readonly [...unknown[], unknown]
+
+function incidents<const C extends Causes>(causes: C): Incidents<C[number]> {
+  const entries: [Incident<C[number]>, ...Incident<C[number]>[]] = [
+    incident(causes[0]),
+  ]
+  for (let i = 1; i < causes.length; i++) entries.push(incident(causes[i]))
+  return entries
+}
+
+/**
+ * Report failed releases after the operation itself succeeded.
+ * Use {@link suppressed} when the operation also failed.
+ *
+ * @param causes - One or more cleanup errors in observation order.
+ * @returns A report with one incident per supplied cause.
+ *
+ * @example
+ * ```ts
+ * const result = left(cleanupFailed(["close failed"]))
+ * // result.error.failures[0].cause is "close failed"
+ * ```
+ */
+export function cleanupFailed<const C extends Causes>(
+  causes: C,
+): CleanupFailed<C[number]> {
+  return { _tag: 'CleanupFailed', failures: incidents(causes) }
 }
 
 /**
  * Keep the primary failure and the additional errors encountered during cleanup.
  *
  * @param error - Primary failure.
- * @param suppressed - Additional failures in observation order.
+ * @param causes - One or more cleanup errors in observation order.
+ * @returns A report with the primary error and one incident per supplied cause.
  *
  * @example
  * ```ts
- * left(suppressed("write failed", ["close failed"]))
+ * const result = left(suppressed("write failed", ["close failed"]))
+ * // result.error.error is "write failed"
+ * // result.error.suppressed[0].cause is "close failed"
  * ```
  */
-export const suppressed = <const Error, const SuppressedError>(
-  error: Error,
-  suppressed: readonly SuppressedError[],
-): Suppressed<Error, SuppressedError> => ({
-  _tag: 'Suppressed',
-  error,
-  suppressed,
-})
+export function suppressed<const E, const C extends Causes>(
+  error: E,
+  causes: C,
+): Suppressed<E, C[number]> {
+  return { _tag: 'Suppressed', error, suppressed: incidents(causes) }
+}
 
 /**
  * Cancellation reason sent to unfinished siblings when a task wins
@@ -178,7 +251,8 @@ export const aborted = <const Reason>(reason: Reason): Aborted<Reason> => ({
  * A domain error appears directly in the union. An uncaught defect becomes
  * {@link Rejected} and cancellation becomes {@link Aborted}. If teardown
  * also fails, {@link Suppressed} retains the primary failure in `error`.
- * Its secondary entries can be returned domain errors or rejected defects.
+ * After success, {@link CleanupFailed} holds the incidents on its own.
+ * Each incident carries a typed release error or a rejected defect.
  *
  * @typeParam E - Domain failures returned or propagated by the operation.
  * @typeParam Reason - The value supplied when cancelling the operation.
@@ -190,19 +264,13 @@ export type ExitError<
   Reason = unknown,
   Cause = unknown,
   Release = never,
-> = E | Release | ScopeFailure<E, Reason, Cause, Release>
+> = E | ScopeFailure<E, Reason, Cause, Release>
 
 type ScopeFailure<E, Reason, Cause, Release> =
   | Aborted<Reason>
   | Rejected<Cause>
-  | Suppressed<
-      | E
-      | Release
-      | Aborted<Reason>
-      | Rejected<Cause>
-      | Suppressed<unknown, Release | Rejected<Cause>>,
-      Release | Rejected<Cause>
-    >
+  | CleanupFailed<Release | Rejected<Cause>>
+  | Suppressed<E | Aborted<Reason> | Rejected<Cause>, Release | Rejected<Cause>>
 
 /**
  * The settled result of a scope or child task.
@@ -222,7 +290,7 @@ export type Exit<
   Reason = unknown,
   Cause = unknown,
   Release = never,
-> = Outcome<ExitError<E, Reason, Cause, Release>, A>
+> = Either<ExitError<E, Reason, Cause, Release>, A>
 
 /** Inspect a synchronous return without awaiting promises held as data. */
 export type DirectError<T> =
@@ -236,15 +304,11 @@ type OutcomeValue<T> =
  * Inspect a result locally before deciding whether to propagate it.
  * A thrown value or rejected promise becomes `Left<Rejected>`.
  */
-type Captured<T, E> = Forwarded<
-  InferE<T> | E | Rejected,
-  OutcomeValue<T>,
-  CleanupOf<T>
->
+type Captured<T, E> = Either<InferE<T> | E | Rejected, OutcomeValue<T>>
 type CapturedWork<T, E> = [Extract<T, PromiseLike<unknown>>] extends [never]
   ? Captured<T, E>
   : // A promise-returning function can throw before producing its promise.
-    | Left<E | Rejected, never>
+    | Left<E | Rejected>
     | (T extends PromiseLike<unknown>
         ? OutcomePromise<Captured<Awaited<T>, E>>
         : Captured<T, E>)
@@ -261,7 +325,7 @@ type Capture = {
    * capture(hit) === hit
    * ```
    */
-  <T extends Outcome<unknown, unknown>>(value: T): T
+  <T extends Either<unknown, unknown>>(value: T): T
   /**
    * Start work once now. A synchronous throw produces an immediate Left.
    * Await the result when the operation may be asynchronous.
@@ -335,12 +399,12 @@ function rejectionHandler(map: (cause: unknown) => unknown) {
   return (cause: unknown) => failureFrom(map, cause)
 }
 
-function finishCaptured(value: unknown): Outcome<unknown, unknown> {
+function finishCaptured(value: unknown): Either<unknown, unknown> {
   return isOutcome(value) ? value : right(value)
 }
 
 type TaskBody<E, A, Release> =
-  | Outcome<E, A>
+  | Either<E, A>
   | (AsyncGenerator<
       ScopedStep<ExitError<E, unknown, unknown, Release>, unknown>,
       A,
@@ -378,7 +442,7 @@ export type SpawnedTask<E, A, Release = never> = TaskHandle<
   ExitError<E, unknown, unknown, Release>,
   A
 >
-export type Forked<T extends Outcome<unknown, unknown>> = Delegation &
+export type Forked<T extends Either<unknown, unknown>> = Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>> & {
     /**
      * Take responsibility for the exit and return the same native promise on
@@ -408,7 +472,7 @@ type TaskHandle<out Failure, out A> = {
    * })
    * ```
    */
-  readonly join: () => OutcomePromise<Outcome<Failure, A>>
+  readonly join: () => OutcomePromise<Either<Failure, A>>
 }
 
 /** Limits for a single {@link ScopeSignal.forkEach} iterator. */
@@ -459,7 +523,7 @@ type Completion<out Input, out Failure, out A> = {
   readonly index: number
 
   /** The worker outcome after its scope has closed. */
-  readonly result: Outcome<Failure, A>
+  readonly result: Either<Failure, A>
 }
 
 /**
@@ -479,34 +543,56 @@ type WorkerCompletions<Input, Failure, A> = AsyncIterableIterator<
 > &
   AsyncDisposable
 
-// A joined child can already carry Suppressed<Domain | …>. Recover the
-// primary and release tags before Exit adds the outer cleanup envelope.
-type PrimaryError<E> = E extends Aborted | Rejected
-  ? never
-  : E extends Suppressed<infer Primary, infer Secondary>
-    ? Exclude<
-        Primary | Secondary,
-        Aborted | Rejected | Suppressed<unknown, unknown>
-      >
-    : E
+/** The incident cause carried by an outer CleanupFailed or Suppressed report. */
+export type CleanupCause<E> = E extends
+  | CleanupFailed<infer C>
+  | Suppressed<unknown, infer C>
+  ? C
+  : unknown extends E
+    ? unknown
+    : E extends object
+      ? [E & (Suppressed | CleanupFailed)] extends [never]
+        ? never
+        : unknown
+      : never
 
-// A returned release error may also be the primary failure. Only the
-// secondary slot records which errors can occur during cleanup.
-type ReleaseError<E> =
-  E extends Suppressed<unknown, infer S> ? Exclude<S, Rejected> : never
+/** The primary error of a report. A standalone cleanup failure has none. */
+export type PrimaryError<E> =
+  E extends Suppressed<infer P> ? P : Exclude<E, CleanupFailed>
+type ReleaseError<E> = E extends
+  | CleanupFailed<infer C>
+  | Suppressed<unknown, infer C>
+  ? Exclude<C, Rejected>
+  : never
 
-// A handled tag may still be the primary failure under Suppressed. Only
-// direct refusals and releases still owed by this owner can escape alone.
+/**
+ * Failures a scope can report after propagating the body's errors and
+ * releasing its resources. Existing reports contribute their primary errors
+ * and cleanup causes to the corresponding parts of the final report.
+ *
+ * @typeParam E - Failures propagated by the body.
+ * @typeParam Release - Additional errors returned by the scope's releases.
+ */
 export type ScopedError<E, Release = never> =
-  | Exclude<E, Aborted | Rejected | Suppressed>
-  | Release
-  | ScopeFailure<PrimaryError<E>, unknown, unknown, ReleaseError<E> | Release>
+  | Exclude<E, Aborted | Rejected | Suppressed | CleanupFailed>
+  | ScopeFailure<
+      Exclude<PrimaryError<E>, Aborted | Rejected>,
+      unknown,
+      unknown,
+      ReleaseError<E> | Release
+    >
 
-export type ScopedExit<E, A> = Outcome<ScopedError<E>, A>
+/**
+ * Settled scope result inferred from the body and its delegated operations.
+ *
+ * @typeParam E - Failures propagated by the body, including cleanup reports.
+ * @typeParam A - Value delivered on success.
+ */
+export type ScopedExit<E, A> = Either<ScopedError<E>, A>
 
 // A description splits opening and cleanup for later composition. Keep
 // envelopes that carry more information than the ordinary exit would.
-export type ScopedResource<E, A, R = Extract<ReleaseError<E>, E>> = Resource<
+export type ScopedResource<E, A, R = ReleaseError<E>> = Resource<
   Exclude<E, ScopeFailure<E, unknown, unknown, R>>,
   A,
   R
@@ -576,7 +662,7 @@ export type AcquisitionError<T> = DirectError<Awaited<T>>
 export type DisposableResult =
   | Disposable
   | AsyncDisposable
-  | Outcome<unknown, Disposable | AsyncDisposable>
+  | Either<unknown, Disposable | AsyncDisposable>
 type OwnedStep<Failure, A> = Delegation &
   AsyncIterable<Owned<Failure>, A, unknown>
 type AcquisitionEffect<T, R = void> = OwnedStep<
@@ -588,7 +674,7 @@ type Spawn<R, Failure = ScopedError<TaskErrors<R>>> = OwnedStep<
   TaskHandle<Failure, TaskValue<R>>
 >
 
-type ReleaseResult = Outcome<unknown, void>
+type ReleaseResult = Either<unknown, void>
 
 export interface Acquire {
   /**
@@ -632,8 +718,8 @@ export interface Acquire {
     release: (resource: AcquiredValue<T>) => void | PromiseLike<void>,
   ): AcquisitionEffect<T>
   /**
-   * Include cleanup failures in the scope exit. A release Left can be the
-   * primary failure or accompany one that already stopped the scope.
+   * Include cleanup failures in the scope exit. A release Left appears in
+   * CleanupFailed after success or in Suppressed alongside an earlier failure.
    *
    * @param factory - Opens the resource.
    * @param options - Provide a `release` callback returning an outcome.
@@ -668,7 +754,7 @@ export interface StartDependent {
    * })
    * ```
    */
-  <R extends Outcome<unknown, unknown>>(
+  <R extends Either<unknown, unknown>>(
     task: (signal: ScopeSignal) => R,
   ): Spawn<R>
   /**

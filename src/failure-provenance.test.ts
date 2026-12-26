@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import { createTrace } from './diagnostics.ts'
 import {
   acquire,
@@ -21,10 +22,8 @@ import {
   suppressed,
   validate,
   type Either,
-  type Outcome,
   type Exit,
   type InferE,
-  type Left,
   type Rejected,
   type Suppressed,
   type ExitError,
@@ -43,16 +42,16 @@ async function* sale() {
 it('recognizes both sources of Busy without losing release provenance', async () => {
   function batch(value: unknown) {
     if (!isOutcome(value)) throw new TypeError('Expected a live outcome')
-    expectTypeOf(value).toEqualTypeOf<Outcome<unknown, unknown>>()
-    expectTypeOf(value).not.toMatchTypeOf<Either<unknown, unknown>>()
+    expectTypeOf(value).toEqualTypeOf<Either<unknown, unknown>>()
+
     return all([left(flush), value])
   }
 
   const refusal = left(busy)
   const release = await scoped(sale)
-  expect(release).toEqual(refusal)
+  expect(release).toEqual(left(cleanupFailed([busy])))
   expect(batch(refusal)).toEqual(left(flush))
-  expect(batch(release)).toEqual(left(suppressed(flush, [rejected(busy)])))
+  expect(batch(release)).toEqual(left(suppressed(flush, [busy])))
 })
 
 it('keeps release provenance through identity-preserving operations and local joins', async () => {
@@ -70,6 +69,7 @@ it('keeps release provenance through identity-preserving operations and local jo
   ]) {
     let calls = 0
     const result = await retry(
+      // @ts-expect-error A release-only tag is ineligible even if passed by untyped code.
       { attempts: 2, on: ['Busy'] },
       async function* (s) {
         calls++
@@ -99,7 +99,7 @@ it('keeps release provenance through identity-preserving operations and local jo
         }
       },
     )
-    expect(result, path).toEqual(left(busy))
+    expect(result, path).toEqual(left(cleanupFailed([busy])))
     expect(calls, path).toBe(1)
   }
   // Recording a cleanup failure must never mark a shared domain error object.
@@ -129,7 +129,8 @@ it('preserves aggregate order, permits explicit recovery and excludes infrastruc
     right([busy, flush]),
   )
   const released = await scoped(sale)
-  expect(recover(released, { Busy: () => right(7) })).toEqual(right(7))
+  // @ts-expect-error A release cannot be recovered as a domain refusal.
+  expect(recover(released, { Busy: () => right(7) })).toBe(released)
   const broken = left(suppressed(busy, [rejected('release')]))
   expect(recover(broken, {})).toBe(broken)
   let calls = 0
@@ -172,7 +173,7 @@ it.each([false, true])(
         number
       >
     >()
-    expect(result).toEqual(left(rejected(busy)))
+    expect(result).toEqual(left(cleanupFailed([rejected(busy)])))
   },
 )
 
@@ -193,7 +194,7 @@ it('keeps both releases when an early candidate fails and a losing sibling is ca
       },
     ])
   })
-  expect(result).toEqual(left(suppressed(rejected(busy), [rejected(flush)])))
+  expect(result).toEqual(left(cleanupFailed([rejected(busy), rejected(flush)])))
 })
 
 it('retains the first failed release when a parent adds another and a sibling wins', async () => {
@@ -209,14 +210,21 @@ it('retains the first failed release when a parent adds another and a sibling wi
       },
     ])
   })
-  expect(result).toEqual(left(suppressed(rejected(busy), [rejected(flush)])))
+  expect(result).toEqual(left(cleanupFailed([rejected(busy), rejected(flush)])))
 })
 
 it('preserves release-only candidates in their ordered slots if no one wins', async () => {
   const result = await scoped(async function* (s) {
     return yield* s.forkFirst([sale, () => left('missing')])
   })
-  expect(result).toEqual(left({ _tag: 'AllFailed', errors: [busy, 'missing'] }))
+  expect(result).toEqual(
+    left(
+      suppressed(
+        { _tag: 'AllFailed', errors: [cleanupFailed([busy]), 'missing'] },
+        [rejected(busy)],
+      ),
+    ),
+  )
 })
 
 it('transfers earlier cleanup exactly once when cancellation interrupts the search', async () => {
@@ -236,8 +244,8 @@ it('transfers earlier cleanup exactly once when cancellation interrupts the sear
     throw new Error('missing cleanup')
   expect(result.error.error).toEqual({ _tag: 'Aborted', reason: 'stop' })
   expect(result.error.suppressed).toHaveLength(2)
-  expect(result.error.suppressed).toContainEqual(rejected(flush))
-  expect(result.error.suppressed).toContainEqual(rejected(busy))
+  expect(result.error.suppressed).toContainEqual({ cause: rejected(flush) })
+  expect(result.error.suppressed).toContainEqual({ cause: rejected(busy) })
 })
 
 it('keeps a failed flush when selecting Busy under retry', async () => {
@@ -272,7 +280,9 @@ it('keeps a failed flush when selecting Busy under retry', async () => {
       expect(result).toEqual(left(busy))
       expect(writes).toBe(2)
     } else {
-      expect(result).toEqual(left(suppressed(busy, [rejected(flush)])))
+      expect(result).toEqual(
+        left(suppressed(busy, [join === 'all' ? flush : rejected(flush)])),
+      )
       expect(writes).toBe(1)
     }
   }
@@ -286,12 +296,10 @@ it('selects by position and retains only later cleanup, once per exit', async ()
   expect(all([primary, ordinary, left(rejected('body'))])).toBe(primary)
   expect(all([failed, failed])).toBe(failed)
   expect(all([primary, failed, failed, other])).toEqual(
-    left(suppressed(busy, [rejected(busy), rejected(busy)])),
+    left(suppressed(busy, [busy, busy])),
   )
   const combined = all([failed, other])
-  expect(all([primary, combined])).toEqual(
-    left(suppressed(busy, [rejected(busy), rejected(busy)])),
-  )
+  expect(all([primary, combined])).toEqual(left(suppressed(busy, [busy, busy])))
 })
 
 it('preserves existing suppression and cleanup from later failed bodies in key order', async () => {
@@ -315,24 +323,17 @@ it('preserves existing suppression and cleanup from later failed bodies in key o
     [Symbol()]: broken,
   })
   expect(result).toEqual(
-    left(
-      suppressed(busy, [rejected('earlier'), rejected(flush), rejected(cause)]),
-    ),
+    left(suppressed(busy, [rejected('earlier'), flush, rejected(cause)])),
   )
 })
 
 it('retains the same release after narrowing and reports only real cleanup', async () => {
   const released = await scoped(sale)
-  function isBusy(outcome: typeof released): outcome is Left<typeof busy> {
-    return outcome._tag === 'Left' && outcome.error === busy
-  }
-  if (!isBusy(released)) throw new Error('expected Busy')
-  const result = all([left(flush), released])
-  type Failure = typeof busy | typeof flush | Rejected
-  expectTypeOf<InferE<typeof result>>().toEqualTypeOf<
-    Failure | Suppressed<Failure, Rejected>
-  >()
-  expect(result).toEqual(left(suppressed(flush, [rejected(busy)])))
+  if (released._tag !== 'Left' || released.error._tag !== 'CleanupFailed')
+    expect.fail('expected a failed close')
+  const result = all([left(flush), left(released.error)])
+  expectTypeOf<Extract<InferE<typeof result>, typeof busy>>().toBeNever()
+  expect(result).toEqual(left(suppressed(flush, [busy])))
   expect(all([left(flush), left(busy)])).toEqual(left(flush))
 })
 
@@ -357,7 +358,7 @@ it('keeps fresh refusals narrow through helpers and nested batches', async () =>
   expect(Object.keys(miss)).toEqual(['_tag', 'error'])
 })
 
-it('preserves hidden releases across a typed identity and through the first batch slot', async () => {
+it('preserves explicit releases across a typed identity and through the first batch slot', async () => {
   const job = await scoped(sale)
   const read = either(async function* () {
     return yield* attempt(() => recover(capture(job), {}))
@@ -366,17 +367,17 @@ it('preserves hidden releases across a typed identity and through the first batc
   const result = all([left(flush), inner])
   if (result._tag !== 'Left' || result.error._tag !== 'Suppressed')
     throw new Error('expected cleanup from the inner batch')
-  expect(result.error).toEqual(suppressed(flush, [rejected(busy)]))
+  expect(result.error).toEqual(suppressed(flush, [busy]))
   expectTypeOf<
     Extract<typeof result.error.error, typeof flush>
   >().toEqualTypeOf<typeof flush>()
 })
 
-it('distinguishes hidden cleanup from a Suppressed payload and a broken tag', () => {
+it('retains explicit cleanup through widening and handles a broken tag', () => {
   const primary = left(flush)
   const explicit = left(suppressed(busy, [flush]))
   const result = all([primary, explicit])
-  expect(result).toEqual(left(suppressed(flush, [rejected(flush)])))
+  expect(result).toEqual(left(suppressed(flush, [flush])))
   const opaque: object = explicit.error
   const widened = all([primary, left(opaque)])
   expect(widened).toEqual(result)
@@ -399,7 +400,7 @@ it('distinguishes hidden cleanup from a Suppressed payload and a broken tag', ()
   )
 })
 
-it('keeps a reader close defect visible through an Outcome helper', async () => {
+it('keeps a reader close defect visible through an Either helper', async () => {
   const cause = new Error('jam')
   async function* rows() {
     try {
@@ -408,31 +409,29 @@ it('keeps a reader close defect visible through an Outcome helper', async () => 
       await Promise.reject(cause)
     }
   }
-  function forward<E, A>(result: Outcome<E, A>) {
+  function forward<E, A>(result: Either<E, A>) {
     return all([left(busy), result])
   }
   const drained = await consume(rows(), { each: () => left('stop') })
   const batch = forward(drained)
-  expectTypeOf(drained).not.toMatchTypeOf<
-    Either<InferE<typeof drained>, void>
-  >()
+  expectTypeOf(drained).toMatchTypeOf<Either<InferE<typeof drained>, void>>()
   expect(batch).toEqual(left(suppressed(busy, [rejected(cause)])))
 })
 
 it('preserves ordinary and forwarded annotations through the same generic batch', () => {
-  function pair<T extends Outcome<'Busy', number>>(second: T) {
+  function pair<T extends Either<'Busy', number>>(second: T) {
     return all([left('Missing'), second])
   }
   function plain(second: Either<'Busy', number>) {
     return pair(second)
   }
-  function forwarded(second: Outcome<'Busy', number>) {
+  function forwarded(second: Either<'Busy', number>) {
     return pair(second)
   }
   type Failure = 'Missing' | 'Busy' | Rejected
   expectTypeOf(plain).returns.toEqualTypeOf<Either<Failure, [never, number]>>()
   expectTypeOf(forwarded).returns.toEqualTypeOf<
-    Outcome<Failure | Suppressed<Failure, Rejected>, [never, number]>
+    Either<Failure, [never, number]>
   >()
   expect(forwarded(left('Busy'))).toEqual(plain(left('Busy')))
 })
@@ -475,9 +474,7 @@ it('keeps a failed release through aggregation under retry', async () => {
     )
     expect(writes, path).toBe(path === 'ordinary' ? 2 : 1)
     expect(result, path).toEqual(
-      path === 'ordinary'
-        ? left(busy)
-        : left(suppressed(busy, [rejected(flush)])),
+      path === 'ordinary' ? left(busy) : left(suppressed(busy, [flush])),
     )
   }
 })
@@ -500,7 +497,7 @@ it('closes at the first win and reports earlier cleanup instead of resuming the 
     return value
   })
   expect(events).toEqual(['closed'])
-  expect(result).toEqual(left(rejected(busy)))
+  expect(result).toEqual(left(cleanupFailed([busy])))
   expect(firstOf([left(busy), right(7)])).toEqual(right(7))
   expect(firstOf([left(rejected(busy)), right(7)])).toEqual(right(7))
 })
@@ -510,14 +507,26 @@ it('keeps ordered errors and transfers each observed release once through nested
   const explicit = left(suppressed('miss', [flush]))
   const failed = firstOf([released, explicit, released])
   expect(failed).toEqual(
-    left({ _tag: 'AllFailed', errors: [busy, explicit.error, busy] }),
+    left(
+      suppressed(
+        {
+          _tag: 'AllFailed',
+          errors: [
+            cleanupFailed([busy]),
+            explicit.error,
+            cleanupFailed([busy]),
+          ],
+        },
+        [busy, flush],
+      ),
+    ),
   )
   const found = firstOf([failed, right(7)])
-  expect(found).toEqual(left(suppressed(rejected(busy), [rejected(flush)])))
+  expect(found).toEqual(left(cleanupFailed([busy, flush])))
   expect(all([left('offline'), found])).toEqual(
-    left(suppressed('offline', [rejected(busy), rejected(flush)])),
+    left(suppressed('offline', [busy, flush])),
   )
-  expect(firstOf([explicit, right(7)])).toEqual(left(rejected(flush)))
+  expect(firstOf([explicit, right(7)])).toEqual(left(cleanupFailed([flush])))
   expect(firstOf([right(7), released])).toEqual(right(7))
 })
 
@@ -534,24 +543,33 @@ it('retains a failed release even when closing the winning iterator throws', asy
     }
   })
   expect(failed).toEqual(
-    left({ _tag: 'AllFailed', errors: [busy, rejected(cause)] }),
+    left(
+      suppressed(
+        {
+          _tag: 'AllFailed',
+          errors: [cleanupFailed([busy]), cleanupFailed([rejected(cause)])],
+        },
+        [busy, rejected(cause)],
+      ),
+    ),
   )
   expect(all([left(flush), failed])).toEqual(
-    left(suppressed(flush, [rejected(busy), rejected(cause)])),
+    left(suppressed(flush, [busy, rejected(cause)])),
   )
 })
 
 it('distinguishes plain and cleanup-bearing fallback inputs', () => {
-  function search<T extends Outcome<'Busy', number>>(input: T) {
+  function search<T extends Either<'Busy', number>>(input: T) {
     return firstOf([input])
   }
   type Failed = AllFailed<('Busy' | Rejected)[]>
   expectTypeOf(search<Either<'Busy', number>>).returns.toEqualTypeOf<
     Either<Failed, number>
   >()
-  expectTypeOf(search<Outcome<'Busy', number>>).returns.toEqualTypeOf<
-    Outcome<Failed | Rejected | Suppressed<Rejected, Rejected>, number>
-  >()
+  const closing = firstOf([left(cleanupFailed([busy])), right(1)])
+  expectTypeOf<
+    Extract<InferE<typeof closing>, import('./index.ts').CleanupFailed>
+  >().toEqualTypeOf<import('./index.ts').CleanupFailed<typeof busy>>()
 })
 
 it('resumes validation and retains cleanup once per exit even if a later check throws', async () => {
@@ -570,15 +588,24 @@ it('resumes validation and retains cleanup once per exit even if a later check t
   })
   expect(resumed).toEqual([undefined, 7])
   expect(checks).toEqual(
-    left({
-      _tag: 'ChecksFailed',
-      errors: [busy, explicit.error, busy, busy, rejected(cause)],
-    }),
+    left(
+      suppressed(
+        {
+          _tag: 'ChecksFailed',
+          errors: [
+            cleanupFailed([busy]),
+            explicit.error,
+            cleanupFailed([busy]),
+            cleanupFailed([busy]),
+            rejected(cause),
+          ],
+        },
+        [busy, flush, busy],
+      ),
+    ),
   )
   expect(all([left('offline'), checks])).toEqual(
-    left(
-      suppressed('offline', [rejected(busy), rejected(flush), rejected(busy)]),
-    ),
+    left(suppressed('offline', [busy, flush, busy])),
   )
 })
 
@@ -587,12 +614,12 @@ it('forwards release failures across validation and fallback in either order', a
   const checked = validate(function* (check) {
     yield* check(firstOf([exit]))
   })
-  expect(firstOf([checked, right(7)])).toEqual(left(rejected(busy)))
-  expect(recover(checked, { ChecksFailed: () => right(7) })).toEqual(right(7))
+  expect(firstOf([checked, right(7)])).toEqual(left(cleanupFailed([busy])))
+  expect(recover(checked, { ChecksFailed: () => right(7) })).toBe(checked)
 })
 
 it('keeps the validation payload type independent of release provenance', () => {
-  function verify<T extends Outcome<'Busy', number>>(input: T) {
+  function verify<T extends Either<'Busy', number>>(input: T) {
     return validate(function* (check) {
       yield* check(input)
       return 7
@@ -607,14 +634,14 @@ it('keeps the validation payload type independent of release provenance', () => 
   expectTypeOf(verify<Either<'Busy', number>>).returns.toEqualTypeOf<
     Either<Failed, number>
   >()
-  expectTypeOf(verify<Outcome<'Busy', number>>).returns.toEqualTypeOf<
-    Outcome<Failed, number>
+  expectTypeOf(verify<Either<'Busy', number>>).returns.toEqualTypeOf<
+    Either<Failed, number>
   >()
   const explicit = validate(function* (check) {
     yield* check(left(suppressed('miss', [flush])))
   })
-  expectTypeOf(explicit).not.toMatchTypeOf<Either<unknown, void>>()
-  expect(firstOf([explicit, right(7)])).toEqual(left(rejected(flush)))
+  expectTypeOf<Extract<InferE<typeof explicit>, Suppressed>>().not.toBeNever()
+  expect(firstOf([explicit, right(7)])).toEqual(left(cleanupFailed([flush])))
 })
 
 it('partitions like a loop that keeps each original failure for the caller', async () => {
@@ -644,9 +671,13 @@ it('partitions like a loop that keeps each original failure for the caller', asy
     expect(parts.values).toEqual(values)
     expect(parts.failures).toHaveLength(failures.length)
     failures.forEach((failure, i) => expect(parts.failures[i]).toBe(failure))
-    expect(parts.failures.map((f) => f.error)).toEqual([busy, busy, busy])
+    expect(parts.failures.map((f) => f.error)).toEqual([
+      busy,
+      cleanupFailed([busy]),
+      cleanupFailed([busy]),
+    ])
     expect(all([left(flush), ...parts.failures])).toEqual(
-      left(suppressed(flush, [rejected(busy)])),
+      left(suppressed(flush, [busy])),
     )
   }
 })
@@ -657,7 +688,7 @@ it('leaves the choice to report, propagate or rebuild a joined failure with the 
     const result = await retry(
       { attempts: 2, on: ['Busy'] },
       async function* (s) {
-        calls++
+        if (++calls > 1) return yield* left(busy)
         const { failures } = await collect([s.fork(sale).join()])
         for (const failure of failures) {
           if (action === 'report') return failure.error
@@ -667,9 +698,11 @@ it('leaves the choice to report, propagate or rebuild a joined failure with the 
         return 42
       },
     )
-    expect(calls, action).toBe(action === 'rebuild' ? 2 : 1)
+    expect(calls, action).toBe(1)
     expect(result, action).toEqual(
-      action === 'report' ? right(busy) : left(busy),
+      action === 'report'
+        ? right(cleanupFailed([busy]))
+        : left(cleanupFailed([busy])),
     )
   }
 })
@@ -688,15 +721,12 @@ it('partitions without reading the failure payload', () => {
 })
 
 it('keeps ordinary partitions free of speculative cleanup', () => {
-  function regroup<T extends Outcome<'Busy', number>>(input: T) {
+  function regroup<T extends Either<'Busy', number>>(input: T) {
     return all([left('Missing'), ...collect([input]).failures])
   }
   type Failure = 'Missing' | 'Busy' | Rejected
   expectTypeOf(regroup<Either<'Busy', number>>).returns.toEqualTypeOf<
     Either<Failure, [never, ...never[]]>
-  >()
-  expectTypeOf(regroup<Outcome<'Busy', number>>).returns.toEqualTypeOf<
-    Outcome<Failure | Suppressed<Failure, Rejected>, [never, ...never[]]>
   >()
 })
 
@@ -722,7 +752,17 @@ it('distinguishes a forced close from an identical pull defect under retry', asy
           events.push('resumed')
         })
         expect(receipt).toEqual(
-          left({ _tag: 'AllFailed', errors: [rejected(flush)] }),
+          phase === 'close'
+            ? left(
+                suppressed(
+                  {
+                    _tag: 'AllFailed',
+                    errors: [cleanupFailed([rejected(flush)])],
+                  },
+                  [rejected(flush)],
+                ),
+              )
+            : left({ _tag: 'AllFailed', errors: [rejected(flush)] }),
         )
         return yield* all([left(busy), receipt])
       },
@@ -756,13 +796,13 @@ it('preserves a close defect after an unreadable item in both consumers', () => 
   const parts = collect(rows)
   expect(parts.failures).toEqual([
     left(rejected('read')),
-    left(rejected('close')),
+    left(cleanupFailed([rejected('close')])),
   ])
   const expected = left(suppressed(busy, [rejected('close')]))
   expect(all([left(busy), ...parts.failures])).toEqual(expected)
   expect(all([left(busy), firstOf(rows)])).toEqual(expected)
   expect(firstOf([...parts.failures, right(7)])).toEqual(
-    left(rejected('close')),
+    left(cleanupFailed([rejected('close')])),
   )
 })
 
@@ -784,7 +824,14 @@ it('retains a failed close after a suspended finalizer without taking its yield'
     }
   })
   expect(events).toEqual(['closing', 'dispose'])
-  expect(result).toEqual(left({ _tag: 'AllFailed', errors: [rejected(flush)] }))
+  expect(result).toEqual(
+    left(
+      suppressed(
+        { _tag: 'AllFailed', errors: [cleanupFailed([rejected(flush)])] },
+        [rejected(flush)],
+      ),
+    ),
+  )
   expect(all([left(busy), result])).toEqual(
     left(suppressed(busy, [rejected(flush)])),
   )

@@ -42,9 +42,9 @@ keeps the original owner. These methods are inherited, non-enumerable
 properties. Use `'fork' in signal` when testing for their presence.
 
 Awaiting the runner or `job.join()` gives you an `Exit<E, A>`. A success carries `A`.
-The error is `ExitError<E>`: the task's domain error, cancellation
-(`Aborted`), a rejection (`Rejected`), or a primary failure accompanied by
-cleanup failures (`Suppressed`). A parent signal can carry a reason of any
+The error union includes domain refusals, cancellation (`Aborted`) and
+defects (`Rejected`). A failed release gives `CleanupFailed` after success
+or `Suppressed` alongside a primary failure. A parent signal can carry a reason of any
 type, so `Aborted.reason` starts as `unknown`.
 
 ## Deadlines and retries
@@ -74,15 +74,14 @@ const result = await deadline(
 After a plain `Busy`, yeet joins the children and releases the resources
 before waiting 50 ms. Cancellation interrupts the wait. The last allowed
 attempt returns its own outcome. A `Missing` ends the loop immediately,
-as do `Rejected`, `Aborted`, `Suppressed`, `AllFailed` and `ChecksFailed`.
+as do `Rejected`, `Aborted`, `CleanupFailed`, `Suppressed`, `AllFailed` and `ChecksFailed`.
 A failed release stops retries even when its tag matches `on`. The body
 may already have completed a write. Only retry work that is safe
 to repeat. A scope cannot undo a write that reached the ledger.
 
-Yeet remembers a failed release on the original `Left`. Passing that outcome
-through `capture`, `attempt`, an unmatched `recover` or a join that selects it
-preserves the retry decision. Reusing the same error payload in a new `left`
-or decoding a serialized result creates a fresh outcome without that history.
+A release that returns `left({ _tag: 'Busy' })` produces `CleanupFailed`.
+Only a bare `Busy` is retryable. Wrapping the error in a new `left` or
+[decoding it](serialization.md#scoped-results) preserves that decision.
 
 The deadline timer starts before the body. Expiry aborts the scope with
 `{ _tag: 'Timeout', ms: 1000 }`. A parent that cancels first produces
@@ -232,14 +231,14 @@ Secondary entries are `Rejected` unless a typed release contributes a failure.
 type CleanupFailure<Primary, Release = never> = {
   readonly _tag: 'Suppressed'
   readonly error: Primary
-  readonly suppressed: readonly (Release | Rejected)[]
+  readonly suppressed: Incidents<Release | Rejected>
 }
 ```
 
 So a first `Left` still wins, but a sibling socket that throws while closing is
 not tossed into the tall grass. If a `forkFirst` or `forkRace` winner was a
 `Right` and a loser rejects during abort cleanup, the scoped operation returns
-that cleanup failure as `Left<Rejected>`.
+that cleanup failure as `Left<CleanupFailed<Rejected>>`.
 
 Suppose a helper recovers a child's `Missing` by returning a guest account.
 If the child's connection also fails to close, the helper receives
@@ -381,8 +380,8 @@ disposable with `await using` registers it a second time. For a helper
 that builds several handles locally, see [transferring a stack](architecture.md#build-locally-and-hand-off-once).
 
 The scope cancels and joins its children, then releases its own resources in
-reverse order. One cleanup rejection after success gives the caller a
-`Left<Rejected>`. If cleanup fails after a domain failure, `Suppressed.error`
+reverse order. A cleanup rejection after success gives the caller a
+`Left<CleanupFailed<Rejected>>`. If cleanup fails after a domain failure, `Suppressed.error`
 holds the domain error and `Suppressed.suppressed` contains the cleanup defects.
 For example, after narrowing to `Suppressed`, a caller can narrow its
 `error` field to the checkout error raised by the body or to either
@@ -414,7 +413,8 @@ const saved = await scoped(async function* () {
 // inferred: Exit<never, number, unknown, unknown, { readonly _tag: 'FlushFailed'; readonly id: number }>
 ```
 
-The caller receives `Left(FlushFailed)` and can use `recover`. If the body
+The caller receives `Left(CleanupFailed)`. Inspect `failures[0].cause` for
+`FlushFailed`. If the body
 already failed, that failure stays primary and `FlushFailed` appears in
 `suppressed`. A successful typed release returns `right(undefined)`.
 Native disposers follow JavaScript disposal rules and ignore returned outcomes.
@@ -426,11 +426,28 @@ a cancelled sibling or an outstanding child during shutdown, the child's
 error type can be absent from the parent's union. The parent preserves those
 release errors as `Rejected` causes.
 
-The final `Exit` type parameter is inferred from typed releases. It defaults
-to `never` so existing `Exit<E, A>` callers can still read `.cause` on
-every secondary entry. An acquisition or body failure can be primary
+The final `Exit` type parameter describes typed release causes. By default
+only `Rejected` can appear in an incident. An acquisition or body failure can be primary
 without becoming a possible release failure. See [decoding an exit](serialization.md#scoped-results)
 for validating typed cleanup across a process boundary.
+
+A printer can return a copy count and still fail to flush. Its body has
+no domain refusal. The jam belongs only to the release type.
+
+```ts
+import { left, resource, scoped } from '@big-time/yeet'
+
+const jam = { _tag: 'Jam' } as const
+const press = resource(() => ({ print: () => 1 }), {
+  release: () => left(jam),
+})
+
+const edition = await scoped(async function* () {
+  const printer = yield* press
+  return printer.print()
+})
+// Exit<never, 1, unknown, unknown, typeof jam>
+```
 
 ### Compose reusable resources
 
@@ -515,7 +532,7 @@ const result = await scoped(async function* () {
   const lease = yield* openLease()
   return lease.length
 })
-// Left({ _tag: 'Jammed' }) after the body succeeds.
+// Left(CleanupFailed([{ _tag: 'Jammed' }])) after the body succeeds.
 ```
 
 To handle the release locally, delegate `openLease()` inside a fork,
@@ -731,11 +748,10 @@ const receipt = await retry({ attempts: 2, on: ['Busy'] }, async function* (s) {
   })
   return yield* all([left({ _tag: 'Busy' }), job.join()])
 })
-// One write. Left(Suppressed(Busy, [Rejected(Flush)]))
+// One write. Left(Suppressed(Busy, [Flush]))
 ```
 
-In 0.15, selecting the first failure discarded the failed flush. The retry
-wrote a second receipt. With `all`, the first failure still leads. Later
+With `all`, the first failure leads. Later
 cleanup failures accompany it in input order, so the retry stops. A second
 ordinary refusal adds nothing. Joining the same job twice contributes its
 cleanup once.
@@ -760,10 +776,9 @@ running. Once a `Right` arrives, unfinished candidates are aborted with
 tagged `AllFailed` error. Its `errors` tuple preserves input order.
 
 A candidate's failed release survives even if it finishes before a sibling
-wins. The join reports the cleanup error as a `Rejected` cause, just as it
-does for an interrupted sibling. Additional cleanup failures appear in
-`Suppressed.suppressed`. If every candidate fails, each failure stays in
-its own `AllFailed` slot.
+wins. The join returns `CleanupFailed` with the incidents in reporting order.
+If every candidate fails, each failure stays in its own `AllFailed` slot.
+Any failed releases accompany that aggregate in `Suppressed`.
 
 ```ts
 const result = await scoped(async function* (signal) {

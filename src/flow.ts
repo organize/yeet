@@ -3,7 +3,7 @@ export type { OutcomePromise } from './outcome-promise.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 export { match } from './match.ts'
 export { recover } from './recover.ts'
-import type { CleanupOf, Forwarded, Outcome } from './either.ts'
+import type { Either } from './either.ts'
 
 import { toRejectedLeft, type DirectError, type Rejected } from './async.ts'
 import { runAsync, runSync } from './generator.ts'
@@ -16,7 +16,6 @@ export {
   left,
   right,
   type Either,
-  type Outcome,
   type InferA,
   type InferE,
 } from './either.ts'
@@ -35,9 +34,9 @@ export {
  * }) // Right(6)
  * ```
  */
-function either<Eff extends Outcome<any, any>, Ret>(
+function either<Eff extends Either<any, any>, Ret>(
   fn: () => Generator<Eff, Ret> & PlainReturn<Ret>,
-): Forwarded<Rejected | DirectError<Eff>, Ret, CleanupOf<Eff>>
+): Either<Rejected | DirectError<Eff>, Ret>
 /**
  * Run asynchronous steps and wait for generator cleanup. Uncaught throws
  * and rejections become `Rejected`. Use `scoped` for resources and child tasks.
@@ -52,19 +51,19 @@ function either<Eff extends Outcome<any, any>, Ret>(
  * })
  * ```
  */
-function either<Eff extends Outcome<any, any>, Ret>(
+function either<Eff extends Either<any, any>, Ret>(
   fn: () => AsyncGenerator<Eff, Ret> & PlainReturn<Ret>,
-): OutcomePromise<Forwarded<Rejected | DirectError<Eff>, Ret, CleanupOf<Eff>>>
+): OutcomePromise<Either<Rejected | DirectError<Eff>, Ret>>
 function either(
-  fn: () => Generator<Outcome<any, any>> | AsyncGenerator<Outcome<any, any>>,
-): Outcome<unknown, unknown> | Promise<Outcome<unknown, unknown>> {
+  fn: () => Generator<Either<any, any>> | AsyncGenerator<Either<any, any>>,
+): Either<unknown, unknown> | Promise<Either<unknown, unknown>> {
   return runEither(fn, true)
 }
 
 function runEither(
-  fn: () => Generator<Outcome<any, any>> | AsyncGenerator<Outcome<any, any>>,
+  fn: () => Generator<Either<any, any>> | AsyncGenerator<Either<any, any>>,
   decorate = false,
-): Outcome<unknown, unknown> | Promise<Outcome<unknown, unknown>> {
+): Either<unknown, unknown> | Promise<Either<unknown, unknown>> {
   try {
     const gen = fn()
     if (!(Symbol.asyncIterator in gen)) return runSync(gen)

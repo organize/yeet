@@ -11,31 +11,25 @@ Import from `@big-time/yeet` unless a section names a subpath.
 
 ## Read an inferred type
 
-| Type                | Meaning                                                                  |
-| ------------------- | ------------------------------------------------------------------------ |
-| `OutcomePromise<T>` | [Await or delegate an async outcome](composition.md#delegate-or-inspect) |
-| `Either<E, A>`      | An ordinary refusal or success                                           |
-| `Outcome<E, A>`     | A result that may carry a failed release                                 |
-| `Exit<E, A>`        | `Outcome<ExitError<E>, A>` for scoped work                               |
-| `ExitError<E>`      | Domain errors plus `Aborted`, `Rejected` and `Suppressed`                |
-| `InferE<Result>`    | All failures a caller can observe                                        |
-| `InferA<Result>`    | The success payload                                                      |
+| Type                | Meaning                                                                    |
+| ------------------- | -------------------------------------------------------------------------- |
+| `OutcomePromise<T>` | [Await or delegate an async outcome](composition.md#delegate-or-inspect)   |
+| `Either<E, A>`      | An ordinary refusal or success                                             |
+| `Exit<E, A>`        | `Either<ExitError<E>, A>` for scoped work                                  |
+| `ExitError<E>`      | Domain errors plus `Aborted`, `Rejected`, `CleanupFailed` and `Suppressed` |
+| `InferE<Result>`    | All failures a caller can observe                                          |
+| `InferA<Result>`    | The success payload                                                        |
 
 For a sync or async function `load`, use `InferA<ReturnType<typeof load>>`
 and `InferE<ReturnType<typeof load>>`. For scoped work the latter includes
 cancellation and cleanup. A `Resource<E, A, R>` describes what can fail
 while opening, the acquired value and any typed release failures, respectively.
 
-Use `Either` for fresh refusals and `Outcome` for code that can forward
-a scoped result. `Exit` includes the scope's cancellation, defect and cleanup
-errors. All three use the same `Left` and `Right` values at runtime.
-A bare `Left<E>` can come from either source. See [batch inference](composition.md#independent-inputs-with-all-and-collect).
-
-When migrating a helper that accepts arbitrary live results, change
-`Either<E, A>` to `Outcome<E, A>` on its input and on any return that
-forwards that input. Replace `isEither(value)` with `isOutcome(value)`.
-The guard accepts both ordinary refusals and failed releases. Pass the
-original value to `all` so it can retain any cleanup attached to that failure.
+Use `Either<E, A>` for any result. For scoped work, `Exit` includes the
+scope's cancellation, defect and cleanup errors in `E`. A successful body
+with a failed release returns `Left(CleanupFailed)`. A failed body with a
+failed release returns `Left(Suppressed)`. Both carry a nonempty list of
+incidents. Read each incident's `cause` to see what failed.
 
 If you publish declarations, you can export an inferred scoped result or
 an extracted generator directly. TypeScript can name `ScopedExit`,
@@ -65,14 +59,14 @@ The root exports `Left` and `Right` as types. Import the constructors for
 `instanceof`, the two branch predicates and `outcomeTag` from
 `@big-time/yeet/result`. [Migration notes and rationale](surface.md).
 
-| API                  | Description                                            |
-| -------------------- | ------------------------------------------------------ |
-| `left(error)`        | Create a fresh `Left<E, never>`                        |
-| `right(value)`       | Create a `Right<A>`                                    |
-| `isOutcome(value)`   | Narrow an unknown value to `Outcome<unknown, unknown>` |
-| `isLeft(value)`      | Narrow to `Left`                                       |
-| `isRight(value)`     | Narrow to `Right`                                      |
-| `outcomeTag(result)` | Get a display label for a result                       |
+| API                  | Description                                           |
+| -------------------- | ----------------------------------------------------- |
+| `left(error)`        | Create a fresh `Left<E, never>`                       |
+| `right(value)`       | Create a `Right<A>`                                   |
+| `isOutcome(value)`   | Narrow an unknown value to `Either<unknown, unknown>` |
+| `isLeft(value)`      | Narrow to `Left`                                      |
+| `isRight(value)`     | Narrow to `Right`                                     |
+| `outcomeTag(result)` | Get a display label for a result                      |
 
 `outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
 `String(error._tag)` when the error is a tagged object and `String(error)`
@@ -87,7 +81,7 @@ available from `@big-time/yeet/schema`. Both subpaths share the root entry's
 constructors, including when imported directly in Node or Bun.
 
 [`recover(outcome, handlers)`](composition.md#recover-selected-tags) handles
-selected domain tags. Both the input and handlers may supply an `Outcome`
+selected domain tags. Both the input and handlers may supply an `Either`
 or a promise of one. Use `await` or `yield*` if either may be pending.
 Available from the root and
 `@big-time/yeet/flow`.
@@ -137,9 +131,9 @@ produces a `Left<Rejected>` at the step itself.
 
 `validate` appends defects to the errors already observed. A delegated
 `check` resumes with the value or `undefined` so later checks can still run.
-Ordinary checks infer `Either<ChecksFailed<E | Rejected>, A>`. A check
-that may carry cleanup gives `Outcome<ChecksFailed<E | Rejected>, A>`.
-Repeated checks keep every error position and forward cleanup once per exit.
+Ordinary checks infer `Either<ChecksFailed<E | Rejected>, A>`. If cleanup
+fails, `Suppressed` carries the complete `ChecksFailed` report and the
+incidents. Repeated checks preserve every slot and report each incident once.
 
 Import `scoped` from the root for resources, child work and cancellation.
 Its callback receives a `ScopeSignal` directly, as do `deadline` and `retry`.
@@ -163,20 +157,13 @@ as a producer defect. A throw during forced `return()` is a cleanup defect.
 Yeet cannot distinguish a finalizer that throws inside `next()` from
 another producer throw.
 
-On exhaustion, `AllFailed` keeps errors in order and forwards release
-failures. A failed close also produces `AllFailed` and appends the close
-defect. After a successful close, an earlier failed release escapes as
-`Rejected`, with additional failures in `Suppressed`.
+On exhaustion, `AllFailed` keeps errors in order. Failed cleanup wraps that
+report in `Suppressed`. A win after earlier cleanup fails with `CleanupFailed`.
 
-`Collected<T>` takes the settled input outcome type, for example
-`Collected<Either<Missing, User>>` for a batch. For iterators the return
-type includes `Left<Rejected>` as an additional possible input to
-`Collected` because a close defect can carry cleanup. Each input failure
-is the original live `Left`, including repeated occurrences. Producer
-defects become fresh `Left<Rejected, never>`
-values. To migrate from `const { errors } = collect(items)`, read
-`const errors = collect(items).failures.map(f => f.error)` for reporting.
-Forward the failures themselves to retain cleanup.
+`Collected<T>` takes the settled input type, for example
+`Collected<Either<Missing, User>>`. Each refusal keeps its position.
+Producer defects add `Left<Rejected>`. A failed forced close also contributes
+`Left<CleanupFailed<Rejected>>`. Read `failure.error` for reporting.
 
 Arrays passed to `collect` use the batch path below. It also accepts
 promises and thunks and continues observing later jobs after a defect.
@@ -235,6 +222,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `rejected(cause)`                 | Create a `Rejected` error payload                                                                          |
 | `siblingSettled`                  | Compare with `signal.reason` after a sibling wins                                                          |
 | `forkEachStopped`                 | Compare with `signal.reason` after early loop exit                                                         |
+| `cleanupFailed(failures)`         | Wrap a nonempty list of causes when cleanup alone failed                                                   |
 | `suppressed(error, failures)`     | Create a `Suppressed` cleanup-failure payload                                                              |
 
 A [type guard](composition.md#narrow-a-value-with-a-guard) narrows the returned
@@ -266,17 +254,17 @@ Import serialized payload types, `fromJSON` and `isSerializedEither` from `/resu
 
 Import these from `@big-time/yeet/stream`.
 
-| API                             | Description                                                                                          |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `bytes(source, options?)`       | Read a bounded byte source into `Uint8Array`                                                         |
-| `text(source, options?)`        | Read and UTF-8 decode a byte source                                                                  |
-| `json(source, options?)`        | Read, decode, and `JSON.parse` a byte source                                                         |
-| `chunks(source, options?)`      | Yield byte chunks as `Outcome` values                                                                |
-| `consume(source, options)`      | Drain raw or `Outcome` streams with a callback or [generator](streams.md#delegate-work-for-each-row) |
-| `collectText(source, options?)` | Drain text deltas and join once                                                                      |
-| `lines(source, options?)`       | Yield UTF-8 lines as `Outcome` values                                                                |
-| `ndjson(source, options?)`      | Yield parsed NDJSON records as `Outcome` values                                                      |
-| `sse(source, options?)`         | Yield server-sent events as `Outcome` values                                                         |
+| API                             | Description                                                                                         |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `bytes(source, options?)`       | Read a bounded byte source into `Uint8Array`                                                        |
+| `text(source, options?)`        | Read and UTF-8 decode a byte source                                                                 |
+| `json(source, options?)`        | Read, decode, and `JSON.parse` a byte source                                                        |
+| `chunks(source, options?)`      | Yield byte chunks as `Either` values                                                                |
+| `consume(source, options)`      | Drain raw or `Either` streams with a callback or [generator](streams.md#delegate-work-for-each-row) |
+| `collectText(source, options?)` | Drain text deltas and join once                                                                     |
+| `lines(source, options?)`       | Yield UTF-8 lines as `Either` values                                                                |
+| `ndjson(source, options?)`      | Yield parsed NDJSON records as `Either` values                                                      |
+| `sse(source, options?)`         | Yield server-sent events as `Either` values                                                         |
 
 ## Diagnostics
 

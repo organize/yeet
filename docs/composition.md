@@ -174,7 +174,7 @@ only a selected handler that returns a promise makes recovery asynchronous.
 A thrown handler or a rejected promise becomes `Left<Rejected>`. Pass the
 same signal to both reads when the caller owns their cancellation.
 
-A success, an unmatched failure, or a `Rejected`, `Aborted` or `Suppressed`
+A success, an unmatched failure, or a `Rejected`, `Aborted`, `CleanupFailed` or `Suppressed`
 passes through unchanged. If a transaction failed to close after reporting
 `Missing`, the caller still needs to see both failures. The cache stays shut.
 
@@ -205,7 +205,7 @@ function status(result: Either<{ _tag: 'Missing' } | Defect, number>) {
 
 The error union needs a finite set of literal string tags. `Right` is
 reserved for the success handler. Include infrastructure tags such as
-`Aborted` and `Suppressed` when the result can carry them. For arbitrary
+`Aborted`, `CleanupFailed` and `Suppressed` when the result can carry them. For arbitrary
 errors, narrow the outcome yourself. Like a switch, `match` lets defects
 in handler code propagate. Use `capture` for a fallible boundary.
 
@@ -297,9 +297,8 @@ On failure it records the error and resumes with `undefined`. A successful
 `undefined` also resumes with `undefined`, so inspect the original outcome
 if the distinction matters. Only a run with no errors returns the amount.
 
-Checking a failed release records its error in the same position as any
-other refusal. The live `ChecksFailed` outcome also remembers which check
-carried cleanup. That matters if another operation selects a different failure.
+A failed release occupies a check slot. The outer `Suppressed` report
+keeps it visible to callers that only inspect the first failure.
 
 ```ts
 import { acquire, all, left, scoped, validate } from '@big-time/yeet'
@@ -312,15 +311,14 @@ const review = validate(function* (check) {
   yield* check(receipt)
   yield* check(left('Unsigned'))
 })
-// Left(ChecksFailed(['Jam', 'Unsigned']))
+// Left(Suppressed(ChecksFailed([CleanupFailed(['Jam']), 'Unsigned']), ['Jam']))
 
 const decision = all([left('Busy'), review])
-// Left(Suppressed('Busy', [Rejected('Jam')]))
+// Left(Suppressed('Busy', ['Jam']))
 ```
 
-With a fresh `left('Jam')` in place of `receipt`, the list of errors looks
-identical. The batch returns just `Left('Busy')`. When the press failed to
-close, the suppressed failure prevents `retry` from repeating the write.
+With a plain `left('Jam')`, the batch returns `Left('Busy')`. A failed
+release makes the receipt unsafe to repeat, so `retry` stops.
 
 Use `validate` when one check decides which others make sense and you
 need a single result. To keep every successful item alongside failures,
@@ -461,32 +459,25 @@ const packet = await all([() => fetchReceipt(id), () => fetchPolicy(id)])
 
 Passing thunks lets `all` capture an exception thrown while starting a
 request. Async inputs settle concurrently. If several fail, the first failure
-by input position leads. A later exit can carry a failed release even if
-its domain tag also occurs in the body. `all` keeps that cleanup as a
-`Rejected` cause under [`Suppressed`](concurrency.md#what-if-the-receipt-fails-to-flush).
-
-Use `Either<E, A>` for a lookup that makes its own refusals. Use
-`Outcome<E, A>` when a helper can pass along a failure from closing a
-resource. Every `Either` fits an `Outcome`. In the other direction the
-caller needs to account for cleanup.
+by input position leads. Later releases keep their typed causes in
+[`Suppressed`](concurrency.md#what-if-the-receipt-fails-to-flush).
 
 ```ts
-import { all, left, type Outcome } from '@big-time/yeet'
+import { all, left, type CleanupFailed, type Either } from '@big-time/yeet'
 
 const check = left('Busy')
 const refusal = left('Flush')
 const plain = all([check, refusal])
 // Either<'Busy' | 'Flush' | Rejected, [never, never]>
 
-function forward(result: Outcome<'Flush', number>) {
+function forward(result: Either<'Flush' | CleanupFailed<'Flush'>, number>) {
   return all([check, result])
 }
 ```
 
-The same `'Flush'` can come from the body or from closing the press.
-Returning an existing outcome preserves that distinction. Constructing
-a new `left(error)` creates a new refusal. An explicit `Suppressed`
-payload still reports cleanup in either case.
+A refusal carries `'Flush'`. A failed release carries `CleanupFailed`
+with `'Flush'` in `failures[0].cause`. Returning `left(result.error)` or
+decoding the report preserves the distinction.
 
 For signal-aware siblings that should cancel one
 another, use [`signal.forkAll`](concurrency.md#scoped-forks).
@@ -510,11 +501,19 @@ const errors = failures.map((failure) => failure.error)
 archive costs money, so start with the cache.
 
 ```ts
-import { firstOf, type AllFailed, type Outcome } from '@big-time/yeet'
+import {
+  firstOf,
+  type AllFailed,
+  type CleanupFailed,
+  type Suppressed,
+} from '@big-time/yeet'
 
+type Misses = AllFailed<
+  ('Miss' | 'Corrupt' | 'Offline' | Rejected | CleanupFailed<Rejected>)[]
+>
 const stores = [readCache, readLocalArchive]
 const policy = firstOf(stores.values().map((read) => read(id)))
-// policy: Outcome<AllFailed<('Miss' | 'Corrupt' | 'Offline' | Rejected)[]>, Policy>
+// policy: Either<Misses | Suppressed<Misses, Rejected>, Policy>
 ```
 
 The `.values()` matters. An iterator's `.map()` calls each lookup on demand.
@@ -537,20 +536,16 @@ const receipt = await scoped(async function* () {
 })
 const cached = right(7)
 const miss = firstOf([left('Jam'), cached]) // Right(7)
-const jam = firstOf([receipt, cached]) // Left(Rejected('Jam'))
+const jam = firstOf([receipt, cached]) // Left(CleanupFailed(['Jam']))
 
-const exhausted = firstOf([receipt]) // Left(AllFailed(['Jam']))
+const exhausted = firstOf([receipt]) // Left(Suppressed(AllFailed([CleanupFailed(['Jam'])]), ['Jam']))
 const batch = all([left('Busy'), exhausted])
-// Left(Suppressed('Busy', [Rejected('Jam')]))
+// Left(Suppressed('Busy', ['Jam']))
 ```
 
 Only candidates pulled through the first success count. The search closes
-the iterator at that point. One earlier failed release escapes as `Rejected`.
-With several, the first leads and the others follow in `Suppressed`.
-An exhausted search keeps release information on the live `AllFailed`
-outcome so an enclosing `all` can preserve it under retry.
-Use [`recover`](#recover-selected-tags) on the original outcome to handle
-a tagged domain failure explicitly.
+the iterator at that point. Earlier failed releases override a win with
+`CleanupFailed`. On exhaustion they accompany `AllFailed` in `Suppressed`.
 
 ### What if closing the iterator fails?
 
@@ -569,20 +564,16 @@ const receipt = firstOf(function* () {
   }
   yield right(7)
 })
-// Left(AllFailed([Rejected('Jam')]))
+// Left(Suppressed(AllFailed([CleanupFailed([Rejected('Jam')])]), [Rejected('Jam')]))
 
 const batch = all([left('Busy'), receipt])
 // Left(Suppressed('Busy', [Rejected('Jam')]))
 ```
 
-Throwing `'Jam'` while pulling the next item produces the same error list.
-Only the failure from `return()` accompanies `Busy` as cleanup. This
-distinction prevents a retry on `Busy` after the press failed to close.
-
-For ordinary inputs, `firstOf([left('Miss'), right(7)])` infers an `Either`.
-An iterator or factory infers an `Outcome` with the same error payload
-because closing the iterator can fail. Direct arrays are read by index.
-Pass an iterator explicitly to use a custom iteration order.
+A throw during `next()` is a producer defect. The same throw during
+`return()` is a cleanup incident and prevents retry. Arrays use indexed
+access. For iterators, the inferred failure union includes a possible
+`Suppressed` report even when every candidate is ordinary.
 
 [`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 
@@ -594,13 +585,11 @@ import { collect } from '@big-time/yeet'
 const { values, failures } = collect(claims.values().map(approve))
 // values: number[]
 const errors = failures.map((failure) => failure.error)
-// errors: (ReviewRequired | Rejected)[]
+// errors: (ReviewRequired | Rejected | CleanupFailed<Rejected>)[]
 ```
 
-The caller decides what to do with each failure. For a report, read
-`failure.error` as above. To propagate a failure, keep the original
-`Left`. Rebuilding it with `left(failure.error)` loses any record of a
-failed release.
+Read `failure.error` for a report or delegate `yield* failure` to propagate it.
+Rebuilding it with `left(failure.error)` keeps the same cleanup policy.
 
 ```ts
 import { acquire, all, collect, left, right, scoped } from '@big-time/yeet'
@@ -610,9 +599,9 @@ const receipt = await scoped(async function* () {
   return 42
 })
 const parts = collect([right(7), left('Jam'), receipt])
-// parts.values is [7]. Both failures have the same 'Jam' payload.
+// parts.values is [7]. The failures contain 'Jam' and CleanupFailed(['Jam']).
 const decision = all([left('Busy'), ...parts.failures])
-// Left(Suppressed('Busy', [Rejected('Jam')]))
+// Left(Suppressed('Busy', ['Jam']))
 ```
 
 The first `Jam` is a fresh refusal. The second came from closing the press.

@@ -13,7 +13,7 @@ import type { Delegation, PlainReturn, ScopedStep, Owned } from './iteration.ts'
 import type { Scope } from './scope.ts'
 
 import { aborted, toRejectedLeft } from './async.ts'
-import { left, isOutcome, type Left, type Outcome } from './either.ts'
+import { left, isOutcome, type Left, type Either } from './either.ts'
 import {
   inputKeys,
   namedValues,
@@ -47,7 +47,7 @@ type Step<E, R> = Open<E, R> | Left<E> | typeof ownerSignal | Started | Leaf
 type Errors<S> = S extends Open<infer E, any> ? E : DirectError<S>
 type Releases<S> = S extends Open<any, infer R> ? R : never
 
-export type Builder<E, A, R> = Generator<Step<E, R>, A | Outcome<E, A>, unknown>
+export type Builder<E, A, R> = Generator<Step<E, R>, A | Either<E, A>, unknown>
 type AsyncBuilder = AsyncGenerator<ScopedStep, unknown, unknown>
 type Build<E, A, R> = (
   owner: ScopeSignal,
@@ -492,7 +492,7 @@ export function resource<const T>(
  */
 export function resource<
   const T,
-  const R extends Outcome<unknown, void> | PromiseLike<Outcome<unknown, void>>,
+  const R extends Either<unknown, void> | PromiseLike<Either<unknown, void>>,
 >(
   open: (signal: ScopeSignal) => T,
   options: { readonly release: (value: AcquiredValue<T>) => R },

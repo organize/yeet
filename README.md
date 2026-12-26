@@ -257,7 +257,7 @@ Claim B needs review. The ledger also fails to close. What survives?
 Left
 └─ Suppressed
    ├─ error          ReviewRequired { id: "B" }
-   └─ suppressed[0]  Rejected { cause: "close failed" }
+   └─ suppressed[0].cause  Rejected { cause: "close failed" }
 ```
 
 The caller receives the batch's `Exit` after cleanup. It's an `Either`

@@ -158,8 +158,8 @@ async function upload(mode: 'archive' | 'forgery' | 'full') {
         _tag: 'Suppressed',
         error: { _tag: 'UnsupportedFormat', magic: 'GIF89a' },
         suppressed: [
-          { _tag: 'Rejected', cause: rollback },
-          { _tag: 'Rejected', cause: eject },
+          { cause: { _tag: 'Rejected', cause: rollback } },
+          { cause: { _tag: 'Rejected', cause: eject } },
         ],
       })
     } else {

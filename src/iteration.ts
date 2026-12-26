@@ -1,4 +1,4 @@
-import type { Outcome, Left, Right } from './either.ts'
+import type { Either, Left, Right } from './either.ts'
 
 // The success of a delegated step lives in the iterator return slot.
 // A sequence consumer discards that slot. Keep these protocols distinct
@@ -19,7 +19,7 @@ export type ItemSource<T> = AsyncSequence<T> | SyncSequence<T>
 type ReturnError = {
   readonly 'Delegate outcomes with yield* instead of returning them': never
 }
-type AnyOutcome = Outcome<unknown, unknown>
+type AnyOutcome = Either<unknown, unknown>
 export type PlainReturn<T> = [Extract<T, AnyOutcome>] extends [never]
   ? unknown
   : ReturnError

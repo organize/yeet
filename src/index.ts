@@ -27,12 +27,15 @@ export type { Resource } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
-export type { Either, Outcome, InferE, InferA } from './either.ts'
+export type { Either, InferE, InferA } from './either.ts'
 export { type Left, type Right, left, right, isOutcome } from './either.ts'
 
 export type {
   Aborted,
   AllFailed,
+  CleanupFailed,
+  Incident,
+  Incidents,
   Exit,
   ExitError,
   ForkEachCompletion,
@@ -49,6 +52,7 @@ export type {
 } from './async.ts'
 export {
   aborted,
+  cleanupFailed,
   forkEachStopped,
   rejected,
   capture,
@@ -72,5 +76,10 @@ export {
 
 // Declaration emit needs public names for inferred results, requests and
 // generator yields. Keep the unique symbols behind these aliases private.
-export type { ScopedExit, ScopedError } from './async.ts'
+export type {
+  ScopedExit,
+  ScopedError,
+  PrimaryError,
+  CleanupCause,
+} from './async.ts'
 export type { Delegation, Owned } from './iteration.ts'

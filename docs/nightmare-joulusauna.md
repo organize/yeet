@@ -75,7 +75,7 @@ whatever ended the evening first:
 | The ham and a damper    | `Timeout, then DamperStuck`  |
 
 Replay both evenings with the repaired keeper and a stuck damper.
-On the quiet evening the only failure is `DamperStuck`. On the other,
+On the quiet evening `CleanupFailed` reports one `DamperStuck` incident. On the other,
 Eero's whistle cancels the bath. The damper still sticks, this time in
 the list of suppressed failures. Both evenings pass the empty-bench check.
 

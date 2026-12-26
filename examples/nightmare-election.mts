@@ -168,7 +168,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
     assert.deepEqual(outcome.error, {
       _tag: 'Suppressed',
       error: { _tag: 'Recount', route: recount },
-      suppressed: [{ _tag: 'Rejected', cause: 'Bent crowbar' }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: 'Bent crowbar' } }],
     })
   } else assert.deepEqual(outcome, right({ Harbour: 12, Hill: 12, Heath: 12 }))
 

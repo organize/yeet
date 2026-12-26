@@ -1,5 +1,6 @@
 import type { ResourceStack } from './scope-resource.ts'
 
+import { incident, type Incident } from './async.ts'
 import {
   type AllFailed,
   type ScopedError,
@@ -17,8 +18,9 @@ import {
 import {
   cleanupFailuresFromOutcome,
   leftFromCleanupFailures,
-  recordReleaseOutcome,
   transfer,
+  transferIncident,
+  withSuppressed,
 } from './scope-cleanup.ts'
 import { Scope } from './scope.ts'
 
@@ -52,7 +54,7 @@ type First<T extends readonly Description[]> = Resource<
  */
 class Candidate extends Scope {
   readonly path: readonly object[]
-  inherited?: unknown[]
+  inherited?: Incident<unknown>[]
   selectedBy: Scope | undefined
   lateFailure?: unknown
 
@@ -92,10 +94,13 @@ class Candidate extends Scope {
 
 // The parent stack reverses returned failures on close. Keep the order
 // within a retained graph and keep its failure list flat.
-function retainFailures(stack: ResourceStack, failures: readonly unknown[]) {
+function retainFailures(
+  stack: ResourceStack,
+  failures: readonly Incident<unknown>[],
+) {
   if (!failures.length) return
   const returned = (stack.returnedFailures ??= [])
-  for (let i = failures.length - 1; i >= 0; i--) returned.push(failures[i])
+  for (let i = failures.length - 1; i >= 0; i--) returned.push(failures[i]!)
 }
 
 /**
@@ -168,7 +173,7 @@ async function race(
     }),
   )
 
-  const cleanup: unknown[] = []
+  const cleanup: Incident<unknown>[] = []
   let origin: number | undefined
   for (const owner of candidates) {
     if (owner === winner?.owner) continue
@@ -183,9 +188,10 @@ async function race(
     if (winner) {
       await winner.owner.finish()
       cleanup.push(...winner.owner.cleanup)
-      if (winner.owner.lateFailure) cleanup.push(winner.owner.lateFailure)
+      if (winner.owner.lateFailure)
+        cleanup.push(incident(winner.owner.lateFailure))
     }
-    parent.appendCleanupFailures(cleanup.map(transfer))
+    parent.appendCleanupFailures(cleanup.map(transferIncident))
     return {
       done: false as const,
       value: interrupted ?? left(aborted(parent.signal.reason)),
@@ -210,12 +216,10 @@ async function race(
   }
   if (!winner) {
     const result = left({ _tag: 'AllFailed', errors })
-    if (cleanup.length) recordReleaseOutcome(result, cleanup)
-    return { done: false as const, value: result }
+    return { done: false as const, value: withSuppressed(result, cleanup) }
   }
   const failure = leftFromCleanupFailures(cleanup)
   if (failure) {
-    recordReleaseOutcome(failure, cleanup)
     if (origin) parent.trace?.link(failure, origin)
     return { done: false as const, value: failure }
   }
@@ -231,6 +235,6 @@ function retainWinner(parent: Scope, owner: Candidate) {
     if (parent.trace && owner.trace?.releaseFailure)
       parent.trace.releaseFailure ??= owner.trace.releaseFailure
     retainFailures(stack, owner.currentCleanupFailures())
-    if (owner.lateFailure) retainFailures(stack, [owner.lateFailure])
+    if (owner.lateFailure) retainFailures(stack, [incident(owner.lateFailure)])
   })
 }

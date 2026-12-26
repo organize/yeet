@@ -11,10 +11,11 @@ isSerializedEither and outcomeTag from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
-Use `Either<E, A>` for ordinary results and `Outcome<E, A>` when a helper
-can forward a release failure, including results from scopes and stream
-readers. Every `Either` fits an `Outcome`. Both share the same runtime
-branches. `isOutcome` narrows unknown input to a live `Outcome`.
+Use `Either<E, A>` for all results. `isOutcome` recognizes live branches.
+A failed release after success gives `CleanupFailed { failures: [{ cause }] }`.
+After failure it gives `Suppressed { error, suppressed: [{ cause }] }`.
+Both lists are nonempty. Retry and recovery skip both outer tags, including
+after JSON hydration. Reboxing an error preserves these rules.
 
 ## Install
 
@@ -49,7 +50,7 @@ the outcome. Inputs and handlers can supply promises of outcomes.
 Use yield* recover(pending, handlers) directly in an async flow.
 Use resource(factory) for reusable disposable factories. Delegate single
 operations with yield* and pass only sequences of items to stream readers.
-Unmatched errors, Rejected, Aborted and Suppressed pass through.
+Unmatched errors, Rejected, Aborted, CleanupFailed and Suppressed pass through.
 A throwing guard, error factory, mapper or recovery handler yields Rejected.
 
 ## Mental model
@@ -194,7 +195,7 @@ Groups still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary
 failure remains primary and cleanup rejections are attached as `Suppressed`
 Exit-error data. If a `forkFirst` / `forkRace` `Right` wins but a loser rejects
-during abort cleanup, the operation returns `Left<Rejected>`.
+during abort cleanup, the operation returns `Left<CleanupFailed<Rejected>>`.
 Inside scoped child tasks, avoid returning a custom `Left<Cancelled>` solely
 because `signal.aborted`; it widens task error unions and losing tasks are
 discarded. Honor the signal and let yeet surface `Aborted` / `SiblingSettled`.
@@ -237,9 +238,8 @@ Sequential `either` and generator callbacks in `consume` cannot own
 and inspect its joined outcome.
 
 For a release returning an Either, use `yield* acquire(open, { release: close })`.
-A release failure can be primary or suppressed. Declare it once with
-`exitSchema({ error: DomainError, release: CloseFailed })`. The wire field
-stays `suppressed`. Keep the two-function form for void cleanup.
+Declare typed release causes with
+`exitSchema({ error: DomainError, release: CloseFailed })`. Keep the two-function form for void cleanup.
 
 Use `yield* acquire(factory, release)` for resources owned by the
 remaining scope. The factory is lazy, receives the owning
@@ -260,9 +260,8 @@ const result = await scoped(async function* () {
 ```
 
 Yeet aborts and awaits children before releasing parent resources in LIFO
-order. Cleanup failure after success becomes `Left<Rejected>`; multiple cleanup
-failures use `Suppressed`. An existing domain failure or `Aborted` remains
-primary. Use native `using` / `await using` for lexical lifetime. Scoped
+order. Cleanup failure after success becomes `Left<CleanupFailed>`. An existing
+domain failure or `Aborted` stays primary inside `Suppressed`. Use native `using` / `await using` for lexical lifetime. Scoped
 acquisition remains on the unplugin runtime path.
 
 Prefer `yield* signal.forkAll([...])` for batches: it starts all child tasks,
@@ -441,9 +440,9 @@ serialized failure with eitherSchema returns Right(Left(error)).
 Use generator validation for independent domain errors, loops or dependent checks.
 
 Use `yield* check(outcome)` to resume with the success value or `undefined` on failure.
-Validation keeps every failure in order, forwarding cleanup once per exit.
-Ordinary checks infer `Either<ChecksFailed<E | Rejected>, Ret>`. Checks that can
-carry cleanup infer `Outcome<ChecksFailed<E | Rejected>, Ret>`.
+Validation keeps every failure in order, forwarding cleanup once per shared incident.
+Ordinary checks infer `Either<ChecksFailed<E | Rejected>, Ret>`. If cleanup
+fails, `Suppressed` pairs the aggregate with the incidents.
 
 ```ts
 const result = validate(function* (check) {
@@ -459,15 +458,13 @@ const result = validate(function* (check) {
 Pulls a synchronous iterable of outcomes or a factory for one until the first `Right`. If all fail, returns
 `Left<AllFailed<E[]>>` with every error. Use `signal.forkFirst` when the attempts should run
 concurrently under a scope. An empty firstOf returns AllFailed with empty errors. Only yield candidates, never return a default value.
-A win after a failed release reports Rejected (with further failures in Suppressed).
-An exhausted search preserves failed releases on its ordered AllFailed outcome.
-Direct arrays use indexed reads. Iterables and factories can fail during forced
-return(), so firstOf returns Outcome even for ordinary candidates. Both firstOf
-and collect preserve close defects as cleanup. A next() throw is a producer defect.
+A win after a failed release reports CleanupFailed. On exhaustion, Suppressed
+pairs AllFailed with the incidents. Only iterators can fail during return().
+Both firstOf and collect preserve close defects as cleanup. A next() throw is a producer defect.
 
 ```ts
 const sources = [getUserFromCache, getUserFromReplica, getUserFromPrimary]
-const user = firstOf(sources.values().map(read => read(id))) // Outcome<AllFailed<(Error | Rejected)[]>, User>
+const user = firstOf(sources.values().map(read => read(id))) // Either<AllFailed<(Error | Rejected)[]>, User>
 ```
 
 ## collect — partition without short-circuiting
@@ -545,13 +542,13 @@ import { eitherSchema, serializedEitherSchema, exitSchema, serializedExitSchema 
 
 const Serialized = serializedEitherSchema({ error: ApiError, value: User }) // -> transport shape
 const Hydrated   = eitherSchema({ error: ApiError, value: User })           // -> real Left | Right
-const ExitJson   = serializedExitSchema({ error: ApiError, value: User })   // -> Left<ApiError | Aborted | Rejected | Suppressed> | Right<User>
+const ExitJson   = serializedExitSchema({ error: ApiError, value: User })   // -> Left<ApiError | Aborted | Rejected | CleanupFailed | Suppressed> | Right<User>
 const ExitValue  = exitSchema({ error: ApiError, value: User })             // -> hydrated Exit
 ```
 
 Nested schemas are optional; without them the outer `{ _tag, error | value }` envelope is validated and the payload stays `unknown`.
 For `Exit`, omitting both `error` and `release` accepts only yeet's built-in
-`Aborted`, `Rejected`, and `Suppressed` error payloads.
+`Aborted`, `Rejected`, `CleanupFailed` and `Suppressed` error payloads.
 
 JSON omits undefined payloads. A tag-only Right decodes as right(undefined).
 An explicit null stays null. Supplied validators receive undefined for
@@ -630,9 +627,9 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 root: left right isOutcome
       attempt capture recover match either scoped acquire spawn resource deadline retry validate firstOf
       collect all ensure siblingSettled forkEachStopped
-      aborted rejected suppressed
-root types: Either Outcome OutcomePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
-            Suppressed SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
+      aborted rejected cleanupFailed suppressed
+root types: Either CleanupFailed Suppressed Incident Incidents OutcomePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
+            PrimaryError CleanupCause SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
             SpawnedTask ForkEachOptions ForkEachTask ForkEachCompletion
             ForkEachIterator Selected SelectSource Check ChecksFailed Collected AllInput AllFailed
 /result: Left Right left right isOutcome isLeft isRight outcomeTag fromJSON isSerializedEither

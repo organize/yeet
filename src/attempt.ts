@@ -7,7 +7,7 @@ import {
   type DirectError,
   type Rejected,
 } from './async.ts'
-import { isOutcome, type CleanupOf, type Left } from './either.ts'
+import { isOutcome, type Left } from './either.ts'
 import { pendingValue } from './outcome-promise.ts'
 
 type Work = (() => unknown) | PromiseLike<unknown>
@@ -108,7 +108,7 @@ export function attempt<T>(
   work: (() => T) | PromiseLike<T>,
 ): Delegation &
   AsyncIterable<
-    Left<Rejected | DirectError<Awaited<T>>, CleanupOf<Awaited<T>>>,
+    Left<Rejected | DirectError<Awaited<T>>>,
     DelegatedValue<Awaited<T>>
   >
 /**
@@ -130,7 +130,7 @@ export function attempt<T, const E>(
   onReject: (cause: unknown) => E,
 ): Delegation &
   AsyncIterable<
-    Left<E | Rejected | DirectError<Awaited<T>>, CleanupOf<Awaited<T>>>,
+    Left<E | Rejected | DirectError<Awaited<T>>>,
     DelegatedValue<Awaited<T>>
   >
 export function attempt(

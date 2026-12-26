@@ -3,14 +3,15 @@ import type { SyncSequence } from './iteration.ts'
 import {
   type AllFailed,
   type Rejected,
+  type CleanupCause,
   type Suppressed,
+  type CleanupFailed,
+  type PrimaryError,
+  cleanupFailed,
   toRejectedLeft,
 } from './async.ts'
 import {
   type Either,
-  type Outcome,
-  type CleanupOf,
-  type Forwarded,
   type Left,
   type Right,
   isOutcome,
@@ -28,11 +29,9 @@ import {
 } from './named-inputs.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import {
-  type PossibleCleanup,
   type RetainedCleanup,
   retainCleanup,
   leftFromCleanupFailures,
-  recordReleaseOutcome,
   withSuppressed,
 } from './scope-cleanup.ts'
 
@@ -48,7 +47,7 @@ type Outcomes<T> = SyncSequence<T, void> | (() => SyncSequence<T, void>)
 // A partition has a destination for successes. A search returns the
 // first success instead. Both consume each step once and close on exit.
 function scan(
-  source: Outcomes<Outcome<unknown, unknown>>,
+  source: Outcomes<Either<unknown, unknown>>,
   onFailure: (failure: Left<unknown>) => void,
   values?: unknown[],
 ): Right<unknown> | undefined {
@@ -57,7 +56,7 @@ function scan(
     // or other iterable hands us a cursor whose close may itself fail.
     if (Array.isArray(source)) {
       for (let index = 0; index < source.length; index++) {
-        const outcome: Outcome<unknown, unknown> = source[index]
+        const outcome: Either<unknown, unknown> = source[index]
         if (outcome._tag === 'Left') onFailure(outcome)
         else return right(outcome.value)
       }
@@ -99,37 +98,47 @@ function scan(
 // Only this boundary can distinguish a failed close from a failed pull.
 function closeSequence(
   iterator: Iterator<unknown>,
-): Left<Rejected> | undefined {
+): Left<CleanupFailed<Rejected>> | undefined {
   try {
     let closed = iterator.return?.()
     while (closed?.done === false) closed = iterator.return?.()
     return
   } catch (cause) {
-    const failure: Left<Rejected> = toRejectedLeft(cause)
-    recordReleaseOutcome(failure, [failure.error])
-    return failure
+    return left(cleanupFailed([toRejectedLeft(cause).error]))
   }
 }
 
 type SearchResult<
   T,
   Indexed extends boolean,
-  E = AllFailed<(InferE<T> | Rejected)[]>,
-> = [PossibleCleanup<T>] extends [never]
-  ? Indexed extends true
-    ? Either<E, InferA<T>>
-    : Outcome<E, InferA<T>>
-  : Outcome<E | Rejected | Suppressed<Rejected, Rejected>, InferA<T>>
+  E = AllFailed<
+    (
+      | InferE<T>
+      | Rejected
+      | (Indexed extends true ? never : CleanupFailed<Rejected>)
+    )[]
+  >,
+  C = CleanupCause<InferE<T>>,
+> = Either<
+  | E
+  | ([C] extends [never] ? never : CleanupFailed<C>)
+  | (Indexed extends true
+      ? [C] extends [never]
+        ? never
+        : Suppressed<E, C>
+      : Suppressed<E, C | Rejected>),
+  InferA<T>
+>
 
 /** Search an array by index, stopping at the first Right. */
-export function firstOf<Eff extends Outcome<any, any>>(
+export function firstOf<Eff extends Either<any, any>>(
   source: readonly Eff[],
 ): SearchResult<Eff, true>
 /**
  * Pull synchronous outcomes until the first Right. Exhaustion produces
  * AllFailed with errors in encounter order. An empty source has no errors.
- * A win ends the search, but earlier failed releases still escape as
- * Rejected failures. Exhaustion keeps their provenance on AllFailed.
+ * A win after a failed release returns CleanupFailed. On exhaustion,
+ * Suppressed pairs AllFailed with the incidents from the search.
  * A throwing return() fails the search and travels with AllFailed as cleanup.
  * Use a lazy iterator when later lookups should only run on a miss.
  *
@@ -143,12 +152,12 @@ export function firstOf<Eff extends Outcome<any, any>>(
  * })
  * ```
  */
-export function firstOf<Eff extends Outcome<any, any>>(
+export function firstOf<Eff extends Either<any, any>>(
   source: Outcomes<Eff>,
 ): SearchResult<Eff, false>
 export function firstOf(
-  source: Outcomes<Outcome<unknown, unknown>>,
-): Outcome<unknown, unknown> {
+  source: Outcomes<Either<unknown, unknown>>,
+): Either<unknown, unknown> {
   const errors: unknown[] = []
   let cleanup: RetainedCleanup | undefined
   const winner = scan(source, (failure) => {
@@ -156,11 +165,9 @@ export function firstOf(
     cleanup = retainCleanup(cleanup, failure)
   })
   if (winner && !cleanup) return winner
-  const failure = winner
-    ? leftFromCleanupFailures(cleanup!.failures)!
-    : left({ _tag: 'AllFailed', errors })
-  if (cleanup) recordReleaseOutcome(failure, cleanup.failures)
-  return failure
+  if (winner) return leftFromCleanupFailures(cleanup!)!
+  const failure = left({ _tag: 'AllFailed', errors })
+  return cleanup ? withSuppressed(failure, cleanup) : failure
 }
 
 /**
@@ -169,13 +176,13 @@ export function firstOf(
  *
  * @typeParam T - The settled outcome type of an input.
  */
-export type Collected<T extends Outcome<unknown, unknown>> = {
-  failures: (Extract<T, Left<unknown>> | Left<Rejected, never>)[]
+export type Collected<T extends Either<unknown, unknown>> = {
+  failures: (Extract<T, Left<unknown>> | Left<Rejected>)[]
   values: InferA<T>[]
 }
 
 /** Partition an array of settled outcomes by index, without opening a cursor. */
-export function collect<Eff extends Outcome<any, any>>(
+export function collect<Eff extends Either<any, any>>(
   source: readonly Eff[],
 ): Collected<Eff>
 /**
@@ -190,9 +197,9 @@ export function collect<Eff extends Outcome<any, any>>(
  * const { values, failures } = collect(items)
  * ```
  */
-export function collect<Eff extends Outcome<any, any>>(
+export function collect<Eff extends Either<any, any>>(
   source: Outcomes<Eff>,
-): Collected<Eff | Left<Rejected>>
+): Collected<Eff | Left<CleanupFailed<Rejected>>>
 /**
  * Partition a batch into `values` and `failures` in input order. Pending inputs
  * are observed concurrently. Throws and rejections produce `Left<Rejected>`.
@@ -208,7 +215,7 @@ export function collect<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
 ): Settled<T, Collected<AwaitedAllInput<T[number]>>>
 export function collect(
-  source: Outcomes<Outcome<unknown, unknown>> | AllInput[],
+  source: Outcomes<Either<unknown, unknown>> | AllInput[],
 ): unknown {
   try {
     if (Array.isArray(source))
@@ -230,19 +237,15 @@ export function collect(
  * are captured as `Left<Rejected>`.
  */
 export type AllInput<E = unknown, A = unknown> =
-  | Outcome<E, A>
-  | PromiseLike<Outcome<E, A>>
-  | (() => Outcome<E, A> | PromiseLike<Outcome<E, A>>)
+  | Either<E, A>
+  | PromiseLike<Either<E, A>>
+  | (() => Either<E, A> | PromiseLike<Either<E, A>>)
 
 type AwaitedAllInput<T> = T extends () => infer R ? Awaited<R> : Awaited<T>
 
 /** Extracts the error type from an {@link AllInput}. */
 type AllError<T> = InferE<AwaitedAllInput<T>>
 
-// A settled release can be narrowed to the very same Left<E> as a body
-// refusal. Its origin lives on the outcome, not in the domain tag.
-type Primary<E> = E extends Suppressed<infer P> ? P : E
-type Secondary<E> = E extends Suppressed<unknown, infer S> ? S : never
 // Records have no static key order. Any field can follow another one.
 // Ignore absent fields in unions such as { a: Job } | { b: Job }.
 type Fields<T> = keyof {
@@ -264,14 +267,15 @@ type LaterInput<T> = T extends readonly [unknown, ...infer Rest]
       : never
 
 type BatchMember<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
-type BatchCleanup<T> = CleanupOf<AwaitedAllInput<BatchMember<T>>>
-
 type BatchError<T, E = AllError<BatchMember<T>>> =
-  | E
   | Rejected
-  | ([PossibleCleanup<AwaitedAllInput<LaterInput<T>>>] extends [never]
-      ? never
-      : Suppressed<Primary<E> | Rejected, Secondary<E> | Rejected>)
+  | ([CleanupCause<AllError<LaterInput<T>>>] extends [never]
+      ? E
+      : | Exclude<E, Suppressed | CleanupFailed>
+        | ([Extract<E, CleanupFailed>] extends [never]
+            ? never
+            : CleanupFailed<CleanupCause<E>>)
+        | Suppressed<PrimaryError<E> | Rejected, CleanupCause<E>>)
 
 /** Extracts the success type from an {@link AllInput}. */
 type AllValue<T> = InferA<AwaitedAllInput<T>>
@@ -289,7 +293,7 @@ type IsAsyncAllInput<T> = T extends () => infer R
     ? true
     : false
 
-type AsyncResult<R> = [R] extends [Outcome<unknown, unknown>]
+type AsyncResult<R> = [R] extends [Either<unknown, unknown>]
   ? OutcomePromise<R>
   : Promise<R>
 
@@ -331,7 +335,7 @@ type Settled<T, R> = T extends unknown
  */
 export function all<const T extends readonly AllInput<any, any>[]>(
   inputs: T,
-): Settled<T, Forwarded<BatchError<T>, AllValues<T>, BatchCleanup<T>>>
+): Settled<T, Either<BatchError<T>, AllValues<T>>>
 /**
  * Wait for the whole batch. Keep the first failure in input order or the
  * successful record. Pending inputs run concurrently. Later cleanup
@@ -348,36 +352,41 @@ export function all<const T extends readonly AllInput<any, any>[]>(
  */
 export function all<
   const T extends object & { [K in keyof T]: AllInput<any, any> },
->(
-  inputs: NamedInputs<T>,
-): Settled<T, Forwarded<BatchError<T>, AllValues<T>, BatchCleanup<T>>>
+>(inputs: NamedInputs<T>): Settled<T, Either<BatchError<T>, AllValues<T>>>
 export function all(
   inputs:
     | readonly AllInput<any, any>[]
     | Record<PropertyKey, AllInput<any, any>>,
 ): unknown {
   try {
-    if (Array.isArray(inputs))
-      return batchResult(settleInputs(inputs, finishAll))
-    const keys = inputKeys(inputs)
-    return batchResult(
-      settleInputs(
-        inputs,
-        (results) => {
-          const outcome = finishAll(results)
-          return outcome._tag === 'Left'
-            ? outcome
-            : right(namedValues(keys, outcome.value))
-        },
-        keys,
-      ),
-    )
+    if (Array.isArray(inputs)) {
+      const length = inputs.length
+      if (length === 2) return batchResult(joinPair(inputs))
+      return batchResult(settleInputs(inputs, finishAll, undefined, length))
+    }
+    return joinRecord(inputs as Record<PropertyKey, AllInput>)
   } catch (cause) {
     return toRejectedLeft(cause)
   }
 }
 
-function batchResult<T extends Outcome<unknown, unknown>>(
+function joinRecord(inputs: Record<PropertyKey, AllInput>) {
+  const keys = inputKeys(inputs)
+  return batchResult(
+    settleInputs(
+      inputs,
+      (results) => {
+        const outcome = finishAll(results)
+        return outcome._tag === 'Left'
+          ? outcome
+          : right(namedValues(keys, outcome.value))
+      },
+      keys,
+    ),
+  )
+}
+
+function batchResult<T extends Either<unknown, unknown>>(
   result: T | Promise<T>,
 ): T | OutcomePromise<T> {
   return result instanceof Promise ? delegable(result) : result
@@ -387,15 +396,17 @@ function settleInputs<T>(
   inputs:
     | readonly AllInput<any, any>[]
     | Record<PropertyKey, AllInput<any, any>>,
-  finish: (results: Outcome<any, any>[]) => T,
+  finish: (results: Either<any, any>[]) => T,
   keys?: readonly PropertyKey[],
+  size?: number,
 ): T | Promise<T> {
-  const results: Outcome<any, any>[] = []
-  let pending: Promise<Outcome<any, any>>[] | undefined
+  const results: Either<any, any>[] = []
+  let pending: Promise<Either<any, any>>[] | undefined
   let lastPending = -1
   let length: number
   try {
-    length = keys ? keys.length : (inputs as readonly AllInput[]).length
+    length =
+      size ?? (keys ? keys.length : (inputs as readonly AllInput[]).length)
   } catch (cause) {
     return finish([toRejectedLeft(cause)])
   }
@@ -433,7 +444,49 @@ function settleInputs<T>(
   })
 }
 
-function finishAll(results: Outcome<any, any>[]): Outcome<any, any[]> {
+function pairInput(
+  inputs: readonly AllInput[],
+  index: number,
+): Either<unknown, unknown> | Promise<Either<unknown, unknown>> {
+  try {
+    const input = inputs[index]!
+    const item = typeof input === 'function' ? input() : input
+    return isOutcome(item)
+      ? item
+      : Promise.resolve(item).then(undefined, toRejectedLeft)
+  } catch (cause) {
+    return toRejectedLeft(cause)
+  }
+}
+
+function joinPair(inputs: readonly AllInput[]) {
+  const a = pairInput(inputs, 0)
+  const b = pairInput(inputs, 1)
+  if (a instanceof Promise || b instanceof Promise)
+    return Promise.all([a, b]).then(finishAll)
+  let value: unknown
+  try {
+    if (a._tag === 'Right') {
+      value = a.value
+    } else return selectPair(a, b)
+  } catch (cause) {
+    return selectPair(toRejectedLeft(cause), b)
+  }
+  try {
+    if (b._tag === 'Left') return b
+    return right([value, b.value])
+  } catch (cause) {
+    return toRejectedLeft(cause)
+  }
+}
+
+function selectPair(first: Left<unknown>, second: Either<unknown, unknown>) {
+  if (first === second || !isLeft(second)) return first
+  const cleanup = retainCleanup(undefined, second)
+  return cleanup ? withSuppressed(first, cleanup) : first
+}
+
+function finishAll(results: Either<any, any>[]): Either<any, any[]> {
   const values: any[] = results
   let index = 0
   try {
@@ -451,7 +504,7 @@ function finishAll(results: Outcome<any, any>[]): Outcome<any, any[]> {
 // Input order selects the primary. Later tasks have already settled, so
 // keep their cleanup without taking ownership of their ordinary refusals.
 function selectFailure(
-  results: Outcome<any, any>[],
+  results: Either<any, any>[],
   index: number,
   primary: Left<unknown>,
 ) {
@@ -461,18 +514,18 @@ function selectFailure(
     if (result !== primary && isLeft(result))
       cleanup = retainCleanup(cleanup, result)
   }
-  return cleanup ? withSuppressed(primary, cleanup.failures) : primary
+  return cleanup ? withSuppressed(primary, cleanup) : primary
 }
 
 function finishBatchCollection(
-  results: Outcome<any, any>[],
-): Collected<Outcome<unknown, unknown>> {
+  results: Either<any, any>[],
+): Collected<Either<unknown, unknown>> {
   const failures: Left<unknown>[] = []
   const values: any[] = results
   let successes = 0
 
   for (let index = 0; index < results.length; index++) {
-    const result = results[index] as Outcome<any, any>
+    const result = results[index] as Either<any, any>
     try {
       if (result._tag === 'Left') failures.push(result)
       else {

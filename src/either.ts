@@ -1,26 +1,8 @@
 import type { DirectError, Rejected } from './async.ts'
 import type { Delegation } from './iteration.ts'
 
-/** An ordinary refusal or success. No hidden release accompanies the failure. */
-export type Either<E, A> = Left<E, never> | Right<A>
-
-/** A live result that can forward cleanup from a scope or another owner. */
-export type Outcome<E, A> = Left<E> | Right<A>
-
-export type Forwarded<E, A, C> = [C] extends [never]
-  ? Either<E, A>
-  : Outcome<E, A>
-
-// A live Left can carry cleanup by identity, independently of its payload.
-// A broad annotation deliberately forgets the proof that a refusal is fresh.
-export type CleanupOf<T> =
-  T extends Left<unknown, never>
-    ? never
-    : T extends Left<unknown, infer C>
-      ? C
-      : Left<never> extends T
-        ? unknown
-        : never
+/** A refusal or a success. The error carries the complete failure report. */
+export type Either<E, A> = Left<E> | Right<A>
 
 /** A plain JSON-friendly fallback for native `Error` values. */
 export type SerializedError = {
@@ -72,7 +54,7 @@ export type SerializedEither<E, A> =
  * isOutcome({ _tag: "Right", value: 42 }) // false
  * ```
  */
-export function isOutcome(value: unknown): value is Outcome<unknown, unknown> {
+export function isOutcome(value: unknown): value is Either<unknown, unknown> {
   if (typeof value !== 'object' || value === null) return false
   try {
     return value instanceof Left || value instanceof Right
@@ -102,14 +84,14 @@ type SerializedEitherCandidate = {
  * either(function* () { return yield* left("closed") })
  * ```
  */
-class LeftIterator<E, C> implements Iterator<Left<E, C>, never, unknown> {
-  #left: Left<E, C> | undefined
+class LeftIterator<E> implements Iterator<Left<E>, never, unknown> {
+  #left: Left<E> | undefined
 
-  constructor(left: Left<E, C>) {
+  constructor(left: Left<E>) {
     this.#left = left
   }
 
-  next(): IteratorResult<Left<E, C>, never> {
+  next(): IteratorResult<Left<E>, never> {
     const left = this.#left
     if (left === undefined) {
       return { done: true, value: undefined as never }
@@ -123,12 +105,12 @@ class LeftIterator<E, C> implements Iterator<Left<E, C>, never, unknown> {
     return { value, done: true }
   }
 
-  throw(e: unknown): IteratorResult<Left<E, C>, never> {
+  throw(e: unknown): IteratorResult<Left<E>, never> {
     this.#left = undefined
     throw e
   }
 
-  [Symbol.iterator](): Delegation & Iterator<Left<E, C>, never, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
     return this
   }
 }
@@ -138,7 +120,6 @@ class LeftIterator<E, C> implements Iterator<Left<E, C>, never, unknown> {
  * Use `yield` to publish the failure as an item in a sequence.
  *
  * @typeParam E - Failure payload.
- * @typeParam C - Hidden cleanup provenance. A fresh `left()` uses `never`.
  *
  * @example
  * ```ts
@@ -146,8 +127,7 @@ class LeftIterator<E, C> implements Iterator<Left<E, C>, never, unknown> {
  * missing.error._tag
  * ```
  */
-export class Left<out E, out C = unknown> {
-  declare protected readonly cleanup?: C
+export class Left<out E> {
   readonly _tag = 'Left' as const
   readonly error: E
 
@@ -173,7 +153,7 @@ export class Left<out E, out C = unknown> {
    * either(function* () { return yield* left("missing") })
    * ```
    */
-  [Symbol.iterator](): Delegation & Iterator<Left<E, C>, never, unknown> {
+  [Symbol.iterator](): Delegation & Iterator<Left<E>, never, unknown> {
     return new LeftIterator(this)
   }
 
@@ -317,7 +297,7 @@ export const Right: new <A>(value: A) => Right<A> = class Right<A> {
  * denied.error._tag // "Denied"
  * ```
  */
-export function left<const E>(e: E): Left<E, never> {
+export function left<const E>(e: E): Left<E> {
   return new Left(e)
 }
 
@@ -430,9 +410,7 @@ type DirectValue<T> = T extends Right<infer A> ? A : never
  * results.filter(isLeft).map(r => r.error)
  * ```
  */
-export function isLeft<E, A, C>(
-  value: Left<E, C> | Right<A>,
-): value is Left<E, C> {
+export function isLeft<E, A>(value: Left<E> | Right<A>): value is Left<E> {
   try {
     return value._tag === 'Left'
   } catch {
@@ -451,7 +429,7 @@ export function isLeft<E, A, C>(
  * results.filter(isRight).map(r => r.value)
  * ```
  */
-export function isRight<E, A>(value: Outcome<E, A>): value is Right<A> {
+export function isRight<E, A>(value: Either<E, A>): value is Right<A> {
   try {
     return value._tag === 'Right'
   } catch {
@@ -470,7 +448,7 @@ export function isRight<E, A>(value: Outcome<E, A>): value is Right<A> {
  * outcomeTag(left({ _tag: "Busy" })) // "Busy"
  * ```
  */
-export function outcomeTag(outcome: Outcome<unknown, unknown>): string {
+export function outcomeTag(outcome: Either<unknown, unknown>): string {
   try {
     if (outcome._tag === 'Right') return 'Right'
     const { error } = outcome

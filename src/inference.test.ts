@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   acquire,
   all,
@@ -42,7 +43,7 @@ it('infers every sibling in a worker even after a nested group', async () => {
       type Jam = { readonly _tag: 'Jam' }
       expectTypeOf(result).toEqualTypeOf<
         Exit<
-          AllFailed<[ExitError<'missing'>, ExitError<never>]> | Jam,
+          AllFailed<[ExitError<'missing'>, ExitError<never>]>,
           readonly [number, 1],
           unknown,
           unknown,
@@ -53,7 +54,7 @@ it('infers every sibling in a worker even after a nested group', async () => {
     }
     return
   })
-  expect(exit).toEqual(left({ _tag: 'Jam' }))
+  expect(exit).toEqual(left(cleanupFailed([{ _tag: 'Jam' }])))
 })
 
 it('accepts dynamic group selection without losing the tuple or race results', async () => {
@@ -177,25 +178,32 @@ it('specializes an extracted worker for each source and retains its own failures
       expect((await inline.next()).value?.result).toEqual(result)
       expectTypeOf(result).toEqualTypeOf<
         Exit<
-          typeof damaged | typeof jam | typeof blank,
+          typeof damaged | typeof blank,
           number,
           unknown,
           unknown,
           typeof jam
         >
       >()
+      if (
+        result._tag === 'Left' &&
+        result.error._tag === 'CleanupFailed' &&
+        result.error.failures.every(({ cause }) => cause._tag === 'Jam')
+      ) {
+        answers.push(-1)
+        continue
+      }
       answers.push(
         yield* recover(result, {
           Damaged: (error) => right(error.page),
           Blank: () => right(0),
-          Jam: () => right(-1),
         }),
       )
     }
     expect((await inline.next()).done).toBe(true)
     for await (const { result } of s.forkEach([right(4)], options, inspect)) {
       expectTypeOf(result).toEqualTypeOf<
-        Exit<typeof blank | typeof jam, number, unknown, unknown, typeof jam>
+        Exit<typeof blank, number, unknown, unknown, typeof jam>
       >()
       answers.push(yield* result)
     }

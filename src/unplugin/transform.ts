@@ -550,7 +550,14 @@ function captureDefects(
               t.objectProperty(t.identifier('error'), member(primary, 'error')),
               t.objectProperty(
                 t.identifier('suppressed'),
-                t.arrayExpression([t.cloneNode(defect)]),
+                t.arrayExpression([
+                  t.objectExpression([
+                    t.objectProperty(
+                      t.identifier('cause'),
+                      t.cloneNode(defect),
+                    ),
+                  ]),
+                ]),
               ),
             ]),
           ),
@@ -917,8 +924,8 @@ function plainCheck(input: NodePath<t.Expression>, source: string): boolean {
   return value.isExpression() && plainCandidate(value, source)
 }
 
-// Lowered searches and validations only retain payloads. An existing Left may carry
-// cleanup by identity, and even a fresh one may wrap Suppressed.
+// Lowered searches and validations only collect ordinary payloads. Leave
+// candidates that might report CleanupFailed or Suppressed to the runtime.
 function plainCandidate(path: NodePath<t.Expression>, source: string): boolean {
   const expression = skipTransparentExpressionPath(path)
   if (expression.isConditionalExpression())

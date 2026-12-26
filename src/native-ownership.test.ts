@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   acquire,
   spawn,
@@ -232,7 +233,7 @@ it('a native stack moves disposers but cannot propagate their returned Left', as
     return yield* acquire(() => 42, { release: () => left('jam') })
   })
   expectTypeOf(typed).toEqualTypeOf<Exit<never, 42, unknown, unknown, 'jam'>>()
-  expect(typed).toEqual(left('jam'))
+  expect(typed).toEqual(left(cleanupFailed(['jam'])))
 })
 
 it('rejects unowned resource delegation before opening and unwinds either generator', async () => {

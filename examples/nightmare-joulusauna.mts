@@ -4,6 +4,7 @@ import {
   acquire,
   spawn,
   deadline,
+  cleanupFailed,
   left,
   match,
   recover,
@@ -255,10 +256,10 @@ const stuck = { _tag: 'DamperStuck' }
 const both = {
   _tag: 'Suppressed',
   error: { _tag: 'Whistled', elf: 'Eero' },
-  suppressed: [stuck],
+  suppressed: [{ cause: stuck }],
 }
 for (const [night, failure] of [
-  [quiet, stuck],
+  [quiet, cleanupFailed([stuck])],
   [broken, both],
 ] as const) {
   const run = await schedule(thisYear, {
@@ -294,9 +295,12 @@ const checked = await checkSchedules(
         bathed ? `${bathed} warm elves at dinner` : 'saved by the ham',
       Whistled: ({ elf }) => `${elf} whistled`,
       WetWood: () => 'three wet matches',
-      DamperStuck: () => 'mind the damper',
+      CleanupFailed: ({ failures }) =>
+        failures[0].cause._tag === 'DamperStuck'
+          ? 'mind the damper'
+          : 'something nobody planned for',
       Suppressed: ({ error, suppressed }) =>
-        `${error._tag}, then ${suppressed.map((s) => s._tag).join(', ')}`,
+        `${error._tag}, then ${suppressed.map((s) => s.cause._tag).join(', ')}`,
       Aborted: () => 'called off',
       Rejected: () => 'something nobody planned for',
     })

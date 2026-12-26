@@ -154,8 +154,8 @@ const checked = await checkSchedules(
         assert.equal(incident, 'both')
         assert.equal(error._tag, 'Rejected')
         assert.equal(suppressed.length, 1)
-        assert.equal(suppressed[0]?._tag, 'Jammed')
-      } else assert.equal(tag, 'Jammed')
+        assert.equal(suppressed[0].cause._tag, 'Jammed')
+      } else assert.equal(tag, 'CleanupFailed')
     }
     return once(outcome)
   },
@@ -167,8 +167,8 @@ assert.deepEqual(
     'normal/Right',
     'lost receipt/Timeout',
     'expiry/Rejected',
-    'jam/Jammed',
-    'both/Jammed',
+    'jam/CleanupFailed',
+    'both/CleanupFailed',
     'both/Suppressed',
   ]),
 )
@@ -226,11 +226,12 @@ for (const grouped of [false, true]) {
     assert.equal(result._tag, 'Left')
     // A group can report the jam first. Reading approval first keeps
     // Busy primary, with the unread printer's jam attached exactly once.
-    if (grouped && result.error._tag === 'Jam') return right(undefined)
+    if (grouped && result.error._tag === 'CleanupFailed')
+      return right(undefined)
     assert.deepEqual(result.error, {
       _tag: 'Suppressed',
       error: { _tag: 'Busy' },
-      suppressed: [{ _tag: 'Rejected', cause: { _tag: 'Jam' } }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: { _tag: 'Jam' } } }],
     })
     return right(undefined)
   })

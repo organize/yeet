@@ -139,7 +139,7 @@ it('cancels named siblings and joins typed cleanup before returning the failure'
   })
   expectTypeOf(result).toEqualTypeOf<
     Exit<
-      typeof failed | typeof flush,
+      typeof failed,
       { worker: number; failing: never },
       unknown,
       unknown,
@@ -150,7 +150,7 @@ it('cancels named siblings and joins typed cleanup before returning the failure'
     left({
       _tag: 'Suppressed',
       error: failed,
-      suppressed: [{ _tag: 'Rejected', cause: flush }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: flush } }],
     }),
   )
   expect(events).toEqual(['stopped', 'release'])

@@ -2,6 +2,12 @@ import * as fc from 'fast-check'
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  cleanupFailed,
+  type CleanupFailed,
+  type AllFailed,
+  type Suppressed,
+} from './async.ts'
+import {
   fromJSON,
   isLeft,
   isRight,
@@ -24,7 +30,6 @@ import {
   suppressed,
   validate,
   type Either,
-  type Outcome,
   type Rejected,
   type ScopeTask,
 } from './index.ts'
@@ -51,8 +56,9 @@ it('infers only candidates, including conditional exhaustion and a real undefine
       for (const item of items) yield item
     })
   }
+  type Misses = AllFailed<('Miss' | Rejected | CleanupFailed<Rejected>)[]>
   expectTypeOf(search([])).toEqualTypeOf<
-    Outcome<import('./index.ts').AllFailed<('Miss' | Rejected)[]>, number>
+    Either<Misses | Suppressed<Misses, Rejected>, number>
   >()
   expect(search([])).toEqual(left({ _tag: 'AllFailed', errors: [] }))
   expect(search([left('Miss')])).toEqual(
@@ -62,8 +68,9 @@ it('infers only candidates, including conditional exhaustion and a real undefine
   const found = firstOf(function* () {
     yield right(undefined)
   })
+  type Defects = AllFailed<(Rejected | CleanupFailed<Rejected>)[]>
   expectTypeOf(found).toEqualTypeOf<
-    Outcome<import('./index.ts').AllFailed<Rejected[]>, undefined>
+    Either<Defects | Suppressed<Defects, Rejected>, undefined>
   >()
   expect(found).toEqual(right(undefined))
 })
@@ -121,7 +128,7 @@ it('retains the input position of a failed getter and still observes remaining p
     yield* acquire(() => 1, { release: () => left('jam') })
   })
   expect(all([bad, released])).toEqual(
-    left(suppressed(rejected(cause), [rejected('jam')])),
+    left(suppressed(rejected(cause), ['jam'])),
   )
   expect(await collect([right(1), Promise.resolve(bad), right(3)])).toEqual({
     values: [1, 3],
@@ -243,10 +250,8 @@ it('finishes every release after reentrant cancellation and a revoked proxy defe
     result.error._tag !== 'Suppressed'
   )
     expect.fail('missing cleanup')
-  else {
-    expect(result.error.error).toBe('Primary')
-    expect(result.error.suppressed[0]?.cause).toBe(proxy.proxy)
-  }
+  expect(result.error.error).toBe('Primary')
+  expect(result.error.suppressed[0].cause.cause).toBe(proxy.proxy)
 })
 
 it('reports a failing return on exhaustion, manual close and consumer cancellation', async () => {
@@ -269,25 +274,17 @@ it('reports a failing return on exhaustion, manual close and consumer cancellati
   await iterator.next()
   const end = await iterator.return()
   expect(end.done).toBe(true)
-  expect(end.value).toMatchObject({ _tag: 'Left', error: failure.error })
+  expect(end.value).toMatchObject({
+    _tag: 'Left',
+    error: cleanupFailed([rejected('close')]),
+  })
   const result = await consume(
     ndjson(source(new TextEncoder().encode('42\n'))),
     { each: () => left('stop') },
   )
-  if (
-    result._tag !== 'Left' ||
-    typeof result.error !== 'object' ||
-    result.error._tag !== 'StreamReadError'
+  expect(result._tag === 'Left' && result.error).toEqual(
+    suppressed('stop', [rejected('close')]),
   )
-    expect.fail('missing stream failure')
-  else {
-    const cause = result.error.cause
-    expect(cause).toBeInstanceOf(SuppressedError)
-    if (cause instanceof SuppressedError) {
-      expect(cause.error).toBe('close')
-      expect(cause.suppressed).toBe('stop')
-    }
-  }
 })
 
 it('closes a bounded reader even when looking up return itself fails', async () => {
@@ -307,7 +304,7 @@ it('closes a bounded reader even when looking up return itself fails', async () 
     }
     return true
   })
-  expect(result).toEqual(left(rejected('broken return')))
+  expect(result).toEqual(left(cleanupFailed([rejected('broken return')])))
 })
 
 it('preserves one-sided wire and stream payloads', async () => {
@@ -326,10 +323,7 @@ it('preserves one-sided wire and stream payloads', async () => {
     },
   )
   expectTypeOf(result).toEqualTypeOf<
-    Outcome<
-      import('./async.ts').Aborted | import('./stream.ts').StreamError,
-      void
-    >
+    Either<import('./stream.ts').DrainError, void>
   >()
   expect(result._tag).toBe('Right')
 })

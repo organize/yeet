@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 
+import { cleanupFailed } from './async.ts'
 import { createTrace } from './diagnostics.ts'
 import {
   acquire,
@@ -40,11 +41,12 @@ it('infers a release error, preserves its payload and allows explicit recovery',
   expectTypeOf(result).toEqualTypeOf<
     Exit<never, number, unknown, unknown, typeof flush>
   >()
-  expect(result).toEqual(left(flush))
-  expect(result._tag === 'Left' && result.error).toBe(flush)
-  expect(recover(result, { FlushFailed: ({ id }) => right(id) })).toEqual(
-    right(7),
-  )
+  expect(result).toEqual(left(cleanupFailed([flush])))
+  if (result._tag !== 'Left' || result.error._tag !== 'CleanupFailed')
+    expect.fail('expected cleanup')
+  expect(result.error.failures[0].cause).toBe(flush)
+  // @ts-expect-error Domain recovery cannot discharge a failed close.
+  expect(recover(result, { FlushFailed: () => right(7) })).toBe(result)
 })
 
 it('keeps acquisition, body and release failures in the inferred union', async () => {
@@ -67,7 +69,11 @@ it('keeps acquisition, body and release failures in the inferred union', async (
     >
   >()
   expect(failed).toEqual(
-    left({ _tag: 'Suppressed', error: invalid, suppressed: [flush] }),
+    left({
+      _tag: 'Suppressed',
+      error: invalid,
+      suppressed: [{ cause: flush }],
+    }),
   )
   expect(await run(false)).toEqual(left(unavailable))
   const schema = exitSchema({
@@ -120,7 +126,11 @@ it.each([false, true])(
       left({
         _tag: 'Suppressed',
         error: invalid,
-        suppressed: [rejected('broken'), flush, 'rollback'],
+        suppressed: [
+          { cause: rejected('broken') },
+          { cause: flush },
+          { cause: 'rollback' },
+        ],
       }),
     )
     if (traced) {
@@ -146,9 +156,10 @@ it('retains the domain failure under cancellation and refuses to recover over su
     left({
       _tag: 'Suppressed',
       error: { _tag: 'Aborted', reason: 'stop' },
-      suppressed: [flush],
+      suppressed: [{ cause: flush }],
     }),
   )
+  // @ts-expect-error A release-only tag has no domain handler.
   expect(recover(outcome, { FlushFailed: () => right(0) })).toBe(outcome)
 })
 
@@ -167,7 +178,7 @@ it('preserves release failures from a cancelled unjoined child without widening 
     return yield* right(2)
   })
   expectTypeOf(outcome).toEqualTypeOf<Exit<never, number>>()
-  expect(outcome).toEqual(left(rejected(flush)))
+  expect(outcome).toEqual(left(cleanupFailed([rejected(flush)])))
 })
 
 it('carries a joined release through a fork and completes successful releases', async () => {
@@ -182,7 +193,7 @@ it('carries a joined release through a fork and completes successful releases', 
   expectTypeOf(result).toEqualTypeOf<
     Exit<never, number, unknown, unknown, typeof flush>
   >()
-  expect(result).toEqual(left(flush))
+  expect(result).toEqual(left(cleanupFailed([flush])))
 })
 
 it('reports multiple returned failures in acquisition order after a successful body', async () => {
@@ -191,9 +202,7 @@ it('reports multiple returned failures in acquisition order after a successful b
     yield* acquire(() => 2, { release: () => left('rollback') })
     return 3
   })
-  expect(result).toEqual(
-    left({ _tag: 'Suppressed', error: flush, suppressed: ['rollback'] }),
-  )
+  expect(result).toEqual(left(cleanupFailed([flush, 'rollback'])))
 })
 
 it('points at the invalid release field when decoding a suppressed domain error', async () => {
@@ -204,15 +213,15 @@ it('points at the invalid release field when decoding a suppressed domain error'
     _tag: 'Left',
     error: {
       _tag: 'Suppressed',
-      error: flush,
-      suppressed: [{ _tag: 'FlushFailed', id: 'seven' }],
+      error: rejected('write'),
+      suppressed: [{ cause: { _tag: 'FlushFailed', id: 'seven' } }],
     },
   })
   expect(result).toMatchObject({
     _tag: 'Left',
     error: {
       _tag: 'InvalidInput',
-      issues: [{ path: ['error', 'suppressed', 0, 'id'] }],
+      issues: [{ path: ['error', 'suppressed', 0, 'cause', 'id'] }],
     },
   })
 })
@@ -239,7 +248,7 @@ it('preserves a release that finishes after child cancellation wins the parent s
     left({
       _tag: 'Suppressed',
       error: { _tag: 'Aborted', reason: 'stop' },
-      suppressed: [rejected(flush)],
+      suppressed: [{ cause: rejected(flush) }],
     }),
   )
 })
@@ -263,7 +272,9 @@ it('keeps domain errors out of void cleanup across groups and bounds', async () 
   })
   expectTypeOf(outcome).toEqualTypeOf<Exit<typeof invalid | Timeout, never>>()
   if (outcome._tag === 'Left' && outcome.error._tag === 'Suppressed') {
-    expectTypeOf(outcome.error.suppressed).toEqualTypeOf<readonly Rejected[]>()
+    expectTypeOf(outcome.error.suppressed).toEqualTypeOf<
+      import('./async.ts').Incidents<Rejected>
+    >()
   }
   expect(outcome).toEqual(left(invalid))
 })
@@ -298,7 +309,11 @@ it('propagates only release errors into secondary positions through owned tasks'
   >()
   for (const outcome of [grouped, spawned, bounded, workers]) {
     expect(outcome).toEqual(
-      left({ _tag: 'Suppressed', error: invalid, suppressed: [flush] }),
+      left({
+        _tag: 'Suppressed',
+        error: invalid,
+        suppressed: [{ cause: flush }],
+      }),
     )
   }
 })
@@ -338,7 +353,7 @@ it('keeps domain-only decoding restricted to rejected secondary entries', async 
     error: {
       _tag: 'Suppressed',
       error: invalid,
-      suppressed: [invalid],
+      suppressed: [{ cause: invalid }],
     },
   })
   expect(decoded).toMatchObject({
@@ -351,7 +366,7 @@ it('keeps domain-only decoding restricted to rejected secondary entries', async 
     decoded.value.error._tag === 'Suppressed'
   ) {
     expectTypeOf(decoded.value.error.suppressed).toEqualTypeOf<
-      readonly Rejected[]
+      import('./async.ts').Incidents<Rejected>
     >()
   }
 })
@@ -363,19 +378,17 @@ it('decodes one release schema in every failure position and keeps domain errors
   }
   const combined = {
     _tag: 'Suppressed',
-    error: flush,
-    suppressed: [flush, rejected('late')],
+    error: invalid,
+    suppressed: [{ cause: flush }, { cause: rejected('late') }],
   } as const
-  for (const error of [flush, combined, { ...combined, error: combined }]) {
+  for (const error of [cleanupFailed([flush]), combined]) {
     const wire = left(error).toJSON()
     const result = await parse(exitSchema(options), wire)
     expect(result).toEqual(right(left(error)))
     expect(await parse(serializedExitSchema(options), wire)).toEqual(
       right(wire),
     )
-    expect(
-      await parse(exitErrorSchema({ release: options.release }), error),
-    ).toEqual(right(error))
+    expect(await parse(exitErrorSchema(options), error)).toEqual(right(error))
     if (result._tag === 'Right')
       expectTypeOf(result.value).toEqualTypeOf<
         Exit<
@@ -387,18 +400,18 @@ it('decodes one release schema in every failure position and keeps domain errors
         >
       >()
   }
-  const invalidList = { ...combined, suppressed: [invalid] }
+  const invalidList = { ...combined, suppressed: [{ cause: invalid }] }
   expect(await parse(exitErrorSchema(options), invalidList)).toMatchObject({
     error: {
       _tag: 'InvalidInput',
       issues: expect.arrayContaining([
-        expect.objectContaining({ path: ['suppressed', 0, '_tag'] }),
+        expect.objectContaining({ path: ['suppressed', 0, 'cause', '_tag'] }),
       ]),
     },
   })
 })
 
-it('tries async release transforms only after a domain miss, preserving both issue paths', async () => {
+it('routes async transforms by role and preserves both issue paths', async () => {
   let calls = 0
   const domain = z.object({ name: z.string() }).transform(async (x) => x.name)
   const id = z.object({ id: z.number() }).transform((x) => x.id)
@@ -415,11 +428,24 @@ it('tries async release transforms only after a domain miss, preserving both iss
   const schema = exitErrorSchema({ error: domain, release })
   expect(await parse(schema, { name: 'first', id: 1 })).toEqual(right('first'))
   expect(calls).toBe(0)
-  expect(await parse(schema, { id: 7 })).toEqual(right(7))
+  expect((await parse(schema, { id: 7 }))._tag).toBe('Left')
+  expect(calls).toBe(0)
+  expect(await parse(schema, cleanupFailed([{ id: 7 }]))).toEqual(
+    right(cleanupFailed([7])),
+  )
   expect(calls).toBe(1)
   expect(
-    await parse(schema, { _tag: 'Suppressed', error: {}, suppressed: [] }),
+    await parse(schema, {
+      _tag: 'Suppressed',
+      error: {},
+      suppressed: [{ cause: {} }],
+    }),
   ).toMatchObject({
-    error: { issues: [{ path: ['error', 'name'] }, { path: ['error', 'id'] }] },
+    error: {
+      issues: [
+        { path: ['error', 'name'] },
+        { path: ['suppressed', 0, 'cause', 'id'] },
+      ],
+    },
   })
 })

@@ -634,7 +634,7 @@ describe('yeet unplugin transform', () => {
           cause: {
             _tag: 'Suppressed',
             error: 'primary',
-            suppressed: [{ _tag: 'Rejected', cause: 'jam' }],
+            suppressed: [{ cause: { _tag: 'Rejected', cause: 'jam' } }],
           },
         },
       })
@@ -2057,10 +2057,7 @@ either(function* () { return 1 })`
       error: {
         _tag: 'Suppressed',
         error: 'busy',
-        suppressed: [
-          { _tag: 'Rejected', cause: 'jam' },
-          { _tag: 'Rejected', cause: 'flush' },
-        ],
+        suppressed: [{ cause: 'jam' }, { cause: 'flush' }],
       },
     })
   })
@@ -2177,7 +2174,7 @@ either(function* () { return 1 })`
         error: {
           _tag: 'Suppressed',
           error: 'busy',
-          suppressed: [{ _tag: 'Rejected', cause: 'jam' }],
+          suppressed: [{ cause: 'jam' }],
         },
       },
     ])
@@ -2332,13 +2329,17 @@ either(function* () { return 1 })`
     `)
     expect(code.match(/firstOf\(function\*/g)).toHaveLength(3)
     expect(optimized).toEqual(runtime)
-    const jam = { _tag: 'Rejected', cause: 'jam' }
+    const jam = { _tag: 'CleanupFailed', failures: [{ cause: 'jam' }] }
     expect(optimized).toMatchObject([
       { _tag: 'Left', error: jam },
       { _tag: 'Left', error: jam },
       {
         _tag: 'Left',
-        error: { _tag: 'Suppressed', error: 'busy', suppressed: [jam] },
+        error: {
+          _tag: 'Suppressed',
+          error: 'busy',
+          suppressed: [{ cause: 'jam' }],
+        },
       },
     ])
   })

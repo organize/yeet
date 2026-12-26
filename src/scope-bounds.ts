@@ -8,14 +8,13 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer, milliseconds, type Delay } from './clock.ts'
-import { type Outcome, type Left, left } from './either.ts'
+import { type Either, type Left, left } from './either.ts'
 import {
   delegable,
   withObserver,
   type OutcomePromise,
 } from './outcome-promise.ts'
 import { domainTag, type DomainTag } from './recover.ts'
-import { hasRecordedCleanup } from './scope-cleanup.ts'
 import { runScoped, type ScopeBody } from './scope-task.ts'
 import { Scope } from './scope.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
@@ -99,7 +98,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 // Aggregates can include cancellation, defects and failed releases.
 type AggregateTag = 'AllFailed' | 'ChecksFailed'
 type RetryTag<Eff> =
-  Outcome<any, any> extends Eff
+  Either<any, any> extends Eff
     ? string
     : Exclude<DomainTag<DirectError<Eff>>, AggregateTag>
 
@@ -164,15 +163,11 @@ async function runRetry<Eff extends ScopedStep, Ret>(
         return result
       }
       const tag = domainTag(result.error)
-      // A successful body can leave a lone typed release failure. Its
-      // tag may be identical to a retryable failure from the body.
       if (
         tag === undefined ||
         tag === 'AllFailed' ||
         tag === 'ChecksFailed' ||
-        !tags.includes(tag) ||
-        scope.currentCleanupFailures().length ||
-        hasRecordedCleanup(result)
+        !tags.includes(tag)
       ) {
         trace?.end(result, cause)
         return result

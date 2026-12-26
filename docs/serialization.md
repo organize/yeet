@@ -187,7 +187,7 @@ Nested schemas are optional. Without them, `yeet` validates the outer
 ## Scoped results
 
 A scoped job can report a domain failure, `Aborted`,
-`Rejected`, and `Suppressed`. Use `exitErrorSchema`, `serializedExitSchema`, and
+`Rejected`, `CleanupFailed`, and `Suppressed`. Use `exitErrorSchema`, `serializedExitSchema`, and
 `exitSchema` when you want that whole outcome to be a portable value.
 
 ```ts
@@ -204,29 +204,23 @@ const HydratedUserExit = exitSchema({
   value: User,
 })
 // inferred: ExitSchema<ApiError, User>
-// validates Left<ApiError | Aborted | Rejected | Suppressed> | Right<User>
+// validates Left<ApiError | Aborted | Rejected | CleanupFailed | Suppressed> | Right<User>
 ```
 
-A failed release can be the only failure, the first failure during
-cleanup, or one of several later failures. Declare it once with
-`exitSchema({ error: InvalidData, release: FlushFailed })`. The same
+Use `exitSchema({ error: InvalidData, release: FlushFailed })` to declare
+which failures belong to the body and which belong to cleanup. The same
 options work with `serializedExitSchema` and `exitErrorSchema`.
 
-| Position                              | Accepted failures                     |
-| ------------------------------------- | ------------------------------------- |
-| Direct failure or `Suppressed.error`  | Built-in exits, `error` and `release` |
-| Each entry of `Suppressed.suppressed` | `Rejected` and `release`              |
+| Position                                                              | Schema                                        |
+| --------------------------------------------------------------------- | --------------------------------------------- |
+| Direct failure or `Suppressed.error`                                  | `Aborted`, `Rejected` or the domain's `error` |
+| `CleanupFailed.failures[i].cause` or `Suppressed.suppressed[i].cause` | `Rejected` or the domain's `release`          |
 
-Yeet recognizes built-in exits first. For other primary failures it tries
-`error` first, then `release` if validation reports issues. The first
-successful transform wins. If both fail, the issues retain their paths.
-A throwing or rejecting validator still reports a defect. Use `reason`
-and `cause` to validate cancellation and rejection payloads.
-
-**Migrating from 0.13.** Rename the schema option `suppressed` to
-`release` and remove the duplicate release branch from `error`. The JSON
-field stays `suppressed`. [The night shift](nightmare-korvatunturi.md)
-decodes tangled reins both alone and alongside a forged letter.
+Both lists require at least one incident. Even if both schemas accept
+`Busy`, the envelope tells the decoder which validator to run. The same
+retry policy therefore survives a round trip. A single report preserves
+its incident count. Two independently decoded copies have no shared
+identity, so joining them counts each copy separately.
 
 ## Exporting JSON Schema
 

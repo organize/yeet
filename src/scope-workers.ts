@@ -1,6 +1,7 @@
 import type { Left } from './either.ts'
 import type { Scope, ScopedTaskHandle } from './scope.ts'
 
+import { incident, type Incident } from './async.ts'
 import {
   type ForkEachTask,
   type ForkEachCompletion,
@@ -218,7 +219,7 @@ export function forkEach<Input, E, A>(
       pending.push(handle.promise)
     }
 
-    const cleanupFailures: Rejected[] = []
+    const cleanupFailures: Incident<Rejected>[] = []
 
     if (sourcePull !== undefined) {
       try {
@@ -234,10 +235,11 @@ export function forkEach<Input, E, A>(
         : undefined
     const settled = await Promise.allSettled(pending)
     appendWorkerCleanup(cleanupFailures, active, settled, completions)
-    if (sourcePullFailure !== undefined) cleanupFailures.push(sourcePullFailure)
+    if (sourcePullFailure !== undefined)
+      cleanupFailures.push(incident(sourcePullFailure))
     const sourceCloseFailure = await sourceClose
     if (sourceCloseFailure !== undefined)
-      cleanupFailures.push(sourceCloseFailure)
+      cleanupFailures.push(incident(sourceCloseFailure))
 
     active.clear()
     finish()
@@ -301,7 +303,7 @@ export function forkEach<Input, E, A>(
 }
 
 function appendWorkerCleanup(
-  cleanupFailures: Rejected[],
+  cleanupFailures: Incident<Rejected>[],
   active: ReadonlyMap<number, unknown>,
   settled: readonly PromiseSettledResult<Exit<unknown, unknown>>[],
   completions: ForkEachCompletion<unknown, unknown, unknown>[],
@@ -336,7 +338,7 @@ async function closeForkEachSource(
     let closed = await source.return?.(reason)
     if (closed && !closed.done) closed = await drainSource(source, reason)
     if (closed?.value instanceof StreamCloseFailure)
-      return rejected(closed.value.error.cause)
+      return rejected(closed.value.cause)
   } catch (cause) {
     return rejected(cause)
   }

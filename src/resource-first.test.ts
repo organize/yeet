@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import { createTrace, explain, named } from './diagnostics.ts'
 import {
   acquire,
@@ -162,7 +163,7 @@ it('joins late opens and keeps both release failures across cancellation', async
       // With no winner both losers are joined in input order. Otherwise
       // the loser's cleanup precedes disposal of the retained winner.
       const [a, b] = cancel === 0 ? ['east', 'west'] : closed
-      const failures = suppressed(a, [b])
+      const failures = cleanupFailed([a, b])
       expect(result).toEqual(
         left(
           cancel < firstClose ? suppressed(aborted('stop'), [a, b]) : failures,
@@ -201,7 +202,7 @@ it('retains failed cleanup from an earlier rejected candidate and closes the win
       })
     },
     (result) => {
-      expect(result).toEqual(left('flush'))
+      expect(result).toEqual(left(cleanupFailed(['flush'])))
       return right(undefined)
     },
   )
@@ -257,12 +258,13 @@ it('preserves release provenance and never retries a failed loser cleanup', asyn
     () => {},
   )
   const west = resource(() => 2, { release: () => left(busy) })
+  // @ts-expect-error Only the release can fail with Busy.
   const result = await retry({ attempts: 2, on: ['Busy'] }, async function* () {
     calls++
     return yield* resource.first([east, west])
   })
   expect(calls).toBe(1)
-  expect(result).toEqual(left(busy))
+  expect(result).toEqual(left(cleanupFailed([busy])))
 })
 
 async function waitForAbort(s: AbortSignal) {
@@ -397,7 +399,7 @@ it.each([true, false])(
     const result = await scoped(trace.signal, async function* () {
       return yield* resource.first(winner ? [faulty, normal] : [normal, faulty])
     })
-    expect(result).toEqual(left(flush))
+    expect(result).toEqual(left(cleanupFailed([flush])))
     const snapshot = trace.snapshot()
     assertTraceLifetimes(snapshot)
     const root = explain(snapshot).roots[0]!
@@ -533,7 +535,7 @@ it('retains the inner failure when a healthy outer candidate arrives later', asy
     { trace: true },
   )
   if (run._tag === 'Left') throw new Error(JSON.stringify(run.error))
-  expect(run.value.outcome).toEqual(left(flush))
+  expect(run.value.outcome).toEqual(left(cleanupFailed([flush])))
   assertTraceLifetimes(run.value.snapshot!)
   expect(explain(run.value.snapshot!).roots[0]?.origin).toMatchObject({
     kind: 'release',
@@ -598,7 +600,7 @@ it('joins speculative teardown when its child outlives the caller', async () => 
   )
   if (run._tag === 'Left') throw new Error(JSON.stringify(run.error))
   expect(events).toEqual(['closed'])
-  expect(run.value.outcome).toEqual(left(rejected('late')))
+  expect(run.value.outcome).toEqual(left(cleanupFailed([rejected('late')])))
   assertTraceLifetimes(run.value.snapshot!)
 })
 

@@ -8,13 +8,13 @@ import {
   siblingSettled,
 } from '../src/async.ts'
 import { either, scoped } from '../src/combinators.ts'
-import { type Either, type Outcome, left, right } from '../src/either.ts'
+import { type Either, left, right } from '../src/either.ts'
 import { acquire } from '../src/index.ts'
 import { benchOptions, readPositiveInt } from './bench-options.ts'
 
 type Candidate = (
   signal: AbortSignal,
-) => Outcome<unknown, unknown> | PromiseLike<Outcome<unknown, unknown>>
+) => Either<unknown, unknown> | PromiseLike<Either<unknown, unknown>>
 
 const BENCH_BATCH = readPositiveInt('SCOPE_BENCH_BATCH', 16)
 const FORK_EACH_BENCH_BATCH = readPositiveInt('FORK_EACH_BENCH_BATCH', 8)
@@ -73,7 +73,7 @@ type EachMapper = (
   item: number,
   signal: AbortSignal,
   index: number,
-) => Outcome<unknown, number> | PromiseLike<Outcome<unknown, number>>
+) => Either<unknown, number> | PromiseLike<Either<unknown, number>>
 
 type EachScenario = {
   readonly source: () => Iterable<number> | AsyncIterable<number>
@@ -258,7 +258,7 @@ async function benchmarkResourcePair(
 }
 
 async function consumeBatch(
-  run: (tasks: readonly Candidate[]) => Promise<Outcome<unknown, unknown>>,
+  run: (tasks: readonly Candidate[]) => Promise<Either<unknown, unknown>>,
   tasks: readonly Candidate[],
 ): Promise<void> {
   let value: unknown
@@ -269,7 +269,7 @@ async function consumeBatch(
 }
 
 async function consumeEachBatch(
-  run: (scenario: EachScenario) => Promise<Outcome<unknown, unknown>>,
+  run: (scenario: EachScenario) => Promise<Either<unknown, unknown>>,
   scenario: EachScenario,
 ): Promise<void> {
   let value: unknown
@@ -280,7 +280,7 @@ async function consumeEachBatch(
 }
 
 async function consumeResourceBatch(
-  run: () => Promise<Outcome<unknown, unknown>>,
+  run: () => Promise<Either<unknown, unknown>>,
 ): Promise<void> {
   let value: unknown
   for (let batch = 0; batch < RESOURCE_BENCH_BATCH; batch++) value = await run()
@@ -317,7 +317,7 @@ async function manualResources(
 
 async function yeetResources(
   scenario: ResourceScenario,
-): Promise<Outcome<unknown, number>> {
+): Promise<Either<unknown, number>> {
   return await scoped(async function* () {
     for (let index = 0; index < scenario.count; index++) {
       yield* acquire(
@@ -351,7 +351,7 @@ async function nativeUsingResource(): Promise<Either<never, number>> {
   return right(resource.index)
 }
 
-async function yeetNativeResource(): Promise<Outcome<unknown, number>> {
+async function yeetNativeResource(): Promise<Either<unknown, number>> {
   return await scoped(async function* () {
     const resource = yield* acquire(() => ({
       index: 1,
@@ -361,7 +361,7 @@ async function yeetNativeResource(): Promise<Outcome<unknown, number>> {
   })
 }
 
-async function manualAbortDuringAcquire(): Promise<Outcome<unknown, never>> {
+async function manualAbortDuringAcquire(): Promise<Either<unknown, never>> {
   const controller = new AbortController()
   const stack = new AsyncDisposableStack()
   try {
@@ -374,7 +374,7 @@ async function manualAbortDuringAcquire(): Promise<Outcome<unknown, never>> {
   }
 }
 
-async function yeetAbortDuringAcquire(): Promise<Outcome<unknown, unknown>> {
+async function yeetAbortDuringAcquire(): Promise<Either<unknown, unknown>> {
   const controller = new AbortController()
   return await scoped(controller.signal, async function* () {
     return yield* acquire(async () => {
@@ -403,7 +403,7 @@ async function yeetSignalOnly(): Promise<Exit<never, number>> {
 
 async function yeetFirst(
   tasks: readonly Candidate[],
-): Promise<Outcome<unknown, unknown>> {
+): Promise<Either<unknown, unknown>> {
   return await scoped(async function* (signal) {
     return yield* signal.forkFirst(tasks)
   })
@@ -411,7 +411,7 @@ async function yeetFirst(
 
 async function yeetEach(
   scenario: EachScenario,
-): Promise<Outcome<unknown, unknown>> {
+): Promise<Either<unknown, unknown>> {
   return await scoped(
     // oxlint-disable-next-line require-yield
     async function* (signal) {
@@ -435,7 +435,7 @@ async function yeetEach(
 
 async function manualEach(
   scenario: EachScenario,
-): Promise<Outcome<unknown, unknown>> {
+): Promise<Either<unknown, unknown>> {
   const completions: unknown[] = []
   for await (const completion of manualEachIterator(scenario)) {
     completions.push(completion)
@@ -461,7 +461,7 @@ async function* manualEachIterator(
       readonly promise: Promise<{
         readonly item: number
         readonly index: number
-        readonly result: Outcome<unknown, number>
+        readonly result: Either<unknown, number>
       }>
     }
   >()
@@ -513,14 +513,14 @@ async function* manualEachIterator(
 
 function manualFirst(
   tasks: readonly Candidate[],
-): Promise<Outcome<unknown, unknown>> {
+): Promise<Either<unknown, unknown>> {
   if (tasks.length === 0) return Promise.resolve(left([]))
 
   const controllers = Array.from(
     { length: tasks.length },
     () => new AbortController(),
   )
-  const promises: Promise<Outcome<unknown, unknown>>[] = []
+  const promises: Promise<Either<unknown, unknown>>[] = []
   promises.length = tasks.length
   const done = new Uint8Array(tasks.length)
   const errors: unknown[] = []
@@ -553,11 +553,11 @@ function manualFirst(
         }
 
         settled = true
-        const pending: Promise<Outcome<unknown, unknown>>[] = []
+        const pending: Promise<Either<unknown, unknown>>[] = []
         for (let loser = 0; loser < tasks.length; loser++) {
           if (done[loser] === 1) continue
           ;(controllers[loser] as AbortController).abort(siblingSettled)
-          pending.push(promises[loser] as Promise<Outcome<unknown, unknown>>)
+          pending.push(promises[loser] as Promise<Either<unknown, unknown>>)
         }
         if (pending.length > 0) await Promise.allSettled(pending)
         resolve(result)

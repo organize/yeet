@@ -1,6 +1,7 @@
 import type { PlainReturn, ScopedStep } from './iteration.ts'
 import type { ResourceStack, VoidRelease } from './scope-resource.ts'
 
+import { incident, type Incident } from './async.ts'
 import {
   type Aborted,
   type DirectError,
@@ -17,7 +18,7 @@ import {
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
-import { type Outcome, type Left, left } from './either.ts'
+import { type Either, type Left, left } from './either.ts'
 import {
   Cursor,
   delegable,
@@ -26,7 +27,6 @@ import {
 } from './outcome-promise.ts'
 import {
   NO_CLEANUP_FAILURES,
-  recordReleaseOutcome,
   childCleanup,
   cleanupFailuresFromDispose,
   isShutdown,
@@ -49,7 +49,7 @@ export type ScopedTaskHandle<E, A> = {
 
 // Keep each delivery separate even when two children return the same Left.
 // A ticket holds only cleanup, never a successful value or a child scope.
-type Ticket = { pending: Set<Ticket>; errors: readonly Rejected[] }
+type Ticket = { pending: Set<Ticket>; errors: readonly Incident<Rejected>[] }
 
 /**
  * Observe a fork by delegating it or requesting its native
@@ -103,7 +103,7 @@ class Fork<E, A> {
 
 type Callback = { value: unknown; release: VoidRelease }
 
-type Child = Promise<Outcome<any, any>>
+type Child = Promise<Either<any, any>>
 type StopReader = (reason: unknown) => Promise<void>
 
 type Operation = Exclude<keyof ScopeSignal, keyof AbortSignal>
@@ -133,11 +133,12 @@ export class Scope {
   #observingStep = false
   #stepFailure: Left<any> | undefined
   #children: Child | Set<Child> | undefined
-  #recordedCleanupFailures: unknown[] | undefined
+  #interrupted: Set<Incident<unknown>> | undefined
+  #recordedCleanupFailures: Incident<unknown>[] | undefined
   #readers: Set<StopReader> | undefined
   #opening = 0
   #drained: ReturnType<typeof Promise.withResolvers<void>> | undefined
-  #lateFailures: Rejected[] | undefined
+  #lateFailures: Incident<Rejected>[] | undefined
   #resources: ResourceStack | Callback[] | undefined
   #failure: Left<any> | undefined
   #closing: false | 'success' | 'failure' = false
@@ -246,7 +247,7 @@ export class Scope {
   fail(
     nextFailure: Left<any>,
     reason: unknown = nextFailure.error,
-    cleanupFailures: readonly Rejected[] = NO_CLEANUP_FAILURES,
+    cleanupFailures: readonly Incident<Rejected>[] = NO_CLEANUP_FAILURES,
     cause?: number,
   ): void {
     if (this.#failure !== undefined || this.closing) return
@@ -280,7 +281,8 @@ export class Scope {
     this.#readers?.delete(stop)
     if (this.#stopReaders && !this.#readers?.size)
       this.signal.removeEventListener('abort', this.#stopReaders)
-    if (errors?.length) (this.#lateFailures ??= []).push(...errors)
+    if (errors?.length)
+      (this.#lateFailures ??= []).push(...errors.map(incident))
   }
 
   // Order cancellation against the driver's await without allocating a
@@ -312,7 +314,7 @@ export class Scope {
       if (this.#parent)
         this.#parent.removeEventListener('abort', this.#onParentAbort!)
     } catch (cause) {
-      this.appendCleanupFailures([rejected(cause)])
+      this.appendCleanupFailures([incident(rejected(cause))])
     }
     this.#parent = undefined
     this.#onParentAbort = undefined
@@ -365,7 +367,7 @@ export class Scope {
     return (this.#resources = stack)
   }
 
-  appendCleanupFailures(cleanupFailures: readonly Rejected[]): void {
+  appendCleanupFailures(cleanupFailures: readonly Incident<Rejected>[]): void {
     if (cleanupFailures.length === 0) return
     if (this.closing) {
       ;(this.#lateFailures ??= []).push(...cleanupFailures)
@@ -386,21 +388,19 @@ export class Scope {
   // step. Keep each cleanup once, even through a resource builder.
   recordInterrupted(outcome: Left<unknown>): void {
     if (outcome === this.#failure) return
-    const failures = cleanupFailuresFromOutcome(outcome, this.signal)
-    if (!failures.length) return
-    const recorded = this.#recordedCleanupFailures
-    this.appendCleanupFailures(
-      recorded
-        ? failures.filter((error) => !recorded.includes(error))
-        : failures,
+    const failures = cleanupFailuresFromOutcome(
+      outcome,
+      this.signal,
+      (this.#interrupted ??= new Set()),
     )
+    if (failures.length) this.appendCleanupFailures(failures)
   }
 
   currentFailure(): Left<any> | undefined {
     return this.#failure
   }
 
-  currentCleanupFailures(): readonly unknown[] {
+  currentCleanupFailures(): readonly Incident<unknown>[] {
     return this.#recordedCleanupFailures ?? NO_CLEANUP_FAILURES
   }
 
@@ -432,7 +432,7 @@ export class Scope {
         ),
       )
     }
-    let cleanupFailures: unknown[] | undefined
+    let cleanupFailures: Incident<unknown>[] | undefined
     if (pending) {
       const children = await pending
       const childFailures = cleanupFailuresFromSettledChildren(
@@ -447,7 +447,7 @@ export class Scope {
     }
 
     const resources = this.#resources
-    let returned: unknown[] | undefined
+    let returned: Incident<unknown>[] | undefined
     if (resources) {
       try {
         if (Array.isArray(resources)) {
@@ -483,8 +483,8 @@ export class Scope {
   }
 
   #finishCleanup(
-    cleanupFailures: unknown[],
-    returned?: unknown[],
+    cleanupFailures: Incident<unknown>[],
+    returned?: Incident<unknown>[],
   ): Left<any> | undefined {
     // Native stack defects take precedence. Within each set, report
     // failures in acquisition order, matching SuppressedError unwinding.
@@ -493,12 +493,7 @@ export class Scope {
     }
     this.#recordedCleanupFailures ??= []
     this.#recordedCleanupFailures.push(...cleanupFailures)
-    const failure = leftFromCleanupFailures(cleanupFailures, this.#failure)
-    // A thrown disposer and a thrown body can both produce Rejected.
-    // An interrupted join needs to distinguish cleanup from a body error.
-    if (failure && !this.#failure)
-      recordReleaseOutcome(failure, cleanupFailures)
-    return failure
+    return leftFromCleanupFailures(cleanupFailures, this.#failure)
   }
 
   // A dependent task can fail after its owner has handed out a resource.
@@ -608,14 +603,17 @@ export class Scope {
     return handle
   }
 
-  #recordLateCleanupFailures(result: Outcome<any, any>): void {
+  #recordLateCleanupFailures(result: Either<any, any>): void {
     if (this.closing) return
 
     const currentFailure = this.#failure
     if (currentFailure === undefined) return
 
-    const errors = childCleanup(result)
-    if (errors.length) this.appendCleanupFailures(errors)
+    try {
+      if (result._tag === 'Left') this.recordInterrupted(result)
+    } catch (cause) {
+      this.appendCleanupFailures([incident(rejected(cause))])
+    }
   }
 
   // Most scopes have at most one outstanding child. Promote on overlap.
@@ -681,7 +679,7 @@ function scoped<Eff extends ScopedStep, Ret>(
 function scoped<Eff extends ScopedStep, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
-): Promise<Outcome<any, any>> {
+): Promise<Either<any, any>> {
   return delegable(runScope(parentOrBody, body))
 }
 
@@ -709,7 +707,7 @@ export { scopedWithObserver as scoped }
 function runScope<Eff extends ScopedStep, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
-): Promise<Outcome<any, any>> {
+): Promise<Either<any, any>> {
   const run = typeof parentOrBody === 'function' ? parentOrBody : body
   if (!run)
     return Promise.resolve(

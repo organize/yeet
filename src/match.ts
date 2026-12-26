@@ -1,4 +1,4 @@
-import type { Outcome, InferA, InferE } from './either.ts'
+import type { Either, InferA, InferE } from './either.ts'
 
 type Tagged = { readonly _tag: string }
 type Cases<E extends Tagged, A> = {
@@ -11,7 +11,7 @@ type Cases<E extends Tagged, A> = {
  * Handle every error tag and the success branch. The selected handler’s
  * return value passes through unchanged.
  *
- * @param outcome - Outcome with tagged errors.
+ * @param outcome - Either with tagged errors.
  * @param handlers - One function per error tag plus `Right` for the success value.
  *
  * @example
@@ -22,7 +22,7 @@ type Cases<E extends Tagged, A> = {
  * ```
  */
 export function match<
-  T extends Outcome<Tagged, unknown>,
+  T extends Either<Tagged, unknown>,
   H extends Cases<InferE<T>, InferA<T>>,
 >(
   outcome: T,
@@ -34,7 +34,7 @@ export function match<
     >,
 ): ReturnType<Extract<H[keyof H], (...args: never[]) => unknown>>
 export function match(
-  outcome: Outcome<Tagged, unknown>,
+  outcome: Either<Tagged, unknown>,
   handlers: Record<string, (value: unknown) => unknown>,
 ): unknown {
   if (outcome._tag === 'Right') return handlers['Right']!(outcome.value)

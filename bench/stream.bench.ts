@@ -1,6 +1,6 @@
 import { afterAll, describe, it } from 'vitest'
 
-import { type Outcome } from '../src/either.ts'
+import { type Either } from '../src/either.ts'
 import { bytes, collectText, consume, ndjson, sse } from '../src/stream.ts'
 import { cleanupBenchFixtures, importBenchPair } from './bench-fixture.ts'
 import { benchOptions, readPositiveInt } from './bench-options.ts'
@@ -396,7 +396,7 @@ async function* asyncValues<T>(
   }
 }
 
-function unwrap<E, A>(result: Outcome<E, A>): A {
+function unwrap<E, A>(result: Either<E, A>): A {
   if (result._tag === 'Right') return result.value
   throw new Error(`Unexpected Left: ${String(result.error)}`)
 }

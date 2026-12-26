@@ -145,7 +145,7 @@ it('preserves explicitly typed tasks and ordinary outcome values', async () => {
 it('keeps the runtime entry points focused and shares constructor identities', () => {
   const names = (entry: object) => Object.keys(entry).sort().join(' ')
   expect(names(yeet)).toBe(
-    'aborted acquire all attempt capture collect deadline either ensure firstOf forkEachStopped isOutcome left match recover rejected resource retry right scoped siblingSettled spawn suppressed validate',
+    'aborted acquire all attempt capture cleanupFailed collect deadline either ensure firstOf forkEachStopped isOutcome left match recover rejected resource retry right scoped siblingSettled spawn suppressed validate',
   )
   expect(names(flow)).toBe(
     'attempt capture either ensure isOutcome left match recover right',

@@ -2,7 +2,7 @@ import { it, expect } from 'vitest'
 
 import { isLeft, outcomeTag } from './either.ts'
 // oxlint-disable typescript/no-unnecessary-condition
-import { acquire, type Outcome, scoped, left } from './index.ts'
+import { acquire, type Either, scoped, left } from './index.ts'
 
 type UsedAfterRelease = {
   readonly _tag: 'UsedAfterRelease'
@@ -49,7 +49,7 @@ it('releases once on both sides of the acquisition abort boundary', async () => 
   }
 })
 async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
-  readonly result: Outcome<unknown, unknown>
+  readonly result: Either<unknown, unknown>
   readonly events: readonly string[]
   readonly defects: readonly UsedAfterRelease[]
   readonly started: number

@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   type Aborted,
   type Exit,
@@ -23,16 +24,16 @@ import {
   all,
   ensure,
 } from './combinators.ts'
-import { left, right, type Either, type Outcome, type Left } from './either.ts'
+import { left, right, type Either, type Left } from './either.ts'
 import { acquire, spawn } from './index.ts'
 import { exitSchema, type StandardSchemaV1 } from './schema.ts'
 
-function expectLeft<E>(result: Outcome<E, unknown>, error: E) {
+function expectLeft<E>(result: Either<E, unknown>, error: E) {
   expect(result._tag).toBe('Left')
   if (result._tag === 'Left') expect(result.error).toEqual(error)
 }
 
-function expectRight<A>(result: Outcome<unknown, A>, value: A) {
+function expectRight<A>(result: Either<unknown, A>, value: A) {
   expect(result._tag).toBe('Right')
   if (result._tag === 'Right') expect(result.value).toEqual(value)
 }
@@ -255,6 +256,7 @@ describe('spawn', () => {
     if (result._tag === 'Left') {
       const error = result.error
       switch (error._tag) {
+        case 'CleanupFailed':
         case 'LeaseLost':
         case 'Aborted':
         case 'Rejected':
@@ -292,7 +294,7 @@ describe('spawn', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: { _tag: 'Lost', lease: 7 },
-      suppressed: [{ _tag: 'Rejected', cause: rollback }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: rollback } }],
     })
     if (result._tag === 'Left' && result.error._tag === 'Suppressed') {
       const cause = result.error.error
@@ -305,7 +307,6 @@ describe('spawn', () => {
           break
         case 'Rejected':
         case 'Aborted':
-        case 'Suppressed':
           break
         default:
           cause satisfies never
@@ -356,7 +357,7 @@ describe('spawn', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: { _tag: 'ReportFailed', reportId: 42 },
-      suppressed: [{ _tag: 'Rejected', cause }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause } }],
     })
     if (result._tag === 'Left' && result.error._tag === 'Suppressed') {
       const primary = result.error.error
@@ -559,7 +560,7 @@ describe('scoped', () => {
       }
     })
     const typed: Promise<
-      Outcome<
+      Either<
         ExitError<never>,
         {
           user: { id: 'user-1' }
@@ -600,7 +601,7 @@ describe('scoped', () => {
       },
     )
 
-    expectLeft(result as Outcome<unknown, unknown>, 'Boom')
+    expectLeft(result as Either<unknown, unknown>, 'Boom')
     expect(events).toEqual(['slow:start', 'fail', 'slow:aborted'])
     expect(reasons).toEqual(['Boom'])
   })
@@ -646,7 +647,7 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result as Outcome<unknown, unknown>, 'Boom')
+    expectLeft(result as Either<unknown, unknown>, 'Boom')
     expect(events).toEqual(['slow:start', 'fail', 'slow:aborted'])
     expect(reasons).toEqual(['Boom'])
   })
@@ -867,7 +868,7 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result, { _tag: 'Rejected', cause })
+    expectLeft(result, cleanupFailed([rejected(cause)]))
   })
 
   it('suppresses multiple forkFirst loser cleanup rejections', async () => {
@@ -882,10 +883,12 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result as Outcome<unknown, unknown>, {
-      _tag: 'Suppressed',
-      error: { _tag: 'Rejected', cause: first },
-      suppressed: [{ _tag: 'Rejected', cause: second }],
+    expectLeft(result as Either<unknown, unknown>, {
+      _tag: 'CleanupFailed',
+      failures: [
+        { cause: { _tag: 'Rejected', cause: first } },
+        { cause: { _tag: 'Rejected', cause: second } },
+      ],
     })
   })
 
@@ -905,15 +908,19 @@ describe('scoped', () => {
     })
 
     expectLeft(result, {
-      _tag: 'AllFailed',
-      errors: [
-        {
-          _tag: 'Suppressed',
-          error: 'PrimaryFailed',
-          suppressed: [{ _tag: 'Rejected', cause }],
-        },
-        'OtherFailed',
-      ],
+      _tag: 'Suppressed',
+      suppressed: [{ cause: rejected(cause) }],
+      error: {
+        _tag: 'AllFailed',
+        errors: [
+          {
+            _tag: 'Suppressed',
+            error: 'PrimaryFailed',
+            suppressed: [{ cause: { _tag: 'Rejected', cause } }],
+          },
+          'OtherFailed',
+        ],
+      },
     })
   })
 
@@ -1029,7 +1036,7 @@ describe('scoped', () => {
 
     expect(result._tag).toBe('Left')
     if (result._tag !== 'Left') return
-    expect(result.error).toEqual({ _tag: 'Rejected', cause })
+    expect(result.error).toEqual(cleanupFailed([rejected(cause)]))
   })
 
   it('lets signal.forkRace return the first Left and cancel losers', async () => {
@@ -1053,7 +1060,7 @@ describe('scoped', () => {
       ] as const)
     })
 
-    expectLeft(result as Outcome<unknown, unknown>, 'RaceFailed')
+    expectLeft(result as Either<unknown, unknown>, 'RaceFailed')
     expect(events).toEqual(['slow:start', 'fail', 'slow:aborted'])
     expect(reasons).toEqual(['RaceFailed'])
   })
@@ -1073,7 +1080,7 @@ describe('scoped', () => {
     expect(result.error).toEqual({
       _tag: 'Suppressed',
       error: 'PrimaryFailed',
-      suppressed: [{ _tag: 'Rejected', cause }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause } }],
     })
   })
 
@@ -1221,7 +1228,7 @@ describe('scoped', () => {
   it('emits domain failures, mapper throws, and mapper rejections as data', async () => {
     const thrown = new Error('mapper threw')
     const rejectedCause = new Error('mapper rejected')
-    const seen: Outcome<unknown, unknown>[] = []
+    const seen: Either<unknown, unknown>[] = []
 
     const result = await scoped(
       // oxlint-disable-next-line require-yield
@@ -1252,7 +1259,7 @@ describe('scoped', () => {
 
   it('keeps nested cleanup failure Suppressed inside its forkEach completion', async () => {
     const cleanupCause = new Error('nested cleanup')
-    let completionResult: Outcome<unknown, unknown> | undefined
+    let completionResult: Either<unknown, unknown> | undefined
 
     const result = await scoped(
       // oxlint-disable-next-line require-yield
@@ -1279,7 +1286,7 @@ describe('scoped', () => {
     expectLeft(completionResult, {
       _tag: 'Suppressed',
       error: 'TaskFailed',
-      suppressed: [{ _tag: 'Rejected', cause: cleanupCause }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: cleanupCause } }],
     })
   })
 
@@ -1405,8 +1412,8 @@ describe('scoped', () => {
       _tag: 'Suppressed',
       error: 'LiveDemoDetected',
       suppressed: [
-        { _tag: 'Rejected', cause: firstCleanup },
-        { _tag: 'Rejected', cause: secondCleanup },
+        { cause: { _tag: 'Rejected', cause: firstCleanup } },
+        { cause: { _tag: 'Rejected', cause: secondCleanup } },
       ],
     })
   })
@@ -1582,8 +1589,8 @@ describe('scoped', () => {
       _tag: 'Suppressed',
       error: { _tag: 'Rejected', cause: sourceFailure },
       suppressed: [
-        { _tag: 'Rejected', cause: firstCleanup },
-        { _tag: 'Rejected', cause: secondCleanup },
+        { cause: { _tag: 'Rejected', cause: firstCleanup } },
+        { cause: { _tag: 'Rejected', cause: secondCleanup } },
       ],
     })
   })
@@ -1629,11 +1636,11 @@ describe('scoped', () => {
     winner.resolve(right(0))
 
     expectLeft(await resultPromise, {
-      _tag: 'Suppressed',
-      error: { _tag: 'Rejected', cause: firstTaskCleanup },
-      suppressed: [
-        { _tag: 'Rejected', cause: secondTaskCleanup },
-        { _tag: 'Rejected', cause: sourceCleanup },
+      _tag: 'CleanupFailed',
+      failures: [
+        { cause: { _tag: 'Rejected', cause: firstTaskCleanup } },
+        { cause: { _tag: 'Rejected', cause: secondTaskCleanup } },
+        { cause: { _tag: 'Rejected', cause: sourceCleanup } },
       ],
     })
   })
@@ -1658,7 +1665,7 @@ describe('scoped', () => {
     await flushAsyncWork()
     winner.resolve(right(0))
 
-    expectLeft(await resultPromise, { _tag: 'Rejected', cause: cleanupCause })
+    expectLeft(await resultPromise, cleanupFailed([rejected(cleanupCause)]))
   })
 
   it('validates forkEach concurrency before touching the source', async () => {
@@ -1725,7 +1732,7 @@ describe('scoped', () => {
       return 'done' as const
     })
 
-    expectLeft(result as Outcome<unknown, unknown>, 'ParentFailed')
+    expectLeft(result as Either<unknown, unknown>, 'ParentFailed')
     expect(events).toEqual([
       'parent:start',
       'grandchild:start',
@@ -1910,7 +1917,7 @@ describe('acquire', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: 'stop',
-      suppressed: [{ _tag: 'Rejected', cause }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause } }],
     })
   })
 
@@ -1934,7 +1941,7 @@ describe('acquire', () => {
         .next()
       return 1
     })
-    expectLeft(result, { _tag: 'Rejected', cause })
+    expectLeft(result, cleanupFailed([rejected(cause)]))
     expect(events).toEqual(['source closed', 'dispose parent'])
   })
 
@@ -1960,7 +1967,7 @@ describe('acquire', () => {
       events.push(`use ${resource.id}`)
       return resource.id
     })
-    const typed: Promise<Outcome<ExitError<never>, 'conn'>> = resultPromise
+    const typed: Promise<Either<ExitError<never>, 'conn'>> = resultPromise
 
     expect(typed).toBe(resultPromise)
     expectRight(await resultPromise, 'conn')
@@ -2097,11 +2104,13 @@ describe('acquire', () => {
       return 'ok' as const
     })
 
-    expectLeft(one, { _tag: 'Rejected', cause: outerError })
+    expectLeft(one, cleanupFailed([rejected(outerError)]))
     expectLeft(several, {
-      _tag: 'Suppressed',
-      error: { _tag: 'Rejected', cause: outerError },
-      suppressed: [{ _tag: 'Rejected', cause: innerError }],
+      _tag: 'CleanupFailed',
+      failures: [
+        { cause: { _tag: 'Rejected', cause: outerError } },
+        { cause: { _tag: 'Rejected', cause: innerError } },
+      ],
     })
   })
 
@@ -2124,7 +2133,7 @@ describe('acquire', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: 'Stop',
-      suppressed: [{ _tag: 'Rejected', cause: releaseError }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: releaseError } }],
     })
   })
 
@@ -2144,7 +2153,7 @@ describe('acquire', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: { _tag: 'Rejected', cause: bodyError },
-      suppressed: [{ _tag: 'Rejected', cause: releaseError }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: releaseError } }],
     })
   })
 
@@ -2200,7 +2209,7 @@ describe('acquire', () => {
     expectLeft(await resultPromise, {
       _tag: 'Suppressed',
       error: { _tag: 'Aborted', reason: 'Stop' },
-      suppressed: [{ _tag: 'Rejected', cause }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause } }],
     })
   })
 
@@ -2239,7 +2248,7 @@ describe('acquire', () => {
       )
     })
 
-    expectLeft(result as Outcome<unknown, unknown>, 'OpenFailed')
+    expectLeft(result as Either<unknown, unknown>, 'OpenFailed')
     expect(reasons).toEqual(['OpenFailed'])
   })
 
@@ -2328,9 +2337,11 @@ describe('acquire', () => {
     })
 
     expectLeft(result, {
-      _tag: 'Suppressed',
-      error: { _tag: 'Rejected', cause: childError },
-      suppressed: [{ _tag: 'Rejected', cause: resourceError }],
+      _tag: 'CleanupFailed',
+      failures: [
+        { cause: { _tag: 'Rejected', cause: childError } },
+        { cause: { _tag: 'Rejected', cause: resourceError } },
+      ],
     })
   })
 
@@ -2354,7 +2365,7 @@ describe('acquire', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: { _tag: 'Rejected', cause: taskError },
-      suppressed: [{ _tag: 'Rejected', cause: resourceError }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: resourceError } }],
     })
   })
 
@@ -2375,7 +2386,7 @@ describe('acquire', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: { _tag: 'Rejected', cause: bodyError },
-      suppressed: [{ _tag: 'Rejected', cause: childError }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: childError } }],
     })
   })
 
@@ -2458,7 +2469,7 @@ describe('acquire', () => {
       )
       return resource.id
     })
-    const expected: Promise<Outcome<ExitError<'OpenFailed'>, 'typed'>> = typed
+    const expected: Promise<Either<ExitError<'OpenFailed'>, 'typed'>> = typed
 
     const invalid = async () =>
       await scoped(async function* () {
@@ -2591,7 +2602,7 @@ describe('either cleanup and thrown errors', () => {
       cause: {
         _tag: 'Suppressed',
         error: 'Stop',
-        suppressed: [{ _tag: 'Rejected', cause }],
+        suppressed: [{ cause: { _tag: 'Rejected', cause } }],
       },
     })
     expect(events).toEqual(['enter', 'finally'])
@@ -2693,9 +2704,13 @@ describe('either cleanup and thrown errors', () => {
         error: 'Stop',
       })
       const cleanup = failure.error.cause as {
-        suppressed: [{ cause: unknown }]
+        suppressed: [{ cause: { cause: unknown } }]
       }
-      expectSuppressedError(cleanup.suppressed[0].cause, outerError, innerError)
+      expectSuppressedError(
+        cleanup.suppressed[0].cause.cause,
+        outerError,
+        innerError,
+      )
     }
     expect(events).toEqual(['outer', 'inner', 'dispose inner', 'dispose outer'])
   })
@@ -2814,7 +2829,7 @@ describe('scoped cancellation', () => {
     expectLeft(await resultPromise, {
       _tag: 'Suppressed',
       error: { _tag: 'Aborted', reason: 'Stop' },
-      suppressed: [{ _tag: 'Rejected', cause: disposeError }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: disposeError } }],
     })
     expect(events).toEqual(['conn', 'dispose conn'])
   })
@@ -2848,7 +2863,7 @@ describe('scoped cancellation', () => {
       outcome.error._tag === 'Suppressed'
     )
       expectSuppressedError(
-        outcome.error.suppressed[0]?.cause,
+        outcome.error.suppressed[0].cause.cause,
         outerError,
         innerError,
       )
@@ -2910,11 +2925,7 @@ describe('all', () => {
   })
 
   it('returns the first sync Left by input order', () => {
-    const result = all([
-      right(1),
-      left('first' as const),
-      left('second' as const),
-    ])
+    const result = all([right(1), left('first'), left('second')])
 
     expectLeft(result, 'first')
   })
@@ -3037,7 +3048,7 @@ it.each([true, false])(
   'keeps settlement order when a pending step and parent abort coincide (step first: %s)',
   async (stepFirst) => {
     const parent = new AbortController()
-    const step = deferred<IteratorResult<Left<string, never>, void>>()
+    const step = deferred<IteratorResult<Left<string>, void>>()
     const run = scoped(parent.signal, () => {
       const gen = (async function* () {
         yield left<string>('input')

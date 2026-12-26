@@ -11,10 +11,11 @@ isSerializedEither and outcomeTag from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
 
-Use `Either<E, A>` for ordinary results and `Outcome<E, A>` when a helper
-can forward a release failure, including results from scopes and stream
-readers. Every `Either` fits an `Outcome`. Both share the same runtime
-branches. `isOutcome` narrows unknown input to a live `Outcome`.
+Use `Either<E, A>` for all results. `isOutcome` recognizes live branches.
+A failed release after success gives `CleanupFailed { failures: [{ cause }] }`.
+After failure it gives `Suppressed { error, suppressed: [{ cause }] }`.
+Both lists are nonempty. Retry and recovery skip both outer tags, including
+after JSON hydration. Reboxing an error preserves these rules.
 
 ## Core idiom
 
@@ -50,7 +51,7 @@ the outcome. Inputs and handlers can supply promises of outcomes.
 Use yield* recover(pending, handlers) directly in an async flow.
 Use resource(factory) for reusable disposable factories. Delegate single
 operations with yield* and pass only sequences of items to stream readers.
-Unmatched errors, Rejected, Aborted and Suppressed pass through.
+Unmatched errors, Rejected, Aborted, CleanupFailed and Suppressed pass through.
 A throwing guard, error factory, mapper or recovery handler yields Rejected.
 
 Rules for generated code:
@@ -108,7 +109,7 @@ Groups still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary
 failure remains primary and cleanup rejections are attached as `Suppressed`
 Exit-error data. If a `forkFirst` / `forkRace` `Right` wins but a loser rejects
-during abort cleanup, the operation returns `Left<Rejected>`.
+during abort cleanup, the operation returns `Left<CleanupFailed<Rejected>>`.
 Inside scoped child tasks, do not return a custom `Left<Cancelled>` solely
 because `signal.aborted`; it widens the task error union and losers are
 discarded. Honor the signal and let yeet surface `Aborted` / `SiblingSettled`.
@@ -164,9 +165,8 @@ Sequential `either` and generator callbacks in `consume` cannot own
 and inspect its joined outcome.
 
 For a release returning an Either, use `yield* acquire(open, { release: close })`.
-A release failure can be primary or suppressed. Declare it once with
-`exitSchema({ error: DomainError, release: CloseFailed })`. The wire field
-stays `suppressed`. Keep the two-function form for void cleanup.
+Declare typed release causes with
+`exitSchema({ error: DomainError, release: CloseFailed })`. Keep the two-function form for void cleanup.
 
 Use `yield* acquire(factory, release)` for a resource owned by the
 remaining scope. The factory is lazy, receives the owning
@@ -174,7 +174,7 @@ remaining scope. The factory is lazy, receives the owning
 `Either`. Do not pass an already-started promise: `acquire` is factory-only so
 an aborted scope can start nothing. The release callback is optional only for
 `Disposable` / `AsyncDisposable` values. Yeet awaits children before releasing
-parent resources in LIFO order. Cleanup failures become `Rejected` /
+parent resources in LIFO order. Cleanup failures become `CleanupFailed` /
 `Suppressed`; an existing domain failure or `Aborted` remains primary. Use
 native `using` / `await using` for lexical rather than scope lifetime.
 
@@ -294,13 +294,11 @@ for concurrent tuple inputs,
 `failures` to preserve cleanup. Read `failure.error` for a report.
 `firstOf` and `collect` accept synchronous iterables of outcomes and factories for them.
 `firstOf(stores.values().map(read))` stops on the first success or reports AllFailed.
-A win after a failed release reports Rejected (with further failures in Suppressed).
-An exhausted search preserves failed releases on its ordered AllFailed outcome.
-Direct arrays use indexed reads. Iterables and factories can fail during forced
-return(), so firstOf returns Outcome even for ordinary candidates. Both firstOf
-and collect preserve close defects as cleanup. A next() throw is a producer defect.
+A win after a failed release reports CleanupFailed. On exhaustion, Suppressed
+pairs AllFailed with the incidents. Only iterators can fail during return().
+Both firstOf and collect preserve close defects as cleanup. A next() throw is a producer defect.
 `validate` resumes failed domain checks and accumulates errors in ChecksFailed.errors.
-The aggregate forwards cleanup from checked outcomes, once per exit.
+The aggregate forwards cleanup from checked outcomes, once per shared incident.
 Use `suppressed(error, failures)` only when manually constructing the scoped
 cleanup-failure shape yeet normally creates for you.
 

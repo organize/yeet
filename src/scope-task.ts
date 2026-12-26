@@ -2,6 +2,7 @@ import type { ScopedStep } from './iteration.ts'
 import type { Result } from './request.ts'
 import type { Scope } from './scope.ts'
 
+import { incident } from './async.ts'
 import {
   type Exit,
   type ForkEachTask,
@@ -11,7 +12,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer } from './clock.ts'
-import { type Outcome, Left, left } from './either.ts'
+import { type Either, Left, left } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
 import { Spawn } from './request.ts'
@@ -43,10 +44,10 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
   // Builders borrow the scope. A shared builder also carries its place
   // in the dependency graph across every suspension.
   builder?: Pending | null,
-): Promise<Outcome<any, any>> {
+): Promise<Either<any, any>> {
   const ownsScope = builder === undefined
   const trace = scope.trace
-  let result: Outcome<any, any> | undefined
+  let result: Either<any, any> | undefined
   let closeFailure: Left<any> | undefined
   let timeout: ReturnType<typeof timer> | undefined
   try {
@@ -139,7 +140,10 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       const closed = await gen.return(undefined as Ret)
       if (!closed.done || closed.value instanceof Left) {
         const failures = await drainAsync(gen, closed)
-        result = withSuppressed(result, failures.map(transfer))
+        result = withSuppressed(
+          result,
+          failures.map((error) => incident(transfer(error))),
+        )
       }
     }
   } catch (cause) {
@@ -152,7 +156,7 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       result =
         scope.signal.aborted && isCancellation(cause, scope.signal.reason)
           ? primary
-          : withSuppressed(primary, [rejected(cause)])
+          : withSuppressed(primary, [incident(rejected(cause))])
     } else result = toRejectedLeft(cause)
   } finally {
     if (timeout !== undefined) cancelTimer(timeout)

@@ -235,7 +235,7 @@ async function closeReader(reader: Reader): Promise<void> {
     let closed = await reader.iterator?.return?.()
     if (closed && !closed.done) closed = await drainSource(reader.iterator!)
     if (closed?.value instanceof StreamCloseFailure) {
-      ;(reader.errors ??= []).push(rejected(closed.value.error.cause))
+      ;(reader.errors ??= []).push(rejected(closed.value.cause))
     }
   } catch (cause) {
     ;(reader.errors ??= []).push(rejected(cause))

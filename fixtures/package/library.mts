@@ -5,7 +5,6 @@ import {
   validate,
   either,
   type Either,
-  type Outcome,
   acquire,
   left,
   resource,
@@ -48,7 +47,7 @@ export function plainBatch<E, A>(input: Either<E, A>) {
   return all([decline(), input])
 }
 
-export function relay<E, A>(input: Outcome<E, A>) {
+export function relay<E, A>(input: Either<E, A>) {
   return either(function* () {
     return { value: yield* input }
   })
@@ -56,22 +55,22 @@ export function relay<E, A>(input: Outcome<E, A>) {
 
 export const forwardedBatch = all([decline(), edition])
 
-export function fallback<T extends Outcome<unknown, unknown>>(input: T) {
+export function fallback<T extends Either<unknown, unknown>>(input: T) {
   return firstOf([input])
 }
 
-export function verify<T extends Outcome<unknown, unknown>>(input: T) {
+export function verify<T extends Either<unknown, unknown>>(input: T) {
   return validate(function* (check) {
     yield* check(input)
     return 7
   })
 }
 
-export function partition<T extends Outcome<unknown, unknown>>(input: T) {
+export function partition<T extends Either<unknown, unknown>>(input: T) {
   return collect([input])
 }
 
-export function searchRows<T extends Outcome<unknown, unknown>>(
+export function searchRows<T extends Either<unknown, unknown>>(
   rows: () => Generator<T, void>,
 ) {
   return firstOf(rows)

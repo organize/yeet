@@ -7,7 +7,7 @@ import {
   rejected,
 } from './async.ts'
 import { scoped } from './combinators.ts'
-import { type Either, type Outcome, left, right } from './either.ts'
+import { type Either, left, right } from './either.ts'
 
 type TaskError = { readonly _tag: 'TaskFailed'; readonly index: number }
 type TaskValue = { readonly index: number }
@@ -290,19 +290,16 @@ async function fuzzTeardown(seed: number): Promise<void> {
     ? left({ _tag: 'Aborted', reason } as const)
     : cleanup.length === 0
       ? right('done' as const)
-      : cleanup.length === 1
-        ? left(cleanup[0])
-        : left({
-            _tag: 'Suppressed',
-            error: cleanup[0],
-            suppressed: cleanup.slice(1),
-          } as const)
+      : left({
+          _tag: 'CleanupFailed',
+          failures: cleanup.map((cause) => ({ cause })),
+        })
   const expected =
     parentAbort && cleanup.length > 0
       ? left({
           _tag: 'Suppressed',
           error: primary._tag === 'Left' ? primary.error : undefined,
-          suppressed: cleanup,
+          suppressed: cleanup.map((cause) => ({ cause })),
         } as const)
       : primary
 
@@ -371,7 +368,7 @@ async function fuzzSourceFailure(seed: number): Promise<void> {
       : left({
           _tag: 'Suppressed',
           error: rejected(sourceCause),
-          suppressed: cleanup,
+          suppressed: cleanup.map((cause) => ({ cause })),
         })
   expectEither(result, expected)
 }
@@ -401,8 +398,8 @@ async function flushAsyncWork(): Promise<void> {
 }
 
 function expectEither(
-  actual: Outcome<unknown, unknown>,
-  expected: Outcome<unknown, unknown>,
+  actual: Either<unknown, unknown>,
+  expected: Either<unknown, unknown>,
 ): void {
   expect(actual._tag).toBe(expected._tag)
   if (actual._tag === 'Left' && expected._tag === 'Left') {

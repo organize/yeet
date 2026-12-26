@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   acquire,
   spawn,
@@ -48,7 +49,6 @@ function fixture(mode: Mode) {
     })
     return yield* recover(lookup.join(), {
       Missing: () => right('guest'),
-      Jammed: () => right('repair'),
     })
   }
   return { read, events, parent }
@@ -123,7 +123,7 @@ it.each(['found', 'missing', 'denied', 'jam', 'both', 'cancel'] as const)(
       found: right('member'),
       missing: right('guest'),
       denied: left(denied),
-      jam: right('repair'),
+      jam: left(cleanupFailed([jam])),
       both: left(suppressed(missing, [jam])),
       cancel: left(aborted('stop')),
     }[mode]
@@ -148,7 +148,7 @@ it('keeps the same direct, primary and secondary tags at each boundary', () => {
     typeof missing
   >()
   expectTypeOf<
-    Extract<Combined['suppressed'][number], typeof jam>
+    Extract<Combined['suppressed'][number]['cause'], typeof jam>
   >().toEqualTypeOf<typeof jam>()
 })
 
@@ -161,10 +161,8 @@ it('keeps a new release failure even when a child handled the same tag', async (
   const result = await scoped(async function* () {
     return yield* lease
   })
-  expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toEqualTypeOf<
-    typeof jam
-  >()
-  expect(result).toEqual(left(jam))
+  expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
+  expect(result).toEqual(left(cleanupFailed([jam])))
 })
 
 it('preserves recovered tags inside ordered failure reports', async () => {

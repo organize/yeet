@@ -72,7 +72,7 @@ it('round trips a stopped batch with a sibling rollback defect after a recoverab
       left({
         _tag: 'Suppressed',
         error: stop,
-        suppressed: [{ _tag: 'Rejected', cause: rollback }],
+        suppressed: [{ cause: { _tag: 'Rejected', cause: rollback } }],
       }),
     ),
   )

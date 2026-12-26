@@ -13,7 +13,7 @@ it('keeps domain failures as outcomes and distinguishes repeated gates', async (
   const result = await schedule(repeated)
   if (result._tag === 'Left') throw new Error(JSON.stringify(result.error))
   expectTypeOf(result.value.outcome).toEqualTypeOf<
-    Left<{ readonly _tag: 'Missing' }, never>
+    Left<{ readonly _tag: 'Missing' }>
   >()
   expect(result.value.outcome).toEqual(left({ _tag: 'Missing' }))
   expect(result.value.decisions).toEqual([
@@ -71,9 +71,7 @@ it('stops at a typed violation and replays its exact choices after JSON', async 
     readonly _tag: 'Reordered'
     readonly first: 'read#2'
   }>()
-  expectTypeOf(outcome).toEqualTypeOf<
-    Left<{ readonly _tag: 'Missing' }, never>
-  >()
+  expectTypeOf(outcome).toEqualTypeOf<Left<{ readonly _tag: 'Missing' }>>()
   expect(error).toEqual({ _tag: 'Reordered', first: 'read#2' })
   expect(runs).toBe(2)
   expect(Object.keys(replay)).toEqual(['decisions'])

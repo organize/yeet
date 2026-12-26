@@ -4,6 +4,10 @@ import {
   type ExitError,
   type Rejected,
   type Suppressed,
+  type Incident,
+  type Incidents,
+  type CleanupFailed,
+  incident,
   toRejectedLeft,
 } from './async.ts'
 import { type Either, type SerializedEither, left, right } from './either.ts'
@@ -202,7 +206,7 @@ export type ExitErrorSchemaOptions<
 > = {
   readonly error?: StandardSchemaWithOptionalJSONSchemaV1<unknown, E>
   readonly reason?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Reason>
-  /** Validate release failures on their own, as a primary error or during cleanup. */
+  /** Validate incident causes in CleanupFailed and Suppressed. */
   readonly release?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Release>
   readonly cause?: StandardSchemaWithOptionalJSONSchemaV1<unknown, Cause>
 }
@@ -254,6 +258,7 @@ type SerializedCandidate = {
   readonly reason?: unknown
   readonly cause?: unknown
   readonly error?: unknown
+  readonly failures?: unknown
   readonly suppressed?: unknown
   readonly value?: unknown
 }
@@ -497,6 +502,52 @@ function validateExitError<E, Reason, Cause, Release>(
 ):
   | StandardSchemaResult<ExitError<E, Reason, Cause, Release>>
   | Promise<StandardSchemaResult<ExitError<E, Reason, Cause, Release>>> {
+  if (
+    isSerializedCandidate(value) &&
+    (value._tag === 'CleanupFailed' || value._tag === 'Suppressed')
+  ) {
+    const combined = value._tag === 'Suppressed'
+    const key = combined ? 'suppressed' : 'failures'
+    const unexpected = unexpectedProperty(
+      value,
+      key,
+      combined ? 'error' : undefined,
+    )
+    if (unexpected !== undefined)
+      return failure('Unexpected Exit error property', [unexpected])
+    const list = value[key]
+    if (!Object.hasOwn(value, key) || !Array.isArray(list) || !list.length)
+      return failure('Expected one or more cleanup incidents', [key])
+    if (!combined) {
+      const checked = validateCleanupList(list, options)
+      return isPromiseLike(checked)
+        ? checked.then(finishCleanup<Release | Rejected<Cause>>)
+        : finishCleanup(checked)
+    }
+    const error = Object.hasOwn(value, 'error') ? value.error : undefined
+    if (
+      isSerializedCandidate(error) &&
+      (error._tag === 'Suppressed' || error._tag === 'CleanupFailed')
+    )
+      return failure('Expected a primary error', ['error'])
+    const primary = validatePrimary(error, options)
+    const suppressed = validateCleanupList(list, options)
+    if (isPromiseLike(primary) || isPromiseLike(suppressed)) {
+      return Promise.all([primary, suppressed]).then(([error, suppressed]) =>
+        finishSuppressed(error, suppressed),
+      )
+    }
+    return finishSuppressed(primary, suppressed)
+  }
+  return validatePrimary(value, options)
+}
+
+function validatePrimary<E, Reason, Cause>(
+  value: unknown,
+  options: ExitErrorSchemaOptions<E, Reason, Cause, unknown>,
+):
+  | InnerResult<E | Aborted<Reason> | Rejected<Cause>>
+  | Promise<InnerResult<E | Aborted<Reason> | Rejected<Cause>>> {
   if (isSerializedCandidate(value) && value._tag === 'Aborted') {
     const unexpected = unexpectedProperty(value, 'reason')
     if (unexpected !== undefined) {
@@ -512,59 +563,16 @@ function validateExitError<E, Reason, Cause, Release>(
     return validateRejected(value, options)
   }
 
-  if (isSerializedCandidate(value) && value._tag === 'Suppressed') {
-    if (!Object.hasOwn(value, 'suppressed')) {
-      return failure('Expected Suppressed.suppressed', ['suppressed'])
-    }
+  return options.error
+    ? options.error['~standard'].validate(value)
+    : failure('Expected Exit error')
+}
 
-    const unexpected = unexpectedProperty(value, 'error', 'suppressed')
-    if (unexpected !== undefined) {
-      return failure('Unexpected Exit error property', [unexpected])
-    }
-
-    const entries = value.suppressed
-    if (!Array.isArray(entries)) {
-      return failure('Expected Suppressed.suppressed array', ['suppressed'])
-    }
-
-    const primary = validateExitError(
-      Object.hasOwn(value, 'error') ? value.error : undefined,
-      options,
-    )
-    const suppressed = validateCleanupList(entries, options)
-    if (isPromiseLike(primary) || isPromiseLike(suppressed)) {
-      return Promise.all([primary, suppressed]).then(([error, suppressed]) =>
-        finishSuppressed(error, suppressed),
-      )
-    }
-
-    return finishSuppressed(primary, suppressed)
-  }
-
-  const { error, release } = options
-  if (!error)
-    return release
-      ? release['~standard'].validate(value)
-      : failure('Expected Exit error')
-  const primary = error['~standard'].validate(value)
-  if (!release || Object.is(error, release)) return primary
-
-  // A release can be the first failure. Try the domain schema first so
-  // a successful transform runs once, even when both accept the input.
-  const fallback = (result: StandardSchemaResult<E>) => {
-    if (result.issues === undefined) return result
-    const issues = result.issues
-    const secondary = release['~standard'].validate(value)
-    function combine(next: StandardSchemaResult<Release>) {
-      return next.issues === undefined
-        ? next
-        : { issues: [...issues, ...next.issues] }
-    }
-    return isPromiseLike(secondary)
-      ? secondary.then(combine)
-      : combine(secondary)
-  }
-  return isPromiseLike(primary) ? primary.then(fallback) : fallback(primary)
+function finishCleanup<C>(
+  result: InnerResult<Incidents<C>>,
+): InnerResult<CleanupFailed<C>> {
+  if (result.issues) return prefixIssues(result, 'failures')
+  return { value: { _tag: 'CleanupFailed', failures: result.value } }
 }
 
 function validateRejected<Cause>(
@@ -587,13 +595,25 @@ function validateCleanupList<E, Cause>(
   values: readonly unknown[],
   options: ExitErrorSchemaOptions<unknown, unknown, Cause, E>,
 ):
-  | InnerResult<readonly (E | Rejected<Cause>)[]>
-  | Promise<InnerResult<readonly (E | Rejected<Cause>)[]>> {
+  | InnerResult<Incidents<E | Rejected<Cause>>>
+  | Promise<InnerResult<Incidents<E | Rejected<Cause>>>> {
   type Entry = InnerResult<E | Rejected<Cause>>
   const results: (Entry | Promise<Entry>)[] = []
   try {
     for (let index = 0; index < values.length; index++) {
-      const value = values[index]
+      const entry: unknown = values[index]
+      if (
+        typeof entry !== 'object' ||
+        !entry ||
+        Array.isArray(entry) ||
+        Object.keys(entry).some((k) => k !== 'cause')
+      ) {
+        results.push(failure('Expected a cleanup incident', [index]))
+        continue
+      }
+      const value = Object.hasOwn(entry, 'cause')
+        ? (entry as { cause: unknown }).cause
+        : undefined
       const result: Entry | Promise<Entry> =
         isSerializedCandidate(value) && value._tag === 'Rejected'
           ? validateRejected(value, options)
@@ -602,8 +622,10 @@ function validateCleanupList<E, Cause>(
             : failure('Expected Rejected', [])
       results.push(
         isPromiseLike(result)
-          ? result.then((inner) => prefixIssues(inner, index))
-          : prefixIssues(result, index),
+          ? result.then((inner) =>
+              prefixIssues(prefixIssues(inner, 'cause'), index),
+            )
+          : prefixIssues(prefixIssues(result, 'cause'), index),
       )
     }
   } catch (cause) {
@@ -668,23 +690,27 @@ function finishRejected<Cause>(
 
 function finishCleanupList<T>(
   results: readonly InnerResult<T>[],
-): InnerResult<readonly T[]> {
-  const values: T[] = []
+): InnerResult<Incidents<T>> {
+  let values: [Incident<T>, ...Incident<T>[]] | undefined
   let issues: StandardSchemaIssue[] | undefined
   for (const result of results) {
     if (result.issues !== undefined) {
       issues ??= []
       for (const issue of result.issues) issues.push(issue)
-    } else if (!issues) values.push(result.value)
+    } else if (!issues) {
+      if (values) values.push(incident(result.value))
+      else values = [incident(result.value)]
+    }
   }
-  return issues ? { issues } : { value: values }
+  if (issues) return { issues }
+  return values ? { value: values } : failure('Expected at least one incident')
 }
 
 function finishSuppressed<E, Reason, Cause, Release>(
-  error: StandardSchemaResult<ExitError<E, Reason, Cause, Release>>,
-  suppressed: InnerResult<readonly (Release | Rejected<Cause>)[]>,
+  error: StandardSchemaResult<E | Aborted<Reason> | Rejected<Cause>>,
+  suppressed: InnerResult<Incidents<Release | Rejected<Cause>>>,
 ): StandardSchemaResult<
-  Suppressed<ExitError<E, Reason, Cause, Release>, Release | Rejected<Cause>>
+  Suppressed<E | Aborted<Reason> | Rejected<Cause>, Release | Rejected<Cause>>
 > {
   if (error.issues !== undefined || suppressed.issues !== undefined) {
     return {
@@ -826,7 +852,13 @@ function exitErrorJsonSchema<E, Reason, Cause, Release>(
   }
   const cleanup = {
     type: 'array',
-    items: release ? { anyOf: [defect, release] } : defect,
+    minItems: 1,
+    items: {
+      type: 'object',
+      properties: { cause: release ? { anyOf: [defect, release] } : defect },
+      required: ['cause'],
+      additionalProperties: false,
+    },
   }
   function combined(error: JsonSchema): JsonSchema {
     return {
@@ -841,12 +873,18 @@ function exitErrorJsonSchema<E, Reason, Cause, Release>(
     }
   }
 
-  // Match ExitError's nested Suppressed<unknown, ...> without a document-root
-  // reference, so this schema can also be embedded in a larger envelope.
   const primary: JsonSchema[] = [aborted, defect]
   if (domain) primary.push(domain)
-  if (release && release !== domain) primary.push(release)
-  const variants = [...primary, combined({ anyOf: [...primary, combined({})] })]
+  const variants = [
+    ...primary,
+    combined({ anyOf: primary }),
+    {
+      type: 'object',
+      properties: { _tag: { enum: ['CleanupFailed'] }, failures: cleanup },
+      required: ['_tag', 'failures'],
+      additionalProperties: false,
+    },
+  ]
 
   return { anyOf: variants }
 }

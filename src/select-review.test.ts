@@ -141,7 +141,9 @@ async function edition(mode: 'stop' | 'blackout' | 'recall' | 'stale') {
       assert.deepEqual(verdict.error, {
         _tag: 'Suppressed',
         error: { _tag: 'Recall', edition: 17 },
-        suppressed: defects.map((cause) => ({ _tag: 'Rejected', cause })),
+        suppressed: defects.map((cause) => ({
+          cause: { _tag: 'Rejected', cause },
+        })),
       })
     }
   }

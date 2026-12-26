@@ -102,7 +102,7 @@ prints. The repair changes one visitor’s ticket.
 ## Keep the receipts
 
 The last run jams the roll during unloading. The caller gets
-`Left(PaperJam)` after both tickets have printed. Retrying the whole scope
+`Left(CleanupFailed)` with a `PaperJam` incident after both tickets have printed. Retrying the whole scope
 would load a fresh roll starting at one. Send someone to fix the printer.
 
 [Next · The election](nightmare-election.md)

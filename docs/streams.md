@@ -65,7 +65,7 @@ const payments = ndjson(body, {
     return value
   },
 })
-// payments: AsyncGenerator<Outcome<Aborted | StreamError, unknown>, void | Left<StreamReadError>, unknown>
+// payments: AsyncGenerator<Either<Aborted | StreamError, unknown>, void | Left<StreamReadError>, unknown>
 ```
 
 A token of `9007199254740993` becomes `9007199254740993n`. A token of
@@ -113,7 +113,7 @@ const result = await consume(generation.textStream, {
   },
 })
 
-// result: Outcome<Aborted | StreamError | 'QuotaReached', void>
+// result: Either<DrainError<'QuotaReached'>, void>
 ```
 
 ## Delegate work for each row
@@ -142,7 +142,7 @@ function importClaims(response: Response, signal: AbortSignal) {
     },
   })
 }
-// importClaims(…) → OutcomePromise<Outcome<Aborted | StreamError | InvalidInput | Rejected, void>>
+// importClaims(…) → OutcomePromise<Either<DrainError<Aborted | StreamError | InvalidInput | Rejected>, void>>
 ```
 
 A synchronous `*each` works too. Ordinary callbacks can return a `Left`.
@@ -160,14 +160,14 @@ The outer `yield*` delivers the validated claim. The desk decides which
 failures to forgive after the worker closes.
 
 ```ts
-import { recover, right, scoped, type Outcome } from '@big-time/yeet'
+import { recover, right, scoped, type Either } from '@big-time/yeet'
 import { parse } from '@big-time/yeet/schema'
 import { ndjson } from '@big-time/yeet/stream'
 import { z } from 'zod'
 
 const claim = z.object({ cents: z.number().int().positive() })
 
-async function* readClaim<E = never>(row: Outcome<E, unknown>) {
+async function* readClaim<E = never>(row: Either<E, unknown>) {
   return yield* parse(claim, yield* row)
 }
 
@@ -194,7 +194,7 @@ function readClaims(response: Response, parent: AbortSignal) {
 `readClaim` only needs to know that a row can fail. TypeScript infers
 `E` from the source passed to `forkEach`. The default `never` covers an
 input of only `Right` values. Keep the payload `unknown` until the schema
-checks it. Writing `Outcome<unknown, unknown>` instead would absorb every
+checks it. Writing `Either<unknown, unknown>` instead would absorb every
 worker failure into `unknown`, including `InvalidInput`.
 
 Workers finish in completion order. Use the completion's `index` if you
@@ -240,13 +240,13 @@ signal and leaves a pull pending, joining that source during cleanup can still t
 
 ## Closing a stream
 
-A failed close at exhaustion produces a final `Left<StreamReadError>`.
-When pulling manually, check the value returned by `await iterator.return()`
-too. A bare `break` waits for cleanup but JavaScript discards that return
-value. Use `consume` if you need to observe a failure while stopping early.
-If cancellation has a reason and closing fails, the read error’s `cause`
-is a native `SuppressedError` with the close defect in `error` and the
-cancellation reason in `suppressed`.
+A failed close after a successful drain returns `CleanupFailed`. A failed
+pull, including a generator that throws during its last `.next()`, returns
+`StreamReadError`. When pulling manually, check the value returned by
+`await iterator.return()` too. A bare `break` waits for cleanup but JavaScript
+discards that return value. Use `consume` to keep both failures. If your
+callback returns `left(busy)` and closing rejects, `Suppressed.error` is
+`busy` and the rejection is in `suppressed[0].cause`.
 
 If a scope is interrupted while delegating `consume`, cancellation can
 win before the stream finishes closing. A distinct close defect then

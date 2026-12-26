@@ -138,12 +138,12 @@ unused. Seat 1's receipt spool jams first. Seat 3's drawer sticks last.
 
 The claims clerk receives this account.
 
-| Field in `Suppressed` | Finding                       |
-| --------------------- | ----------------------------- |
-| `error`               | `SailingRecalled` for `NYE-2` |
-| `suppressed[0]`       | Cash drawer stuck             |
-| `suppressed[1]`       | Receipt spool jammed          |
-| `suppressed[2]`       | Safe will not lock            |
+| Field in `Suppressed`       | Finding                       |
+| --------------------------- | ----------------------------- |
+| `error`                     | `SailingRecalled` for `NYE-2` |
+| `suppressed[0].cause.cause` | Cash drawer stuck             |
+| `suppressed[1].cause.cause` | Receipt spool jammed          |
+| `suppressed[2].cause.cause` | Safe will not lock            |
 
 Worker defects follow manifest order. The safe belongs to the outer
 office, which closes after both wires, the manifest, the archive and
@@ -152,7 +152,7 @@ every connection. The program sends the outcome through JSON and
 description with the number 42. The real report parses as `Right(Left(…))`.
 The clerk successfully read an account of a failed shift. The forgery
 comes back as `Left(InvalidInput)`, pointing directly to
-`error.suppressed[2].cause`.
+`error.suppressed[2].cause.cause`.
 
 ## Start again from the top
 

@@ -53,7 +53,11 @@ it('unwinds nested iterators exactly once on break, read failure, or exhaustion'
         if (count < stopAfter && count === failAt)
           expected.push('StreamReadError')
         if (closeFails && expected.length < stopAfter)
-          expected.push('StreamReadError')
+          expected.push(
+            count < stopAfter && count === failAt
+              ? 'Suppressed'
+              : 'CleanupFailed',
+          )
         expect(values).toEqual(expected)
         expect(reads).toBe(count + Number(count < stopAfter))
         expect(events).toEqual(Array.from({ length: depth + 1 }, (_, i) => i))

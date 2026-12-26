@@ -1,18 +1,14 @@
 import {
+  type CleanupFailed,
+  type Incident,
   type Suppressed,
   type Rejected,
+  incident,
   rejected,
-  suppressed,
 } from './async.ts'
-import {
-  type Either,
-  type InferE,
-  type Outcome,
-  type Left,
-  left,
-} from './either.ts'
+import { type Either, type Left, left } from './either.ts'
 
-export const NO_CLEANUP_FAILURES: readonly Rejected[] = []
+export const NO_CLEANUP_FAILURES: readonly Incident<Rejected>[] = []
 
 // Node timers wrap the supplied reason in an AbortError. Arbitrary
 // rejection values may be revoked proxies or have throwing getters.
@@ -50,12 +46,6 @@ export function isShutdown(error: unknown, reason: unknown): boolean {
 // A child can outlive the caller's last yield. Its domain union is then
 // absent from the parent's type. Keep the payload as a Rejected cause
 // across that boundary, and keep the original Left for explicit joins.
-type ChildCleanup = {
-  failures: readonly unknown[]
-  transferred?: readonly Rejected[]
-}
-let cleanup: WeakMap<Left<unknown>, ChildCleanup> | undefined
-
 export function transfer(error: unknown): Rejected {
   try {
     return isRejectedError(error) ? error : rejected(error)
@@ -64,22 +54,11 @@ export function transfer(error: unknown): Rejected {
   }
 }
 
-export function recordReleaseOutcome(
-  result: Left<unknown>,
-  failures: readonly unknown[],
-): void {
-  ;(cleanup ??= new WeakMap()).set(result, { failures })
-}
-
-export function hasRecordedCleanup(outcome: Left<unknown>): boolean {
-  return !!cleanup?.get(outcome)?.failures.length
-}
-
 export function cleanupFailuresFromSettledChildren(
-  settled: readonly PromiseSettledResult<Outcome<any, any>>[],
+  settled: readonly PromiseSettledResult<Either<any, any>>[],
   primary?: Left<unknown>,
-): Rejected[] {
-  const failures: Rejected[] = []
+): Incident<Rejected>[] {
+  const failures: Incident<Rejected>[] = []
 
   for (const result of settled) {
     // The dependent exit already includes its own cleanup.
@@ -91,142 +70,178 @@ export function cleanupFailuresFromSettledChildren(
 }
 
 export function appendSettledCleanup(
-  failures: Rejected[],
-  result: PromiseSettledResult<Outcome<any, any>>,
+  failures: Incident<Rejected>[],
+  result: PromiseSettledResult<Either<any, any>>,
 ): void {
-  if (result.status === 'rejected') failures.push(rejected(result.reason))
+  if (result.status === 'rejected')
+    failures.push(incident(rejected(result.reason)))
   else appendChildCleanup(failures, result.value)
 }
 
 export function appendChildCleanup(
-  failures: Rejected[],
-  outcome: Outcome<any, any>,
+  failures: Incident<Rejected>[],
+  outcome: Either<any, any>,
 ): void {
   const errors = childCleanup(outcome)
   if (errors.length) failures.push(...errors)
 }
 
-export function childCleanup(outcome: Outcome<any, any>): readonly Rejected[] {
+export function childCleanup(
+  outcome: Either<any, any>,
+): readonly Incident<Rejected>[] {
   try {
     return outcome._tag === 'Left'
       ? cleanupFailuresFromOutcome(outcome)
       : NO_CLEANUP_FAILURES
   } catch (cause) {
-    return [rejected(cause)]
+    return [incident(rejected(cause))]
   }
 }
 
-export function cleanupFailuresFromDispose(cause: unknown): Rejected[] {
-  const failures: Rejected[] = []
+export function cleanupFailuresFromDispose(
+  cause: unknown,
+): Incident<Rejected>[] {
+  const failures: Incident<Rejected>[] = []
   // A disposer can throw any value, including a revoked proxy or a
   // cyclic SuppressedError. Preserve an opaque cause instead of probing it.
   try {
     const seen = new Set<unknown>()
     while (cause instanceof SuppressedError && !seen.has(cause)) {
       seen.add(cause)
-      failures.push(rejected(cause.error))
+      failures.push(incident(rejected(cause.error)))
       cause = cause.suppressed
     }
   } catch {
     // The original thrown value is still available below.
   }
-  failures.push(rejected(cause))
+  failures.push(incident(rejected(cause)))
   return failures
 }
 
-// A fresh Left may still contain an explicit Suppressed envelope, even
-// when its payload has been widened to an object or unknown.
-export type PossibleCleanup<T, E = InferE<T>> =
-  | Exclude<T, Either<unknown, unknown>>
-  | (unknown extends E ? unknown : E extends object ? E & Suppressed : never)
+type Entries = readonly Incident<unknown>[]
+// Borrow the first list. Only allocate a set when distinct reports meet.
+export type RetainedCleanup = Entries | Set<Incident<unknown>>
 
-export type RetainedCleanup = {
-  seen: Set<Left<unknown>>
-  failures: Rejected[]
+function materialize(entries: RetainedCleanup): Entries {
+  return entries instanceof Set ? [...entries] : entries
 }
 
-// Each occurrence keeps its slot in the aggregate, but multiple joins
-// of one exit transfer its cleanup only once.
+function entries(error: unknown): Entries {
+  if (!error || typeof error !== 'object' || !('_tag' in error))
+    return NO_CLEANUP_FAILURES
+  let tag: unknown
+  try {
+    tag = error._tag
+  } catch {
+    return NO_CLEANUP_FAILURES
+  }
+  const list =
+    tag === 'CleanupFailed'
+      ? (error as CleanupFailed).failures
+      : tag === 'Suppressed'
+        ? (error as Suppressed).suppressed
+        : undefined
+  return Array.isArray(list) ? list : NO_CLEANUP_FAILURES
+}
+
+// A shared report can reach both sides of a join. Preserve the first
+// occurrence of each incident, even when two closes returned the same error.
+function append(
+  prior: RetainedCleanup | undefined,
+  next: Entries,
+): RetainedCleanup {
+  if (!prior || prior === next) return next
+  const seen = prior instanceof Set ? prior : new Set(prior)
+  for (const entry of next) seen.add(entry)
+  return seen
+}
+
 export function retainCleanup(
   retained: RetainedCleanup | undefined,
   outcome: Left<unknown>,
 ): RetainedCleanup | undefined {
-  if (retained?.seen.has(outcome)) return retained
-  const releases = cleanupFailuresFromOutcome(outcome, 'batch')
-  if (!releases.length) return retained
-  retained ??= { seen: new Set(), failures: [] }
-  retained.seen.add(outcome)
-  for (const release of releases) retained.failures.push(release)
-  return retained
+  try {
+    const next = entries(outcome.error)
+    return next.length ? append(retained, next) : retained
+  } catch (cause) {
+    return append(retained, [incident(rejected(cause))])
+  }
 }
 
 export function cleanupFailuresFromOutcome(
   outcome: Left<unknown>,
-  mode?: 'batch' | 'cleanup' | AbortSignal,
-): readonly Rejected[] {
-  let entry = cleanup?.get(outcome)
-  // An unreadable tag on an unselected refusal is an input defect.
-  // Once cleanup is known, a defect reading it must accompany the primary.
-  let inspectingRefusal = mode === 'batch' && !entry
+  mode?: 'cleanup' | AbortSignal,
+  seen?: Set<Incident<unknown>>,
+): readonly Incident<Rejected>[] {
   try {
-    if (!entry) {
-      const error = outcome.error
-      // A late rejection is a defect unless the operation merely echoed
-      // cancellation. Recorded releases above are never cancellation echoes.
-      if (typeof mode !== 'string' && isRejectedError(error))
-        return mode?.aborted && isCancellation(error.cause, mode.reason)
-          ? NO_CLEANUP_FAILURES
-          : [error]
-      if (!hasSuppressedTag(error)) return NO_CLEANUP_FAILURES
-      inspectingRefusal = false
-      const failures = error.suppressed
-      if (!Array.isArray(failures)) return NO_CLEANUP_FAILURES
-      entry = { failures }
-      ;(cleanup ??= new WeakMap()).set(outcome, entry)
+    const error = outcome.error
+    if (mode !== 'cleanup' && isRejectedError(error))
+      return mode?.aborted && isCancellation(error.cause, mode.reason)
+        ? NO_CLEANUP_FAILURES
+        : [incident(error)]
+    const list = entries(error)
+    if (!list.length) return NO_CLEANUP_FAILURES
+    if (!seen) return list.map(transferIncident)
+    const result: Incident<Rejected>[] = []
+    for (const entry of list) {
+      if (seen.has(entry)) continue
+      seen.add(entry)
+      result.push(transferIncident(entry))
     }
-    // A cancelled generator step and the child observer may both see
-    // this outcome. Keep identity stable for deduplication.
-    return (entry.transferred ??= Array.from(entry.failures, transfer))
+    return result
   } catch (cause) {
-    if (inspectingRefusal) return NO_CLEANUP_FAILURES
-    return [rejected(cause)]
+    return [incident(rejected(cause))]
   }
 }
 
+export function transferIncident(entry: Incident<unknown>): Incident<Rejected> {
+  const cause = entry.cause
+  const value = transfer(cause)
+  return cause === value ? (entry as Incident<Rejected>) : incident(value)
+}
+
 export function leftFromCleanupFailures(
-  cleanupFailures: readonly unknown[],
+  retained: RetainedCleanup,
   primary?: Left<any>,
 ): Left<any> | undefined {
-  if (cleanupFailures.length === 0) return primary
-  if (primary !== undefined) return withSuppressed(primary, cleanupFailures)
-
-  const first = cleanupFailures[0]
-  return cleanupFailures.length === 1
-    ? left(first)
-    : left(suppressed(first, cleanupFailures.slice(1)))
+  const failures = materialize(retained)
+  if (!failures.length) return primary
+  if (primary) return withSuppressed(primary, failures)
+  return left({ _tag: 'CleanupFailed', failures })
 }
 
 export function withSuppressed(
   primary: Left<any>,
-  cleanupFailures: readonly unknown[],
+  retained: RetainedCleanup,
 ): Left<any> {
-  if (cleanupFailures.length === 0) return primary
-
+  const failures = materialize(retained)
+  if (!failures.length) return primary
   try {
-    const error = primary.error
-    const combined = left(
-      isSuppressedError(error)
-        ? suppressed(error.error, [...error.suppressed, ...cleanupFailures])
-        : suppressed(error, cleanupFailures),
+    const error: unknown = primary.error
+    const prior = entries(error)
+    const combined = prior.length ? append(prior, failures) : failures
+    if (
+      combined === prior ||
+      (combined instanceof Set && combined.size === prior.length)
     )
-    // A standalone failed release can itself become the primary when
-    // another scope closes. Preserve both layers for a later interrupted join.
-    const previous = cleanup?.get(primary)
-    if (previous)
-      recordReleaseOutcome(combined, [...previous.failures, ...cleanupFailures])
-    return combined
+      return primary
+    const all = materialize(combined)
+    if (
+      prior.length &&
+      (error as CleanupFailed | Suppressed)._tag === 'CleanupFailed'
+    )
+      return left({ _tag: 'CleanupFailed', failures: all })
+    return left({
+      _tag: 'Suppressed',
+      error: prior.length ? (error as Suppressed).error : error,
+      suppressed: all,
+    })
   } catch (cause) {
-    return left(suppressed(rejected(cause), cleanupFailures))
+    return left({
+      _tag: 'Suppressed',
+      error: rejected(cause),
+      suppressed: failures,
+    })
   }
 }
 
@@ -234,25 +249,16 @@ function isRejectedError(error: unknown): error is Rejected {
   return (
     error !== null &&
     typeof error === 'object' &&
-    (error as { readonly _tag?: unknown })._tag === 'Rejected'
+    '_tag' in error &&
+    error._tag === 'Rejected'
   )
 }
-
-function hasSuppressedTag(error: unknown): error is {
-  readonly _tag: 'Suppressed'
-  readonly suppressed?: unknown
-} {
+function isSuppressedError(error: unknown): error is Suppressed {
   return (
     error !== null &&
     typeof error === 'object' &&
-    (error as { readonly _tag?: unknown })._tag === 'Suppressed'
+    '_tag' in error &&
+    error._tag === 'Suppressed' &&
+    Array.isArray((error as Suppressed).suppressed)
   )
-}
-
-function isSuppressedError(error: unknown): error is {
-  readonly _tag: 'Suppressed'
-  readonly error: unknown
-  readonly suppressed: readonly unknown[]
-} {
-  return hasSuppressedTag(error) && Array.isArray(error.suppressed)
 }

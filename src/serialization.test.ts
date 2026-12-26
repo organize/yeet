@@ -145,6 +145,7 @@ it('describes omitted wire fields without weakening required payloads', () => {
                 { required: ['_tag'] },
                 { required: ['_tag'] },
                 { required: ['_tag', 'error', 'suppressed'] },
+                { required: ['_tag', 'failures'] },
               ],
             },
           },

@@ -4,7 +4,13 @@ import * as t from '@babel/types'
 
 import { inlineProducer } from './producer.ts'
 
-const excluded = new Set(['Rejected', 'Suppressed', 'Aborted', '__proto__'])
+const excluded = new Set([
+  'Rejected',
+  'Suppressed',
+  'CleanupFailed',
+  'Aborted',
+  '__proto__',
+])
 
 // Only arrow literals can move to the matching branch without evaluating
 // user code later or changing the receiver seen by a handler.

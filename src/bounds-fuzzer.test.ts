@@ -17,10 +17,12 @@ import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
 
 const failure = (cause: unknown) => ({ _tag: 'Rejected', cause })
 function end(primary: unknown, defects: unknown[], value: number) {
-  const [first, ...rest] = defects.map(failure)
-  const error = primary ?? first
+  const failures = defects.map((cause) => ({ cause: failure(cause) }))
+  const error =
+    primary ??
+    (failures.length ? { _tag: 'CleanupFailed', failures } : undefined)
   if (!error) return { _tag: 'Right', value }
-  const suppressed = primary ? defects.map(failure) : rest
+  const suppressed = primary ? failures : []
   return {
     _tag: 'Left',
     error: suppressed.length

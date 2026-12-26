@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 
 import { formatTrace } from '../src/diagnostics.ts'
-import { left, resource, right, scoped } from '../src/index.ts'
+import { cleanupFailed, left, resource, right, scoped } from '../src/index.ts'
 import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
 
 // The Museum of Unique Objects has two entrances and exactly one ticket #1.
@@ -174,7 +174,10 @@ console.log(
 
 const jam = await schedule(museum('reserved', true), { replay })
 assert.equal(jam._tag, 'Right')
-assert.deepEqual(jam.value.outcome.result, left({ _tag: 'PaperJam', roll: 1 }))
+assert.deepEqual(
+  jam.value.outcome.result,
+  left(cleanupFailed([{ _tag: 'PaperJam', roll: 1 }])),
+)
 assert.deepEqual(jam.value.outcome.printed, [1, 2])
 console.log(
   '12 schedules reconciled · unloading jammed after both sales · do not reprint',

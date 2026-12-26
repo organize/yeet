@@ -1,18 +1,15 @@
 import type { PlainReturn } from './iteration.ts'
 
-import { type Rejected, rejected } from './async.ts'
 import {
-  type Either,
-  type Outcome,
-  type InferA,
-  type InferE,
-  left,
-  right,
-} from './either.ts'
+  type CleanupCause,
+  type Suppressed,
+  type Rejected,
+  rejected,
+} from './async.ts'
+import { type Either, type InferA, type InferE, left, right } from './either.ts'
 import {
-  type PossibleCleanup,
   type RetainedCleanup,
-  recordReleaseOutcome,
+  withSuppressed,
   retainCleanup,
 } from './scope-cleanup.ts'
 
@@ -30,7 +27,7 @@ export type ChecksFailed<E> = {
  * Record one outcome inside `validate`. A Left adds its error and resumes
  * with `undefined`. A known Right keeps its payload type.
  *
- * @param e - Outcome to include in this validation pass.
+ * @param e - Either to include in this validation pass.
  *
  * @example
  * ```ts
@@ -41,7 +38,7 @@ export type ChecksFailed<E> = {
  * })
  * ```
  */
-function check<T extends Outcome<unknown, unknown>>(
+function check<T extends Either<unknown, unknown>>(
   e: T,
 ): Generator<
   Checked<T>,
@@ -49,8 +46,8 @@ function check<T extends Outcome<unknown, unknown>>(
   undefined
 >
 function* check<E, A>(
-  e: Outcome<E, A>,
-): Generator<Outcome<E, A>, A | undefined, undefined> {
+  e: Either<E, A>,
+): Generator<Either<E, A>, A | undefined, undefined> {
   yield e
   return e._tag === 'Right' ? e.value : undefined
 }
@@ -58,11 +55,12 @@ function* check<E, A>(
 /** The type of the {@link check} function, for use in generator signatures. */
 export type Check = typeof check
 
-type ValidationResult<T, A, E = ChecksFailed<InferE<T> | Rejected>> = [
-  PossibleCleanup<T>,
-] extends [never]
-  ? Either<E, A>
-  : Outcome<E, A>
+type ValidationResult<
+  T,
+  A,
+  E = ChecksFailed<InferE<T> | Rejected>,
+  C = CleanupCause<InferE<T>>,
+> = Either<E | ([C] extends [never] ? never : Suppressed<E, C>), A>
 
 /**
  * Accumulate independent failures into `ChecksFailed` in encounter order.
@@ -80,12 +78,12 @@ type ValidationResult<T, A, E = ChecksFailed<InferE<T> | Rejected>> = [
  * }) // Both errors are retained.
  * ```
  */
-export function validate<Eff extends Outcome<any, any>, Ret>(
+export function validate<Eff extends Either<any, any>, Ret>(
   fn: (check: Check) => Generator<Checked<Eff>, Ret> & PlainReturn<Ret>,
 ): ValidationResult<Eff, Ret>
 export function validate(
-  fn: (check: Check) => Generator<Checked<Outcome<unknown, unknown>>, unknown>,
-): Outcome<ChecksFailed<unknown>, unknown> {
+  fn: (check: Check) => Generator<Checked<Either<unknown, unknown>>, unknown>,
+): Either<unknown, unknown> {
   let cleanup: RetainedCleanup | undefined
   let errors: unknown[] | undefined
   try {
@@ -106,6 +104,5 @@ export function validate(
     ;(errors ??= []).push(rejected(cause))
   }
   const failure = left({ _tag: 'ChecksFailed', errors })
-  if (cleanup) recordReleaseOutcome(failure, cleanup.failures)
-  return failure
+  return cleanup ? withSuppressed(failure, cleanup) : failure
 }

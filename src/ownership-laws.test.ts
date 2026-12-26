@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import { createTrace } from './diagnostics.ts'
 import {
   acquire,
@@ -67,7 +68,7 @@ it.each([false, true])(
         calls === 1 &&
         isDeepStrictEqual(
           result,
-          left(suppressed(rejected(flush(1)), [rejected(flush(2))])),
+          left(cleanupFailed([rejected(flush(1)), rejected(flush(2))])),
         )
           ? right(undefined)
           : left({ calls, result }),
@@ -87,7 +88,7 @@ it('leaves delivered cleanup and discarded domain refusals to the consumer', asy
         return id
       },
     )) {
-      expect(item.result).toEqual(left(flush(1)))
+      expect(item.result).toEqual(left(cleanupFailed([flush(1)])))
       await new Promise<void>((resolve) => setImmediate(resolve))
       break
     }
@@ -179,7 +180,15 @@ it.each(['direct', 'layered', 'child', 'nested'] as const)(
       if (path === 'nested') return yield* scoped(s, read)
       return yield* read(s)
     })
-    expectTypeOf(outcome).toEqualTypeOf<Exit<StreamError, void>>()
+    expectTypeOf(outcome).toEqualTypeOf<
+      Exit<
+        Exclude<
+          StreamError,
+          import('./async.ts').Suppressed | import('./async.ts').CleanupFailed
+        >,
+        void
+      >
+    >()
     expect(outcome).toEqual(
       left(suppressed(aborted('stop'), [rejected('jam')])),
     )
@@ -205,8 +214,9 @@ it('preserves the source receiver and reason through every suspended return', as
   expect(reasons).toEqual([busy, busy, busy])
   expect(result).toMatchObject({
     error: {
-      _tag: 'StreamReadError',
-      cause: { error: 'jam', suppressed: busy },
+      _tag: 'Suppressed',
+      error: busy,
+      suppressed: [{ cause: rejected('jam') }],
     },
   })
 })
@@ -263,7 +273,11 @@ it.each(['return', 'dispose', 'scope', 'abort'] as const)(
     expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
     const defect = rejected(flush(1))
     expect(result).toEqual(
-      left(mode === 'abort' ? suppressed(aborted('stop'), [defect]) : defect),
+      left(
+        mode === 'abort'
+          ? suppressed(aborted('stop'), [defect])
+          : cleanupFailed([defect]),
+      ),
     )
   },
 )
@@ -480,7 +494,9 @@ it.each(['echo', 'defect'] as const)(
       events.push('use')
       return value
     })
-    expect(result).toEqual(mode === 'echo' ? right(42) : left(rejected(defect)))
+    expect(result).toEqual(
+      mode === 'echo' ? right(42) : left(cleanupFailed([rejected(defect)])),
+    )
     expect(events).toEqual(
       mode === 'echo' ? ['cancel', 'use', 'release'] : ['cancel', 'release'],
     )
@@ -649,9 +665,7 @@ it.each([false, true])(
       (actual) =>
         isDeepStrictEqual(actual, {
           writes: 2,
-          result: left(
-            suppressed(busy, [rejected(flush(1)), rejected(flush(2))]),
-          ),
+          result: left(suppressed(busy, [flush(1), flush(2)])),
         })
           ? right(undefined)
           : left(actual),
@@ -768,12 +782,14 @@ it.each(['delegate', 'join'] as const)(
       expectTypeOf(answer).toEqualTypeOf<
         Exit<never, number, unknown, unknown, ReturnType<typeof flush>>
       >()
-      expect(answer).toEqual(left(flush(1)))
+      expect(answer).toEqual(left(cleanupFailed([flush(1)])))
       expect(job.join()).toBe(job.join())
       expect(await job.join()).toBe(answer)
       return 7
     })
-    expect(outcome).toEqual(mode === 'delegate' ? left(flush(1)) : right(7))
+    expect(outcome).toEqual(
+      mode === 'delegate' ? left(cleanupFailed([flush(1)])) : right(7),
+    )
   },
 )
 
@@ -790,7 +806,7 @@ it('accounts for each unread child, leaves refusals local and keeps ordinary exi
   })
   expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
   expect(result).toEqual(
-    left(suppressed(rejected(flush(1)), [rejected(flush(1))])),
+    left(cleanupFailed([rejected(flush(1)), rejected(flush(1))])),
   )
 })
 
@@ -883,7 +899,9 @@ it.each(['abandon', 'close', 'pull'] as const)(
       await new Promise<void>((resolve) => setImmediate(resolve))
       if (mode === 'close') await cursor.return!()
       if (mode === 'pull')
-        expect((await cursor.next()).value).toEqual(left(flush(1)))
+        expect((await cursor.next()).value).toEqual(
+          left(cleanupFailed([flush(1)])),
+        )
       return yield* left(busy)
     })
     expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, never>>()

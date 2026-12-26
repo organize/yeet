@@ -214,13 +214,17 @@ it('joins interrupted pulls and preserves cleanup failures across schedules', as
         else
           expect(outcome).toMatchObject({
             _tag: 'Left',
-            error:
-              errors.length === 1
+            error: !cancelParent
+              ? {
+                  _tag: 'CleanupFailed',
+                  failures: errors.map((cause) => ({ cause })),
+                }
+              : errors.length === 1
                 ? errors[0]
                 : {
                     _tag: 'Suppressed',
                     error: errors[0],
-                    suppressed: errors.slice(1),
+                    suppressed: errors.slice(1).map((cause) => ({ cause })),
                   },
           })
       },
@@ -272,7 +276,7 @@ it.each(['factory', 'read'] as const)(
       error: {
         _tag: 'Suppressed',
         error: rejected(new Error('ink')),
-        suppressed: [rejected(new Error('paper jam'))],
+        suppressed: [{ cause: rejected(new Error('paper jam')) }],
       },
     })
     expect(cleaned).toEqual(['peer', 'desk'])

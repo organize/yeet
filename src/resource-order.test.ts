@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { scoped } from './combinators.ts'
-import { type Outcome, isLeft, left } from './either.ts'
+import { type Either, isLeft, left } from './either.ts'
 import { acquire } from './index.ts'
 
 type UsedAfterRelease = {
@@ -40,7 +40,9 @@ describe('scoped resource ordering', () => {
     expectLeft(result, {
       _tag: 'Suppressed',
       error: { _tag: 'LiveDemoDetected' },
-      suppressed: defects.map((cause) => ({ _tag: 'Rejected', cause })),
+      suppressed: defects.map((cause) => ({
+        cause: { _tag: 'Rejected', cause },
+      })),
     })
   })
 
@@ -85,7 +87,7 @@ describe('scoped resource ordering', () => {
 })
 
 async function runOwnershipScenario(poisonBeforeClose: boolean): Promise<{
-  readonly result: Outcome<unknown, unknown>
+  readonly result: Either<unknown, unknown>
   readonly events: readonly string[]
   readonly defects: readonly UsedAfterRelease[]
 }> {
@@ -162,7 +164,7 @@ function deferred<T>(): {
   return { promise, resolve }
 }
 
-function expectLeft<E>(result: Outcome<E, unknown>, error: E): void {
+function expectLeft<E>(result: Either<E, unknown>, error: E): void {
   expect(isLeft(result)).toBe(true)
   if (isLeft(result)) expect(result.error).toEqual(error)
 }

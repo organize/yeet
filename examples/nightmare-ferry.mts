@@ -603,9 +603,12 @@ async function checkIncidentReport(
         : 'Cash drawer stuck',
     )
 
-  defects.push('Safe will not lock')
-
-  const expectedFailure = left(suppressed(primary, defects.map(rejected)))
+  const expectedFailure = left(
+    suppressed(primary, [
+      ...defects.map(rejected),
+      rejected('Safe will not lock'),
+    ]),
+  )
   assert.deepEqual(result, expectedFailure)
 
   if (selectedSchedule) {
@@ -636,6 +639,7 @@ async function checkIncidentReport(
     'error',
     'suppressed',
     2,
+    'cause',
     'cause',
   ])
 }

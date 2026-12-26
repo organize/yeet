@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   acquire,
   all,
@@ -103,13 +104,14 @@ it('retries a clean body failure but never repeats a sale after release failed w
       return sales
     }
     const result = await retry(
+      // @ts-expect-error Busy occurs only in cleanup. Exercise untyped policy too.
       { attempts: 3, on: ['Busy'] },
       async function* (s) {
         if (nested) return yield* s.fork(sale)
         return yield* sale()
       },
     )
-    expect(result).toEqual(left(busy))
+    expect(result).toEqual(left(cleanupFailed([busy])))
     expect(sales).toBe(1)
   }
   let calls = 0
@@ -148,7 +150,11 @@ it('matches ordered failures and checks without inventing a validation schema', 
     yield left('b')
   })
   expect(
-    match(fallback, { Right: () => [], AllFailed: (e) => e.errors }),
+    match(fallback, {
+      Right: () => [],
+      Suppressed: () => [],
+      AllFailed: (e) => e.errors,
+    }),
   ).toEqual(['a', 'b'])
   let attempts = 0
   async function* lookup(s: ScopeSignal) {
@@ -213,7 +219,11 @@ it('drives generator consumers in the owning child and preserves typed cleanup',
     >
   >()
   expect(result).toEqual(
-    left({ _tag: 'Suppressed', error: invalid, suppressed: [flush] }),
+    left({
+      _tag: 'Suppressed',
+      error: invalid,
+      suppressed: [{ cause: flush }],
+    }),
   )
   expect(events).toEqual(['1', '2', 'finally', 'close'])
 })
@@ -276,7 +286,7 @@ it('collects independent work concurrently and partitions by input order', async
   ])
   expectTypeOf(batch).toEqualTypeOf<
     Promise<{
-      failures: (Left<'a', never> | Left<'b', never> | Left<Rejected, never>)[]
+      failures: (Left<'a'> | Left<'b'> | Left<Rejected>)[]
       values: number[]
     }>
   >()

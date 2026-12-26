@@ -54,7 +54,7 @@ Can the caller still use exactly that line? Inspect the return channel.
 
 | Implementation of `lookup`                              | What the caller receives                                                                                                              |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Function returning `Either` or `Outcome`                | `yield*` unwraps a success or publishes a failure.                                                                                    |
+| Function returning `Either`                             | `yield*` unwraps a success or publishes a failure.                                                                                    |
 | Function returning a Yeet `OutcomePromise`              | The async caller delegates directly. An extra JS `async` wrapper produces an ordinary promise and loses that protocol.                |
 | Raw generator ending in `return yield* left('missing')` | The failure reaches the runner. Code after the delegation stays unreachable.                                                          |
 | Raw generator ending in `return left('missing')`        | The delegator receives a **value** of type `Left<'missing'>` and can continue. TypeScript rejects passing that generator to `either`. |
@@ -129,25 +129,29 @@ The scope running `yield*` owns the work. A request can travel through
 a closure, an extracted generator or a resource builder before it starts.
 
 ```ts
-import { acquire, left, recover, right, scoped } from '@big-time/yeet'
+import { acquire, left, scoped } from '@big-time/yeet'
 
 const answer = await scoped(async function* (parent) {
   const request = acquire(() => 1, { release: () => left({ _tag: 'Jammed' }) })
   const job = parent.fork(async function* () {
     return yield* request
   })
-  return yield* recover(job.join(), { Jammed: () => right(2) })
+  const exit = await job.join()
+  if (exit._tag === 'Left' && exit.error._tag === 'CleanupFailed') {
+    if (exit.error.failures.every(({ cause }) => cause._tag === 'Jammed'))
+      return 2
+  }
+  return yield* exit
 })
 // Right(2)
 ```
 
-The parent prepares the request. The child releases
-the lease before `recover` runs. The handler removes direct `Jammed`
-failures from the parent's inferred exit. Likewise, a monitor started
-with `yield* spawn(…)` inside the child interrupts that child.
+The parent prepares the request. The child closes the lease before
+the parent inspects the result. The parent accepts a jam only if it can
+account for every failed release. A monitor started with `yield* spawn(…)`
+inside the child interrupts that child.
 
-This changes the behaviour of captured methods in 0.14, where the parent
-could fail after recovery. To share a lease, delegate in the parent and
+To share a lease, delegate in the parent and
 pass the handle to the child. `parent.fork(…)` still starts immediately
 on the named parent. [Choose a lifetime](concurrency.md#keep-the-owner-visible)
 before deciding which failures to handle.

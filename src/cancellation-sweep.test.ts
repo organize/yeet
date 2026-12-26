@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import { compare } from './differential.test-helper.ts'
 import {
   acquire,
@@ -269,13 +270,15 @@ it.each([false, true])(
         const cancel = order.indexOf('abort#1')
         // One group reports its winner before the losing release. An
         // intervening parent abort must not reverse those two failures.
-        const failures = [first, second]
         const primary = auditFirst && throwAudit ? rejected(first) : first
         const expected =
           cancel === order.length - 1
-            ? left(suppressed(primary, [rejected(second)]))
+            ? left(cleanupFailed([primary, rejected(second)]))
             : left(
-                suppressed({ _tag: 'Aborted', reason }, failures.map(rejected)),
+                suppressed({ _tag: 'Aborted', reason }, [
+                  rejected(first),
+                  rejected(second),
+                ]),
               )
         if (!isDeepStrictEqual(result, expected))
           return left({ _tag: 'WrongFailure', expected })
@@ -299,16 +302,21 @@ it('retains all three releases even when a losing sibling closed before cancella
   }
 
   const report = await checkSchedules(scenario, (outcome, { decisions }) => {
-    if (outcome._tag !== 'Left' || outcome.error._tag !== 'Suppressed')
-      return left({ _tag: 'MissingSuppression' })
-    const { error, suppressed } = outcome.error
+    if (outcome._tag !== 'Left') return left({ _tag: 'MissingFailure' })
     const interrupted = decisions.at(-1)?.selected !== 'abort#1'
-    if ((error._tag === 'Aborted') !== interrupted)
-      return left({ _tag: 'WrongPrimary', error })
-    const failures = suppressed.map((e) =>
-      e._tag === 'Rejected' ? e.cause : e,
+    const report = outcome.error
+    const list =
+      report._tag === 'Suppressed' &&
+      report.error._tag === 'Aborted' &&
+      interrupted
+        ? report.suppressed
+        : report._tag === 'CleanupFailed' && !interrupted
+          ? report.failures
+          : undefined
+    if (!list) return left({ _tag: 'WrongPrimary', report })
+    const failures = list.map(({ cause }) =>
+      cause._tag === 'Rejected' ? cause.cause : cause,
     )
-    if (!interrupted) failures.push(error)
     return ensure(
       failures.length === 3 &&
         [flush, archive, indexFailure].every((f) => failures.includes(f)),

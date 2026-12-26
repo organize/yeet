@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { type Rejected, type ScopeSignal, type ScopeTask } from './async.ts'
 import { scoped } from './combinators.ts'
 import { createTrace } from './diagnostics.ts'
-import { type Either, type Outcome, left, right } from './either.ts'
+import { type Either, left, right } from './either.ts'
 import { spawn } from './index.ts'
 import { mulberry32 } from './random.ts'
 import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
@@ -306,7 +306,7 @@ async function* runScopedMode(
     return { mode, values }
   }
 
-  const forked: Promise<Outcome<unknown, FuzzValue>>[] = []
+  const forked: Promise<Either<unknown, FuzzValue>>[] = []
   forked.length = scopedTasks.length
   for (let index = 0; index < scopedTasks.length; index++) {
     forked[index] = (yield* spawn(
@@ -317,7 +317,7 @@ async function* runScopedMode(
   values.length = forked.length
   for (let index = 0; index < forked.length; index++) {
     values[index] = yield* await (forked[index] as Promise<
-      Outcome<unknown, FuzzValue>
+      Either<unknown, FuzzValue>
     >)
   }
   return { mode, values }
@@ -534,10 +534,10 @@ function cleanupFailuresForIds(
 function primaryFromCleanupFailures(
   cleanupFailures: readonly Rejected[],
 ): unknown {
-  const [first, ...rest] = cleanupFailures
-  return rest.length === 0
-    ? first
-    : { _tag: 'Suppressed', error: first, suppressed: rest }
+  return {
+    _tag: 'CleanupFailed',
+    failures: cleanupFailures.map((cause) => ({ cause })),
+  }
 }
 
 function withCleanupFailures(
@@ -549,12 +549,12 @@ function withCleanupFailures(
     : {
         _tag: 'Suppressed',
         error: primary,
-        suppressed: cleanupFailures,
+        suppressed: cleanupFailures.map((cause) => ({ cause })),
       }
 }
 
 function assertExpectedResult(
-  result: Outcome<unknown, unknown>,
+  result: Either<unknown, unknown>,
   expected: Expected,
   scenario: Scenario,
 ): void {
@@ -593,7 +593,7 @@ function assertTaskInvariants(
 }
 
 function assertNestedExpectedResult(
-  result: Outcome<unknown, unknown>,
+  result: Either<unknown, unknown>,
   scenario: NestedScenario,
   leaf: FuzzTask,
 ): void {

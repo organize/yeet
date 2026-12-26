@@ -11,8 +11,10 @@ import {
   resource,
   scoped,
   type ChecksFailed,
+  type Suppressed,
+  type CleanupFailed,
+  type AllFailed,
   type Either,
-  type Outcome,
   type OutcomePromise,
   type Exit,
   type Rejected,
@@ -42,7 +44,7 @@ import {
   exitSchema,
   type StandardSchemaV1,
 } from '@big-time/yeet/schema'
-import { bytes, consume, type StreamError } from '@big-time/yeet/stream'
+import { bytes, consume, type DrainError } from '@big-time/yeet/stream'
 import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
 import plugin, { type YeetBailout } from '@big-time/yeet/unplugin'
 import bun from '@big-time/yeet/unplugin/bun'
@@ -65,8 +67,9 @@ const flushed = await scoped(async function* () {
 })
 assert(
   flushed._tag === 'Left' &&
-    flushed.error._tag === 'FlushFailed' &&
-    flushed.error.id === 7,
+    flushed.error._tag === 'CleanupFailed' &&
+    flushed.error.failures[0].cause._tag === 'FlushFailed' &&
+    flushed.error.failures[0].cause.id === 7,
 )
 
 const releaseSchema: StandardSchemaV1<unknown, 'FlushFailed'> = {
@@ -80,28 +83,34 @@ const releaseSchema: StandardSchemaV1<unknown, 'FlushFailed'> = {
   },
 }
 const wire = exitSchema({ release: releaseSchema })
-const direct = await parse(wire, left('FlushFailed').toJSON())
+const direct = await parse(
+  wire,
+  left({
+    _tag: 'CleanupFailed',
+    failures: [{ cause: 'FlushFailed' }],
+  }).toJSON(),
+)
 const suppressed = await parse(
   wire,
   left({
     _tag: 'Suppressed',
-    error: 'FlushFailed',
-    suppressed: ['FlushFailed'],
+    error: { _tag: 'Aborted', reason: 'closed' },
+    suppressed: [{ cause: 'FlushFailed' }],
   }).toJSON(),
 )
 if (
   !isRight(direct) ||
   !isLeft(direct.value) ||
-  direct.value.error !== 'FlushFailed' ||
+  direct.value.error._tag !== 'CleanupFailed' ||
+  direct.value.error.failures[0].cause !== 'FlushFailed' ||
   !isRight(suppressed) ||
   !isLeft(suppressed.value) ||
-  suppressed.value.error === 'FlushFailed' ||
   suppressed.value.error._tag !== 'Suppressed'
 )
   throw new Error('Expected typed release errors')
 assert(
-  suppressed.value.error.error === 'FlushFailed' &&
-    suppressed.value.error.suppressed[0] === 'FlushFailed',
+  suppressed.value.error.error._tag === 'Aborted' &&
+    suppressed.value.error.suppressed[0].cause === 'FlushFailed',
 )
 
 const trace = createTrace({ capacity: 4 })
@@ -259,7 +268,7 @@ assert(
 type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Check<T extends true> = T
 type Jam = { readonly _tag: 'Jam' }
-type Edition = Exit<Jam, 1, unknown, unknown, Jam>
+type Edition = Exit<never, 1, unknown, unknown, Jam>
 export type LibraryContracts = [
   Check<Same<typeof library.edition, Edition>>,
   Check<Same<ReturnType<typeof library.publish>, OutcomePromise<Edition>>>,
@@ -274,12 +283,14 @@ const forwarded = await scoped(async function* (office) {
   assert(!('then' in job) && joined === job.join())
   return yield* job
 })
-assert(isLeft(forwarded) && forwarded.error._tag === 'Jam')
+assert(isLeft(forwarded) && forwarded.error._tag === 'CleanupFailed')
 
-// The exact domain tag does not prove that a live failure is fresh.
-export function checkOrigin(existing: Left<Jam>) {
+// A plain refusal cannot stand in for a cleanup report.
+export function checkOrigin(
+  existing: Left<import('@big-time/yeet').CleanupFailed<Jam>>,
+) {
   const ordinary: Either<Jam, number> = library.decline()
-  // @ts-expect-error a narrowed exit may carry a failed release
+  // @ts-expect-error Release errors must stay in their envelope.
   const erased: Either<Jam, number> = existing
   return [ordinary, erased]
 }
@@ -296,13 +307,11 @@ export type BatchContracts = [
       Either<'Offline' | Jam | Rejected, [never, number]>
     >
   >,
-  Check<
-    Same<typeof relayed, Outcome<InferE<Edition> | Rejected, { value: 1 }>>
-  >,
+  Check<Same<typeof relayed, Either<InferE<Edition> | Rejected, { value: 1 }>>>,
   Check<
     Same<
       typeof relayed,
-      import('@big-time/yeet/flow').Outcome<
+      import('@big-time/yeet/flow').Either<
         InferE<Edition> | Rejected,
         { value: 1 }
       >
@@ -322,14 +331,15 @@ export type Refusal = Check<
 >
 assert(refusal === wireFailure)
 const selected = all([wireFailure, library.edition])
-const jam = isLeft(library.edition) && library.edition.error
+const jam =
+  isLeft(library.edition) &&
+  library.edition.error._tag === 'CleanupFailed' &&
+  library.edition.error.failures[0].cause
 assert(
   isLeft(selected) &&
     selected.error._tag === 'Suppressed' &&
     selected.error.error._tag === 'Busy' &&
-    selected.error.suppressed.some(
-      (e) => e._tag === 'Rejected' && e.cause === jam,
-    ),
+    selected.error.suppressed.some((e) => e.cause === jam),
 )
 
 const reprint = await scoped(async function* () {
@@ -338,10 +348,12 @@ const reprint = await scoped(async function* () {
   return [id, yield* library.print(), yield* job.join()] as const
 })
 export type Reprint = Check<
-  Same<typeof reprint, Exit<Jam, readonly [42, 1, 1], unknown, unknown, Jam>>
+  Same<typeof reprint, Exit<never, readonly [42, 1, 1], unknown, unknown, Jam>>
 >
 
-assert(isLeft(library.edition) && library.edition.error._tag === 'Jam')
+assert(
+  isLeft(library.edition) && library.edition.error._tag === 'CleanupFailed',
+)
 assert(isRight(library.plain))
 assert(isLeft(reprint))
 
@@ -368,9 +380,7 @@ export type Contracts = [
     >
   >,
   Check<Same<typeof successes, import('@big-time/yeet').Right<number>[]>>,
-  Check<
-    Same<typeof failures, import('@big-time/yeet').Left<'Missing', never>[]>
-  >,
+  Check<Same<typeof failures, import('@big-time/yeet').Left<'Missing'>[]>>,
   Check<Same<Extract<keyof typeof hit, 'done' | 'next'>, never>>,
   Check<
     Same<
@@ -387,7 +397,7 @@ export type Contracts = [
       never
     >
   >,
-  Check<Same<typeof miss, Left<'Missing', never>>>,
+  Check<Same<typeof miss, Left<'Missing'>>>,
   Check<Same<typeof hit, Right<number>>>,
   Check<Same<typeof flow, Either<'Missing' | Rejected, number>>>,
   Check<Same<InferA<typeof flow>, number>>,
@@ -397,12 +407,7 @@ export type Contracts = [
   Check<
     Same<typeof limited, OutcomePromise<Exit<'Missing' | Timeout, number>>>
   >,
-  Check<
-    Same<
-      typeof drain,
-      Outcome<import('@big-time/yeet').Aborted | StreamError, void>
-    >
-  >,
+  Check<Same<typeof drain, Either<DrainError, void>>>,
 ]
 
 async function race({ gate }: Controls) {
@@ -439,7 +444,14 @@ const local = await scoped(async function* (s) {
   assert(job.join() === joined)
   assert((await Promise.resolve(job)) === job)
   assert((await job.join()) === (await joined))
-  return yield* recover(job.join(), { Jammed: () => right(7) })
+  const answer = await joined
+  if (
+    answer._tag === 'Left' &&
+    answer.error._tag === 'CleanupFailed' &&
+    answer.error.failures.every(({ cause }) => cause._tag === 'Jammed')
+  )
+    return 7
+  return yield* answer
 })
 assert(isRight(local) && local.value === 7)
 
@@ -516,10 +528,14 @@ const session = resource(function* () {
 const closed = await scoped(async function* () {
   return yield* session
 })
-if (closed._tag !== 'Left' || closed.error._tag !== 'CloseFailed')
+if (
+  closed._tag !== 'Left' ||
+  closed.error._tag !== 'CleanupFailed' ||
+  closed.error.failures[0].cause._tag !== 'CloseFailed'
+)
   throw new Error('Expected typed release failure')
-closed.error.value satisfies number
-assert(closed.error.value === 42)
+closed.error.failures[0].cause.value satisfies number
+assert(closed.error.failures[0].cause.value === 42)
 
 const sharedSession = session.shared()
 const desks = resource({ east: sharedSession, west: sharedSession })
@@ -529,9 +545,13 @@ const sold = await scoped(async function* () {
 export type DeskValues = Check<
   Same<InferA<typeof sold>, { east: number; west: number }>
 >
-if (sold._tag !== 'Left' || sold.error._tag !== 'CloseFailed')
+if (
+  sold._tag !== 'Left' ||
+  sold.error._tag !== 'CleanupFailed' ||
+  sold.error.failures[0].cause._tag !== 'CloseFailed'
+)
   throw new Error('Expected exactly one typed failure')
-assert(sold.error.value === 42)
+assert(sold.error.failures[0].cause.value === 42)
 
 async function chooseDesk(both: boolean) {
   return scoped(async function* () {
@@ -625,15 +645,12 @@ const ordinaryParts = library.partition(checkOnly())
 const liveParts = library.partition(library.edition)
 export type PartitionContracts = [
   Check<
-    Same<
-      typeof ordinaryParts.failures,
-      (Left<'Offline', never> | Left<Rejected, never>)[]
-    >
+    Same<typeof ordinaryParts.failures, (Left<'Offline'> | Left<Rejected>)[]>
   >,
   Check<
     Same<
       typeof liveParts.failures,
-      (Extract<Edition, Left<unknown>> | Left<Rejected, never>)[]
+      (Extract<Edition, Left<unknown>> | Left<Rejected>)[]
     >
   >,
 ]
@@ -652,7 +669,11 @@ export type ValidationContracts = [
   Check<
     Same<
       typeof forwardedChecks,
-      Outcome<ChecksFailed<InferE<Edition> | Rejected>, number>
+      Either<
+        | ChecksFailed<InferE<Edition>>
+        | Suppressed<ChecksFailed<InferE<Edition>>, Jam | Rejected>,
+        number
+      >
     >
   >,
 ]
@@ -673,10 +694,10 @@ export type SearchContracts = [
   Check<
     Same<
       typeof exhausted,
-      Outcome<
+      Either<
         | import('@big-time/yeet').AllFailed<(InferE<Edition> | Rejected)[]>
-        | Rejected
-        | import('@big-time/yeet').Suppressed<Rejected, Rejected>,
+        | CleanupFailed<Jam | Rejected>
+        | Suppressed<AllFailed<InferE<Edition>[]>, Jam | Rejected>,
         1
       >
     >
@@ -702,28 +723,18 @@ const outcomes: Iterable<Either<'Missing', number>> = [
 const found = firstOf(outcomes)
 const partition = collect(outcomes)
 const lazy = firstOf([0, 42].values().map((n) => (n ? right(n) : left('miss'))))
+type Misses = AllFailed<('Missing' | Rejected | CleanupFailed<Rejected>)[]>
 export type SequenceInference = [
   Check<
-    Same<
-      typeof found,
-      Outcome<
-        import('@big-time/yeet').AllFailed<('Missing' | Rejected)[]>,
-        number
-      >
-    >
+    Same<typeof found, Either<Misses | Suppressed<Misses, Rejected>, number>>
   >,
   Check<Same<InferA<typeof found>, number>>,
-  Check<
-    Same<
-      InferE<typeof found>,
-      import('@big-time/yeet').AllFailed<('Missing' | Rejected)[]>
-    >
-  >,
+  Check<Same<InferE<typeof found>, Misses | Suppressed<Misses, Rejected>>>,
   Check<
     Same<
       typeof partition,
       import('@big-time/yeet').Collected<
-        Either<'Missing', number> | Left<Rejected>
+        Either<'Missing', number> | Left<CleanupFailed<Rejected>>
       >
     >
   >,
@@ -734,6 +745,7 @@ assert(
   match(choices, {
     Right: () => false,
     AllFailed: ({ errors }) => errors[0] === 'unavailable',
+    Suppressed: () => false,
   }),
 )
 const mapped = capture(Promise.reject<number>('offline'), () => ({
@@ -1021,10 +1033,7 @@ export function ownershipChecks(s: import('@big-time/yeet').ScopeSignal) {
     return yield* acquire(() => 1, { release: () => left('Jam') })
   })
   const check: Check<
-    Same<
-      typeof press,
-      import('@big-time/yeet').Resource<'Expired' | 'Jam', 1, 'Jam'>
-    >
+    Same<typeof press, import('@big-time/yeet').Resource<'Expired', 1, 'Jam'>>
   > = true
   return check
 }

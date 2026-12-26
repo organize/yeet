@@ -13,7 +13,7 @@ import {
   retry,
   right,
   scoped,
-  type Outcome,
+  type Either,
   type ScopeSignal,
 } from '../src/index.ts'
 import { exitSchema, parse } from '../src/schema.ts'
@@ -229,7 +229,7 @@ function night(grip: Grip) {
 
       // One elf, one letter.
       // A row is whatever the sack produced, smudges included.
-      async function* elf<E>(row: Outcome<E, unknown>, bench: ScopeSignal) {
+      async function* elf<E>(row: Either<E, unknown>, bench: ScopeSignal) {
         const letter = yield* parse(letterSchema, yield* row)
         yield* ensure(!sleigh.nice.naughty.has(letter.child), () => ({
           _tag: 'CoalReview',
@@ -459,9 +459,16 @@ const checked = await checkSchedules(
         Right: (gifts) =>
           `${gifts.length} ${gifts.length === 1 ? 'gift' : 'gifts'} went out`,
         Forgery: () => 'Have a word with Elf #42',
-        TangledReins: ({ team }) => `Untangle ${team}'s reins`,
+        CleanupFailed: ({ failures }) =>
+          failures
+            .map(({ cause }) =>
+              cause._tag === 'TangledReins'
+                ? `Untangle ${cause.team}'s reins`
+                : 'Something nobody planned for',
+            )
+            .join(', '),
         Suppressed: ({ error, suppressed }) =>
-          `${error._tag}, then ${suppressed.map((s) => s._tag).join(', ')}`,
+          `${error._tag}, then ${suppressed.map((s) => s.cause._tag).join(', ')}`,
         Aborted: () => 'The night was called off',
         Rejected: () => 'Something nobody planned for',
       }),
@@ -472,7 +479,7 @@ const checked = await checkSchedules(
       const { error } = result
       tag = error._tag
       if (error._tag === 'Suppressed') {
-        const later = error.suppressed.map((s) => s._tag).join(', ')
+        const later = error.suppressed.map((s) => s.cause._tag).join(', ')
         tag = `Suppressed(${error.error._tag} + ${later})`
       }
     }

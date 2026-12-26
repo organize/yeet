@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import { createTrace } from './diagnostics.ts'
 import {
   acquire,
@@ -101,7 +102,7 @@ it.each([
     }
     const direct = await run('direct')
     const failures = {
-      ready: flush,
+      ready: cleanupFailed([flush]),
       refused: busy,
       thrown: rejected('broken'),
       rejected: rejected('broken'),

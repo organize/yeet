@@ -32,7 +32,7 @@ function snippets(file: string, language: 'ts' | 'diff' = 'ts') {
 // must fail even when the example still compiles and runs.
 function checked(code: string, name: string, actual: string) {
   const match =
-    /^\/\/ (?:.*? → |\w+: )?((?:Either|Outcome|Exit|Promise|OutcomePromise)<.*>)$/m.exec(
+    /^\/\/ (?:.*? → |\w+: )?((?:Either|Exit|Promise|OutcomePromise)<.*>)$/m.exec(
       code,
     )
   if (!match) throw new Error(`Missing result type comment for ${name}`)
@@ -78,8 +78,8 @@ const repairedFunction = repairedSales.slice(
 
 const examples = {
   releasePress: `
-${checked(snippets('docs/releases/v0.15.0.md')('const jam ='), 'Printed', 'typeof edition')}
-assert.deepEqual(edition, y.left(jam))
+${checked(concurrency('const jam ='), 'Printed', 'typeof edition')}
+assert.deepEqual(edition, y.left(y.cleanupFailed([jam])))
 `,
   eveningEdition: `
 ${readme('async function evening(')}
@@ -143,7 +143,7 @@ assert.equal(status(y.right(9)),9)
   failedFlush: `
 ${concurrency('const receipt = await retry(')}
 assert.equal(writes, 1)
-assert.deepEqual(receipt, y.left(y.suppressed({_tag:'Busy'}, [y.rejected({_tag:'Flush'})])))
+assert.deepEqual(receipt, y.left(y.suppressed({_tag:'Busy'}, [{_tag:'Flush'}])))
 `,
   asyncFork: `
 ${concurrency('const edition = await retry(')}
@@ -256,7 +256,7 @@ assert.deepEqual(events.slice(1,-1).sort(),['close east','close west'])
 `,
   resources: `
 ${checked(concurrency('const transaction = resource'), 'Posted', 'typeof posted')}
-assert.deepEqual(posted,y.left({_tag:'RollbackFailed'}))
+assert.deepEqual(posted,y.left(y.cleanupFailed([{_tag:'RollbackFailed'}])))
 assert.deepEqual(events,['ledger','rollback','disconnect'])
 `,
   virtualTime: `
@@ -381,7 +381,7 @@ bank.pay = async () => { throw 'offline' }
 assert.deepEqual(await reimburse(valid), y.left({_tag:'Rejected',cause:'offline'}))
 const claims = [{id:'A', cents:50_000}, {id:'B', cents:50_001}, valid]
 ${compose('claims.values().map(approve)')}
-type Errors = Check<Same<typeof errors, (ReviewRequired | Rejected)[]>>
+type Errors = Check<Same<typeof errors, (ReviewRequired | Rejected|y.CleanupFailed<Rejected>)[]>>
 assert.deepEqual(values, [50_000,1200])
 assert.deepEqual(errors, [{_tag:'ReviewRequired',id:'B'}])
 const posted: string[] = []
@@ -397,7 +397,7 @@ const failed = await postBatch(new AbortController().signal, (async function*(){
 }))
 assert.deepEqual(failed, y.left({
   _tag:'Suppressed', error:{_tag:'ReviewRequired',id:'B'},
-  suppressed:[{_tag:'Rejected',cause:'close failed'}],
+  suppressed:[{cause:{_tag:'Rejected',cause:'close failed'}}],
 }))
 assert.deepEqual(posted, ['A','closed'])
 if (invalid._tag === 'Left') {
@@ -435,13 +435,13 @@ assert.deepEqual(authorizePayment(y.right({available:700}), true, 700), y.right(
 `,
   checkedRelease: `
 ${compose('const review = validate')}
-assert.deepEqual(review, left({_tag:'ChecksFailed', errors:['Jam','Unsigned']}))
-assert.deepEqual(decision, left(y.suppressed('Busy', [y.rejected('Jam')])))
+assert.deepEqual(review, left(y.suppressed({_tag:'ChecksFailed',errors:[y.cleanupFailed(['Jam']),'Unsigned']},['Jam'])))
+assert.deepEqual(decision, left(y.suppressed('Busy', ['Jam'])))
 const ordinary = validate(function* (check) {
   yield* check(left('Jam'))
   yield* check(left('Unsigned'))
 })
-assert.deepEqual(ordinary, review)
+assert.deepEqual(ordinary,left({_tag:'ChecksFailed',errors:['Jam','Unsigned']}))
 assert.deepEqual(all([left('Busy'), ordinary]), left('Busy'))
 `,
   guard: `
@@ -481,28 +481,27 @@ if (false) firstOf(function*(){return {allowed:true}})
 `,
   iteratorClose: `
 ${compose('const receipt = firstOf(function*')}
-assert.deepEqual(receipt, left({_tag:'AllFailed',errors:[y.rejected('Jam')]}))
+assert.deepEqual(receipt,left(y.suppressed({_tag:'AllFailed',errors:[y.cleanupFailed([y.rejected('Jam')])]},[y.rejected('Jam')])))
 assert.deepEqual(batch, left(y.suppressed('Busy',[y.rejected('Jam')])))
 `,
   partitionRelease: `
 ${compose('const parts = collect([right(7)')}
 assert.deepEqual(parts.values, [7])
-assert.deepEqual(parts.failures.map(f => f.error), ['Jam', 'Jam'])
+assert.deepEqual(parts.failures.map(f => f.error), ['Jam',y.cleanupFailed(['Jam'])])
 assert.equal(parts.failures[1], receipt)
-assert.deepEqual(decision, left(y.suppressed('Busy', [y.rejected('Jam')])))
+assert.deepEqual(decision, left(y.suppressed('Busy', ['Jam'])))
 `,
   fallbackRelease: `
 ${compose('const cached = right(7)')}
 assert.deepEqual(miss, right(7))
-assert.deepEqual(jam, left(y.rejected('Jam')))
-assert.deepEqual(exhausted, left({_tag:'AllFailed', errors:['Jam']}))
-assert.deepEqual(batch, left(y.suppressed('Busy', [y.rejected('Jam')])))
+assert.deepEqual(jam, left(y.cleanupFailed(['Jam'])))
+assert.deepEqual(exhausted, left(y.suppressed({_tag:'AllFailed',errors:[y.cleanupFailed(['Jam'])]},['Jam'])))
+assert.deepEqual(batch, left(y.suppressed('Busy', ['Jam'])))
 `,
   batchOrigin: `
-import type { Either } from '@big-time/yeet'
 ${checked(compose('const plain = all([check'), 'Plain', 'typeof plain')}
 type Broad = y.InferE<ReturnType<typeof forward>>
-type HasCleanup = Check<Same<Extract<Broad, y.Suppressed>, y.Suppressed<'Busy'|'Flush'|Rejected, Rejected>>>
+type HasCleanup = Check<Same<Extract<Broad, y.Suppressed>, y.Suppressed<'Busy'|'Flush'|Rejected, 'Flush'>>>
 assert.equal(plain, check)
 assert.equal(forward(refusal), check)
 `,
@@ -525,18 +524,18 @@ assert.deepEqual(errors, [])
   ownedLease: `
 ${concurrency('async function* openLease')}
 ${concurrency('function press(watch')}
-assert.deepEqual(result, y.left({_tag:'Jammed'}))
+assert.deepEqual(result, y.left(y.cleanupFailed([{_tag:'Jammed'}])))
 const lease = press(async () => y.right(undefined))
 const opened = await scoped(async function* () {
   return yield* lease
 })
 type Jam = {readonly _tag: 'Jammed'}
-type LeaseExit = Check<Same<typeof opened, Exit<'Expired' | Jam, 'east', unknown, unknown, Jam>>>
+type LeaseExit = Check<Same<typeof opened, Exit<'Expired', 'east', unknown, unknown, Jam>>>
 assert.deepEqual(opened, result)
 `,
   releaseFailure: `
 ${checked(concurrency('const saved = await scoped'), 'Saved', 'typeof saved')}
-assert.deepEqual(saved,y.left({_tag:'FlushFailed',id:7}))
+assert.deepEqual(saved,y.left(y.cleanupFailed([{_tag:'FlushFailed',id:7}])))
 `,
   deadline: `
 const request = new Request('https://example.invalid')
@@ -560,9 +559,9 @@ parent.abort('closed')
 assert.deepEqual(await pending, y.left(y.aborted('closed')))
 `,
   consumeRows: `
-import type {Outcome, Aborted} from '@big-time/yeet'
+import type {Either, Aborted} from '@big-time/yeet'
 import type {InvalidInput} from '@big-time/yeet/schema'
-import type {StreamError} from '@big-time/yeet/stream'
+import type {DrainError,StreamError} from '@big-time/yeet/stream'
 ${checked(stream('function importClaims'), 'ImportResult', 'ReturnType<typeof importClaims>')}
 const rows = [{id:'first', cents:12}, {id:'bad'}, {id:'last', cents:10}]
 const source = new Response(rows.map(row=>JSON.stringify(row)).join('\\n'))
@@ -577,7 +576,7 @@ ${stream('function readClaims')}
 const feed = await readClaims(new Response('bad\\n42\\n{"cents":12}\\n'),new AbortController().signal)
 assert.deepEqual(feed,y.right({cents:12,skipped:2}))
 type Errors = y.InferE<ReturnType<typeof readClaims>>
-type Direct = Check<Same<Exclude<Errors,y.Aborted|y.Rejected|y.Suppressed>, Exclude<StreamError, ParseError>>>
+type Direct = Check<Same<Exclude<Errors,y.Aborted|y.Rejected|y.Suppressed|y.CleanupFailed>, Exclude<StreamError, ParseError|y.Suppressed|y.CleanupFailed>>>
 type Primary = Extract<Errors,y.Suppressed>['error']
 type StillVisible = Check<Same<Extract<Primary,ParseError|InvalidInput>,ParseError|InvalidInput>>
 const oversized = await readClaims(new Response('x'.repeat(1_000_001)), new AbortController().signal)
@@ -615,7 +614,7 @@ assert.deepEqual(await reimburse({id:'r',cents:'1201'}),y.right({id:'r'}))
 function checkDeclarationExamples(cwd: string) {
   const dist = join(root, 'dist')
   const imports = `
-import { type Either, type ScopeTask, type ForkEachTask, aborted, acquire, spawn, all, attempt, capture, collect,
+import { type Either, type ScopeTask, type ForkEachTask, aborted, acquire, spawn, all, attempt, capture, cleanupFailed, collect,
   deadline, either, ensure, firstOf, isOutcome, left, match, recover, rejected,
   resource, retry, right, scoped, suppressed, validate } from '@big-time/yeet'
 import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, outcomeTag } from '@big-time/yeet/result'

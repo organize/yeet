@@ -119,17 +119,20 @@ it('prefixes both malformed and asynchronously invalid cleanup failures exactly 
     error: {
       _tag: 'Suppressed',
       error: { _tag: 'Aborted', reason: 'recall' },
-      suppressed: [null, { _tag: 'Rejected', cause: {} }],
+      suppressed: [{ cause: null }, { cause: { _tag: 'Rejected', cause: {} } }],
     },
   })
   expect(result).toEqual(
     left({
       _tag: 'InvalidInput',
       issues: [
-        { message: 'Expected Rejected', path: ['error', 'suppressed', 0] },
+        {
+          message: 'Expected Rejected',
+          path: ['error', 'suppressed', 0, 'cause'],
+        },
         {
           message: 'bad receipt',
-          path: ['error', 'suppressed', 1, 'cause', 'id'],
+          path: ['error', 'suppressed', 1, 'cause', 'cause', 'id'],
         },
       ],
     }),
@@ -179,7 +182,7 @@ it('observes pending validations when a later cleanup validator throws', async (
     error: {
       _tag: 'Suppressed',
       error: { _tag: 'Aborted', reason: 'recall' },
-      suppressed: [rejected('first'), rejected('second')],
+      suppressed: [{ cause: rejected('first') }, { cause: rejected('second') }],
     },
   })
   pending.reject('late failure')
@@ -238,7 +241,7 @@ it('preserves a failed cleanup validation with an empty issue list', async () =>
     error: {
       _tag: 'Suppressed',
       error: { _tag: 'Aborted', reason: 1 },
-      suppressed: [rejected('offline')],
+      suppressed: [{ cause: rejected('offline') }],
     },
   })
   expect(outcome).toEqual(left({ _tag: 'InvalidInput', issues: [] }))

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { rejected, suppressed, type ScopeSignal } from './async.ts'
+import { rejected, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
-import { type Outcome, left, right } from './either.ts'
+import { type Either, left, right } from './either.ts'
 import { acquire } from './index.ts'
 import { mulberry32 } from './random.ts'
 import { resource } from './resource.ts'
@@ -155,17 +155,20 @@ async function runScenario(
       outcome,
       cleanupErrors.length === 0
         ? primary
-        : suppressed(primary, cleanupErrors.map(rejected)),
+        : {
+            _tag: 'Suppressed',
+            error: primary,
+            suppressed: cleanupErrors.map((cause) => ({
+              cause: rejected(cause),
+            })),
+          },
     )
     return
   }
 
   if (cleanupErrors.length > 0) {
-    const [first, ...rest] = cleanupErrors.map(rejected)
-    expectLeftOutcome(
-      outcome,
-      rest.length === 0 ? first : suppressed(first, rest),
-    )
+    const failures = cleanupErrors.map((cause) => ({ cause: rejected(cause) }))
+    expectLeftOutcome(outcome, { _tag: 'CleanupFailed', failures })
     return
   }
 
@@ -174,7 +177,7 @@ async function runScenario(
 }
 
 function expectLeftOutcome(
-  outcome: Outcome<unknown, unknown>,
+  outcome: Either<unknown, unknown>,
   error: unknown,
 ): void {
   expect(outcome._tag).toBe('Left')

@@ -1,5 +1,6 @@
 import type { Scope, ScopedTaskHandle } from './scope.ts'
 
+import { type Incident } from './async.ts'
 import {
   type ScopeTask,
   type Exit,
@@ -14,7 +15,6 @@ import {
   cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
   leftFromCleanupFailures,
-  recordReleaseOutcome,
   withSuppressed,
 } from './scope-cleanup.ts'
 
@@ -51,7 +51,7 @@ export function forkGroup(
   const trace = owner.trace
   const handles: (ScopedTaskHandle<any, any> | undefined)[] = []
   let collected: unknown[] | undefined
-  let earlierCleanup: Rejected[] | undefined
+  let earlierCleanup: Incident<Rejected>[] | undefined
   let remaining = length
   let settled = false
   const pending = new Promise<Exit<any, any>>((resolve) => {
@@ -112,10 +112,9 @@ export function forkGroup(
             resolve(right(keys ? namedValues(keys, collected) : collected))
           else {
             const result = left({ _tag: 'AllFailed', errors: collected })
-            // Keep the ordered slots intact. An interrupted or unjoined
-            // search can transfer its cleanup through the same outcome.
-            if (earlierCleanup) recordReleaseOutcome(result, earlierCleanup)
-            resolve(result)
+            resolve(
+              earlierCleanup ? withSuppressed(result, earlierCleanup) : result,
+            )
           }
           return
         }
@@ -147,7 +146,6 @@ export function forkGroup(
             resolve(final)
           } else {
             const lost = leftFromCleanupFailures(cleanup)
-            if (lost) recordReleaseOutcome(lost, cleanup)
             resolve(lost ?? result)
           }
         })
@@ -161,7 +159,7 @@ async function abortAndCollectScopedTasks(
   handles: readonly (ScopedTaskHandle<any, any> | undefined)[],
   reason: unknown,
   cause?: number,
-): Promise<readonly Rejected[]> {
+): Promise<readonly Incident<Rejected>[]> {
   const promises: Promise<Exit<any, any>>[] = []
   for (const handle of handles) {
     if (handle === undefined) continue

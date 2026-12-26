@@ -71,7 +71,7 @@ it('retains a source read error alongside a failing iterator return', async () =
   expect(result._tag === 'Left' && result.error).toEqual({
     _tag: 'Suppressed',
     error: { _tag: 'Rejected', cause: broken },
-    suppressed: [{ _tag: 'Rejected', cause: cleanup }],
+    suppressed: [{ cause: { _tag: 'Rejected', cause: cleanup } }],
   })
 })
 

@@ -1,11 +1,11 @@
 import type { Controls } from './schedule.ts'
 
 import { type Clock, milliseconds } from './clock.ts'
-import { isOutcome, type Outcome } from './either.ts'
+import { isOutcome, type Either } from './either.ts'
 import { delegable, type OutcomePromise } from './outcome-promise.ts'
 
 // Test the whole union. A mixed choice has no safe delegation protocol.
-export type Selection<T> = [T] extends [Outcome<unknown, unknown>]
+export type Selection<T> = [T] extends [Either<unknown, unknown>]
   ? OutcomePromise<T>
   : Promise<Awaited<T>>
 

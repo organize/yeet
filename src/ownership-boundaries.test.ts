@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   type Exit,
   type InferE,
@@ -35,7 +36,9 @@ it.each([false, true])(
     expectTypeOf(result).toEqualTypeOf<
       Exit<typeof recall, 'lease', unknown, unknown, typeof jam>
     >()
-    expect(result).toEqual(stop ? left(suppressed(recall, [jam])) : left(jam))
+    expect(result).toEqual(
+      stop ? left(suppressed(recall, [jam])) : left(cleanupFailed([jam])),
+    )
   },
 )
 
@@ -45,7 +48,14 @@ it('recovers a release only after its child closes', async () => {
       const lease = yield* open()
       return lease.length
     })
-    return yield* recover(receipt.join(), { Jammed: () => right('repair') })
+    const answer = await receipt.join()
+    if (
+      answer._tag === 'Left' &&
+      answer.error._tag === 'CleanupFailed' &&
+      answer.error.failures.every(({ cause }) => cause._tag === 'Jammed')
+    )
+      return 'repair'
+    return yield* answer
   })
   expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
   expect(result).toEqual(right('repair'))
@@ -60,7 +70,6 @@ it('removes handled worker tags only from direct failures', async () => {
     for await (const { result } of jobs) {
       yield* recover(result, {
         Recalled: () => right(undefined),
-        Jammed: () => right(undefined),
       })
     }
   })
@@ -71,7 +80,7 @@ it('removes handled worker tags only from direct failures', async () => {
     typeof recall
   >()
   expectTypeOf<
-    Extract<Combined['suppressed'][number], typeof jam>
+    Extract<Combined['suppressed'][number]['cause'], typeof jam>
   >().toEqualTypeOf<typeof jam>()
   expect(result).toEqual(left(suppressed(recall, [jam])))
 })
@@ -101,12 +110,16 @@ it('owns acquisition at delegation', async () => {
     expectTypeOf(await job.join()).toEqualTypeOf<
       Exit<never, number, unknown, unknown, typeof jam>
     >()
-    return yield* recover(job.join(), {
-      Jammed: () => {
-        events.push('repair')
-        return right(2)
-      },
-    })
+    const answer = await job.join()
+    if (
+      answer._tag === 'Left' &&
+      answer.error._tag === 'CleanupFailed' &&
+      answer.error.failures.every(({ cause }) => cause._tag === 'Jammed')
+    ) {
+      events.push('repair')
+      return 2
+    }
+    return yield* answer
   })
   expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
   expect(result).toEqual(right(2))
@@ -147,12 +160,16 @@ it('cancels a captured monitor and releases its lease before the child can be re
       yield* monitor
       return 1
     })
-    return yield* recover(job.join(), {
-      Jammed: () => {
-        events.push('repair')
-        return right(2)
-      },
-    })
+    const answer = await job.join()
+    if (
+      answer._tag === 'Left' &&
+      answer.error._tag === 'CleanupFailed' &&
+      answer.error.failures.every(({ cause }) => cause._tag === 'Jammed')
+    ) {
+      events.push('repair')
+      return 2
+    }
+    return yield* answer
   })
   expectTypeOf<Extract<InferE<typeof result>, typeof jam>>().toBeNever()
   expect(result).toEqual(right(2))
@@ -242,7 +259,7 @@ it('retains a monitor and the typed release of a shared async builder', async ()
     return pair
   })
   expectTypeOf(outcome).toEqualTypeOf<
-    Exit<typeof expired | typeof jam, [42, 42], unknown, unknown, typeof jam>
+    Exit<typeof expired, [42, 42], unknown, unknown, typeof jam>
   >()
   expect(outcome).toEqual(left(suppressed(expired, [jam])))
   expect(events).toEqual(['open', 'use', 'expired', 'close'])

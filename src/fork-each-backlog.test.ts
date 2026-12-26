@@ -104,7 +104,10 @@ async function dispatch(mode: 'shift' | 'stop' | 'jam') {
     assert.deepEqual(returned.sort(), ['retry/2', 'retry/3', 'retry/4'])
     if (mode === 'jam') {
       assert.equal(outcome._tag, 'Left')
-      assert.deepEqual(outcome.error, { _tag: 'Rejected', cause: jam })
+      assert.deepEqual(outcome.error, {
+        _tag: 'CleanupFailed',
+        failures: [{ cause: { _tag: 'Rejected', cause: jam } }],
+      })
     } else assert.deepEqual(outcome, right(1))
   }
 }

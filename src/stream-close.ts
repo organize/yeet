@@ -1,3 +1,4 @@
+import type { CleanupFailed, Rejected, Suppressed } from './async.ts'
 import type { StreamReadError } from './stream.ts'
 
 import { Left } from './either.ts'
@@ -16,7 +17,19 @@ import { Left } from './either.ts'
  * const result = await consume(lines(new Response("a")), { each: console.log })
  * ```
  */
-export class StreamCloseFailure extends Left<StreamReadError> {}
+export class StreamCloseFailure extends Left<
+  | StreamReadError
+  | CleanupFailed<Rejected>
+  | Suppressed<StreamReadError, Rejected>
+> {
+  get cause(): unknown {
+    const error = this.error
+    if (error._tag === 'StreamReadError') return error.cause
+    return (
+      error._tag === 'CleanupFailed' ? error.failures : error.suppressed
+    )[0].cause.cause
+  }
+}
 
 // A source can yield inside finally. Keep returning through enclosing
 // finalizers without pulling another item. Only a suspended close needs

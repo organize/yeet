@@ -555,7 +555,7 @@ describe('serialization schemas', () => {
       error: {
         _tag: 'Suppressed',
         error: 'PrimaryFailed',
-        suppressed: [{ _tag: 'Rejected', cause: 'CleanupFailed' }],
+        suppressed: [{ cause: { _tag: 'Rejected', cause: 'CleanupFailed' } }],
       },
     })
 
@@ -566,7 +566,7 @@ describe('serialization schemas', () => {
       expect(result.value.error).toEqual({
         _tag: 'Suppressed',
         error: 'PrimaryFailed',
-        suppressed: [{ _tag: 'Rejected', cause: 'CleanupFailed' }],
+        suppressed: [{ cause: { _tag: 'Rejected', cause: 'CleanupFailed' } }],
       })
     }
   })
@@ -701,12 +701,22 @@ describe('serialization schemas', () => {
     }
     const domain = { type: 'string' }
     const release = { type: 'number' }
+    const incidents = {
+      type: 'array',
+      minItems: 1,
+      items: {
+        type: 'object',
+        properties: { cause: { anyOf: [rejected, release] } },
+        required: ['cause'],
+        additionalProperties: false,
+      },
+    }
     const combined = (error: object) => ({
       type: 'object',
       properties: {
         _tag: { enum: ['Suppressed'] },
         error,
-        suppressed: { type: 'array', items: { anyOf: [rejected, release] } },
+        suppressed: incidents,
       },
       required: ['_tag', 'error', 'suppressed'],
       additionalProperties: false,
@@ -722,10 +732,16 @@ describe('serialization schemas', () => {
                 aborted,
                 rejected,
                 domain,
-                release,
-                combined({
-                  anyOf: [aborted, rejected, domain, release, combined({})],
-                }),
+                combined({ anyOf: [aborted, rejected, domain] }),
+                {
+                  type: 'object',
+                  properties: {
+                    _tag: { enum: ['CleanupFailed'] },
+                    failures: incidents,
+                  },
+                  required: ['_tag', 'failures'],
+                  additionalProperties: false,
+                },
               ],
             },
           },

@@ -150,7 +150,7 @@ async function shutdown(
     if (error && typeof error === 'object' && error._tag === 'Suppressed')
       expect(
         error.suppressed
-          .map((e) => (e.cause as Error).message)
+          .map((e) => (e.cause.cause as Error).message)
           .sort((a, b) => a.localeCompare(b)),
       ).toEqual(defects)
   } else expect(error).toEqual(primary)

@@ -9,7 +9,7 @@ import {
   type TaskValue,
   toRejectedLeft,
 } from './async.ts'
-import { type Outcome, type InferA, Left, Right, right } from './either.ts'
+import { type Either, type InferA, Left, Right, right } from './either.ts'
 import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { acquire } from './scope-resource.ts'
@@ -19,7 +19,7 @@ import { traceOf, type TraceNode } from './trace-context.ts'
 type Consumer<T> = (items: AsyncIterable<T>, child: ScopeSignal) => unknown
 type Value<R> = R extends AsyncGenerator
   ? TaskValue<R>
-  : R extends Outcome<any, any>
+  : R extends Either<any, any>
     ? InferA<R>
     : R
 
@@ -174,7 +174,7 @@ export async function* broadcast<T>(
       let closed = await iterator?.return?.()
       if (closed && !closed.done) closed = await drainSource(iterator!)
       if (closed?.value instanceof StreamCloseFailure)
-        return Promise.reject(closed.value.error.cause)
+        return Promise.reject(closed.value.cause)
     },
   )
   tasks[keys.length] = async (child) => {

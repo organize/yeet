@@ -129,9 +129,9 @@ type Plan = {
   closeFails: boolean
   reenterClose: boolean
 }
-type Outcome = Awaited<ReturnType<typeof exerciseRace>>
+type Either = Awaited<ReturnType<typeof exerciseRace>>
 
-function check({ releaseFails, closeFails }: Plan, { result, trace }: Outcome) {
+function check({ releaseFails, closeFails }: Plan, { result, trace }: Either) {
   const sourceFirst =
     trace.indexOf('pull failure') < trace.indexOf('parent abort')
   const primary = sourceFirst ? rejected('source') : aborted('parent')
@@ -141,7 +141,11 @@ function check({ releaseFails, closeFails }: Plan, { result, trace }: Outcome) {
   if (!sourceFirst) cleanup.push(rejected('source'))
   if (closeFails) cleanup.push(rejected('close'))
   const expected = cleanup.length
-    ? { _tag: 'Suppressed', error: primary, suppressed: cleanup }
+    ? {
+        _tag: 'Suppressed',
+        error: primary,
+        suppressed: cleanup.map((cause) => ({ cause })),
+      }
     : primary
   if (result._tag !== 'Left' || !isDeepStrictEqual(result.error, expected))
     return 'failure order'

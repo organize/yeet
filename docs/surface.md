@@ -58,12 +58,10 @@ The sequential entry `/flow` exposes those same eight operations plus
 `isOutcome` in a smaller module graph. Generated helpers stay on the
 chosen entry. Use the root throughout a program that also needs scopes.
 
-A fresh `left(busy)` and a failed release can look identical. Both pass
-`isOutcome`. In `all([left(flush), value])`, the fresh refusal loses to
-`flush`, while the failed release survives under `Suppressed`. A guard
-that accepted only outcomes without recorded cleanup would silently drop
-the failed release in `values.filter(isEither)`. Keep the original value
-and let `all` account for cleanup.
+Compare `left(busy)` with `left(cleanupFailed([busy]))`. Both pass
+`isOutcome`. In `all([left(flush), value])`, an ordinary refusal loses to
+`flush`. A failed release accompanies it in `Suppressed`. The outer tag tells
+you which rule applies, even after a trip through JSON.
 
 ## Who owns the work?
 

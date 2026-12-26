@@ -1,6 +1,7 @@
 import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
 
+import { incident, type Incident } from './async.ts'
 import {
   aborted,
   rejected,
@@ -8,7 +9,7 @@ import {
   type ScopeSignal,
   toRejectedLeft,
 } from './async.ts'
-import { isOutcome, type Outcome, Left, Right, left } from './either.ts'
+import { isOutcome, type Either, Left, Right, left } from './either.ts'
 import { blockedStep } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
 import { Request, type Result } from './request.ts'
@@ -22,7 +23,7 @@ import {
 } from './resource.ts'
 import { isCancellation, transfer, withSuppressed } from './scope-cleanup.ts'
 
-type ReleaseResult = Outcome<unknown, void>
+type ReleaseResult = Either<unknown, void>
 type TypedRelease = (
   resource: any,
 ) => ReleaseResult | PromiseLike<ReleaseResult>
@@ -30,7 +31,7 @@ export type VoidRelease = (resource: any) => void | PromiseLike<void>
 export type ResourceRelease = VoidRelease | { readonly release: TypedRelease }
 export type ResourceStack = AsyncDisposableStack & {
   shared?: Map<object, Pending>
-  returnedFailures?: unknown[]
+  returnedFailures?: Incident<unknown>[]
 }
 
 // Keep the wrapper off the ordinary adopt() path. A returned Left is
@@ -46,7 +47,7 @@ function registerTypedRelease(
     try {
       const result = await release(value)
       if (result instanceof Left) {
-        ;(stack.returnedFailures ??= []).push(result.error)
+        ;(stack.returnedFailures ??= []).push(incident(result.error))
         operation?.end(result)
       } else operation?.end()
     } catch (cause) {
@@ -205,14 +206,18 @@ function closeBuilder(
     while (!step.done) {
       // Never start new dependencies once the builder has failed.
       result = withSuppressed(result, [
-        step.value instanceof Left ? transfer(step.value.error) : blockedStep(),
+        incident(
+          step.value instanceof Left
+            ? transfer(step.value.error)
+            : blockedStep(),
+        ),
       ])
       step = iterator.return(undefined)
     }
     if (step.value instanceof Left)
-      result = withSuppressed(result, [transfer(step.value.error)])
+      result = withSuppressed(result, [incident(transfer(step.value.error))])
   } catch (cause) {
-    result = withSuppressed(result, [rejected(cause)])
+    result = withSuppressed(result, [incident(rejected(cause))])
   }
   return { done: false, value: result }
 }
@@ -265,7 +270,7 @@ export function failedAcquisition(
   }
   const failure = toRejectedLeft(cause)
   if (!trace?.ended) trace?.end(failure)
-  if (dominant) owner.appendCleanupFailures([failure.error])
+  if (dominant) owner.appendCleanupFailures([incident(failure.error)])
   else owner.fail(failure)
   return { done: false, value: dominant ?? failure }
 }

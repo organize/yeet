@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   scoped,
   resource,
@@ -100,12 +101,14 @@ it('preserves primary and secondary tags through partial acquisition and guard f
       typeof flush | typeof rollback
     >
   >()
-  expect(success).toEqual(
-    left({ _tag: 'Suppressed', error: flush, suppressed: [rollback] }),
-  )
+  expect(success).toEqual(left(cleanupFailed([flush, rollback])))
   for (const mode of ['guard', 'partial'])
     expect(await run(mode)).toEqual(
-      left({ _tag: 'Suppressed', error: denied, suppressed: [flush] }),
+      left({
+        _tag: 'Suppressed',
+        error: denied,
+        suppressed: [{ cause: flush }],
+      }),
     )
   expect(await run('busy')).toEqual(left(busy))
 })
@@ -275,9 +278,9 @@ it('keeps a standalone leaf lazy and preserves its typed release failure', async
     return yield* leaf
   })
   expectTypeOf(result).toEqualTypeOf<
-    Exit<typeof flush, number, unknown, unknown, typeof flush>
+    Exit<never, number, unknown, unknown, typeof flush>
   >()
-  expect(result).toEqual(left(flush))
+  expect(result).toEqual(left(cleanupFailed([flush])))
   expect(opened).toBe(1)
 })
 
@@ -487,8 +490,12 @@ it.each([false, true])(
     >()
     expect(result).toEqual(
       refused
-        ? left({ _tag: 'Suppressed', error: busy, suppressed: [flush] })
-        : left(flush),
+        ? left({
+            _tag: 'Suppressed',
+            error: busy,
+            suppressed: [{ cause: flush }],
+          })
+        : left(cleanupFailed([flush])),
     )
     expect(events).toEqual(['close'])
   },

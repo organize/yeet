@@ -202,7 +202,7 @@ async function run(ending: Ending, order: Order, firstDefect: 1 | 3) {
       ? defects
       : [defects[1], defects[0], defects[2]]
   assert.deepEqual(
-    report.error.suppressed,
+    report.error.suppressed.map((entry) => entry.cause),
     expected.map((cause) => ({ _tag: 'Rejected', cause })),
     `ending=${ending} manifest=${order.join(',')} firstDefect=${firstDefect}`,
   )

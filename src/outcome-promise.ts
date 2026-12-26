@@ -1,11 +1,11 @@
-import type { CleanupOf, Outcome, InferA, InferE, Left } from './either.ts'
+import type { Either, InferA, InferE, Left } from './either.ts'
 import type { Delegation } from './iteration.ts'
 
 /**
  * A native promise of an outcome. Await it to inspect both branches locally
  * or delegate it inside an async generator to propagate failure.
  *
- * @typeParam T - Outcome observed by awaiting the promise.
+ * @typeParam T - Either observed by awaiting the promise.
  *
  * @example
  * ```ts
@@ -14,12 +14,12 @@ import type { Delegation } from './iteration.ts'
  * const doubled = await either(async function* () { return (yield* pending) * 2 })
  * ```
  */
-export type OutcomePromise<T extends Outcome<unknown, unknown>> = Promise<T> &
+export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
   Delegation &
-  AsyncIterable<Left<InferE<T>, CleanupOf<T>>, Awaited<InferA<T>>>
+  AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
 
 // Only pulling the cursor transfers cleanup responsibility to the reader.
-type Pending<E, A> = Promise<Outcome<E, A>> | { take(): Promise<Outcome<E, A>> }
+type Pending<E, A> = Promise<Either<E, A>> | { take(): Promise<Either<E, A>> }
 
 // Match the suspension points of yield* await outcome.
 // Async-from-sync awaits both the yielded Left and the iterator return.
@@ -27,7 +27,7 @@ type Pending<E, A> = Promise<Outcome<E, A>> | { take(): Promise<Outcome<E, A>> }
 /**
  * Track a single delegation of a promise. Each caller has its own cursor.
  *
- * @param pending - Outcome promise being delegated.
+ * @param pending - Either promise being delegated.
  *
  * @example
  * ```ts
@@ -61,7 +61,7 @@ export class Cursor<E, A> {
   }
 }
 
-function cursor<E, A>(this: Promise<Outcome<E, A>>) {
+function cursor<E, A>(this: Promise<Either<E, A>>) {
   return new Cursor(this)
 }
 
@@ -108,7 +108,7 @@ function assimilate(value: object, then: Function): Promise<unknown> {
   return promise
 }
 
-export function delegable<T extends Outcome<unknown, unknown>>(
+export function delegable<T extends Either<unknown, unknown>>(
   owned: Promise<T>,
 ): OutcomePromise<T> {
   Object.setPrototypeOf(owned, prototype)

@@ -1,13 +1,13 @@
 import * as fc from 'fast-check'
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { cleanupFailed } from './async.ts'
 import {
   type AllFailed,
   type Check,
   type ChecksFailed,
   type Collected,
   type Either,
-  type Outcome,
   type Left,
   type Rejected,
   all,
@@ -33,11 +33,25 @@ it('infers both branches across ordinary sources and keeps undefined as a win', 
   type Parts = Collected<(typeof rows)[number]>
   const set = new Set(rows)
   expectTypeOf(firstOf(rows)).toEqualTypeOf<Search>()
+  type IteratorErrors = AllFailed<
+    (
+      | 'miss'
+      | 'offline'
+      | Rejected
+      | import('./index.ts').CleanupFailed<Rejected>
+    )[]
+  >
   expectTypeOf(firstOf(set)).toEqualTypeOf<
-    Outcome<Errors, number | undefined>
+    Either<
+      | IteratorErrors
+      | import('./index.ts').Suppressed<IteratorErrors, Rejected>,
+      number | undefined
+    >
   >()
   expectTypeOf(collect(set.values())).toEqualTypeOf<
-    Collected<(typeof rows)[number] | Left<Rejected>>
+    Collected<
+      (typeof rows)[number] | Left<import('./index.ts').CleanupFailed<Rejected>>
+    >
   >()
   expectTypeOf(collect(rows)).toEqualTypeOf<Parts>()
   expectTypeOf(firstOf([])).toEqualTypeOf<
@@ -149,7 +163,14 @@ it('keeps earlier failures across suspended and throwing close', () => {
     }
   }
   expect(firstOf(search())).toEqual(
-    left({ _tag: 'AllFailed', errors: ['miss', rejected('jam')] }),
+    left({
+      _tag: 'Suppressed',
+      error: {
+        _tag: 'AllFailed',
+        errors: ['miss', cleanupFailed([rejected('jam')])],
+      },
+      suppressed: [{ cause: rejected('jam') }],
+    }),
   )
   expect(events).toEqual(['closed'])
 })
@@ -194,8 +215,18 @@ it('records both an unreadable outcome and a broken disposer in order', () => {
     yield left('earlier')
     yield unreadable
   }
-  const errors = ['earlier', rejected('read'), rejected('close')]
-  expect(firstOf(rows())).toEqual(left({ _tag: 'AllFailed', errors }))
+  const errors = [
+    'earlier',
+    rejected('read'),
+    cleanupFailed([rejected('close')]),
+  ]
+  expect(firstOf(rows())).toEqual(
+    left({
+      _tag: 'Suppressed',
+      error: { _tag: 'AllFailed', errors },
+      suppressed: [{ cause: rejected('close') }],
+    }),
+  )
   expect(collect(rows())).toEqual({ values: [], failures: errors.map(left) })
   const proxy = Proxy.revocable([right(1)], {})
   proxy.revoke()

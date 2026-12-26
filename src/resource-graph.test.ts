@@ -99,7 +99,7 @@ it('preserves positional types, typed cleanup, and a failure while a sibling is 
     Exit<typeof busy, [1, 1, never], unknown, unknown, typeof close>
   >()
   expect(result).toEqual(
-    left({ _tag: 'Suppressed', error: busy, suppressed: [close] }),
+    left({ _tag: 'Suppressed', error: busy, suppressed: [{ cause: close }] }),
   )
   expect(events).toEqual(['opened', 'closed'])
 })
@@ -247,7 +247,7 @@ it('closes suspended builders and retains a finalizer defect alongside a guard f
     error: {
       _tag: 'Suppressed',
       error: { _tag: 'Denied' },
-      suppressed: [{ _tag: 'Rejected', cause: expect.any(Error) }],
+      suppressed: [{ cause: { _tag: 'Rejected', cause: expect.any(Error) } }],
     },
   })
   expect(events).toEqual(['finally', 'release'])
