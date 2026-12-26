@@ -284,6 +284,11 @@ assert.ok(repeated._tag === 'Right')
 assert.deepEqual(repeated.value.outcome,y.right(1))
 assert.match(repeated.value.timeline,/choose B read#1/)
 assert.match(repeated.value.timeline,/forkAll/)
+${snippets('docs/testing.md')('async function repaired(')}
+assert.ok(comparison._tag === 'Left' && comparison.error._tag === 'Violation')
+assert.deepEqual(comparison.error.outcome,y.right(1))
+assert.deepEqual(comparison.error.error,{_tag:'ChangedTotal',after:y.right(2)})
+assert.ok(comparison.error.contrast?.passing)
 `,
   diagnostics: `
 ${checked(snippets('docs/diagnostics.md')('const trace = createTrace()'), 'Traced', 'typeof outcome')}

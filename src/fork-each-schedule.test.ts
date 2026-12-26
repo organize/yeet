@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 
 import { aborted, rejected, type Rejected, type ScopeSignal } from './async.ts'
 import { scoped } from './combinators.ts'
+import { compare } from './differential.test-helper.ts'
 import { left, right } from './either.ts'
 import { acquire } from './index.ts'
 import { checkProperty } from './property.test-helper.ts'
@@ -192,9 +193,9 @@ it.each([false, true])(
       },
     )
     expect(report).toEqual(right({ runs: actual.length }))
-    const compare = (a: string[], b: string[]) =>
+    const byOrder = (a: string[], b: string[]) =>
       a.join().localeCompare(b.join())
-    expect(actual.sort(compare)).toEqual([...smallSchedules()].sort(compare))
+    expect(actual.sort(byOrder)).toEqual([...smallSchedules()].sort(byOrder))
   },
 )
 
@@ -299,6 +300,16 @@ it('explores seeded worker races and reports a minimized timeline on failure', a
   )
 })
 
+async function savedRace() {
+  const saved: Incident<Plan> = JSON.parse(
+    await readFile(
+      new URL('../fixtures/fork-each-schedule.json', import.meta.url),
+      'utf8',
+    ),
+  )
+  return saved
+}
+
 it('shrinks a premature settlement and replays its decisions with and without tracing', async () => {
   const mutant = async (plan: Plan, c: Controls) => race(plan, c, true)
   const incident = await findIncident(true)
@@ -306,12 +317,7 @@ it('shrinks a premature settlement and replays its decisions with and without tr
     invariant: 'joined cleanup',
     plan: { releaseFails: [false], closeFails: false, reenterClose: false },
   })
-  const replay: Incident<Plan> = JSON.parse(
-    await readFile(
-      new URL('../fixtures/fork-each-schedule.json', import.meta.url),
-      'utf8',
-    ),
-  )
+  const replay = await savedRace()
   expect(incident).toEqual(replay)
   expect(
     replay.decisions
@@ -367,4 +373,38 @@ it('replays the minimized reentrant source-close race', async () => {
 
 it('preserves primary and suppressed errors across scheduled worker and source teardown', async () => {
   await checkProperty('fork-each', scheduledTeardown)
+})
+
+it('finds premature settlement from observations alone and shrinks to the independent worker fixture', async () => {
+  const report = await checkSchedules(
+    async (c, plan) => race(plan, c),
+    (outcome, replay, plan) =>
+      compare(outcome, replay, (c) => race(plan, c, true)),
+    { ...search, maxContrasts: 16 },
+  )
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+    throw new Error('Expected the programs to disagree')
+  const {
+    input,
+    original,
+    error,
+    outcome,
+    replay,
+    contrast,
+    shrinkLimitReached,
+  } = report.error
+  expect(original!.input.releaseFails.length).toBeGreaterThan(1)
+  expect(shrinkLimitReached).toBe(false)
+  const saved = await savedRace()
+  expect(input).toEqual(saved.plan)
+  expect(replay.decisions).toEqual(saved.decisions)
+  if (error._tag !== 'Changed:trace') throw new Error(JSON.stringify(error))
+  expect(error.actual.result).toEqual(outcome.result)
+  expect(error.index).toBe(2)
+  expect(outcome.trace[2]).toBe('start close')
+  expect(error.actual.trace[2]).toBe('settled')
+  expect(contrast?.passing?.index).toBe(0)
+  expect(
+    await compare(outcome, replay, (c) => race(input, c, true), true),
+  ).toEqual(left(error))
 })

@@ -172,3 +172,5 @@ using a language feature or improving inference before adding an operation.
       Compare disposal, an explicit join and nested scope shutdown.
 - [x] [Delegate descriptions without a wrapper](concurrency.md#compose-reusable-resources).
       Keep eager groups on their owner and claim a fork on the first pull.
+- [x] [Compare two programs on the same decisions](testing.md#compare-two-programs-on-the-same-schedule).
+      Shrink correlated choices together and distinguish changed effects from replay drift.

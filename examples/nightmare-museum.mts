@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { isDeepStrictEqual } from 'node:util'
 
 import { formatTrace } from '../src/diagnostics.ts'
 import { left, resource, right, scoped } from '../src/index.ts'
@@ -138,7 +139,18 @@ if (process.argv[2] === 'trace') {
   console.log(formatTrace(failure.value, success.value))
 }
 
-const checked = await checkSchedules(fixed, (outcome) => {
+// How often did the repair change a visitor's ticket? Run the old desk
+// against each exact order from the new desk, even when both sales succeed.
+let changed = 0
+const checked = await checkSchedules(fixed, async (outcome, replay) => {
+  const old = await schedule(broken, { replay })
+  if (old._tag === 'Left') return old
+  const previous = old.value.outcome
+  assert.deepEqual(previous.events, outcome.events)
+  if (!isDeepStrictEqual(previous.receipts, outcome.receipts)) {
+    changed++
+    assert.deepEqual(previous.printed, [1, 1])
+  }
   const { events, result, rolls, printed, receipts } = outcome
   assert.equal(rolls, 1)
   assert.equal(result._tag, 'Right')
@@ -155,6 +167,10 @@ const checked = await checkSchedules(fixed, (outcome) => {
   return unique(outcome)
 })
 assert.deepEqual(checked, right({ runs: 12 }))
+assert.equal(changed, 8)
+console.log(
+  `${changed} of 12 orders changed a visitor’s ticket. Same desks, same roll.`,
+)
 
 const jam = await schedule(museum('reserved', true), { replay })
 assert.equal(jam._tag, 'Right')

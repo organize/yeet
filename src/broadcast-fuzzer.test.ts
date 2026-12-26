@@ -2,15 +2,10 @@ import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
 
 import { scoped } from './combinators.ts'
+import { compare } from './differential.test-helper.ts'
 import { left, right } from './either.ts'
 import { checkProperty } from './property.test-helper.ts'
-import {
-  checkSchedules,
-  schedule,
-  type Gate,
-  type Controls,
-} from './testing.ts'
-import { assertTraceLifetimes } from './trace-invariants.test-helper.ts'
+import { checkSchedules, type Gate, type Controls } from './testing.ts'
 
 it('delivers ordered prefixes and bounds lag across consumer schedules', async () => {
   await checkProperty(
@@ -169,13 +164,9 @@ it.each([false, true])(
     const run = async (c: Controls) =>
       shutdown(c.gate, c, parentStops, true, true, true)
     const orders: string[][] = []
-    const report = await checkSchedules(run, async (outcome, plain) => {
+    const report = await checkSchedules(run, (outcome, plain) => {
       orders.push(plain.decisions.map((d) => d.selected))
-      const traced = await schedule(run, { replay: plain, trace: true })
-      if (traced._tag === 'Left') return traced
-      expect(traced.value.outcome).toEqual(outcome)
-      assertTraceLifetimes(traced.value.snapshot!)
-      return right(undefined)
+      return compare(outcome, plain, run, true)
     })
     expect(report).toEqual(right({ runs: orders.length }))
     expect(orders.length).toBeGreaterThan(1)

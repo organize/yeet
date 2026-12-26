@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { expect, expectTypeOf, it } from 'vitest'
 
+import { compare } from './differential.test-helper.ts'
 import {
   acquire,
   attempt,
@@ -278,15 +279,7 @@ it.each([false, true])(
               )
         if (!isDeepStrictEqual(result, expected))
           return left({ _tag: 'WrongFailure', expected })
-        const traced = await schedule(scenario, {
-          replay: { decisions },
-          trace: true,
-        })
-        if (traced._tag === 'Left') return traced
-        return ensure(isDeepStrictEqual(traced.value.outcome, outcome), () => ({
-          _tag: 'TraceChangedOutcome',
-          traced: traced.value.outcome,
-        }))
+        return compare(outcome, { decisions }, scenario, true)
       },
     )
     expect(report).toEqual(right({ runs: 30 }))
@@ -323,4 +316,38 @@ it('retains all three releases even when a losing sibling closed before cancella
     )
   })
   expect(report).toEqual(right({ runs: 630 }))
+})
+
+it('shrinks a missing close without consulting the resource balance invariant', async () => {
+  async function observe(c: Controls, busy: number, broken = false) {
+    const { result, events } = await run(c, { busy, broken })
+    return { result, events }
+  }
+  const report = await checkSchedules(
+    observe,
+    (outcome, replay, busy) =>
+      compare(outcome, replay, (c) => observe(c, busy, true)),
+    {
+      seed: 41,
+      maxRuns: 1,
+      shrink: true,
+      generate: () => 1,
+      smaller: (busy) => (busy ? [0] : []),
+    },
+  )
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation')
+    throw new Error('Expected the missing close')
+  const { original, input, error, outcome, replay } = report.error
+  expect(original?.error).toMatchObject({ _tag: 'Changed:events', index: 3 })
+  expect(input).toBe(0)
+  expect(replay.decisions.map((d) => d.selected)).toEqual([
+    'abort#1',
+    'open#1',
+    'close#1',
+  ])
+  expect(outcome.events).toEqual(['open 1', 'close 1'])
+  if (error._tag !== 'Changed:events') throw new Error(JSON.stringify(error))
+  expectTypeOf(error.actual.result).toEqualTypeOf<typeof outcome.result>()
+  expect(error.index).toBe(1)
+  expect(error.actual).toEqual({ result: outcome.result, events: ['open 1'] })
 })

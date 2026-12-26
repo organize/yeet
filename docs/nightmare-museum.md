@@ -93,6 +93,12 @@ ticket to print first. It requires both printed numbers and both receipts
 to contain exactly one of each number. This covers one in-memory counter
 and the explicit suspension points in the example.
 
+The program also [runs both versions on every order](testing.md#compare-two-programs-on-the-same-schedule).
+The desks open and close in the same order in each pair. Four orders
+finish one sale before the other desk reserves a number. The receipts
+agree. In the other eight orders, both desks reserve before either
+prints. The repair changes one visitor’s ticket.
+
 ## Keep the receipts
 
 The last run jams the roll during unloading. The caller gets

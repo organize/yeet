@@ -127,6 +127,65 @@ for the cost. With no passing run, `limitReached` means candidates remain
 and `stopped` records a scheduling error or defect. Otherwise every
 single change tried still failed. Other combinations may still pass.
 
+## Compare two programs on the same schedule
+
+What did a repair change? Run one version with `checkSchedules` and
+replay each order against the other inside the check. Here is a second
+version of the [counter above](#find-and-replay-a-race). It keeps the
+same gates and increments only after the write gate opens.
+
+```ts
+import { isDeepStrictEqual } from 'node:util'
+
+async function repaired({ gate, signal }: Controls) {
+  let total = 0
+  const increment = (name: string) => async () => {
+    await gate(`${name} read`)
+    await gate(`${name} write`)
+    total += 1
+    return right(undefined)
+  }
+  return scoped(signal, async function* (owner) {
+    yield* owner.forkAll([increment('A'), increment('B')])
+    return total
+  })
+}
+
+const comparison = await checkSchedules(
+  counter,
+  async (before, replay) => {
+    const run = await schedule(repaired, { replay })
+    if (run._tag === 'Left') return run
+    const after = run.value.outcome
+    return ensure(isDeepStrictEqual(before, after), () => ({
+      _tag: 'ChangedTotal',
+      after,
+    }))
+  },
+  { shrink: true, maxContrasts: 8 },
+)
+```
+
+On the first differing order, `comparison.error.outcome` holds
+`Right(1)` and the `ChangedTotal` error holds `Right(2)`. The passing
+contrast is an order where both versions agree. A changed set of gates
+produces `Diverged` instead. A matching seed alone cannot establish
+that the same decisions were available.
+
+Choose observations that matter to the caller. A cancelled operation can
+return the same `Aborted` even if one version never closed the file.
+Compare the ordered opens and closes too. Give each kind of difference
+a distinct tag so shrinking keeps investigating the same observation.
+For generated cases, take `input` as the check's third argument and use
+`schedule(repaired, { replay: { input, replay } })`. Each trial runs both
+programs with fresh state. Keep gate labels, choice order and meanings
+stable. Replay records answer positions, so reversing the values passed
+to `choose` can silently change the experiment.
+
+[The museum](nightmare-museum.md#move-one-line) compares all twelve orders.
+The [internal differential tests](../src/differential.test.ts) also compare
+traced resource builders against direct acquisition.
+
 ## Race a retry against a deadline
 
 A warehouse has 30 ms to reserve a parcel. The first request takes 10 ms.
@@ -277,7 +336,11 @@ records the new due time for strict replay.
 inputs and schedule edits until none preserves the failure or it reaches
 `maxShrinks` (default 256 extra runs). Candidates must have the same string
 `_tag` or, for untagged errors, the same value by `Object.is`. Give different
-invariants different tags. This finds a local minimum.
+invariants different tags. The shrinker first tries dropping whole groups
+of non-default preferences, then progressively smaller groups down to
+single changes. Two desks can switch ticket rolls together even when
+moving either one alone prevents the race. This finds a local minimum.
+[Trial counts](benchmarks.md#shrinking-cost) depend on how many choices matter.
 
 The violation carries the best case in `input`, `outcome`, `error` and
 `replay`. The unmodified case is in `original`. Inspect `shrinkRuns` and
