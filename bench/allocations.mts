@@ -85,6 +85,26 @@ async function* group(signal: ScopeSignal) {
   const result = yield* await signal.forkAll(jobs)
   return result[0]
 }
+async function* forked(signal: ScopeSignal) {
+  return yield* signal.fork(success)
+}
+async function* singleton(signal: ScopeSignal) {
+  const [value] = yield* signal.forkAll([success])
+  return value
+}
+async function* forkPair(signal: ScopeSignal) {
+  const first = signal.fork(success)
+  const second = signal.fork(success)
+  return (yield* first) + (yield* second)
+}
+async function* local(signal: ScopeSignal) {
+  const answer = await signal.fork(success).join()
+  return yield* answer
+}
+async function* joined(signal: ScopeSignal) {
+  const answer = await signal.fork(success)
+  return yield* answer
+}
 async function* spawned() {
   const handle = yield* spawn(success)
   return yield* handle.join()
@@ -179,6 +199,11 @@ async function* leasedAsync() {
 for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
   ['retry', () => retry(policy, blocked), -1],
+  ['fork', () => scoped(forked), 1],
+  ['singleton', () => scoped(singleton), 1],
+  ['fork-pair', () => scoped(forkPair), 2],
+  ['fork-native', () => scoped(local), 1],
+  ['join', () => scoped(joined), 1],
   ['spawn', () => scoped(spawned), 1],
   ['lease', () => scoped(leased), 1],
   ['disposable-direct', () => scoped(openDirect), 1],

@@ -18,6 +18,7 @@ import type { Selected, SelectSource } from './select.ts'
 import {
   type Either,
   type InferE,
+  type InferA,
   type Left,
   type Right,
   isEither,
@@ -376,6 +377,24 @@ export type SpawnedTask<E, A, Release = never> = TaskHandle<
   ExitError<E, unknown, unknown, Release>,
   A
 >
+export type Forked<T extends Either<unknown, unknown>> = PromiseLike<T> &
+  Delegation &
+  AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>> & {
+    /**
+     * Take responsibility for the exit and return the same native promise on
+     * every call. Awaiting or delegating the fork directly also claims it.
+     *
+     * @example
+     * ```ts
+     * await scoped(async function* (s) {
+     *   const child = s.fork(() => right(42))
+     *   const promise = child.join()
+     *   return yield* promise
+     * })
+     * ```
+     */
+    join(): OutcomePromise<T>
+  }
 type TaskHandle<out Failure, out A> = {
   /**
    * Wait for the child to finish and release its resources. Joining does not
@@ -755,7 +774,9 @@ export interface ScopeSignal extends AbortSignal {
 
   /**
    * Start a child immediately. Await its exit to handle failure locally or
-   * delegate with `yield*` to propagate it after child cleanup.
+   * delegate with `yield*` to propagate it after child cleanup. If nobody
+   * takes the result, the parent retains cleanup failures. Call `join()`
+   * when a native promise is needed.
    *
    * @param task - Operation to run with a child signal.
    *
@@ -771,11 +792,13 @@ export interface ScopeSignal extends AbortSignal {
    */
   fork<R extends TaskResult<unknown, unknown, unknown>>(
     task: (signal: ScopeSignal) => R & TaskReturn<R>,
-  ): OutcomePromise<ScopedExit<TaskErrors<R>, TaskValue<R>>>
+  ): Forked<ScopedExit<TaskErrors<R>, TaskValue<R>>>
 
   /**
    * Start a child immediately. Await its exit to handle failure locally or
-   * delegate with `yield*` to propagate it after child cleanup.
+   * delegate with `yield*` to propagate it after child cleanup. If nobody
+   * takes the result, the parent retains cleanup failures. Call `join()`
+   * when a native promise is needed.
    *
    * @param task - Operation to run with a child signal.
    *
@@ -789,7 +812,7 @@ export interface ScopeSignal extends AbortSignal {
    * })
    * ```
    */
-  fork<E, A>(task: ScopeTask<E, A>): OutcomePromise<Exit<E, A>>
+  fork<E, A>(task: ScopeTask<E, A>): Forked<Exit<E, A>>
 
   /**
    * Start all tasks together and return their values in input order.
@@ -809,7 +832,7 @@ export interface ScopeSignal extends AbortSignal {
     tasks: NamedInputs<T> &
       (T extends Tasks ? Tasks : unknown) &
       CheckedGroup<T>,
-  ): OutcomePromise<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
+  ): Forked<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
 
   /**
    * Take the first success and cancel the remaining tasks. If every
@@ -827,7 +850,7 @@ export interface ScopeSignal extends AbortSignal {
    */
   forkFirst<const T extends Group<T>>(
     tasks: T & Tasks & CheckedGroup<T>,
-  ): OutcomePromise<
+  ): Forked<
     Exit<
       FailedGroup<ScopeTaskErrors<Extract<T, Tasks>>>,
       ScopeTaskValue<Member<T>>
@@ -850,9 +873,7 @@ export interface ScopeSignal extends AbortSignal {
    */
   forkRace<const T extends Group<T>>(
     tasks: T & Tasks & CheckedGroup<T>,
-  ): OutcomePromise<
-    ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValue<Member<T>>>
-  >
+  ): Forked<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValue<Member<T>>>>
 
   /**
    * Read named sources fairly as `[name, item]` pairs. Each source

@@ -19,6 +19,7 @@ import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
 import { type Either, type Left, left } from './either.ts'
 import {
+  Cursor,
   delegable,
   withObserver,
   type OutcomePromise,
@@ -26,6 +27,7 @@ import {
 import {
   NO_CLEANUP_FAILURES,
   recordReleaseOutcome,
+  appendChildCleanup,
   cleanupFailuresFromDispose,
   isShutdown,
   cleanupFailuresFromOutcome,
@@ -45,12 +47,82 @@ export type ScopedTaskHandle<E, A> = {
   readonly scope: Scope | undefined
 }
 
+// Keep each delivery separate even when two children return the same Left.
+// A ticket holds only cleanup, never a successful value or a child scope.
+type Ticket = { pending: Set<Ticket>; errors: readonly Rejected[] }
+
+/**
+ * Observe a fork by awaiting it, delegating it or requesting its native
+ * promise. Until then the scope is responsible for undelivered cleanup.
+ *
+ * @param outcome - The child's one shared exit.
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const job = s.fork(() => right(42))
+ *   return yield* job
+ * })
+ * ```
+ */
+class Fork<E, A> {
+  readonly #outcome: Promise<Exit<E, A>>
+  #claim: true | Ticket | undefined
+
+  constructor(outcome: Promise<Exit<E, A>>) {
+    this.#outcome = outcome
+  }
+
+  static settle<E, A>(
+    handle: Fork<E, A>,
+    operations: BoundOperations,
+    result: Exit<E, A>,
+  ) {
+    if (handle.#claim) return
+    const errors: Rejected[] = []
+    appendChildCleanup(errors, result)
+    if (!errors.length) return
+    const pending = (operations.unread ??= new Set())
+    handle.#claim = { pending, errors }
+    pending.add(handle.#claim)
+  }
+
+  join() {
+    this.#take()
+    return delegable(this.#outcome)
+  }
+
+  #take() {
+    const claim = this.#claim
+    if (claim && claim !== true) claim.pending.delete(claim)
+    this.#claim = true
+  }
+
+  // Native await bypasses Promise.prototype.then on a native promise.
+  // This handle must see the handoff even if the child has already closed.
+  // oxlint-disable-next-line unicorn/no-thenable
+  then<T = Exit<E, A>, U = never>(
+    resolve?: ((value: Exit<E, A>) => T | PromiseLike<T>) | null,
+    reject?: ((reason: unknown) => U | PromiseLike<U>) | null,
+  ) {
+    this.#take()
+    return this.#outcome.then(resolve, reject)
+  }
+
+  [Symbol.asyncIterator]() {
+    this.#take()
+    return new Cursor(this.#outcome)
+  }
+}
+
 type Callback = { value: unknown; release: VoidRelease }
 
+type Child = Promise<Either<any, any>>
 type StopReader = (reason: unknown) => Promise<void>
 
 type Operation = Exclude<keyof ScopeSignal, keyof AbortSignal>
-type BoundOperations = Partial<Record<Operation, unknown>>
+type BoundOperations = Record<Operation, unknown> & {
+  unread: Set<Ticket> | undefined
+}
 
 const operation = /* @__PURE__ */ Symbol('scope operation')
 type OwnedSignal = AbortSignal & { [operation]?: Scope }
@@ -73,7 +145,7 @@ export class Scope {
   #stopReaders: (() => void) | undefined
   #observingStep = false
   #stepFailure: Left<any> | undefined
-  #children: Set<Promise<Either<any, any>>> | undefined
+  #children: Child | Set<Child> | undefined
   #recordedCleanupFailures: unknown[] | undefined
   #readers: Set<StopReader> | undefined
   #opening = 0
@@ -127,17 +199,26 @@ export class Scope {
 
   static readonly #bind = {
     fork: (scope: Scope) => scope.#forkScopedTask.bind(scope),
-    forkAll: (scope: Scope) => forkGroup.bind(null, scope, 'forkAll'),
-    forkFirst: (scope: Scope) => forkGroup.bind(null, scope, 'forkFirst'),
-    forkRace: (scope: Scope) => forkGroup.bind(null, scope, 'forkRace'),
+    forkAll: (scope: Scope) => scope.#group.bind(scope, 'forkAll'),
+    forkFirst: (scope: Scope) => scope.#group.bind(scope, 'forkFirst'),
+    forkRace: (scope: Scope) => scope.#group.bind(scope, 'forkRace'),
     broadcast: (scope: Scope) => scope.#broadcast.bind(scope),
     select: (scope: Scope) => selectSources.bind(null, scope),
     forkEach: (scope: Scope) => forkEach.bind(null, scope),
   } satisfies Record<Operation, (scope: Scope) => unknown>
 
   #operation(key: Operation) {
-    this.#operations ??= Object.create(null) as BoundOperations
-    return (this.#operations[key] ??= Scope.#bind[key](this))
+    const operations = (this.#operations ??= {
+      fork: undefined,
+      forkAll: undefined,
+      forkFirst: undefined,
+      forkRace: undefined,
+      forkEach: undefined,
+      broadcast: undefined,
+      select: undefined,
+      unread: undefined,
+    })
+    return (operations[key] ??= Scope.#bind[key](this))
   }
 
   static #createPrototype(): object {
@@ -153,13 +234,20 @@ export class Scope {
     return Object.freeze(prototype)
   }
 
+  #group(
+    mode: Parameters<typeof forkGroup>[1],
+    tasks: Parameters<typeof forkGroup>[2],
+  ) {
+    return this.#fork(forkGroup(this, mode, tasks))
+  }
+
   #broadcast(
     source: Parameters<typeof broadcast>[1],
     consumers: Parameters<typeof broadcast>[2],
     options: Parameters<typeof broadcast>[3],
   ) {
     const trace = this.trace?.child('broadcast')
-    return delegable(
+    return this.#fork(
       this.startScopedTask(
         (child: ScopeSignal) =>
           broadcast(child, source, consumers, options, trace),
@@ -241,10 +329,16 @@ export class Scope {
     }
     this.#parent = undefined
     this.#onParentAbort = undefined
+    const pending = this.#operations?.unread
+    if (pending) {
+      for (const ticket of pending)
+        (this.#lateFailures ??= []).push(...ticket.errors)
+      pending.clear()
+    }
     // Keep the await boundary without allocating a fresh close promise
     // when no child, acquisition, reader or resource needs to unwind.
     if (
-      !this.#children?.size &&
+      !this.#children &&
       !this.#opening &&
       !this.#readers?.size &&
       !this.#resources &&
@@ -325,7 +419,7 @@ export class Scope {
 
   async #closeScope(): Promise<Left<any> | undefined> {
     if (
-      (this.#children?.size || this.#opening || this.#readers?.size) &&
+      (this.#children || this.#opening || this.#readers?.size) &&
       !this.signal.aborted
     ) {
       this.trace?.cancel()
@@ -334,8 +428,10 @@ export class Scope {
 
     // Snapshot ordinary children before awaiting other teardown. forkEach
     // owns and joins its own workers in input order through its reader.
-    const pending = this.#children?.size
-      ? Promise.allSettled(this.#children)
+    const pending = this.#children
+      ? Promise.allSettled(
+          this.#children instanceof Set ? this.#children : [this.#children],
+        )
       : undefined
     if (this.#opening) {
       this.#drained = Promise.withResolvers<void>()
@@ -430,7 +526,7 @@ export class Scope {
     if (this.closing || this.signal.aborted)
       return { done: false, value: left(aborted(this.signal.reason)) }
     const trace = this.trace?.task('spawn', task)
-    const { promise } = this.startScopedTask(task, trace, false)
+    const { promise } = this.startScopedTask(task, trace)
     this.#trackScopedTask(promise)
     const outcome = delegable(
       promise.then(
@@ -469,8 +565,8 @@ export class Scope {
     return { done: true, value: { join: () => outcome } }
   }
 
-  #forkScopedTask<E, A>(task: ScopeTask<E, A>): OutcomePromise<Exit<E, A>> {
-    return delegable(
+  #forkScopedTask<E, A>(task: ScopeTask<E, A>): Fork<E, A> {
+    return this.#fork(
       this.startScopedTask(task, this.trace?.task('fork', task)).promise,
     )
   }
@@ -478,7 +574,6 @@ export class Scope {
   startScopedTask<E, A>(
     task: ScopeTask<E, A> | ForkEachTask<any, E, A>,
     trace: TraceNode | undefined,
-    trackChild = true,
     item?: unknown,
     index = -1,
   ): ScopedTaskHandle<E, A> {
@@ -503,21 +598,27 @@ export class Scope {
 
     const childPromise = runScopedTask(childScope, task, item, index)
 
-    if (trackChild) {
-      this.#trackScopedTask(childPromise)
-      void childPromise.then(
-        (result) => {
-          this.#recordLateCleanupFailures(result)
-          this.#untrackScopedTask(childPromise)
-        },
-        (cause) => {
-          this.#recordLateCleanupFailures(toRejectedLeft(cause))
-          this.#untrackScopedTask(childPromise)
-        },
-      )
-    }
-
     return { promise: childPromise, scope: childScope }
+  }
+
+  #fork<E, A>(promise: Promise<Exit<E, A>>) {
+    const handle = new Fork<E, A>(promise)
+    this.#trackScopedTask(promise)
+    void promise.then(
+      (result) => {
+        this.#untrackScopedTask(promise)
+        // Close snapshots active children before awaiting any of them.
+        // A group reports its own members through this single handoff.
+        if (this.closing) return
+        if (this.#failure) this.#recordLateCleanupFailures(result)
+        else Fork.settle(handle, this.#operations!, result)
+      },
+      (cause) => {
+        this.#untrackScopedTask(promise)
+        this.#recordLateCleanupFailures(toRejectedLeft(cause))
+      },
+    )
+    return handle
   }
 
   #recordLateCleanupFailures(result: Either<any, any>): void {
@@ -534,14 +635,21 @@ export class Scope {
     }
   }
 
-  #trackScopedTask(childPromise: Promise<Either<any, any>>): void {
-    this.#children ??= new Set()
-    this.#children.add(childPromise)
+  // Most scopes have at most one outstanding child. Promote on overlap.
+  #trackScopedTask(child: Child): void {
+    const current = this.#children
+    if (!current) this.#children = child
+    else if (current instanceof Set) current.add(child)
+    else this.#children = new Set<Child>().add(current).add(child)
   }
 
-  #untrackScopedTask(childPromise: Promise<Either<any, any>>): void {
-    this.#children?.delete(childPromise)
-    if (this.#children?.size === 0) this.#children = undefined
+  #untrackScopedTask(child: Child): void {
+    const current = this.#children
+    if (current === child) this.#children = undefined
+    else if (current instanceof Set) {
+      current.delete(child)
+      if (!current.size) this.#children = undefined
+    }
   }
 }
 

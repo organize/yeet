@@ -32,7 +32,7 @@ export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
  * await either(async function* () { return yield* pending })
  * ```
  */
-class Cursor<E, A> {
+export class Cursor<E, A> {
   #pending: Promise<Either<E, A>> | undefined
   constructor(pending: Promise<Either<E, A>>) {
     this.#pending = pending

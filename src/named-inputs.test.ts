@@ -50,7 +50,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
         return yield* right('value')
       },
     })
-    expectTypeOf(tasks).toEqualTypeOf<
+    expectTypeOf(tasks.join()).toEqualTypeOf<
       OutcomePromise<Exit<'Missing', { id: number; [token]: string }>>
     >()
     return yield* tasks

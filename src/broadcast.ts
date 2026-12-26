@@ -1,6 +1,7 @@
 import type { AsyncSequence, TaskReturn, ScopedStep } from './iteration.ts'
 
 import {
+  type Forked,
   type ScopedExit,
   type ScopeSignal,
   type ScopeTask,
@@ -10,7 +11,6 @@ import {
 } from './async.ts'
 import { type Either, type InferA, Left, Right, right } from './either.ts'
 import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
-import { type OutcomePromise } from './outcome-promise.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { acquire } from './scope-resource.ts'
 import { drainSource, StreamCloseFailure } from './stream-close.ts'
@@ -37,7 +37,7 @@ export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
   source: (signal: AbortSignal) => AsyncSequence<T>,
   consumers: C & { [K in keyof C]: ValidConsumer<NoInfer<C[K]>> },
   options: { readonly maxLag: number },
-) => OutcomePromise<
+) => Forked<
   ScopedExit<
     TaskErrors<ReturnType<NamedMember<C>>>,
     { -readonly [K in keyof C]: Value<Awaited<ReturnType<NonNullable<C[K]>>>> }

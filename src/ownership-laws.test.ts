@@ -612,3 +612,181 @@ it('observes a broadcast value once and shares the same reference', async () => 
   if (outcome._tag === 'Right') expect(outcome.value.a).toBe(outcome.value.b)
   expect(reads).toBe(1)
 })
+
+// A release that finished before the refusal and one that finishes during
+// the shutdown join must carry the same obligation into retry.
+it.each(['inline', 'helper', 'builder', 'shared'] as const)(
+  'preserves an unread fork release across both completion orders (%s)',
+  async (path) => {
+    for (const tracing of [false, true]) {
+      const report = await checkSchedules(
+        async ({ signal, gate }) => {
+          const trace = tracing ? createTrace({ signal }) : undefined
+          let writes = 0
+          let closes = 0
+          const result = await retry(
+            { signal: trace?.signal ?? signal, attempts: 2, on: ['Busy'] },
+            async function* (s) {
+              const ready = Promise.withResolvers<void>()
+              const open = () => 1
+              const options = {
+                async release() {
+                  ready.resolve()
+                  await gate('flush')
+                  closes++
+                  return left(flush(1))
+                },
+              }
+              function lease() {
+                return acquire(open, options)
+              }
+              const description = resource(async function* () {
+                return yield* lease()
+              })
+              const writer = s.fork(async function* () {
+                if (path === 'inline') yield* acquire(open, options)
+                else if (path === 'helper') yield* lease()
+                else
+                  yield* path === 'shared' ? description.shared() : description
+                return ++writes
+              })
+              await ready.promise
+              await gate('refuse')
+              if (writes === 1) return yield* left(busy)
+              return yield* writer
+            },
+          )
+          if (trace) assertTraceLifetimes(trace.snapshot())
+          return { result, writes, closes }
+        },
+        (outcome) =>
+          isDeepStrictEqual(outcome, {
+            writes: 1,
+            closes: 1,
+            result: left(suppressed(busy, [rejected(flush(1))])),
+          })
+            ? right(undefined)
+            : left(outcome),
+      )
+      expect(report).toEqual(right({ runs: 2 }))
+    }
+  },
+)
+
+it.each(['await', 'delegate', 'join'] as const)(
+  'hands off a settled release exactly once via %s',
+  async (mode) => {
+    const outcome = await scoped(async function* (s) {
+      const job = s.fork(async function* () {
+        yield* acquire(() => 1, { release: () => left(flush(1)) })
+        return 42
+      })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (mode === 'delegate') return yield* job
+      const answer = mode === 'await' ? await job : await job.join()
+      expectTypeOf(answer).toEqualTypeOf<
+        Exit<never, number, unknown, unknown, ReturnType<typeof flush>>
+      >()
+      expect(answer).toEqual(left(flush(1)))
+      expect(job.join()).toBe(job.join())
+      expect(await job).toBe(answer)
+      return 7
+    })
+    expect(outcome).toEqual(mode === 'delegate' ? left(flush(1)) : right(7))
+  },
+)
+
+it('accounts for each unread child, leaves refusals local and keeps ordinary exits narrow', async () => {
+  const shared = left(flush(1))
+  const result = await scoped(async function* (s) {
+    void s.fork(() => left(busy))
+    for (let i = 0; i < 2; i++)
+      void s.fork(async function* () {
+        yield* acquire(() => 1, { release: () => shared })
+      })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    return yield* right(42)
+  })
+  expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
+  expect(result).toEqual(
+    left(suppressed(rejected(flush(1)), [rejected(flush(1))])),
+  )
+})
+
+it('retains the unread release once on either side of cancellation', async () => {
+  const report = await checkSchedules(
+    async ({ gate }) => {
+      const controller = new AbortController()
+      const result = await scoped(controller.signal, async function* (s) {
+        const closing = Promise.withResolvers<void>()
+        void s.fork(async function* () {
+          yield* acquire(() => 1, {
+            async release() {
+              closing.resolve()
+              await gate('release')
+              return left(flush(1))
+            },
+          })
+        })
+        await closing.promise
+        await gate('stop')
+        controller.abort('stop')
+        return yield* right(42)
+      })
+      expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
+      return result
+    },
+    (result) =>
+      isDeepStrictEqual(
+        result,
+        left(suppressed(aborted('stop'), [rejected(flush(1))])),
+      )
+        ? right(undefined)
+        : left(result),
+  )
+  expect(report).toEqual(right({ runs: 2 }))
+})
+
+it.each(['fork', 'forkAll', 'forkRace', 'forkFirst', 'broadcast'] as const)(
+  'a settled, unread %s cannot lose cleanup before retry',
+  async (kind) => {
+    let writes = 0
+    const result = await retry(
+      { attempts: 2, on: ['Busy'] },
+      async function* (s) {
+        async function* write() {
+          yield* acquire(() => 1, { release: () => left(flush(1)) })
+          return ++writes
+        }
+        switch (kind) {
+          case 'fork':
+            void s.fork(write)
+            break
+          case 'forkAll':
+            void s.forkAll({ write })
+            break
+          case 'forkRace':
+            void s.forkRace([write])
+            break
+          case 'forkFirst':
+            void s.forkFirst([write])
+            break
+          case 'broadcast':
+            void s.broadcast(
+              async function* () {
+                yield 1
+              },
+              { write },
+              { maxLag: 1 },
+            )
+            break
+        }
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        return yield* left(busy)
+      },
+    )
+    expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, never>>()
+    expect(writes).toBe(1)
+    expect(result).toEqual(left(suppressed(busy, [rejected(flush(1))])))
+  },
+)

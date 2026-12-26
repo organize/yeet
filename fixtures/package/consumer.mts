@@ -334,6 +334,20 @@ const replayed = await schedule(race, {
 })
 assert(replayed instanceof Right && replayed.value.outcome.join() === 'b,a')
 
+const local = await scoped(async function* (s) {
+  const job = s.fork(async function* () {
+    yield* acquire(() => 1, { release: () => left({ _tag: 'Jammed' }) })
+    return 42
+  })
+  const joined: OutcomePromise<
+    Exit<never, number, unknown, unknown, { readonly _tag: 'Jammed' }>
+  > = job.join()
+  assert(job.join() === joined)
+  assert((await job) === (await joined))
+  return yield* recover(job, { Jammed: () => right(7) })
+})
+assert(isRight(local) && local.value === 7)
+
 async function* readGuest(s: import('@big-time/yeet').ScopeSignal) {
   return yield* recover(
     s.fork(() => left({ _tag: 'Missing' })),
@@ -632,6 +646,11 @@ export async function invalidConsumer(
 }
 
 export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
+  const child = s.fork(() => right(42))
+  // @ts-expect-error a fork is a step, not a source of items
+  void consume(child, { each() {} })
+  // @ts-expect-error use child.join() for a native promise
+  void child.finally(() => {})
   const job = capture(Promise.resolve(right(42)))
   const step = attempt(() => 1)
   const file = resource(() => new DisposableStack())

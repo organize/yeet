@@ -10,7 +10,6 @@ import {
 } from './async.ts'
 import { type Left, left, right } from './either.ts'
 import { inputKeys, namedValues } from './named-inputs.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import {
   cleanupFailuresFromOutcome,
   cleanupFailuresFromSettledChildren,
@@ -25,9 +24,9 @@ export function forkGroup(
   tasks:
     | readonly ScopeTask<any, any>[]
     | Record<PropertyKey, ScopeTask<any, any>>,
-): OutcomePromise<Exit<any, any>> {
+): Promise<Exit<any, any>> {
   if (owner.currentFailure() !== undefined)
-    return delegable(Promise.resolve(left(aborted(owner.signal.reason))))
+    return Promise.resolve(left(aborted(owner.signal.reason)))
   let length: number
   let keys: (string | symbol)[] | undefined
   try {
@@ -36,18 +35,17 @@ export function forkGroup(
       length = keys.length
     } else length = (tasks as readonly ScopeTask<any, any>[]).length
   } catch (cause) {
-    return delegable(Promise.resolve(toRejectedLeft(cause)))
+    return Promise.resolve(toRejectedLeft(cause))
   }
   if (length === 0) {
-    if (mode === 'forkAll')
-      return delegable(Promise.resolve(right(keys ? {} : [])))
+    if (mode === 'forkAll') return Promise.resolve(right(keys ? {} : []))
     const empty =
       mode === 'forkFirst'
         ? left({ _tag: 'AllFailed', errors: [] })
         : toRejectedLeft(
             new TypeError('signal.forkRace() requires at least one task'),
           )
-    return delegable(Promise.resolve(empty))
+    return Promise.resolve(empty)
   }
 
   const trace = owner.trace
@@ -130,19 +128,16 @@ export function forkGroup(
         ).then((late) => {
           const cleanup = earlierCleanup ? [...earlierCleanup, ...late] : late
           if (owner.currentFailure()) {
-            // Closing scopes already snapshot their outstanding children.
-            // For an interrupted join, recover children that released before
-            // cancellation and exclude late reports from the child observers.
-            if (!owner.closing) {
-              const recorded = owner.currentCleanupFailures()
-              const early =
-                failure && cleanupFailuresFromOutcome(failure, 'cleanup')
-              const failures = early?.length ? [...early, ...cleanup] : cleanup
-              owner.appendCleanupFailures(
-                failures.filter((error) => !recorded.includes(error)),
-              )
-            }
-            resolve(left(aborted(owner.signal.reason)))
+            // The parent joins this group once. Include cleanup from
+            // every completed child, including the interrupted winner.
+            const early =
+              failure && cleanupFailuresFromOutcome(failure, owner.signal)
+            resolve(
+              withSuppressed(
+                left(aborted(owner.signal.reason)),
+                early?.length ? [...early, ...cleanup] : cleanup,
+              ),
+            )
             return
           }
           if (failure) {
@@ -159,7 +154,7 @@ export function forkGroup(
       })
     }
   })
-  return delegable(pending)
+  return pending
 }
 
 async function abortAndCollectScopedTasks(

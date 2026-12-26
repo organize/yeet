@@ -266,9 +266,9 @@ it.each([false, true])(
         const first = auditFirst ? archive : flush
         const second = auditFirst ? flush : archive
         const cancel = order.indexOf('abort#1')
-        // Late children report directly. Earlier cleanup arrives with the
-        // interrupted join, after any direct reports.
-        const failures = cancel < firstClose ? [first, second] : [second, first]
+        // One group reports its winner before the losing release. An
+        // intervening parent abort must not reverse those two failures.
+        const failures = [first, second]
         const primary = auditFirst && throwAudit ? rejected(first) : first
         const expected =
           cancel === order.length - 1

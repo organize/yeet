@@ -70,7 +70,7 @@ it('accepts dynamic group selection without losing the tuple or race results', a
       },
       () => right(1),
     ])
-    expectTypeOf(first).toEqualTypeOf<
+    expectTypeOf(first.join()).toEqualTypeOf<
       OutcomePromise<
         Exit<AllFailed<[ExitError<'empty'>, ExitError<never>]>, number>
       >

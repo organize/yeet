@@ -111,7 +111,7 @@ export function forkEach<Input, E, A>(
       operation.end()
       return
     }
-    const handle = owner.startScopedTask(task, operation, false, item, index)
+    const handle = owner.startScopedTask(task, operation, item, index)
     active.set(index, handle)
 
     void handle.promise.then(
