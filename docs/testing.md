@@ -422,6 +422,12 @@ on Node and Bun, checks constructor identity across imports, hydrates a failure,
 drains a stream and exercises a Vite transform with a skipped call. All six
 adapters are imported. The test does not run six separate bundlers.
 
+Each project first compiles a [library](../fixtures/package/library.mts)
+that exports inferred results, requests and a generator. The test removes
+its source before compiling the consumer. This checks that TypeScript can
+emit the declarations and that the next project can still infer the exact
+success and release types when delegating the exported work.
+
 ## Concurrency
 
 [The scope fuzzer](../src/scope-fuzzer.test.ts) runs 54 exhaustive two-child

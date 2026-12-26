@@ -51,10 +51,6 @@ try {
       JSON.stringify({ private: true, type: 'module' }),
     )
     npm(cwd, 'install', join(temp, packed))
-    copyFileSync(
-      join(root, 'fixtures/package/consumer.mts'),
-      join(cwd, 'consumer.mts'),
-    )
     writeFileSync(
       join(cwd, 'tsconfig.json'),
       JSON.stringify({
@@ -67,6 +63,20 @@ try {
           verbatimModuleSyntax: true,
         },
       }),
+    )
+    // Compile a library first. Removing its source forces the consumer to
+    // resolve the emitted declarations and run the matching JavaScript.
+    const library = join(cwd, 'library.mts')
+    copyFileSync(join(root, 'fixtures/package/library.mts'), library)
+    execFileSync(
+      process.execPath,
+      [compiler, '-p', cwd, '--noEmit', 'false', '--declaration'],
+      { cwd, stdio: 'inherit' },
+    )
+    rmSync(library)
+    copyFileSync(
+      join(root, 'fixtures/package/consumer.mts'),
+      join(cwd, 'consumer.mts'),
     )
     execFileSync(process.execPath, [compiler, '-p', cwd], {
       cwd,

@@ -50,6 +50,8 @@ import rspack from '@big-time/yeet/unplugin/rspack'
 import vite from '@big-time/yeet/unplugin/vite'
 import webpack from '@big-time/yeet/unplugin/webpack'
 
+import * as library from './library.mjs'
+
 const assert = (ok: boolean) => {
   if (!ok) throw new Error('Packed consumer assertion failed')
 }
@@ -253,6 +255,29 @@ assert(
 
 type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Check<T extends true> = T
+type Jam = { readonly _tag: 'Jam' }
+type Edition = Exit<Jam, 1, unknown, unknown, Jam>
+export type LibraryContracts = [
+  Check<Same<typeof library.edition, Edition>>,
+  Check<Same<ReturnType<typeof library.publish>, OutcomePromise<Edition>>>,
+  Check<Same<typeof library.plain, Exit<never, 42>>>,
+]
+
+// Drive the emitted generator and requests in a new scope. Both the literal
+// success and the typed cleanup must survive the trip through declarations.
+const reprint = await scoped(async function* () {
+  const id = yield* library.open()
+  const job = yield* library.monitor()
+  return [id, yield* library.print(), yield* job.join()] as const
+})
+export type Reprint = Check<
+  Same<typeof reprint, Exit<Jam, readonly [42, 1, 1], unknown, unknown, Jam>>
+>
+
+assert(isLeft(library.edition) && library.edition.error._tag === 'Jam')
+assert(isRight(library.plain))
+assert(isLeft(reprint))
+
 type BatchResult = Either<Rejected, number[]>
 export type Contracts = [
   Check<
