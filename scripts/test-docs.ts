@@ -77,6 +77,10 @@ const repairedFunction = repairedSales.slice(
 )
 
 const examples = {
+  releasePress: `
+${checked(snippets('docs/releases/v0.15.0.md')('const jam ='), 'Printed', 'typeof edition')}
+assert.deepEqual(edition, y.left(jam))
+`,
   eveningEdition: `
 ${readme('async function evening(')}
 assert.deepEqual(report, y.right({ runs: 2 }))

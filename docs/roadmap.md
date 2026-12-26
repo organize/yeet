@@ -149,7 +149,7 @@ using a language feature or improving inference before adding an operation.
 - [x] Keep error tags visible in [extracted workers](streams.md#delegate-work-for-each-row).
       Test recovery diagnostics and replay through the installed package.
 
-## 0.15 — In progress
+## [0.15 — Stop the Presses](releases/v0.15.0.md)
 
 - [x] [Choose the owner at delegation](architecture.md#which-signal-owns-the-failure).
       Prepare a request in one scope and run it in another. Check that release

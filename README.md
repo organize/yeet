@@ -12,7 +12,7 @@ npm install @big-time/yeet
 
 ESM · TypeScript declarations · zero runtime dependencies · Node 26+ or Bun 1.5.0+
 
-[What's new in 0.14](docs/releases/v0.14.0.md) · [Migrating from 0.13](docs/releases/v0.14.0.md#moving-from-013)
+[What's new in 0.15](docs/releases/v0.15.0.md) · [Migrating from 0.14](docs/releases/v0.15.0.md#moving-from-014)
 
 These docs follow `main`. See the [release notes](docs/releases) for earlier versions.
 

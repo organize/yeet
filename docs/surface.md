@@ -7,6 +7,8 @@ If the next line needs the approved amount, delegate with `yield*`. Bring in
 a scope when someone has to keep the ledger open. The rest of the API
 should explain a choice the program actually has to make.
 
+For changes to acquisition, spawn and fork handles, see [moving from 0.14](releases/v0.15.0.md#moving-from-014).
+
 ## Migrating from 0.12
 
 | Previous use                                                 | Use now                                                                                                                                          |

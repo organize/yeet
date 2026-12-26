@@ -25,6 +25,13 @@ and `InferE<ReturnType<typeof load>>`. For scoped work the latter includes
 cancellation and cleanup. A `Resource<E, A, R>` describes what can fail
 while opening, the acquired value and any typed release failures, respectively.
 
+If you publish `.d.ts` files, TypeScript may report TS2883 when exporting
+an inferred scoped result. Annotate the export with the public `Exit`
+type so consumers can name it without referring to a private bundle file.
+For [the press](releases/v0.15.0.md#take-the-press-with-you), the annotation
+is `export const edition: Exit<typeof jam, 1, unknown, unknown, typeof jam>`.
+Local variables can keep their inferred types.
+
 ## Where failures become values
 
 Use `capture(() => read())` or `yield* attempt(() => read())` when starting
