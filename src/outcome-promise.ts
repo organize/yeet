@@ -18,6 +18,9 @@ export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
   Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
 
+// Only pulling the cursor transfers cleanup responsibility to the reader.
+type Pending<E, A> = Promise<Either<E, A>> | { take(): Promise<Either<E, A>> }
+
 // Match the suspension points of yield* await outcome.
 // Async-from-sync awaits both the yielded Left and the iterator return.
 // A shared promise needs a fresh cursor for every consumer.
@@ -33,8 +36,8 @@ export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
  * ```
  */
 export class Cursor<E, A> {
-  #pending: Promise<Either<E, A>> | undefined
-  constructor(pending: Promise<Either<E, A>>) {
+  #pending: Pending<E, A> | undefined
+  constructor(pending: Pending<E, A>) {
     this.#pending = pending
   }
   async return(
@@ -47,7 +50,9 @@ export class Cursor<E, A> {
     const pending = this.#pending
     if (!pending) return { done: true, value: undefined as never }
     this.#pending = undefined
-    const outcome = await pending
+    const outcome = await (pending instanceof Promise
+      ? pending
+      : pending.take())
     if (outcome._tag === 'Left') {
       await Promise.resolve()
       return { done: false, value: outcome }

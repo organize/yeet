@@ -91,11 +91,17 @@ export function appendChildCleanup(
   failures: Rejected[],
   outcome: Either<any, any>,
 ): void {
+  const errors = childCleanup(outcome)
+  if (errors.length) failures.push(...errors)
+}
+
+export function childCleanup(outcome: Either<any, any>): readonly Rejected[] {
   try {
-    if (outcome._tag === 'Left')
-      failures.push(...cleanupFailuresFromOutcome(outcome))
+    return outcome._tag === 'Left'
+      ? cleanupFailuresFromOutcome(outcome)
+      : NO_CLEANUP_FAILURES
   } catch (cause) {
-    failures.push(rejected(cause))
+    return [rejected(cause)]
   }
 }
 

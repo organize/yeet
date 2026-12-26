@@ -27,7 +27,7 @@ import {
 import {
   NO_CLEANUP_FAILURES,
   recordReleaseOutcome,
-  appendChildCleanup,
+  childCleanup,
   cleanupFailuresFromDispose,
   isShutdown,
   cleanupFailuresFromOutcome,
@@ -78,8 +78,7 @@ class Fork<E, A> {
     result: Exit<E, A>,
   ) {
     if (handle.#claim) return
-    const errors: Rejected[] = []
-    appendChildCleanup(errors, result)
+    const errors = childCleanup(result)
     if (!errors.length) return
     const pending = (operations.unread ??= new Set())
     handle.#claim = { pending, errors }
@@ -87,14 +86,14 @@ class Fork<E, A> {
   }
 
   join() {
-    this.#take()
-    return delegable(this.#outcome)
+    return delegable(this.take())
   }
 
-  #take() {
+  take() {
     const claim = this.#claim
     if (claim && claim !== true) claim.pending.delete(claim)
     this.#claim = true
+    return this.#outcome
   }
 
   // Native await bypasses Promise.prototype.then on a native promise.
@@ -104,13 +103,11 @@ class Fork<E, A> {
     resolve?: ((value: Exit<E, A>) => T | PromiseLike<T>) | null,
     reject?: ((reason: unknown) => U | PromiseLike<U>) | null,
   ) {
-    this.#take()
-    return this.#outcome.then(resolve, reject)
+    return this.take().then(resolve, reject)
   }
 
   [Symbol.asyncIterator]() {
-    this.#take()
-    return new Cursor(this.#outcome)
+    return new Cursor(this)
   }
 }
 
@@ -627,12 +624,8 @@ export class Scope {
     const currentFailure = this.#failure
     if (currentFailure === undefined) return
 
-    try {
-      if (result._tag === 'Left')
-        this.appendCleanupFailures(cleanupFailuresFromOutcome(result))
-    } catch (cause) {
-      this.appendCleanupFailures([rejected(cause)])
-    }
+    const errors = childCleanup(result)
+    if (errors.length) this.appendCleanupFailures(errors)
   }
 
   // Most scopes have at most one outstanding child. Promote on overlap.

@@ -790,3 +790,26 @@ it.each(['fork', 'forkAll', 'forkRace', 'forkFirst', 'broadcast'] as const)(
     expect(result).toEqual(left(suppressed(busy, [rejected(flush(1))])))
   },
 )
+
+it.each(['abandon', 'close', 'pull'] as const)(
+  'transfers fork cleanup on first pull (%s)',
+  async (mode) => {
+    const result = await scoped(async function* (s) {
+      const job = s.fork(async function* () {
+        yield* acquire(() => 1, { release: () => left(flush(1)) })
+      })
+      const cursor = job[Symbol.asyncIterator]()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (mode === 'close') await cursor.return!()
+      if (mode === 'pull')
+        expect((await cursor.next()).value).toEqual(left(flush(1)))
+      return yield* left(busy)
+    })
+    expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, never>>()
+    expect(result).toEqual(
+      mode === 'pull'
+        ? left(busy)
+        : left(suppressed(busy, [rejected(flush(1))])),
+    )
+  },
+)
