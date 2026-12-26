@@ -70,3 +70,9 @@ export function verify<T extends Outcome<unknown, unknown>>(input: T) {
 export function partition<T extends Outcome<unknown, unknown>>(input: T) {
   return collect([input])
 }
+
+export function searchRows<T extends Outcome<unknown, unknown>>(
+  rows: () => Generator<T, void>,
+) {
+  return firstOf(rows)
+}

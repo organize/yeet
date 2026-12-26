@@ -7,7 +7,11 @@ import {
   type ChecksFailed,
   type Collected,
   type Either,
+  type Outcome,
+  type Left,
   type Rejected,
+  all,
+  suppressed,
   collect,
   firstOf,
   left,
@@ -24,15 +28,17 @@ it('infers both branches across ordinary sources and keeps undefined as a win', 
     left('offline'),
     right(42),
   ] as const
-  type Search = Either<
-    AllFailed<('miss' | 'offline' | Rejected)[]>,
-    number | undefined
-  >
+  type Errors = AllFailed<('miss' | 'offline' | Rejected)[]>
+  type Search = Either<Errors, number | undefined>
   type Parts = Collected<(typeof rows)[number]>
   const set = new Set(rows)
   expectTypeOf(firstOf(rows)).toEqualTypeOf<Search>()
-  expectTypeOf(firstOf(set)).toEqualTypeOf<Search>()
-  expectTypeOf(collect(set.values())).toEqualTypeOf<Parts>()
+  expectTypeOf(firstOf(set)).toEqualTypeOf<
+    Outcome<Errors, number | undefined>
+  >()
+  expectTypeOf(collect(set.values())).toEqualTypeOf<
+    Collected<(typeof rows)[number] | Left<Rejected>>
+  >()
   expectTypeOf(collect(rows)).toEqualTypeOf<Parts>()
   expectTypeOf(firstOf([])).toEqualTypeOf<
     Either<AllFailed<Rejected[]>, never>
@@ -77,6 +83,51 @@ it('accepts a bare iterator without return and preserves its receiver', () => {
     },
   }
   expect(firstOf(source)).toEqual(right(1))
+})
+
+it('reads array positions directly and respects an explicit iterator factory', () => {
+  const rows = [right(7), right(8)]
+  Object.defineProperty(rows, Symbol.iterator, {
+    value: function* () {
+      using _lease = {
+        [Symbol.dispose]() {
+          throw 'close'
+        },
+      }
+      yield right(9)
+    },
+  })
+  expect(firstOf(rows)).toEqual(right(7))
+  expect(collect(rows).values).toEqual([7, 8])
+  expect(all([left('busy'), firstOf(() => rows)])).toEqual(
+    left(suppressed('busy', [rejected('close')])),
+  )
+})
+
+it('preserves defects accessing return and reading the close result', () => {
+  for (const phase of ['return', 'done']) {
+    const source = {
+      [Symbol.iterator]() {
+        return {
+          next() {
+            return { done: false as const, value: right(7) }
+          },
+          get return() {
+            if (phase === 'return') throw phase
+            return () => ({
+              get done(): true {
+                throw phase
+              },
+              value: undefined,
+            })
+          },
+        }
+      },
+    }
+    expect(all([left('busy'), firstOf(source)])).toEqual(
+      left(suppressed('busy', [rejected(phase)])),
+    )
+  }
 })
 
 it('keeps earlier failures across suspended and throwing close', () => {

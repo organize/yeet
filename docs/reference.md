@@ -155,17 +155,25 @@ Pass a synchronous iterable of outcomes or a zero-argument factory for one.
 The consumers read items once. A generator publishes them with `yield` and
 returns void. A lone `Either` is a step. Put it in an array to publish it.
 
-`firstOf` closes the iterator on a win. If its `return()` suspends during
-cleanup, Yeet keeps closing that iterator and ignores cleanup yields.
-A failed release seen before a win escapes as `Rejected`, with additional
-failures in `Suppressed`. On exhaustion, `AllFailed` keeps errors in order
-and forwards release failures. A close that throws fails the search. Both helpers append defects to
-previous errors. A producer defect ends iteration. To capture a throw
-during setup, pass the factory itself.
+Direct arrays are read by index. Other sources, including factories, open
+an iterator. `firstOf` closes it on a win. Both consumers close it if an
+item cannot be read. They repeat `return()` if a finalizer suspends,
+ignoring cleanup yields. A throw during setup or `next()` ends iteration
+as a producer defect. A throw during forced `return()` is a cleanup defect.
+Yeet cannot distinguish a finalizer that throws inside `next()` from
+another producer throw.
+
+On exhaustion, `AllFailed` keeps errors in order and forwards release
+failures. A failed close also produces `AllFailed` and appends the close
+defect. After a successful close, an earlier failed release escapes as
+`Rejected`, with additional failures in `Suppressed`.
 
 `Collected<T>` takes the settled input outcome type, for example
-`Collected<Either<Missing, User>>`. Each failure is the original live
-`Left`, including repeated occurrences. Defects become fresh `Left<Rejected>`
+`Collected<Either<Missing, User>>` for a batch. For iterators the return
+type includes `Left<Rejected>` as an additional possible input to
+`Collected` because a close defect can carry cleanup. Each input failure
+is the original live `Left`, including repeated occurrences. Producer
+defects become fresh `Left<Rejected, never>`
 values. To migrate from `const { errors } = collect(items)`, read
 `const errors = collect(items).failures.map(f => f.error)` for reporting.
 Forward the failures themselves to retain cleanup.

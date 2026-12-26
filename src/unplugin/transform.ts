@@ -21,6 +21,7 @@ const reasons = {
     'This yield position requires the runtime. Check evaluation order before moving it to a separate initializer.',
   check: 'Use check only as a direct yield* check(outcome) step.',
   cleanup: 'A check or fallback candidate may carry release failures.',
+  close: 'Keep iterator shutdown separate from pulling the next item.',
   statement: 'Use a standalone yield outcome statement inside a block.',
   handlers:
     'Use an inline object with distinct, non-reserved literal keys and arrow handlers.',
@@ -947,6 +948,14 @@ function analyzeCandidates(
     Function(path: NodePath<t.Function>) {
       if (path !== fnPath) path.skip()
     },
+    // A native return can run a disposer, a finally block or a nested
+    // IteratorClose. The lowered catch cannot tell it from a producer throw.
+    VariableDeclaration(path) {
+      if (path.node.kind === 'using') {
+        reason = 'close'
+        path.stop()
+      }
+    },
     YieldExpression(path: NodePath<t.YieldExpression>) {
       const argument = path.get('argument')
       if (
@@ -955,6 +964,15 @@ function analyzeCandidates(
         !isDirectYieldExpressionStatement(path)
       )
         reason = 'statement'
+      else if (
+        path.findParent(
+          (parent) =>
+            parent === fnPath ||
+            parent.isTryStatement() ||
+            parent.isForOfStatement(),
+        ) !== fnPath
+      )
+        reason = 'close'
       else if (searchSource && !plainCandidate(argument, searchSource))
         reason = 'cleanup'
       if (reason) path.stop()

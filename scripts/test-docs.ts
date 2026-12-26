@@ -32,7 +32,7 @@ function snippets(file: string, language: 'ts' | 'diff' = 'ts') {
 // must fail even when the example still compiles and runs.
 function checked(code: string, name: string, actual: string) {
   const match =
-    /^\/\/ (?:.*? → |\w+: )?((?:Either|Exit|Promise|OutcomePromise)<.*>)$/m.exec(
+    /^\/\/ (?:.*? → |\w+: )?((?:Either|Outcome|Exit|Promise|OutcomePromise)<.*>)$/m.exec(
       code,
     )
   if (!match) throw new Error(`Missing result type comment for ${name}`)
@@ -478,6 +478,11 @@ ${checked(compose('const policy = firstOf'), 'Fallback', 'typeof policy')}
 assert.deepEqual(policy,findPolicy(id))
 // @ts-expect-error firstOf only accepts yielded candidates
 if (false) firstOf(function*(){return {allowed:true}})
+`,
+  iteratorClose: `
+${compose('const receipt = firstOf(function*')}
+assert.deepEqual(receipt, left({_tag:'AllFailed',errors:[y.rejected('Jam')]}))
+assert.deepEqual(batch, left(y.suppressed('Busy',[y.rejected('Jam')])))
 `,
   partitionRelease: `
 ${compose('const parts = collect([right(7)')}

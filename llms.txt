@@ -296,6 +296,9 @@ for concurrent tuple inputs,
 `firstOf(stores.values().map(read))` stops on the first success or reports AllFailed.
 A win after a failed release reports Rejected (with further failures in Suppressed).
 An exhausted search preserves failed releases on its ordered AllFailed outcome.
+Direct arrays use indexed reads. Iterables and factories can fail during forced
+return(), so firstOf returns Outcome even for ordinary candidates. Both firstOf
+and collect preserve close defects as cleanup. A next() throw is a producer defect.
 `validate` resumes failed domain checks and accumulates errors in ChecksFailed.errors.
 The aggregate forwards cleanup from checked outcomes, once per exit.
 Use `suppressed(error, failures)` only when manually constructing the scoped

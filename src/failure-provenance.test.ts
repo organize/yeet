@@ -537,7 +537,7 @@ it('retains a failed release even when closing the winning iterator throws', asy
     left({ _tag: 'AllFailed', errors: [busy, rejected(cause)] }),
   )
   expect(all([left(flush), failed])).toEqual(
-    left(suppressed(flush, [rejected(busy)])),
+    left(suppressed(flush, [rejected(busy), rejected(cause)])),
   )
 })
 
@@ -698,4 +698,94 @@ it('keeps ordinary partitions free of speculative cleanup', () => {
   expectTypeOf(regroup<Outcome<'Busy', number>>).returns.toEqualTypeOf<
     Outcome<Failure | Suppressed<Failure, Rejected>, [never, ...never[]]>
   >()
+})
+
+it('distinguishes a forced close from an identical pull defect under retry', async () => {
+  for (const phase of ['close', 'pull', 'exhaust'] as const) {
+    let writes = 0
+    const events: string[] = []
+    const result = await retry(
+      { attempts: 2, on: ['Busy'] },
+      async function* () {
+        const receipt = firstOf(function* () {
+          writes++
+          if (phase === 'pull') throw flush
+          using _press = {
+            [Symbol.dispose]() {
+              events.push('close')
+              throw flush
+            },
+          }
+          // On exhaustion, the very same disposer throws inside next().
+          if (phase === 'exhaust') return
+          yield right(7)
+          events.push('resumed')
+        })
+        expect(receipt).toEqual(
+          left({ _tag: 'AllFailed', errors: [rejected(flush)] }),
+        )
+        return yield* all([left(busy), receipt])
+      },
+    )
+    expect(writes, phase).toBe(phase === 'close' ? 1 : 2)
+    expect(events, phase).toEqual(
+      phase === 'pull' ? [] : Array(writes).fill('close'),
+    )
+    expect(result).toEqual(
+      phase === 'close'
+        ? left(suppressed(busy, [rejected(flush)]))
+        : left(busy),
+    )
+  }
+})
+
+it('preserves a close defect after an unreadable item in both consumers', () => {
+  const item = Object.defineProperty(right(1), 'value', {
+    get() {
+      throw 'read'
+    },
+  })
+  function* rows() {
+    using _lease = {
+      [Symbol.dispose]() {
+        throw 'close'
+      },
+    }
+    yield item
+  }
+  const parts = collect(rows)
+  expect(parts.failures).toEqual([
+    left(rejected('read')),
+    left(rejected('close')),
+  ])
+  const expected = left(suppressed(busy, [rejected('close')]))
+  expect(all([left(busy), ...parts.failures])).toEqual(expected)
+  expect(all([left(busy), firstOf(rows)])).toEqual(expected)
+  expect(firstOf([...parts.failures, right(7)])).toEqual(
+    left(rejected('close')),
+  )
+})
+
+it('retains a failed close after a suspended finalizer without taking its yield', () => {
+  const events: string[] = []
+  const result = firstOf(function* () {
+    using _lease = {
+      [Symbol.dispose]() {
+        events.push('dispose')
+        throw flush
+      },
+    }
+    try {
+      yield right(1)
+    } finally {
+      events.push('closing')
+      yield left('ignored')
+      events.push('resumed')
+    }
+  })
+  expect(events).toEqual(['closing', 'dispose'])
+  expect(result).toEqual(left({ _tag: 'AllFailed', errors: [rejected(flush)] }))
+  expect(all([left(busy), result])).toEqual(
+    left(suppressed(busy, [rejected(flush)])),
+  )
 })

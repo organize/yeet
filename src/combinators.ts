@@ -53,6 +53,16 @@ function scan(
   values?: unknown[],
 ): Right<unknown> | undefined {
   try {
+    // Direct arrays are indexed batches, just as in collect. A factory
+    // or other iterable hands us a cursor whose close may itself fail.
+    if (Array.isArray(source)) {
+      for (let index = 0; index < source.length; index++) {
+        const outcome: Outcome<unknown, unknown> = source[index]
+        if (outcome._tag === 'Left') onFailure(outcome)
+        else return right(outcome.value)
+      }
+      return
+    }
     const items = typeof source === 'function' ? source() : source
     const iterator = items[Symbol.iterator]()
     for (;;) {
@@ -73,11 +83,10 @@ function scan(
       } catch (cause) {
         onFailure(toRejectedLeft(cause))
       }
-      // A winner or an unreadable outcome ends iteration. A generator
-      // can suspend while closing. Never treat cleanup yields as items.
-      let closed = iterator.return?.()
-      while (closed?.done === false) closed = iterator.return?.()
-      return winner
+      const cleanup = closeSequence(iterator)
+      if (!cleanup) return winner
+      onFailure(cleanup)
+      return
     }
   } catch (cause) {
     onFailure(toRejectedLeft(cause))
@@ -85,17 +94,43 @@ function scan(
   }
 }
 
-type SearchResult<T, E = AllFailed<(InferE<T> | Rejected)[]>> = [
-  PossibleCleanup<T>,
-] extends [never]
-  ? Either<E, InferA<T>>
+// A winner or unreadable item ends iteration. Repeated return calls
+// unwind suspended finalizers without interpreting their yields as items.
+// Only this boundary can distinguish a failed close from a failed pull.
+function closeSequence(
+  iterator: Iterator<unknown>,
+): Left<Rejected> | undefined {
+  try {
+    let closed = iterator.return?.()
+    while (closed?.done === false) closed = iterator.return?.()
+    return
+  } catch (cause) {
+    const failure: Left<Rejected> = toRejectedLeft(cause)
+    recordReleaseOutcome(failure, [failure.error])
+    return failure
+  }
+}
+
+type SearchResult<
+  T,
+  Indexed extends boolean,
+  E = AllFailed<(InferE<T> | Rejected)[]>,
+> = [PossibleCleanup<T>] extends [never]
+  ? Indexed extends true
+    ? Either<E, InferA<T>>
+    : Outcome<E, InferA<T>>
   : Outcome<E | Rejected | Suppressed<Rejected, Rejected>, InferA<T>>
 
+/** Search an array by index, stopping at the first Right. */
+export function firstOf<Eff extends Outcome<any, any>>(
+  source: readonly Eff[],
+): SearchResult<Eff, true>
 /**
  * Pull synchronous outcomes until the first Right. Exhaustion produces
  * AllFailed with errors in encounter order. An empty source has no errors.
  * A win ends the search, but earlier failed releases still escape as
  * Rejected failures. Exhaustion keeps their provenance on AllFailed.
+ * A throwing return() fails the search and travels with AllFailed as cleanup.
  * Use a lazy iterator when later lookups should only run on a miss.
  *
  * @param source - Iterable of outcomes or generator factory.
@@ -110,7 +145,7 @@ type SearchResult<T, E = AllFailed<(InferE<T> | Rejected)[]>> = [
  */
 export function firstOf<Eff extends Outcome<any, any>>(
   source: Outcomes<Eff>,
-): SearchResult<Eff>
+): SearchResult<Eff, false>
 export function firstOf(
   source: Outcomes<Outcome<unknown, unknown>>,
 ): Outcome<unknown, unknown> {
@@ -139,6 +174,10 @@ export type Collected<T extends Outcome<unknown, unknown>> = {
   values: InferA<T>[]
 }
 
+/** Partition an array of settled outcomes by index, without opening a cursor. */
+export function collect<Eff extends Outcome<any, any>>(
+  source: readonly Eff[],
+): Collected<Eff>
 /**
  * Partition synchronous outcomes in one pass, retaining order in each list.
  * A producer defect ends the sequence and leaves earlier results intact.
@@ -152,8 +191,8 @@ export type Collected<T extends Outcome<unknown, unknown>> = {
  * ```
  */
 export function collect<Eff extends Outcome<any, any>>(
-  source: readonly Eff[] | Outcomes<Eff>,
-): Collected<Eff>
+  source: Outcomes<Eff>,
+): Collected<Eff | Left<Rejected>>
 /**
  * Partition a batch into `values` and `failures` in input order. Pending inputs
  * are observed concurrently. Throws and rejections produce `Left<Rejected>`.

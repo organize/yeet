@@ -2192,8 +2192,8 @@ either(function* () { return 1 })`
       export function run(items) {
         const events = []
         const result = collect(function* () {
-          for (const item of items) {
-            yield parseItem(item)
+          for (let i = 0; i < items.length; i++) {
+            yield parseItem(items[i])
           }
 
           return events.push('return evaluated')
@@ -2223,7 +2223,8 @@ either(function* () { return 1 })`
       export function run() {
         const attempts = [left('cache'), left('db'), right('api')]
         const collected = collect(function* () {
-          for (const attempt of attempts) {
+          for (let i = 0; i < attempts.length; i++) {
+            const attempt = attempts[i]
             yield attempt
           }
         })
@@ -2250,9 +2251,31 @@ either(function* () { return 1 })`
     })
   })
 
+  it('keeps both consumers on the runtime when the iterator can fail on forced close', () => {
+    for (const consumer of ['collect', 'firstOf']) {
+      for (const body of [
+        'using x = lease(); yield right(1)',
+        'try { yield right(1) } finally { throw 42 }',
+        'for (const item of source) { yield right(item) }',
+      ]) {
+        const reasons: string[] = []
+        const source = `import { ${consumer}, right } from 'yeet'
+          ${consumer}(function* () { ${body} })`
+        expect(
+          transformYeet(source, 'close.js', {
+            onBailout(event) {
+              reasons.push(event.reason)
+            },
+          }),
+        ).toBeNull()
+        expect(reasons).toEqual(['close'])
+      }
+    }
+  })
+
   it('preserves empty searches, return effects, prior failures and finalizers', async () => {
     const source = `
-      import {firstOf, left, right} from ${JSON.stringify(YEET_SOURCE)}
+      import {firstOf, all, either, left, right} from ${JSON.stringify(YEET_SOURCE)}
       export function run(steps, broken) {
         const events = []
         const result = firstOf(function* () {
@@ -2268,12 +2291,14 @@ either(function* () { return 1 })`
             if (broken) throw 'release'
           }
         })
-        return {result, events}
+        const primary = either(function* () { return yield* left('busy') })
+        return {result, events, batch: all([primary, result])}
       }`
     const transformed = transformYeet(source, 'first.js', {
       moduleNames: [YEET_SOURCE],
     })
     expect(transformed?.optimized).toBe(1)
+    expect(transformed?.code).toContain('firstOf(function*')
     const runtime = await importCode(source)
     const lowered = await importCode(transformed!.code)
     await checkProperty(
@@ -2326,12 +2351,8 @@ either(function* () { return 1 })`
           events.push('attempt:cache')
           yield left('cache:failed')
 
-          try {
-            events.push('attempt:db')
-            yield dbWorks ? right('db') : left('db:failed')
-          } finally {
-            events.push('finally')
-          }
+          events.push('attempt:db')
+          yield dbWorks ? right('db') : left('db:failed')
 
           return events.push('return evaluated')
         })
@@ -2344,7 +2365,7 @@ either(function* () { return 1 })`
     expect(simplify(success.optimized)).toEqual(simplify(success.runtime))
     expect(simplify(success.optimized)).toEqual({
       result: { _tag: 'Right', value: 'db' },
-      events: ['attempt:cache', 'attempt:db', 'finally'],
+      events: ['attempt:cache', 'attempt:db'],
     })
 
     const failed = await runBoth(body, [false])
@@ -2354,7 +2375,7 @@ either(function* () { return 1 })`
         _tag: 'Left',
         error: { _tag: 'AllFailed', errors: ['cache:failed', 'db:failed'] },
       },
-      events: ['attempt:cache', 'attempt:db', 'finally', 'return evaluated'],
+      events: ['attempt:cache', 'attempt:db', 'return evaluated'],
     })
   })
 })

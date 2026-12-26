@@ -510,11 +510,11 @@ const errors = failures.map((failure) => failure.error)
 archive costs money, so start with the cache.
 
 ```ts
-import { firstOf, type AllFailed } from '@big-time/yeet'
+import { firstOf, type AllFailed, type Outcome } from '@big-time/yeet'
 
 const stores = [readCache, readLocalArchive]
 const policy = firstOf(stores.values().map((read) => read(id)))
-// policy: Either<AllFailed<('Miss' | 'Corrupt' | 'Offline' | Rejected)[]>, Policy>
+// policy: Outcome<AllFailed<('Miss' | 'Corrupt' | 'Offline' | Rejected)[]>, Policy>
 ```
 
 The `.values()` matters. An iterator's `.map()` calls each lookup on demand.
@@ -551,6 +551,38 @@ An exhausted search keeps release information on the live `AllFailed`
 outcome so an enclosing `all` can preserve it under retry.
 Use [`recover`](#recover-selected-tags) on the original outcome to handle
 a tagged domain failure explicitly.
+
+### What if closing the iterator fails?
+
+A cache hit stops the search. If the cache throws while closing, the hit
+cannot be delivered. The search reports the defect in `AllFailed.errors`
+and keeps it as cleanup when another failure takes precedence.
+
+```ts
+import { all, firstOf, left, right } from '@big-time/yeet'
+
+const receipt = firstOf(function* () {
+  using press = {
+    [Symbol.dispose]() {
+      throw 'Jam'
+    },
+  }
+  yield right(7)
+})
+// Left(AllFailed([Rejected('Jam')]))
+
+const batch = all([left('Busy'), receipt])
+// Left(Suppressed('Busy', [Rejected('Jam')]))
+```
+
+Throwing `'Jam'` while pulling the next item produces the same error list.
+Only the failure from `return()` accompanies `Busy` as cleanup. This
+distinction prevents a retry on `Busy` after the press failed to close.
+
+For ordinary inputs, `firstOf([left('Miss'), right(7)])` infers an `Either`.
+An iterator or factory infers an `Outcome` with the same error payload
+because closing the iterator can fail. Direct arrays are read by index.
+Pass an iterator explicitly to use a custom iteration order.
 
 [`signal.forkFirst`](concurrency.md) starts competing lookups concurrently.
 

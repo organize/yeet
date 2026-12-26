@@ -235,8 +235,8 @@ const BENCH_SOURCE = `
   export function collect10(index) {
     const items = bit(index) === 0 ? MIXED_10_A : MIXED_10_B
     return collect(function* () {
-      for (const item of items) {
-        yield item
+      for (let i = 0; i < items.length; i++) {
+        yield items[i]
       }
     })
   }
@@ -244,8 +244,8 @@ const BENCH_SOURCE = `
   export function collect100(index) {
     const items = bit(index) === 0 ? MIXED_100_A : MIXED_100_B
     return collect(function* () {
-      for (const item of items) {
-        yield item
+      for (let i = 0; i < items.length; i++) {
+        yield items[i]
       }
     })
   }

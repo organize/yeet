@@ -133,6 +133,11 @@ The following patterns qualify for lowering, with async cases requiring the opt-
   statically plain failure payload, including conditional choices between them.
   Forwarded outcomes stay on the runtime so a failed release survives fallback.
 
+For `firstOf` and `collect`, a `using` declaration or a yield inside
+`try` or `for...of` keeps the generator on the runtime. A forced return
+can run a disposer, a finalizer or a nested iterator close. Yeet needs
+to know whether a defect occurred while pulling or closing.
+
 Ordinary [iterable sources](composition.md#ordered-fallback-with-firstof)
 need no generator transformation. Passing one to `firstOf` or `collect`
 does not count as a missed optimization.
@@ -191,6 +196,7 @@ and show `message` to the developer. Import `YeetBailout` from
 | `delegation`, `operand`, `position` | How and where the step is delegated                               |
 | `check`, `statement`                | Validation checks or standalone yields in `firstOf` and `collect` |
 | `cleanup`                           | A `validate` or `firstOf` input may carry release failures        |
+| `close`                             | Iterator shutdown needs a separate failure boundary               |
 | `handlers`                          | Recovery map keys and handler expressions                         |
 
 Unrelated functions, shadowed imports and runtime-only APIs such as `scoped`

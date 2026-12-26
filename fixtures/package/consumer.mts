@@ -684,6 +684,16 @@ export type SearchContracts = [
 ]
 const retained = all([wireFailure, exhausted])
 assert(isLeft(retained) && retained.error._tag === 'Suppressed')
+const closedSearch = library.searchRows(function* () {
+  using _press = {
+    [Symbol.dispose]() {
+      throw 'close'
+    },
+  }
+  yield right(7)
+})
+const closedBatch = all([wireFailure, closedSearch])
+assert(isLeft(closedBatch) && closedBatch.error._tag === 'Suppressed')
 const choices = firstOf(new Set([left('unavailable')]))
 const outcomes: Iterable<Either<'Missing', number>> = [
   left('Missing'),
@@ -693,6 +703,15 @@ const found = firstOf(outcomes)
 const partition = collect(outcomes)
 const lazy = firstOf([0, 42].values().map((n) => (n ? right(n) : left('miss'))))
 export type SequenceInference = [
+  Check<
+    Same<
+      typeof found,
+      Outcome<
+        import('@big-time/yeet').AllFailed<('Missing' | Rejected)[]>,
+        number
+      >
+    >
+  >,
   Check<Same<InferA<typeof found>, number>>,
   Check<
     Same<
@@ -703,7 +722,9 @@ export type SequenceInference = [
   Check<
     Same<
       typeof partition,
-      import('@big-time/yeet').Collected<Either<'Missing', number>>
+      import('@big-time/yeet').Collected<
+        Either<'Missing', number> | Left<Rejected>
+      >
     >
   >,
   Check<Same<InferA<typeof lazy>, number>>,

@@ -52,7 +52,7 @@ it('infers only candidates, including conditional exhaustion and a real undefine
     })
   }
   expectTypeOf(search([])).toEqualTypeOf<
-    Either<import('./index.ts').AllFailed<('Miss' | Rejected)[]>, number>
+    Outcome<import('./index.ts').AllFailed<('Miss' | Rejected)[]>, number>
   >()
   expect(search([])).toEqual(left({ _tag: 'AllFailed', errors: [] }))
   expect(search([left('Miss')])).toEqual(
@@ -63,7 +63,7 @@ it('infers only candidates, including conditional exhaustion and a real undefine
     yield right(undefined)
   })
   expectTypeOf(found).toEqualTypeOf<
-    Either<import('./index.ts').AllFailed<Rejected[]>, undefined>
+    Outcome<import('./index.ts').AllFailed<Rejected[]>, undefined>
   >()
   expect(found).toEqual(right(undefined))
 })
