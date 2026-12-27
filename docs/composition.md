@@ -62,7 +62,7 @@ const label = await either(async function* () {
 })
 ```
 
-An `OutcomePromise<T>` carries an asynchronous `Either` or `Exit`. It is a native `Promise<T>` with a shared async iterator
+An `DelegablePromise<T>` carries an asynchronous `Either` or `Exit`. It is a native `Promise<T>` with a shared async iterator
 method. `Promise.resolve(account)` retains identity, and each delegation
 gets its own cursor. Reusing the operation never restarts it.
 
@@ -74,7 +74,7 @@ This works for async `either`, `capture`, `recover`, `all`, `parse`, `scoped`, `
 
 The handles returned by [forks](concurrency.md#scoped-forks), fork groups and
 `broadcast` support `yield* job`. Call `job.join()` to claim the exit as a
-native `OutcomePromise`. Awaiting the handle itself leaves it unread.
+native `DelegablePromise`. Awaiting the handle itself leaves it unread.
 
 A delegated operation returns its success value when iteration finishes.
 A stream emits each item before finishing. Passing an operation to a stream
@@ -166,10 +166,10 @@ function lookup(
     return yield* recover(primary, { Missing: ({ id }) => replica(id) })
   })
 }
-// OutcomePromise<Either<Offline | Rejected, string>>
+// DelegablePromise<Either<Offline | Rejected, string>>
 ```
 
-A pending input always gives an `OutcomePromise`. With a settled input
+A pending input always gives an `DelegablePromise`. With a settled input
 only a selected handler that returns a promise makes recovery asynchronous.
 A thrown handler or a rejected promise becomes `Left<Rejected>`. Pass the
 same signal to both reads when the caller owns their cancellation.
@@ -256,7 +256,7 @@ function fare(input: unknown) {
     return ticket.cents
   })
 }
-// fare(input) → OutcomePromise<Either<InvalidInput | Rejected, number>>
+// fare(input) → DelegablePromise<Either<InvalidInput | Rejected, number>>
 ```
 
 A schema can itself produce an outcome. Parsing a valid error envelope
@@ -375,7 +375,7 @@ function lookup(id: string, fetchUser: (id: string) => Promise<User>) {
     )
   })
 }
-// OutcomePromise<Either<{ readonly _tag: 'UserUnavailable'; readonly id: string;
+// DelegablePromise<Either<{ readonly _tag: 'UserUnavailable'; readonly id: string;
 //                  readonly cause: unknown } | Rejected, User>>
 ```
 

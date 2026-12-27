@@ -14,7 +14,7 @@ import type { Delegation } from './iteration.ts'
  * const doubled = await either(async function* () { return (yield* pending) * 2 })
  * ```
  */
-export type OutcomePromise<T extends Either<unknown, unknown>> = Promise<T> &
+export type DelegablePromise<T extends Either<unknown, unknown>> = Promise<T> &
   Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
 
@@ -110,9 +110,9 @@ function assimilate(value: object, then: Function): Promise<unknown> {
 
 export function delegable<T extends Either<unknown, unknown>>(
   owned: Promise<T>,
-): OutcomePromise<T> {
+): DelegablePromise<T> {
   Object.setPrototypeOf(owned, prototype)
-  return owned as OutcomePromise<T>
+  return owned as DelegablePromise<T>
 }
 
 // Keep the optimizer hook on the exported function. A standalone top-level

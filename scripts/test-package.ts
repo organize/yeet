@@ -99,7 +99,7 @@ function checkNames(cwd: string) {
     'build(): Generator<Left<never> | ResourceStep<',
     'race: Exit<never,',
     'edition: Exit<never, 1, unknown, unknown,',
-    'publish: () => OutcomePromise<Exit<never, 1,',
+    'publish: () => DelegablePromise<Exit<never, 1,',
     'open: () => OwnedStep<',
     'monitor: () => OwnedStep<ExitError<',
     'TaskHandle<Exit<never, 1,',

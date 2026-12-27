@@ -12,7 +12,7 @@ import {
   isLeft,
   isRight,
   isSerializedEither,
-  outcomeTag,
+  eitherTag,
 } from './either.ts'
 import {
   acquire,
@@ -94,7 +94,7 @@ it('contains unreadable branch tags, payloads, labels and schema inputs', async 
   expect(isLeft(broken)).toBe(false)
   expect(isRight(broken)).toBe(false)
   expect(isSerializedEither(broken)).toBe(false)
-  expect(outcomeTag(left(unreadable({ _tag: 'Bad' }, '_tag', cause)))).toBe(
+  expect(eitherTag(left(unreadable({ _tag: 'Bad' }, '_tag', cause)))).toBe(
     'Left',
   )
   expect(fromJSON(unreadable(right(1).toJSON(), 'value', cause))).toEqual(
@@ -104,7 +104,7 @@ it('contains unreadable branch tags, payloads, labels and schema inputs', async 
   const proxy = Proxy.revocable({}, {})
   proxy.revoke()
   expect(isSerializedEither(proxy.proxy)).toBe(false)
-  expect(outcomeTag(left(proxy.proxy))).toBe('Left')
+  expect(eitherTag(left(proxy.proxy))).toBe('Left')
   expect(await bytes(proxy.proxy as Response)).toEqual(
     left({ _tag: 'StreamReadError', cause: expect.any(TypeError) }),
   )

@@ -12,13 +12,13 @@ import {
   type CleanupFailed,
   type Rejected,
 } from './async.ts'
-import { type Either, Left, Right, left, right } from './either.ts'
-import { runAsync, runSync } from './generator.ts'
 import {
   delegable,
   withObserver,
-  type OutcomePromise,
-} from './outcome-promise.ts'
+  type DelegablePromise,
+} from './delegable-promise.ts'
+import { type Either, Left, Right, left, right } from './either.ts'
+import { runAsync, runSync } from './generator.ts'
 import { isCancellation, withSuppressed } from './scope-cleanup.ts'
 import { drainSource, StreamCloseFailure } from './stream-close.ts'
 
@@ -261,7 +261,7 @@ const CONTINUE_ON_MAPPED_LEFT: MapLinesBehavior = {
 function bytes(
   source: ByteSource,
   options?: ByteOptions,
-): OutcomePromise<Either<Aborted | StreamError, Uint8Array>> {
+): DelegablePromise<Either<Aborted | StreamError, Uint8Array>> {
   return delegable(readBytes(source, options))
 }
 
@@ -347,7 +347,7 @@ async function readBytes(
 function text(
   source: ByteSource,
   options?: TextOptions,
-): OutcomePromise<Either<Aborted | StreamError, string>> {
+): DelegablePromise<Either<Aborted | StreamError, string>> {
   return delegable(readText(source, options))
 }
 
@@ -379,7 +379,7 @@ async function readText(
 function json(
   source: ByteSource,
   options?: JsonOptions,
-): OutcomePromise<Either<Aborted | StreamError, unknown>> {
+): DelegablePromise<Either<Aborted | StreamError, unknown>> {
   return delegable(readJson(source, options))
 }
 
@@ -534,7 +534,7 @@ async function* chunksGenerator(
 function consume<T = never, E = never, E2 = never>(
   source: AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
-): OutcomePromise<Either<DrainError<E | E2>, void>>
+): DelegablePromise<Either<DrainError<E | E2>, void>>
 /**
  * Process raw items sequentially without buffering the stream. A returned
  * or delegated Left stops consumption. Callback throws and rejections
@@ -552,7 +552,7 @@ function consume<T = never, E = never, E2 = never>(
 function consume<T, E = never>(
   source: StreamSource<T>,
   options: ConsumeOptions<T, E>,
-): OutcomePromise<Either<DrainError<E>, void>>
+): DelegablePromise<Either<DrainError<E>, void>>
 /**
  * Drain a source that can produce raw items or outcomes. Each callback
  * and its generator cleanup finish before the next pull.
@@ -571,11 +571,11 @@ function consume<T, E = never>(
 function consume<T, E, E2 = never>(
   source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
-): OutcomePromise<Either<DrainError<E | E2>, void>>
+): DelegablePromise<Either<DrainError<E | E2>, void>>
 function consume<T, E, E2 = never>(
   source: StreamSource<T> | AsyncSequence<Either<E, T>>,
   options: ConsumeOptions<T, E2>,
-): OutcomePromise<Either<DrainError<E | E2>, void>> {
+): DelegablePromise<Either<DrainError<E | E2>, void>> {
   return delegable(readConsume(source, options))
 }
 
@@ -674,7 +674,7 @@ async function readConsume<T, E, E2 = never>(
 function collectText<E = never>(
   source: StreamSource<string> | AsyncSequence<Either<E, string>>,
   options?: CollectTextOptions,
-): OutcomePromise<Either<DrainError<E>, string>> {
+): DelegablePromise<Either<DrainError<E>, string>> {
   return delegable(readCollectText(source, options))
 }
 

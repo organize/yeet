@@ -11,20 +11,20 @@ import type { Resource } from './resource.ts'
 import type { Selected, SelectSource } from './select.ts'
 
 import {
+  delegable,
+  pendingValue,
+  type DelegablePromise,
+} from './delegable-promise.ts'
+import {
   type Either,
   type InferE,
   type InferA,
   type Left,
   type Right,
-  isOutcome,
+  isEither,
   left,
   right,
 } from './either.ts'
-import {
-  delegable,
-  pendingValue,
-  type OutcomePromise,
-} from './outcome-promise.ts'
 
 /**
  * A thrown value or rejected promise captured by yeet.
@@ -310,7 +310,7 @@ type CapturedWork<T, E> = [Extract<T, PromiseLike<unknown>>] extends [never]
   : // A promise-returning function can throw before producing its promise.
     | Left<E | Rejected>
     | (T extends PromiseLike<unknown>
-        ? OutcomePromise<Captured<Awaited<T>, E>>
+        ? DelegablePromise<Captured<Awaited<T>, E>>
         : Captured<T, E>)
 
 type Capture = {
@@ -356,7 +356,7 @@ type Capture = {
   <T, const E = never>(
     promise: PromiseLike<T>,
     onReject?: (cause: unknown) => E,
-  ): OutcomePromise<Captured<Awaited<T>, E>>
+  ): DelegablePromise<Captured<Awaited<T>, E>>
 }
 
 /**
@@ -376,7 +376,7 @@ export const capture: Capture = ((
   let value: unknown
   try {
     value = typeof input === 'function' ? (input as () => unknown)() : input
-    if (isOutcome(value)) return value
+    if (isEither(value)) return value
 
     const pending = pendingValue(value)
     if (pending) {
@@ -400,7 +400,7 @@ function rejectionHandler(map: (cause: unknown) => unknown) {
 }
 
 function finishCaptured(value: unknown): Either<unknown, unknown> {
-  return isOutcome(value) ? value : right(value)
+  return isEither(value) ? value : right(value)
 }
 
 type TaskBody<E, A, Release, Guard> =
@@ -462,7 +462,7 @@ export type Forked<T extends Either<unknown, unknown>> = Delegation &
      * })
      * ```
      */
-    join(): OutcomePromise<T>
+    join(): DelegablePromise<T>
   }
 
 /**
@@ -483,7 +483,7 @@ export type TaskHandle<T extends Either<unknown, unknown>> = {
    * })
    * ```
    */
-  readonly join: () => OutcomePromise<T>
+  readonly join: () => DelegablePromise<T>
 }
 
 /** Limits for a single {@link ScopeSignal.forkEach} iterator. */

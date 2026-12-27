@@ -106,7 +106,7 @@ function reimburse(input: unknown) {
     return yield* attempt(() => bank.pay(account, claim.cents))
   })
 }
-// reimburse(input) → OutcomePromise<Either<InvalidInput | AccountNotFound | Rejected, string>>
+// reimburse(input) → DelegablePromise<Either<InvalidInput | AccountNotFound | Rejected, string>>
 ```
 
 A `Right` gives `yield*` its value. A `Left` ends the flow and carries its
@@ -240,7 +240,7 @@ async function* postClaims(
   }
   return posted
 }
-// postBatch(…) → OutcomePromise<Exit<ReviewRequired | Rejected, number>>
+// postBatch(…) → DelegablePromise<Exit<ReviewRequired | Rejected, number>>
 ```
 
 The scope running `yield* acquire(…)` owns the connection. Here that's

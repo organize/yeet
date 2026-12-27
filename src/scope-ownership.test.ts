@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest'
 
-import { isLeft, outcomeTag } from './either.ts'
+import { isLeft, eitherTag } from './either.ts'
 // oxlint-disable typescript/no-unnecessary-condition
 import { acquire, type Either, scoped, left } from './index.ts'
 
@@ -28,13 +28,13 @@ const workerCount = 4
 it('detects an early release with a poisoned connection control', async () => {
   const healthy = await runOwnershipScenario(false)
   const poisoned = await runOwnershipScenario(true)
-  expect(outcomeTag(healthy.result)).toBe('LiveDemoDetected')
+  expect(eitherTag(healthy.result)).toBe('LiveDemoDetected')
   expect(healthy.events.filter((e) => e.startsWith('teardown'))).toHaveLength(
     workerCount,
   )
   expect(healthy.events.at(-1)).toBe('release connection')
   expect(healthy.defects).toEqual([])
-  expect(outcomeTag(poisoned.result)).toBe('Suppressed')
+  expect(eitherTag(poisoned.result)).toBe('Suppressed')
   expect(poisoned.defects.map((d) => d.worker)).toEqual([1, 2, 3])
 })
 

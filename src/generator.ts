@@ -1,10 +1,10 @@
 import type { Owned, ScopedStep } from './iteration.ts'
 
 import { type Rejected, rejected, suppressed, toRejectedLeft } from './async.ts'
-import { type Either, isOutcome, Left, right } from './either.ts'
+import { type Either, isEither, Left, right } from './either.ts'
 
 export function finishEither(ret: unknown): Either<any, any> {
-  return isOutcome(ret) ? ret : right(ret)
+  return isEither(ret) ? ret : right(ret)
 }
 
 // Stream callbacks discard successful values and classify their own

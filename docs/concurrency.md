@@ -230,7 +230,7 @@ handle. Pass `job.join()` to `recover`, `all` or a promise consumer
 when you want the exit.
 
 Calling `join()` claims the result immediately. Repeated calls return the
-same native outcome promise. Delegation claims it on the first iterator
+same native promise. Delegation claims it on the first iterator
 pull. Closing an unpulled iterator leaves the result unread.
 Discarding a claimed exit can still hide a failed release.
 

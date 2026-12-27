@@ -13,9 +13,9 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer } from './clock.ts'
+import { pendingValue } from './delegable-promise.ts'
 import { type Either, Left, left, right } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
-import { pendingValue } from './outcome-promise.ts'
 import { Spawn } from './request.ts'
 import { stopped, stoppedResult, type Pending } from './resource.ts'
 import {

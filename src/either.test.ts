@@ -6,7 +6,7 @@ import {
   right,
   isLeft,
   isRight,
-  outcomeTag,
+  eitherTag,
   fromJSON,
   isSerializedEither,
 } from './either.ts'
@@ -175,19 +175,19 @@ class TaggedTransportError extends Error {
   }
 }
 
-describe('outcomeTag', () => {
+describe('eitherTag', () => {
   it('labels success without inspecting the payload', () => {
-    expect(outcomeTag(right({ _tag: 'Inner' }))).toBe('Right')
+    expect(eitherTag(right({ _tag: 'Inner' }))).toBe('Right')
   })
 
   it('labels a Left by its immediate error tag or string representation', () => {
     expect(
-      outcomeTag(left({ _tag: 'Suppressed', error: { _tag: 'Domain' } })),
+      eitherTag(left({ _tag: 'Suppressed', error: { _tag: 'Domain' } })),
     ).toBe('Suppressed')
-    expect(outcomeTag(left({ _tag: 404 }))).toBe('404')
-    expect(outcomeTag(left('SoldOut'))).toBe('SoldOut')
-    expect(outcomeTag(left(null))).toBe('null')
-    expect(outcomeTag(left(new TypeError('bad input')))).toBe(
+    expect(eitherTag(left({ _tag: 404 }))).toBe('404')
+    expect(eitherTag(left('SoldOut'))).toBe('SoldOut')
+    expect(eitherTag(left(null))).toBe('null')
+    expect(eitherTag(left(new TypeError('bad input')))).toBe(
       'TypeError: bad input',
     )
   })

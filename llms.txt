@@ -7,11 +7,11 @@ TypeScript ESM library for Node 26+ and Bun 1.5.0+. Use
 `@big-time/yeet` for sequential and scoped generators. The `either` callback
 takes no arguments. A `scoped` callback receives its owner's signal.
 Import constructors for instanceof, isLeft, isRight, fromJSON,
-isSerializedEither and outcomeTag from `/result`, Standard Schema
+isSerializedEither and eitherTag from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
-package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
+package name. Switch on `result._tag` for narrowing. Use `eitherTag` for logs.
 
-Use `Either<E, A>` for all results. `isOutcome` recognizes live branches.
+Use `Either<E, A>` for all results. `isEither` recognizes live branches.
 A failed release after success gives `CleanupFailed { failures: [{ cause }] }`.
 After failure it gives `Suppressed { error, suppressed: [{ cause }] }`.
 Both lists are nonempty. Retry and recovery skip both outer tags, including

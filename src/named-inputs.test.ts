@@ -8,7 +8,7 @@ import {
   right,
   scoped,
   type Either,
-  type OutcomePromise,
+  type DelegablePromise,
   type Exit,
   type Rejected,
   type ScopeSignal,
@@ -29,7 +29,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
     last: Promise.resolve(right(false)),
   })
   expectTypeOf(batch).toEqualTypeOf<
-    OutcomePromise<
+    DelegablePromise<
       Either<Rejected | 'Missing', { first: number; second: 'ok'; last: false }>
     >
   >()
@@ -48,7 +48,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
       },
     })
     expectTypeOf(tasks.join()).toEqualTypeOf<
-      OutcomePromise<Exit<'Missing', { id: number; [token]: 'value' }>>
+      DelegablePromise<Exit<'Missing', { id: number; [token]: 'value' }>>
     >()
     return yield* tasks
   })

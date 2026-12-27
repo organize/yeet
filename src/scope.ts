@@ -17,13 +17,13 @@ import {
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
-import { type Either, Left, left } from './either.ts'
 import {
   Cursor,
   delegable,
   withObserver,
-  type OutcomePromise,
-} from './outcome-promise.ts'
+  type DelegablePromise,
+} from './delegable-promise.ts'
+import { type Either, Left, left } from './either.ts'
 import {
   NO_CLEANUP_FAILURES,
   childCleanup,
@@ -676,7 +676,7 @@ export class Scope {
  */
 function scoped<Eff extends ScopedStep, const Ret>(
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
-): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
+): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>>
 /**
  * Link a scope to external cancellation. Aborting the parent requests
  * shutdown. Work that ignores cancellation can delay the exit.
@@ -699,7 +699,7 @@ function scoped<Eff extends ScopedStep, const Ret>(
 function scoped<Eff extends ScopedStep, const Ret>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
-): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
+): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>>
 function scoped<Eff extends ScopedStep, const Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,

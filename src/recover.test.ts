@@ -122,7 +122,7 @@ it('delegates pending recovery and infers handler failures without re-dispatch',
     })
   }
   expectTypeOf(load).returns.toEqualTypeOf<
-    import('./index.ts').OutcomePromise<
+    import('./index.ts').DelegablePromise<
       Either<
         Denied | null | Rejected | { readonly _tag: 'Offline' },
         string | number

@@ -8,7 +8,7 @@ import {
   left,
   right,
   type Left,
-  type OutcomePromise,
+  type DelegablePromise,
   type Exit,
   type Timeout,
   type Right,
@@ -100,7 +100,7 @@ it('explores the product of concurrent choices in request order', async () => {
         left({ _tag: 'Missing' }),
       )
       expectTypeOf(a).toEqualTypeOf<
-        OutcomePromise<
+        DelegablePromise<
           | Right<1>
           | Left<{ readonly _tag: 'Busy' }>
           | Left<{ readonly _tag: 'Missing' }>

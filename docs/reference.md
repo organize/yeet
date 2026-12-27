@@ -11,14 +11,14 @@ Import from `@big-time/yeet` unless a section names a subpath.
 
 ## Read an inferred type
 
-| Type                | Meaning                                                                    |
-| ------------------- | -------------------------------------------------------------------------- |
-| `OutcomePromise<T>` | [Await or delegate an async outcome](composition.md#delegate-or-inspect)   |
-| `Either<E, A>`      | An ordinary refusal or success                                             |
-| `Exit<E, A>`        | `Either<ExitError<E>, A>` for scoped work                                  |
-| `ExitError<E>`      | Domain errors plus `Aborted`, `Rejected`, `CleanupFailed` and `Suppressed` |
-| `InferE<Result>`    | All failures a caller can observe                                          |
-| `InferA<Result>`    | The success payload                                                        |
+| Type                  | Meaning                                                                    |
+| --------------------- | -------------------------------------------------------------------------- |
+| `DelegablePromise<T>` | [Await or delegate an async outcome](composition.md#delegate-or-inspect)   |
+| `Either<E, A>`        | An ordinary refusal or success                                             |
+| `Exit<E, A>`          | `Either<ExitError<E>, A>` for scoped work                                  |
+| `ExitError<E>`        | Domain errors plus `Aborted`, `Rejected`, `CleanupFailed` and `Suppressed` |
+| `InferE<Result>`      | All failures a caller can observe                                          |
+| `InferA<Result>`      | The success payload                                                        |
 
 For a sync or async function `load`, use `InferA<ReturnType<typeof load>>`
 and `InferE<ReturnType<typeof load>>`. For scoped work the latter includes
@@ -60,19 +60,19 @@ need to verify the envelope and payloads.
 Use `result._tag === 'Left'` to narrow a known result. TypeScript also
 narrows arrays in `results.filter(item => item._tag === 'Right')`.
 The root exports `Left` and `Right` as types. Import the constructors for
-`instanceof`, the two branch predicates and `outcomeTag` from
+`instanceof`, the two branch predicates and `eitherTag` from
 `@big-time/yeet/result`. [Migration notes and rationale](surface.md).
 
-| API                  | Description                                           |
-| -------------------- | ----------------------------------------------------- |
-| `left(error)`        | Create a fresh `Left<E>`                              |
-| `right(value)`       | Create a `Right<A>`                                   |
-| `isOutcome(value)`   | Narrow an unknown value to `Either<unknown, unknown>` |
-| `isLeft(value)`      | Narrow to `Left`                                      |
-| `isRight(value)`     | Narrow to `Right`                                     |
-| `outcomeTag(result)` | Get a display label for a result                      |
+| API                 | Description                                           |
+| ------------------- | ----------------------------------------------------- |
+| `left(error)`       | Create a fresh `Left<E>`                              |
+| `right(value)`      | Create a `Right<A>`                                   |
+| `isEither(value)`   | Narrow an unknown value to `Either<unknown, unknown>` |
+| `isLeft(value)`     | Narrow to `Left`                                      |
+| `isRight(value)`    | Narrow to `Right`                                     |
+| `eitherTag(result)` | Get a display label for a result                      |
 
-`outcomeTag(right(42))` returns `'Right'`. For a `Left`, it returns
+`eitherTag(right(42))` returns `'Right'`. For a `Left`, it returns
 `String(error._tag)` when the error is a tagged object and `String(error)`
 otherwise. A throwing label getter or string conversion falls back to `'Left'`. For exhaustive handling of tagged errors use
 [`match(result, handlers)`](composition.md#match-every-outcome) from the root
@@ -105,7 +105,7 @@ waits for that payload.
 | `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`                           |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
-The sequential entry also exports `left`, `right`, `isOutcome`, `ensure`,
+The sequential entry also exports `left`, `right`, `isEither`, `ensure`,
 `capture`, `attempt`, `recover`, `match` and their supporting types.
 
 The `either` callback takes no arguments. In a sequential or scoped generator,
@@ -239,7 +239,7 @@ a new read. Use the thunk inside a retry loop.
 
 Import [`parse(schema, input)`](composition.md#parse-with-an-existing-schema)
 and `InvalidInput` from `@big-time/yeet/schema`. The result is a
-`OutcomePromise<Either<InvalidInput | Rejected, Output>>` with the schema's
+`DelegablePromise<Either<InvalidInput | Rejected, Output>>` with the schema's
 inferred output. Delegate that same promise with `yield* parse(schema, input)`
 in an async generator. All schema constructors and their types live on `/schema`.
 Import serialized payload types, `fromJSON` and `isSerializedEither` from `/result`.

@@ -9,9 +9,9 @@ import {
   type ScopeSignal,
   toRejectedLeft,
 } from './async.ts'
-import { isOutcome, type Either, Left, Right, left } from './either.ts'
+import { pendingValue } from './delegable-promise.ts'
+import { isEither, type Either, Left, Right, left } from './either.ts'
 import { blockedStep } from './generator.ts'
-import { pendingValue } from './outcome-promise.ts'
 import { Request, type Result } from './request.ts'
 import {
   Resource,
@@ -179,7 +179,7 @@ export async function driveBuilder(
       step = iterator.next(result.value)
     }
     let value = step.value
-    if (isOutcome(value)) {
+    if (isEither(value)) {
       if (value._tag === 'Left') return { done: false, value }
       value = value.value
     }

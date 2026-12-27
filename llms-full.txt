@@ -7,11 +7,11 @@ TypeScript ESM library for Node 26+ and Bun 1.5.0+. Use
 `@big-time/yeet` for sequential and scoped generators. The `either` callback
 takes no arguments. A `scoped` callback receives its owner's signal.
 Import constructors for instanceof, isLeft, isRight, fromJSON,
-isSerializedEither and outcomeTag from `/result`, Standard Schema
+isSerializedEither and eitherTag from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
-package name. Switch on `result._tag` for narrowing. Use `outcomeTag` for logs.
+package name. Switch on `result._tag` for narrowing. Use `eitherTag` for logs.
 
-Use `Either<E, A>` for all results. `isOutcome` recognizes live branches.
+Use `Either<E, A>` for all results. `isEither` recognizes live branches.
 A failed release after success gives `CleanupFailed { failures: [{ cause }] }`.
 After failure it gives `Suppressed { error, suppressed: [{ cause }] }`.
 Both lists are nonempty. Retry and recovery skip both outer tags, including
@@ -102,8 +102,8 @@ type Either<E, A> = Left<E> | Right<A>
 ```ts
 either(fn: () => Generator<Either<any, any>, Ret>): Either<E | Rejected, A>
 either(fn: () => AsyncGenerator<...>): Promise<Either<E | Rejected, A>>
-scoped(fn: (signal: ScopeSignal) => AsyncGenerator<...> | Forked<...>): OutcomePromise<Exit<E, A>>
-scoped(parent: AbortSignal, fn: (signal: ScopeSignal) => AsyncGenerator<...> | Forked<...>): OutcomePromise<Exit<E, A>>
+scoped(fn: (signal: ScopeSignal) => AsyncGenerator<...> | Forked<...>): DelegablePromise<Exit<E, A>>
+scoped(parent: AbortSignal, fn: (signal: ScopeSignal) => AsyncGenerator<...> | Forked<...>): DelegablePromise<Exit<E, A>>
 ```
 
 Sync:
@@ -625,15 +625,15 @@ An `either` call is lowered only when it is a direct `either(function* () { ... 
 ## API index
 
 ```
-root: left right isOutcome
+root: left right isEither
       attempt capture recover match either scoped acquire spawn resource deadline retry validate firstOf
       collect all ensure siblingSettled forkEachStopped
       aborted rejected cleanupFailed suppressed
-root types: Either CleanupFailed Suppressed Incident Incidents OutcomePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
+root types: Either CleanupFailed Suppressed Incident Incidents DelegablePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
             PrimaryError CleanupCause SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
             SpawnedTask ForkEachOptions ForkEachTask ForkEachCompletion
             ForkEachIterator Selected SelectSource Check ChecksFailed Collected AllInput AllFailed
-/result: Left Right left right isOutcome isLeft isRight outcomeTag fromJSON isSerializedEither
+/result: Left Right left right isEither isLeft isRight eitherTag fromJSON isSerializedEither
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
 /schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema

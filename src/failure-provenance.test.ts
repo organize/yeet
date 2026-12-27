@@ -11,7 +11,7 @@ import {
   deadline,
   either,
   firstOf,
-  isOutcome,
+  isEither,
   left,
   match,
   recover,
@@ -41,7 +41,7 @@ async function* sale() {
 
 it('recognizes both sources of Busy without losing release provenance', async () => {
   function batch(value: unknown) {
-    if (!isOutcome(value)) throw new TypeError('Expected a live outcome')
+    if (!isEither(value)) throw new TypeError('Expected a live outcome')
     expectTypeOf(value).toEqualTypeOf<Either<unknown, unknown>>()
 
     return all([left(flush), value])

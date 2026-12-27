@@ -1,6 +1,6 @@
 import { toRejectedLeft } from './async.ts'
-import { isOutcome, left, right, type Either, type InferE } from './either.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import { delegable, type DelegablePromise } from './delegable-promise.ts'
+import { isEither, left, right, type Either, type InferE } from './either.ts'
 import { mulberry32 } from './random.ts'
 import {
   runSchedule,
@@ -30,7 +30,7 @@ type Saved<P> = Pick<Counterexample<unknown, unknown, P>, 'input' | 'replay'>
 type ReplayOptions<P> = Omit<ScheduleOptions, 'replay'> & {
   readonly replay: Saved<P>
 }
-type Scheduled<T> = OutcomePromise<Either<ScheduleError, Run<T>>>
+type Scheduled<T> = DelegablePromise<Either<ScheduleError, Run<T>>>
 
 /**
  * Run one scenario with controlled decisions. Only operations using the
@@ -423,7 +423,7 @@ async function contrast<E, T, P>(
 }
 
 type Verdict<C> = C | PromiseLike<C>
-type Report<E, T, P = undefined> = OutcomePromise<
+type Report<E, T, P = undefined> = DelegablePromise<
   Either<CheckError<E, T, P>, { readonly runs: number; readonly seed?: number }>
 >
 
@@ -529,7 +529,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
     const replay =
       maxFaults === undefined ? { decisions } : { decisions, maxFaults }
     const verdict = await check(outcome, replay, input)
-    if (!isOutcome(verdict))
+    if (!isEither(verdict))
       return toRejectedLeft(
         new TypeError('Expected the invariant to return an Either'),
       )

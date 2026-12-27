@@ -10,11 +10,12 @@ import {
   cleanupFailed,
   toRejectedLeft,
 } from './async.ts'
+import { delegable, type DelegablePromise } from './delegable-promise.ts'
 import {
   type Either,
   type Left,
   type Right,
-  isOutcome,
+  isEither,
   isLeft,
   type InferA,
   type InferE,
@@ -27,7 +28,6 @@ import {
   type NamedInputs,
   type NamedMember,
 } from './named-inputs.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
 import {
   type RetainedCleanup,
   retainCleanup,
@@ -294,7 +294,7 @@ type IsAsyncAllInput<T> = T extends () => infer R
     : false
 
 type AsyncResult<R> = [R] extends [Either<unknown, unknown>]
-  ? OutcomePromise<R>
+  ? DelegablePromise<R>
   : Promise<R>
 
 // An array or index signature may be empty. Only a required position
@@ -388,7 +388,7 @@ function joinRecord(inputs: Record<PropertyKey, AllInput>) {
 
 function batchResult<T extends Either<unknown, unknown>>(
   result: T | Promise<T>,
-): T | OutcomePromise<T> {
+): T | DelegablePromise<T> {
   return result instanceof Promise ? delegable(result) : result
 }
 
@@ -416,7 +416,7 @@ function settleInputs<T>(
         keys?.[index] ?? index
       ]!
       const value = typeof input === 'function' ? input() : input
-      if (!isOutcome(value)) {
+      if (!isEither(value)) {
         // Leave a hole. Only actual promises need to participate in the join.
         const job = Promise.resolve(value).then(undefined, toRejectedLeft)
         ;(pending ??= []).push(job)
@@ -451,7 +451,7 @@ function pairInput(
   try {
     const input = inputs[index]!
     const item = typeof input === 'function' ? input() : input
-    return isOutcome(item)
+    return isEither(item)
       ? item
       : Promise.resolve(item).then(undefined, toRejectedLeft)
   } catch (cause) {

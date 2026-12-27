@@ -10,12 +10,12 @@ import {
   incident,
   toRejectedLeft,
 } from './async.ts'
-import { type Either, type SerializedEither, left, right } from './either.ts'
 import {
   delegable,
   withObserver,
-  type OutcomePromise,
-} from './outcome-promise.ts'
+  type DelegablePromise,
+} from './delegable-promise.ts'
+import { type Either, type SerializedEither, left, right } from './either.ts'
 
 const VENDOR = 'yeet'
 
@@ -87,7 +87,7 @@ export type InvalidInput = {
 function parse<Output>(
   schema: StandardSchemaV1<unknown, Output>,
   input: unknown,
-): OutcomePromise<Either<InvalidInput | Rejected, Output>> {
+): DelegablePromise<Either<InvalidInput | Rejected, Output>> {
   return delegable(validate(schema, input))
 }
 

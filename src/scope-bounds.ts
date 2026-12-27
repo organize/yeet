@@ -8,12 +8,12 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer, milliseconds, type Delay } from './clock.ts'
-import { type Either, type Left, left } from './either.ts'
 import {
   delegable,
   withObserver,
-  type OutcomePromise,
-} from './outcome-promise.ts'
+  type DelegablePromise,
+} from './delegable-promise.ts'
+import { type Either, type Left, left } from './either.ts'
 import { domainTag, type DomainTag } from './recover.ts'
 import { runScoped, type ScopeBody } from './scope-task.ts'
 import { Scope } from './scope.ts'
@@ -50,7 +50,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
 function deadline<Eff extends ScopedStep, const Ret>(
   options: DeadlineOptions,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
-): OutcomePromise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
+): DelegablePromise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
   return delegable(runDeadline(options, body))
 }
 
@@ -131,7 +131,7 @@ type RetryOptions<Eff> = {
 function retry<Eff extends ScopedStep, const Ret>(
   options: RetryOptions<Eff>,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
-): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>> {
+): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>> {
   return delegable(runRetry(options, body))
 }
 

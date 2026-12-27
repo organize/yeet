@@ -17,7 +17,7 @@ import {
   type ExitError,
   type AllFailed,
   type ScopeSignal,
-  type OutcomePromise,
+  type DelegablePromise,
   type Selected,
   type Collected,
 } from './index.ts'
@@ -74,7 +74,9 @@ it('accepts dynamic group selection without losing the tuple or race results', a
       () => right(1),
     ])
     expectTypeOf(first.join()).toEqualTypeOf<
-      OutcomePromise<Exit<AllFailed<[ExitError<'empty'>, ExitError<never>]>, 1>>
+      DelegablePromise<
+        Exit<AllFailed<[ExitError<'empty'>, ExitError<never>]>, 1>
+      >
     >()
     const won = yield* first
     return { joined, won }
@@ -122,7 +124,7 @@ it('distinguishes possibly asynchronous batches from guaranteed promises', async
   function partition(value: E | Promise<E>) {
     return collect([() => value])
   }
-  expectTypeOf(batch).returns.toEqualTypeOf<Result | OutcomePromise<Result>>()
+  expectTypeOf(batch).returns.toEqualTypeOf<Result | DelegablePromise<Result>>()
   expectTypeOf(partition).returns.toEqualTypeOf<
     Partition | Promise<Partition>
   >()
@@ -141,7 +143,7 @@ it('distinguishes possibly asynchronous batches from guaranteed promises', async
   const jobs: Promise<E>[] = []
   const empty = all(jobs)
   expectTypeOf(empty).toEqualTypeOf<
-    Either<Rejected, number[]> | OutcomePromise<Either<Rejected, number[]>>
+    Either<Rejected, number[]> | DelegablePromise<Either<Rejected, number[]>>
   >()
   expect(empty).toEqual(right([]))
 })

@@ -11,7 +11,7 @@ import {
   right,
   scoped,
   type Either,
-  type OutcomePromise,
+  type DelegablePromise,
   type Rejected,
   type ScopeSignal,
 } from './index.ts'
@@ -22,7 +22,7 @@ import { checkSchedules, schedule } from './testing.ts'
 it('keeps native promise behavior and never alters a supplied promise', async () => {
   const foreign = Object.freeze(Promise.resolve(42))
   const job = capture(foreign)
-  expectTypeOf(job).toEqualTypeOf<OutcomePromise<Either<Rejected, number>>>()
+  expectTypeOf(job).toEqualTypeOf<DelegablePromise<Either<Rejected, number>>>()
   expect(Object.getPrototypeOf(foreign)).toBe(Promise.prototype)
   expect(Symbol.asyncIterator in foreign).toBe(false)
   expect(Symbol.asyncIterator in Promise.prototype).toBe(false)
@@ -87,7 +87,7 @@ it('shares a failure by identity and runs finally on each delegation', async () 
   }
   const outer = either(run)
   expectTypeOf(outer).toEqualTypeOf<
-    OutcomePromise<Either<Rejected | typeof miss.error, never>>
+    DelegablePromise<Either<Rejected | typeof miss.error, never>>
   >()
   for (const result of await Promise.all([inner, outer, either(run)]))
     expect(result).toBe(miss)

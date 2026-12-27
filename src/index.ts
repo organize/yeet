@@ -21,14 +21,14 @@ export const resource: typeof describe & {
   readonly first: typeof first
 } = /* @__PURE__ */ Object.assign(describe, { first })
 
-export type { OutcomePromise } from './outcome-promise.ts'
+export type { DelegablePromise } from './delegable-promise.ts'
 export { match } from './match.ts'
 export type { Resource, ResourceStep } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
 export type { Either, InferE, InferA } from './either.ts'
-export { type Left, type Right, left, right, isOutcome } from './either.ts'
+export { type Left, type Right, left, right, isEither } from './either.ts'
 
 export type {
   Aborted,

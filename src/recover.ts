@@ -1,7 +1,7 @@
 import type { Either, InferA, InferE } from './either.ts'
 
 import { capture, toRejectedLeft, type Rejected } from './async.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import { delegable, type DelegablePromise } from './delegable-promise.ts'
 
 type Reserved = 'Rejected' | 'Aborted' | 'Suppressed' | 'CleanupFailed'
 export type DomainTag<E> = E extends { readonly _tag: infer K extends string }
@@ -68,10 +68,10 @@ type Recovered<T, H> = Either<
 type Recovery<T, H, R extends AnyOutcome = Recovered<T, H>> = [T] extends [
   PromiseLike<unknown>,
 ]
-  ? OutcomePromise<R>
+  ? DelegablePromise<R>
   : [Extract<T | Result<H>, PromiseLike<unknown>>] extends [never]
     ? R
-    : R | OutcomePromise<R>
+    : R | DelegablePromise<R>
 
 type MapOfHandlers = Record<string, ((error: unknown) => Input) | undefined>
 

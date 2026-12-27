@@ -24,7 +24,7 @@ import {
   type ExitError,
   type InferA,
   type InferE,
-  type OutcomePromise,
+  type DelegablePromise,
   type Rejected,
   type ScopeSignal,
 } from './index.ts'
@@ -73,7 +73,7 @@ it('shares eager work and maps only defects, with the same policy as lazy attemp
   ).toEqual(left(classify(1)))
   const pending = capture(Promise.reject(2), classify)
   expectTypeOf(pending).toEqualTypeOf<
-    OutcomePromise<Either<ReturnType<typeof classify> | Rejected, never>>
+    DelegablePromise<Either<ReturnType<typeof classify> | Rejected, never>>
   >()
   expect(await pending).toEqual(left(classify(2)))
   const miss = left({ _tag: 'Missing' })

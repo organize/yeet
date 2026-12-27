@@ -1,12 +1,12 @@
 import type { Controls } from './schedule.ts'
 
 import { type Clock, milliseconds } from './clock.ts'
-import { isOutcome, type Either } from './either.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+import { delegable, type DelegablePromise } from './delegable-promise.ts'
+import { isEither, type Either } from './either.ts'
 
 // Test the whole union. A mixed choice has no safe delegation protocol.
 export type Selection<T> = [T] extends [Either<unknown, unknown>]
-  ? OutcomePromise<T>
+  ? DelegablePromise<T>
   : Promise<Awaited<T>>
 
 type Timer = { at: number; fire: () => void }
@@ -86,7 +86,7 @@ export class ScheduleQueue implements Clock {
     ...values: V
   ): Selection<V[number]> => {
     return (
-      values.every(isOutcome)
+      values.every(isEither)
         ? delegable(this.#pick(values))
         : this.#pick(values)
     ) as Selection<V[number]>

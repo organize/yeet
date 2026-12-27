@@ -142,7 +142,7 @@ function importClaims(response: Response, signal: AbortSignal) {
     },
   })
 }
-// importClaims(…) → OutcomePromise<Either<DrainError<Aborted | StreamError | InvalidInput | Rejected>, void>>
+// importClaims(…) → DelegablePromise<Either<DrainError<Aborted | StreamError | InvalidInput | Rejected>, void>>
 ```
 
 A synchronous `*each` works too. Ordinary callbacks can return a `Left`.

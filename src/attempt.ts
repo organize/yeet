@@ -7,8 +7,8 @@ import {
   type DirectError,
   type Rejected,
 } from './async.ts'
-import { isOutcome, type Left } from './either.ts'
-import { pendingValue } from './outcome-promise.ts'
+import { pendingValue } from './delegable-promise.ts'
+import { isEither, type Left } from './either.ts'
 
 type Work = (() => unknown) | PromiseLike<unknown>
 type Step = IteratorResult<Left<unknown>, unknown>
@@ -46,7 +46,7 @@ class Attempt {
   async #settle(work: Work): Promise<Step> {
     try {
       let result = await (typeof work === 'function' ? work() : work)
-      if (isOutcome(result)) {
+      if (isEither(result)) {
         if (result._tag === 'Left') return { done: false, value: result }
         result = result.value
         const pending = pendingValue(result)

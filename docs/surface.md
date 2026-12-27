@@ -11,14 +11,14 @@ For changes to acquisition, spawn and fork handles, see [moving from 0.14](relea
 
 ## Migrating from 0.12
 
-| Previous use                                                 | Use now                                                                                                                                          |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `new Left(error)`, `new Right(value)` from the root          | `left(error)`, `right(value)`. Keep `import type { Left, Right }` at the root. Import the classes from `@big-time/yeet/result` for `instanceof`. |
-| `isLeft` or `isRight` from the root or `/flow`               | Compare `item._tag`, including in `.filter()`. For a callback or a potentially throwing property read, import the predicate from `/result`.      |
-| `fromJSON`, `isSerializedEither`, `outcomeTag` from the root | Import from `/result`.                                                                                                                           |
-| `signal.reason === siblingSettled()` or `forkEachStopped()`  | Compare directly with `siblingSettled` or `forkEachStopped`. Both values are frozen and shared.                                                  |
-| `success.next()` or `success.done`                           | Read `success.value`. Iterator consumers can use `success[Symbol.iterator]()`.                                                                   |
-| `import { yeet } from '@big-time/yeet/unplugin'`             | Use the default import. The plugin's internal transform result type `YeetTransformResult` is no longer exported.                                 |
+| Previous use                                                | Use now                                                                                                                                          |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `new Left(error)`, `new Right(value)` from the root         | `left(error)`, `right(value)`. Keep `import type { Left, Right }` at the root. Import the classes from `@big-time/yeet/result` for `instanceof`. |
+| `isLeft` or `isRight` from the root or `/flow`              | Compare `item._tag`, including in `.filter()`. For a callback or a potentially throwing property read, import the predicate from `/result`.      |
+| `fromJSON`, `isSerializedEither`, `eitherTag` from the root | Import from `/result`.                                                                                                                           |
+| `signal.reason === siblingSettled()` or `forkEachStopped()` | Compare directly with `siblingSettled` or `forkEachStopped`. Both values are frozen and shared.                                                  |
+| `success.next()` or `success.done`                          | Read `success.value`. Iterator consumers can use `success[Symbol.iterator]()`.                                                                   |
+| `import { yeet } from '@big-time/yeet/unplugin'`            | Use the default import. The plugin's internal transform result type `YeetTransformResult` is no longer exported.                                 |
 
 Rebuild previously optimized code alongside the runtime. Old output may
 call the removed internal `Attempt.run()` hook.
@@ -49,17 +49,17 @@ what the scope owes if nobody takes the result.
 | Keep                      | What the shorter program loses                                                                                                                                                                                                                                                                 |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `left`, `right`, `either` | A plain tagged object can be inspected. Delegating it also needs an iterator, a typed success return and a runner that unwinds on failure.                                                                                                                                                     |
-| `isOutcome`               | A JSON envelope can have exactly the same fields as a live outcome. Only the latter participates in delegation.                                                                                                                                                                                |
+| `isEither`                | A JSON envelope can have exactly the same fields as a live outcome. Only the latter participates in delegation.                                                                                                                                                                                |
 | `ensure`                  | A guard can narrow the success type across an extracted step. A failing predicate or error factory can itself throw.                                                                                                                                                                           |
 | `capture`, `attempt`      | [Capture](composition.md#capture-instead-of-short-circuit) starts a thunk once now and preserves an existing branch by identity. [Attempt](composition.md#map-a-rejection-with-attempt) starts a thunk per delegation. An existing promise is already running and both observe it immediately. |
 | `recover`, `match`        | Recovery removes just the handled tags from the inferred failure union. Matching requires every remaining case and returns an ordinary answer.                                                                                                                                                 |
 
 The sequential entry `/flow` exposes those same eight operations plus
-`isOutcome` in a smaller module graph. Generated helpers stay on the
+`isEither` in a smaller module graph. Generated helpers stay on the
 chosen entry. Use the root throughout a program that also needs scopes.
 
 Compare `left(busy)` with `left(cleanupFailed([busy]))`. Both pass
-`isOutcome`. In `all([left(flush), value])`, an ordinary refusal loses to
+`isEither`. In `all([left(flush), value])`, an ordinary refusal loses to
 `flush`. A failed release accompanies it in `Suppressed`. The outer tag tells
 you which rule applies, even after a trip through JSON.
 
@@ -92,7 +92,7 @@ and [the two printing presses](nightmare-press.md).
 | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `aborted`, `rejected`, `suppressed`                                                                                    | Constructing an exit by hand needs stable literal tags and precise types for the reason, defect, primary error and secondary failures.                          |
 | `siblingSettled`, `forkEachStopped`                                                                                    | A caller can supply any abort reason, including a lookalike. Identity distinguishes Yeet's two normal shutdown reasons.                                         |
-| `/result` • `Left`, `Right`, `isLeft`, `isRight`, `outcomeTag`                                                         | Class identity, defensive predicates and a display label that survives throwing getters. The factories and live check share their identities with the root.     |
+| `/result` • `Left`, `Right`, `isLeft`, `isRight`, `eitherTag`                                                          | Class identity, defensive predicates and a display label that survives throwing getters. The factories and live check share their identities with the root.     |
 | `/result` • `isSerializedEither`, `fromJSON`                                                                           | Checking an envelope and restoring a trusted outcome are separate decisions. Neither validates a payload.                                                       |
 | `/schema` • `parse`, `serializedEitherSchema`, `eitherSchema`, `serializedExitSchema`, `exitSchema`, `exitErrorSchema` | Use an existing Standard Schema. Keep wire data or hydrate a live result. A failed operation can parse successfully, including nested cleanup failures.         |
 | `/diagnostics` • `named`, `createTrace`, `explain`, `formatTrace`                                                      | Label work without changing its type, capture bounded history, follow causes and render a timeline. A final exit alone cannot identify a still-pending release. |

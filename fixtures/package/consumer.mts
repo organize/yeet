@@ -15,7 +15,7 @@ import {
   type CleanupFailed,
   type AllFailed,
   type Either,
-  type OutcomePromise,
+  type DelegablePromise,
   type Exit,
   type Resource,
   type Rejected,
@@ -281,7 +281,7 @@ export type LibraryContracts = [
   >,
   Check<Same<typeof library.race, Exit<never, 'east' | 'west'>>>,
   Check<Same<typeof library.edition, Edition>>,
-  Check<Same<ReturnType<typeof library.publish>, OutcomePromise<Edition>>>,
+  Check<Same<ReturnType<typeof library.publish>, DelegablePromise<Edition>>>,
   Check<Same<typeof library.plain, Exit<never, 42>>>,
 ]
 
@@ -289,7 +289,7 @@ export type LibraryContracts = [
 // success and the typed cleanup must survive the trip through declarations.
 const forwarded = await scoped(async function* (office) {
   const job = await library.start(office)
-  const joined: OutcomePromise<Edition> = job.join()
+  const joined: DelegablePromise<Edition> = job.join()
   assert(!('then' in job) && joined === job.join())
   return yield* job
 })
@@ -393,7 +393,7 @@ export type Contracts = [
       Exit<never, unknown, unknown, unknown, 'FlushFailed'>
     >
   >,
-  Check<Same<typeof empty, BatchResult | OutcomePromise<BatchResult>>>,
+  Check<Same<typeof empty, BatchResult | DelegablePromise<BatchResult>>>,
   Check<Same<InferA<typeof dynamic>, [1, 'x'] | 1 | 'x'>>,
   Check<
     Same<
@@ -419,7 +419,7 @@ export type Contracts = [
         | 'isLeft'
         | 'isRight'
         | 'fromJSON'
-        | 'outcomeTag'
+        | 'eitherTag'
         | 'isSerializedEither'
       >,
       never
@@ -432,7 +432,7 @@ export type Contracts = [
   Check<Same<InferE<typeof flow>, 'Missing' | Rejected>>,
   Check<Same<typeof group, Exit<'Missing', [42, true]>>>,
   Check<Same<typeof batch, Either<'Missing' | Rejected, [42, true]>>>,
-  Check<Same<typeof limited, OutcomePromise<Exit<'Missing' | Timeout, 42>>>>,
+  Check<Same<typeof limited, DelegablePromise<Exit<'Missing' | Timeout, 42>>>>,
   Check<Same<typeof drain, Either<DrainError, void>>>,
 ]
 
@@ -464,7 +464,7 @@ const local = await scoped(async function* (s) {
     yield* acquire(() => 1, { release: () => left({ _tag: 'Jammed' }) })
     return 42
   })
-  const joined: OutcomePromise<
+  const joined: DelegablePromise<
     Exit<never, number, unknown, unknown, { readonly _tag: 'Jammed' }>
   > = job.join()
   assert(job.join() === joined)

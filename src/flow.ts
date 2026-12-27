@@ -1,6 +1,6 @@
 import type { PlainReturn } from './iteration.ts'
-export type { OutcomePromise } from './outcome-promise.ts'
-import { delegable, type OutcomePromise } from './outcome-promise.ts'
+export type { DelegablePromise } from './delegable-promise.ts'
+import { delegable, type DelegablePromise } from './delegable-promise.ts'
 export { match } from './match.ts'
 export { recover } from './recover.ts'
 import type { Either } from './either.ts'
@@ -12,7 +12,7 @@ export { attempt } from './attempt.ts'
 export { capture, type Rejected } from './async.ts'
 export { ensure } from './guards.ts'
 export {
-  isOutcome,
+  isEither,
   left,
   right,
   type Either,
@@ -53,7 +53,7 @@ function either<Eff extends Either<any, any>, Ret>(
  */
 function either<Eff extends Either<any, any>, Ret>(
   fn: () => AsyncGenerator<Eff, Ret> & PlainReturn<Ret>,
-): OutcomePromise<Either<Rejected | DirectError<Eff>, Ret>>
+): DelegablePromise<Either<Rejected | DirectError<Eff>, Ret>>
 function either(
   fn: () => Generator<Either<any, any>> | AsyncGenerator<Either<any, any>>,
 ): Either<unknown, unknown> | Promise<Either<unknown, unknown>> {

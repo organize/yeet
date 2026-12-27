@@ -1227,7 +1227,7 @@ either(function* () { return 1 })`
 
     expect(transformed?.optimized).toBe(2)
     expect(transformed?.code).toContain('_yeetRight(value + 1)')
-    expect(transformed?.code).toMatch(/_yeetIsOutcome\d*\(_yeetReturn\d*\)/)
+    expect(transformed?.code).toMatch(/_yeetIsEither\d*\(_yeetReturn\d*\)/)
   })
 
   it('matches runtime behavior for sync success, Left, and return left()', async () => {
@@ -2153,7 +2153,7 @@ either(function* () { return 1 })`
 
   it('keeps live failures through lowered partitions, including a producer defect', async () => {
     const { runtime, optimized, code } = await runBoth(`
-      import { scoped, acquire, all, isOutcome } from ${JSON.stringify(YEET_SOURCE)}
+      import { scoped, acquire, all, isEither } from ${JSON.stringify(YEET_SOURCE)}
       export async function run() {
         const exit = await scoped(async function* () {
           yield* acquire(() => 1, { release: () => left('jam') })
@@ -2162,7 +2162,7 @@ either(function* () { return 1 })`
           yield exit
           throw 'broken'
         })
-        return [failures[0] === exit, isOutcome(failures[1]), all([left('busy'), ...failures])]
+        return [failures[0] === exit, isEither(failures[1]), all([left('busy'), ...failures])]
       }
     `)
     expect(code).not.toContain('collect(function*')

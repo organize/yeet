@@ -32,7 +32,7 @@ function snippets(file: string, language: 'ts' | 'diff' = 'ts') {
 // must fail even when the example still compiles and runs.
 function checked(code: string, name: string, actual: string) {
   const match =
-    /^\/\/ (?:.*? → |\w+: )?((?:Either|Exit|Promise|OutcomePromise)<.*>)$/m.exec(
+    /^\/\/ (?:.*? → |\w+: )?((?:Either|Exit|Promise|DelegablePromise)<.*>)$/m.exec(
       code,
     )
   if (!match) throw new Error(`Missing result type comment for ${name}`)
@@ -51,7 +51,7 @@ const prelude = `
 import assert from 'node:assert/strict'
 import * as y from '@big-time/yeet'
 import * as resultsAPI from '@big-time/yeet/result'
-import type { Rejected, Exit, Timeout, OutcomePromise } from '@big-time/yeet'
+import type { Rejected, Exit, Timeout, DelegablePromise } from '@big-time/yeet'
 type Check<T extends true> = T
 type Same<A,B> = 0 extends (1 & A) ? false : [A,B] extends [B,A] ? true : false
 `
@@ -430,7 +430,7 @@ import type {InvalidInput} from '@big-time/yeet/schema'
 ${checked(compose('const ticketSchema'), 'TicketResult', 'typeof ticket')}
 ${checked(compose('function fare'), 'Fare', 'ReturnType<typeof fare>')}
 assert.deepEqual(ticket, y.right({id:'17',cents:1201}))
-assert.equal(resultsAPI.outcomeTag(await fare(null)), 'InvalidInput')
+assert.equal(resultsAPI.eitherTag(await fare(null)), 'InvalidInput')
 `,
   checks: `
 ${checked(compose('function authorizePayment'), 'Payment', 'typeof payment')}
@@ -453,7 +453,7 @@ assert.deepEqual(all([left('Busy'), ordinary]), left('Busy'))
 ${compose('function filedBy')}
 type Clerk = Check<Same<y.InferA<ReturnType<typeof filedBy>>, string>>
 assert.deepEqual(filedBy({status:'signed',clerk:'Ada'}), y.right('Ada'))
-assert.equal(resultsAPI.outcomeTag(filedBy({status:'draft'})), 'Unsigned')
+assert.equal(resultsAPI.eitherTag(filedBy({status:'draft'})), 'Unsigned')
 // @ts-expect-error signed receipts require the clerk
 if (false) filedBy({status:'signed'})
 `,
@@ -461,7 +461,7 @@ if (false) filedBy({status:'signed'})
 import type {Either} from '@big-time/yeet'
 type User = {id:string}
 ${compose('function lookup(id: string')}
-assert.equal(resultsAPI.outcomeTag(await lookup('a', async () => { throw 'offline' })), 'UserUnavailable')
+assert.equal(resultsAPI.eitherTag(await lookup('a', async () => { throw 'offline' })), 'UserUnavailable')
 type Ticket = { cents: number }
 type DisputedFare = { _tag:'DisputedFare' }
 type ReceiptLost = { _tag:'ReceiptLost' }
@@ -571,7 +571,7 @@ ${checked(stream('function importClaims'), 'ImportResult', 'ReturnType<typeof im
 const rows = [{id:'first', cents:12}, {id:'bad'}, {id:'last', cents:10}]
 const source = new Response(rows.map(row=>JSON.stringify(row)).join('\\n'))
 const result = await importClaims(source, new AbortController().signal)
-assert.equal(resultsAPI.outcomeTag(result), 'InvalidInput')
+assert.equal(resultsAPI.eitherTag(result), 'InvalidInput')
 assert.deepEqual([...ledger],[['first',12]])
 `,
   stream: `
@@ -585,7 +585,7 @@ type Direct = Check<Same<Exclude<Errors,y.Aborted|y.Rejected|y.Suppressed|y.Clea
 type Primary = Extract<Errors,y.Suppressed>['error']
 type StillVisible = Check<Same<Extract<Primary,ParseError|InvalidInput>,ParseError|InvalidInput>>
 const oversized = await readClaims(new Response('x'.repeat(1_000_001)), new AbortController().signal)
-assert.equal(resultsAPI.outcomeTag(oversized),'StreamTooLarge')
+assert.equal(resultsAPI.eitherTag(oversized),'StreamTooLarge')
 `,
   serialization: `
 import type {Either} from '@big-time/yeet'
@@ -594,7 +594,7 @@ const input: unknown = JSON.parse(JSON.stringify(y.right({id:'17',email:'a@examp
 ${schemas('const ApiError = z.object')}
 ${checked(schemas('const decoded = await parse'), 'Decoded', 'typeof decoded')}
 assert.deepEqual(decoded,y.right(y.left({code:'Denied',message:'Ask the account owner'})))
-assert.equal(resultsAPI.outcomeTag(await parse(HydratedUserResult,{_tag:'Left',error:{code:'Denied'}})), 'InvalidInput')
+assert.equal(resultsAPI.eitherTag(await parse(HydratedUserResult,{_tag:'Left',error:{code:'Denied'}})), 'InvalidInput')
 ${schemas('const parsed = await SerializedUserResult')}
 ${schemas('if (parsed.issues')}
 ${schemas('if (hydrated.issues')}
@@ -620,9 +620,9 @@ function checkDeclarationExamples(cwd: string) {
   const dist = join(root, 'dist')
   const imports = `
 import { type Either, type ScopeTask, type ForkEachTask, aborted, acquire, spawn, all, attempt, capture, cleanupFailed, collect,
-  deadline, either, ensure, firstOf, isOutcome, left, match, recover, rejected,
+  deadline, either, ensure, firstOf, isEither, left, match, recover, rejected,
   resource, retry, right, scoped, suppressed, validate } from '@big-time/yeet'
-import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, outcomeTag } from '@big-time/yeet/result'
+import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, eitherTag } from '@big-time/yeet/result'
 import { parse, serializedEitherSchema, eitherSchema, exitSchema, serializedExitSchema, exitErrorSchema } from '@big-time/yeet/schema'
 import { bytes, chunks, collectText, consume, json, lines, ndjson, sse, text } from '@big-time/yeet/stream'
 import { named, createTrace, formatTrace, explain } from '@big-time/yeet/diagnostics'
