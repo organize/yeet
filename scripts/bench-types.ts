@@ -50,7 +50,7 @@ if (result._tag === 'Right') {
   switch (error._tag) {
     ${ids.map((i) => `case 'E${i}': error.id satisfies ${i}; break`).join('\n    ')}
     case 'AllFailed': error.errors.length satisfies 2; break
-    case 'Flush': case 'Rejected': case 'Aborted': case 'Suppressed': break
+    case 'CleanupFailed': case 'Rejected': case 'Aborted': case 'Suppressed': break
     default: error satisfies never
   }
 }
@@ -106,7 +106,7 @@ const error = result.error`
 switch (error._tag) {
   ${tags.map((i) => `case 'E${i}': error.id satisfies ${i}; break`).join('\n  ')}
   ${mode === 'plain' ? '' : "case 'Rejected': break"}
-  ${scoped ? "case 'Aborted': case 'Suppressed': break" : ''}
+  ${scoped ? "case 'Aborted': case 'CleanupFailed': case 'Suppressed': break" : ''}
   default: error satisfies never
 }
 `

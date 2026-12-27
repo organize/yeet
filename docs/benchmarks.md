@@ -8,14 +8,15 @@ name like `lease` can refer to a different experiment. Arrows read
 **before → after** on the same runtime. A slash separates measurements
 in the order named above the table.
 
-| What are you investigating?          | Where to start                                    | What to compare                                          |
-| ------------------------------------ | ------------------------------------------------- | -------------------------------------------------------- |
-| A search that grows with each choice | [Schedule search](#schedule-search)               | Heap held during search and time for the same run budget |
-| A slow shutdown                      | [Reader shutdown](#reader-shutdown)               | Before and after the shutdown change for each reader     |
-| The cost of opening a dependency     | [Resource composition](#resource-composition)     | Direct, composed and shared acquisition                  |
-| The cost of recording work           | [Diagnostics under load](#diagnostics-under-load) | Tracing off and on for the same job and percentile       |
-| A slow dashboard                     | [Live inspection](#live-inspection)               | Reading pending work vs. copying history                 |
-| A slow editor                        | [Consumer type checking](#consumer-type-checking) | Same compiler, fixture and union width                   |
+| What are you investigating?          | Where to start                                          | What to compare                                          |
+| ------------------------------------ | ------------------------------------------------------- | -------------------------------------------------------- |
+| Joining failed releases              | [Cleanup and direct scopes](#cleanup-and-direct-scopes) | Time and allocation for joins, scopes and retries        |
+| A search that grows with each choice | [Schedule search](#schedule-search)                     | Heap held during search and time for the same run budget |
+| A slow shutdown                      | [Reader shutdown](#reader-shutdown)                     | Before and after the shutdown change for each reader     |
+| The cost of opening a dependency     | [Resource composition](#resource-composition)           | Direct, composed and shared acquisition                  |
+| The cost of recording work           | [Diagnostics under load](#diagnostics-under-load)       | Tracing off and on for the same job and percentile       |
+| A slow dashboard                     | [Live inspection](#live-inspection)                     | Reading pending work vs. copying history                 |
+| A slow editor                        | [Consumer type checking](#consumer-type-checking)       | Same compiler, fixture and union width                   |
 
 **Allocated bytes** count everything V8 allocated during an operation,
 including objects already collected. **Retained bytes** measure heap
@@ -27,6 +28,71 @@ Run commands from the repository root after `bun install`. Run one fixture
 at a time and repeat close comparisons on your deployment hardware. If a
 job is waiting for the bank, [inspect the pending work](diagnostics.md)
 first. The bank in these tests has impeccable latency and no customers.
+
+## Cleanup and direct scopes
+
+The [cleanup fixture](../bench/cleanup.mts) measures three versions in order.
+The first used a WeakMap (`7c1dacd`). The second stored incidents on the
+error (`84d78ef`). The third adds direct fork returns, a callback stack
+for typed releases and a faster merge for overlapping reports.
+
+Each cell shows **WeakMap → explicit reports → optimized reports**.
+The first seven rows join already settled results. The remaining rows
+include the work of opening and closing scopes.
+
+| Operation                          |               Node ns |                Bun ns |                 V8 bytes |
+| ---------------------------------- | --------------------: | --------------------: | -----------------------: |
+| Two successes                      |          24 → 18 → 18 |          19 → 15 → 16 |          262 → 110 → 107 |
+| Two refusals                       |          28 → 18 → 16 |          19 → 11 → 11 |              228 → 1 → 1 |
+| Refusal and failed release         |          56 → 27 → 28 |          42 → 21 → 22 |            691 → 90 → 90 |
+| Two independent failed releases    |         202 → 53 → 30 |          94 → 53 → 25 |          952 → 379 → 146 |
+| Report joined with its own release |          60 → 23 → 24 |          52 → 18 → 18 |              914 → 0 → 0 |
+| Eight independent failed releases  |       261 → 197 → 145 |       233 → 269 → 171 |        1,153 → 968 → 625 |
+| Same failed release eight times    |          40 → 44 → 45 |          51 → 34 → 34 |          238 → 201 → 197 |
+| Four failed releases in one scope  | 2,294 → 2,666 → 1,772 |   1,366 → 1,301 → 913 |  10,351 → 10,486 → 7,470 |
+| Successful release                 |   1,025 → 1,282 → 887 |       559 → 538 → 426 |    4,545 → 4,494 → 3,905 |
+| One failed release                 |   1,107 → 1,139 → 855 |       638 → 581 → 446 |    5,084 → 5,143 → 3,961 |
+| Refusal and release in one scope   | 1,372 → 1,514 → 1,083 |       839 → 788 → 666 |    6,494 → 6,545 → 5,390 |
+| Nested scope with failed release   | 1,818 → 1,689 → 1,547 |   1,114 → 1,042 → 843 |    8,378 → 8,408 → 7,421 |
+| Retry succeeds on second attempt   | 1,152 → 1,161 → 1,241 |       686 → 692 → 672 |    5,616 → 5,626 → 5,858 |
+| Failed release stops retry         | 1,288 → 1,188 → 1,046 |       973 → 900 → 761 |    7,040 → 7,091 → 5,949 |
+| Two-child race via generator       | 2,241 → 2,173 → 2,508 | 1,571 → 1,584 → 1,669 | 10,585 → 10,512 → 10,535 |
+
+Returning the [race handle directly](concurrency.md#scoped-forks) took
+**1,731 ns on Node, 1,200 ns on Bun and 7,766 V8 bytes**. Both versions
+still start two children and join the loser. The direct form skips the
+outer generator and its delegation cursor. The generator race itself
+got slower on both runtimes. Node also spent more time on a successful
+retry and on repeating a single failure eight times.
+
+For a pair of failed releases the join can compare two incident references
+directly. A larger join reuses its set of incidents when merging the primary
+report. Callback-only scopes use a list until a native disposer, tracing or
+a shared resource needs the full stack. A promoted stack keeps the original
+registration order.
+
+Run `node bench/cleanup.mts --direct` and `bun bench/cleanup.mts --direct`.
+For older revisions copy the same fixture into `bench/` and omit `--direct`.
+These are medians of five fresh processes per runtime and version, reversing
+revision order on alternate runs. Each process discarded three warmups and
+took the median of seven batches. Node 26.14.0 reports cumulative V8
+allocation. Values near zero include sampling noise. Bun 1.5.0 reports time
+only. These tiny in-memory tasks make scheduling costs especially visible.
+
+### Size and type checking
+
+Bundling a browser entry that re-exports `scoped` with Bun 1.5.0
+(`build --minify --target=browser --format=esm`, then `gzip -9`) took
+9,789 → 9,902 → 10,121 bytes. Re-exporting the entire root took
+12,961 → 13,252 → 13,479 bytes. The `either` entry alone stayed at
+1,346 bytes across the two explicit versions, up from 1,301 bytes.
+
+At width 128, the [consumer fixtures](../scripts/bench-types.ts) on TypeScript
+7.1.2 used 9,940 → 10,112 → 10,247 instantiations for `scoped` and
+45,259 → 42,766 → 44,363 for the resource graph. Median check times were
+25 → 24 → 23 ms and 15 → 14 → 13 ms respectively. The close timing
+differences are small enough to treat as noise. Each revision exhaustively
+checks its own error tags.
 
 ## Scope and schema allocation costs
 
