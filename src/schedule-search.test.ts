@@ -98,3 +98,17 @@ it('retains a changed enabled set after a shared stretch and drops only forced t
     await gate('done')
   })
 })
+
+it('matches depth-first enumeration for mixed named and positional answers', async () => {
+  async function desks({ choose, gate }: Controls) {
+    const read = (site: string) => choose.at(site, { ready: 1, jam: 0 })
+    const [west, east, spare] = await Promise.all([
+      read('west'),
+      read('east'),
+      choose(true, false),
+    ])
+    if (spare && !west) await read('west')
+    if (!east) await Promise.all([gate('east'), gate('west')])
+  }
+  for (const faults of [0, 1, 2, undefined]) await compare(desks, faults)
+})

@@ -4,7 +4,11 @@ import { toRejectedLeft, type Rejected } from './async.ts'
 import { bindClock, type Delay } from './clock.ts'
 import { createTrace, formatTrace, type TraceSnapshot } from './diagnostics.ts'
 import { left, right, type Either } from './either.ts'
-import { ScheduleQueue, type Selection } from './schedule-queue.ts'
+import {
+  ScheduleQueue,
+  type Answers,
+  type Selection,
+} from './schedule-queue.ts'
 
 /**
  * Create a named scheduling boundary.
@@ -54,20 +58,42 @@ export type Controls = {
    * ```
    */
   readonly sleep: (ms: Delay, signal?: AbortSignal) => Promise<void>
-  /**
-   * Expose alternatives to the scheduler. The first is the default. When every
-   * choice is a live outcome you can delegate directly with `yield*`.
-   *
-   * @param values - One or more candidates in stable replay order.
-   *
-   * @example
-   * ```ts
-   * await schedule(async ({ choose }) => await choose("hit", "miss"))
-   * ```
-   */
-  readonly choose: <const V extends readonly [unknown, ...unknown[]]>(
-    ...values: V
-  ) => Selection<V[number]>
+  readonly choose: {
+    /**
+     * Expose alternatives to the scheduler. The first is the default. When every
+     * choice is a live outcome you can delegate directly with `yield*`.
+     *
+     * @param values - One or more candidates in stable replay order.
+     *
+     * @example
+     * ```ts
+     * await schedule(async ({ choose }) => await choose("hit", "miss"))
+     * ```
+     */
+    <const V extends readonly [unknown, ...unknown[]]>(
+      ...values: V
+    ): Selection<V[number]>
+    /**
+     * Give each read a stable site and each possible answer a name. Reads
+     * waiting together are answered in site order. Repeated reads at a site
+     * get fresh decisions, numbered in request order.
+     *
+     * @param site - Stable identity of the dependency being read.
+     * @param answers - A nonempty record of answers. The first enumerable
+     * string key is the default. Keep its meaning stable across replays.
+     *
+     * @example
+     * ```ts
+     * await schedule(async ({ choose }) =>
+     *   choose.at("east", { ready: right(1), jammed: left("Jam") }),
+     * )
+     * ```
+     */
+    at<const A extends object>(
+      site: string,
+      answers: Answers<A>,
+    ): Selection<A[keyof A]>
+  }
   readonly signal: AbortSignal
   /**
    * Cancel the scenario signal with a reason visible to linked scopes.

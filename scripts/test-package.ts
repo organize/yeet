@@ -45,7 +45,8 @@ function checkEntries(cwd: string) {
     schema:
       'export const parse = y.parse(y.eitherSchema(), {}); export const exit = y.parse(y.exitSchema(), {})',
     stream: "export const read = () => y.text(new Response('hi'))",
-    testing: 'export const run = y.schedule(async () => 1)',
+    testing:
+      'export const run = y.schedule(async ({ choose }) => choose.at("east", { ready: 1, jam: 0 }))',
     unplugin: 'export const plugin = y.default',
   }
   const dir = join(cwd, 'isolated')

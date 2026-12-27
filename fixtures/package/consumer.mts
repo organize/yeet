@@ -429,6 +429,31 @@ export type Contracts = [
   Check<Same<typeof drain, Either<DrainError, void>>>,
 ]
 
+export function checkAnswerNames({ choose }: Controls) {
+  // @ts-expect-error A named read needs at least one answer.
+  void choose.at('desk', {})
+  // @ts-expect-error Answer names must be strings.
+  void choose.at('desk', { [Symbol.iterator]: true })
+  const plain = choose.at('west', { ready: 'ok', jam: false })
+  // @ts-expect-error Plain choices have no delegation protocol.
+  void plain[Symbol.asyncIterator]()
+  return plain
+}
+export type PlainChoice = Check<
+  Same<ReturnType<typeof checkAnswerNames>, Promise<'ok' | false>>
+>
+
+const printers = await schedule(async ({ choose, signal }) => {
+  const answer = choose.at('east', { ready: right(1), jam: left('Jam') })
+  return scoped(signal, async function* () {
+    return yield* answer
+  })
+})
+export type Printer = Check<
+  Same<InferA<typeof printers>['outcome'], Exit<'Jam', 1>>
+>
+assert(isRight(printers) && isRight(printers.value.outcome))
+
 async function race({ gate }: Controls) {
   const order: string[] = []
   await Promise.all(

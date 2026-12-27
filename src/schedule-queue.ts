@@ -9,8 +9,17 @@ export type Selection<T> = [T] extends [Either<unknown, unknown>]
   ? DelegablePromise<T>
   : Promise<Awaited<T>>
 
+export type Answers<A> = A &
+  (keyof A extends never ? never : keyof A extends string ? unknown : never)
+
 type Timer = { at: number; fire: () => void }
-type Choice = { count: number; resolve: (index: number) => void }
+type Choice = {
+  count: number
+  resolve: (index: number) => void
+  keys?: readonly string[]
+}
+type ReadSite = { site: string; keys: readonly string[] }
+type NamedChoice = Choice & ReadSite
 
 // Gate names end in #n. Timer and fault names have distinct suffixes so
 // even a user label that looks like a timer cannot shadow a decision.
@@ -27,7 +36,9 @@ export class ScheduleQueue implements Clock {
   #timers = new Map<string, Timer>()
   #counts = new Map<string, number>()
   #gates = new Map<string, () => void>()
-  #choices = new Map<number, Choice>()
+  #choices = new Map<number | string, Choice>()
+  #pendingNamed?: NamedChoice[]
+  #reads?: Map<string, number>
   #choiceId = 0
   #remaining: number
   #drain: number | undefined
@@ -81,34 +92,77 @@ export class ScheduleQueue implements Clock {
     })
   }
 
+  choose: Controls['choose'] = Object.assign(
+    <const V extends readonly [unknown, ...unknown[]]>(...values: V) =>
+      this.#select(values),
+    {
+      at: <const A extends object>(site: string, answers: Answers<A>) => {
+        // Keep the default first, then make the rest independent of insertion order.
+        const keys = Object.keys(answers)
+        const ordered =
+          keys.length > 2 ? [keys[0]!, ...keys.slice(1).sort()] : keys
+        return this.#select(
+          ordered.map((key) => answers[key as keyof A]),
+          { site, keys: ordered },
+        )
+      },
+    },
+  )
+
   // The promise belongs to this queue. Never modify a supplied promise.
-  choose = <const V extends readonly [unknown, ...unknown[]]>(
-    ...values: V
-  ): Selection<V[number]> => {
+  #select<V extends readonly unknown[]>(
+    values: V,
+    named?: ReadSite,
+  ): Selection<V[number]> {
     return (
       values.every(isEither)
-        ? delegable(this.#pick(values))
-        : this.#pick(values)
+        ? delegable(this.#pick(values, named))
+        : this.#pick(values, named)
     ) as Selection<V[number]>
   }
 
-  async #pick<T>(values: readonly T[]): Promise<T> {
+  async #pick<T>(values: readonly T[], named?: ReadSite): Promise<T> {
     if (!values.length) throw new RangeError('Expected at least one choice')
     if (this.#drain !== undefined && this.#drain-- > 0) return values[0]!
     const index = await new Promise<number>((resolve) => {
-      this.#choices.set(++this.#choiceId, { count: values.length, resolve })
+      const count = values.length
+      if (named) (this.#pendingNamed ??= []).push({ ...named, count, resolve })
+      else this.#choices.set(++this.#choiceId, { count, resolve })
     })
     return values[index]!
   }
 
-  // Resolve dependency answers in request order. Gates control ordering.
-  // Prune at the decision itself so search never runs a discarded branch.
+  // Sort just the new reads. A later request cannot overtake one already
+  // queued. Stable sorting preserves request order within a single site.
+  #enqueueNamed(pending: NamedChoice[]) {
+    pending.sort((a, b) => (a.site < b.site ? -1 : a.site > b.site ? 1 : 0))
+    const reads = (this.#reads ??= new Map<string, number>())
+    for (const choice of pending) {
+      const n = (reads.get(choice.site) ?? 0) + 1
+      reads.set(choice.site, n)
+      this.#choices.set(`choice@${JSON.stringify(choice.site)}#${n}`, choice)
+    }
+    pending.length = 0
+  }
+
+  // Positional reads retain request order. Gates control timing.
   enabled(): string[] {
-    for (const [id, choice] of this.#choices)
+    if (this.#pendingNamed?.length) this.#enqueueNamed(this.#pendingNamed)
+    for (const [id, choice] of this.#choices) {
+      if (choice.keys) {
+        // At the fault bound only the default can run. Keep the menu in
+        // the decision so a changed alternative still invalidates replay.
+        if (this.#remaining === 0 && choice.keys.length > 1)
+          return [
+            `${id}[${JSON.stringify(choice.keys[0])}] alternatives=${JSON.stringify(choice.keys.slice(1))}`,
+          ]
+        return choice.keys.map((key) => `${id}[${JSON.stringify(key)}]`)
+      }
       return Array.from(
         { length: this.#remaining === 0 ? 1 : choice.count },
         (_, i) => `choice#${id}[${i}]`,
       )
+    }
     const names = [...this.#gates.keys()].sort()
     let next = Infinity
     for (const { at } of this.#timers.values()) next = Math.min(next, at)
@@ -140,6 +194,10 @@ export class ScheduleQueue implements Clock {
     this.#drain = limit
     for (const release of this.#gates.values()) release()
     for (const choice of this.#choices.values()) choice.resolve(0)
+    if (this.#pendingNamed) {
+      for (const choice of this.#pendingNamed) choice.resolve(0)
+      this.#pendingNamed.length = 0
+    }
     for (const timer of this.#timers.values()) timer.fire()
     this.#gates.clear()
     this.#choices.clear()
