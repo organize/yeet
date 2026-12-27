@@ -159,11 +159,33 @@ try {
       join(root, 'fixtures/package/consumer.mts'),
       join(cwd, 'consumer.mts'),
     )
+    copyFileSync(
+      join(root, 'fixtures/package/replay.mts'),
+      join(cwd, 'replay.mts'),
+    )
     execFileSync(process.execPath, [compiler, '-p', cwd], {
       cwd,
       stdio: 'inherit',
     })
     execFileSync(runtime, ['consumer.mts'], { cwd, stdio: 'inherit' })
+    // Exchange actual JSON between processes, including the original,
+    // minimized and nearby passing schedules, in both directions.
+    const saved = execFileSync(
+      runtime,
+      [
+        '-e',
+        "import {record} from './replay.mts'; console.log(JSON.stringify(await record()))",
+      ],
+      { cwd, encoding: 'utf8' },
+    )
+    execFileSync(
+      runtime === 'node' ? 'bun' : 'node',
+      [
+        '-e',
+        "import {verify} from './replay.mts'; await verify(JSON.parse(process.env.YEET_REPLAY))",
+      ],
+      { cwd, env: { ...process.env, YEET_REPLAY: saved }, stdio: 'inherit' },
+    )
     // A type rejection alone would also pass if the editor went back to
     // reporting every handler as never. Check what the consumer actually sees.
     copyFileSync(
