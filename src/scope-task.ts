@@ -2,8 +2,9 @@ import type { ScopedStep } from './iteration.ts'
 import type { Result } from './request.ts'
 import type { Scope } from './scope.ts'
 
-import { incident } from './async.ts'
 import {
+  incident,
+  type DirectError,
   type Exit,
   type ForkEachTask,
   type ScopeSignal,
@@ -12,7 +13,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer } from './clock.ts'
-import { type Either, Left, left } from './either.ts'
+import { type Either, Left, left, right } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
 import { pendingValue } from './outcome-promise.ts'
 import { Spawn } from './request.ts'
@@ -33,9 +34,17 @@ import {
   failedAcquisition,
 } from './scope-resource.ts'
 
+// Infer both channels from the same iterator slots as yield*. A fork's
+// join supplies the exit directly, without allocating a delegation cursor.
+type DirectFork<Eff extends ScopedStep, Ret> = AsyncIterable<Eff, Ret> & {
+  join(): Promise<
+    Either<DirectError<Eff>, NoInfer<Ret> | PromiseLike<NoInfer<Ret>>>
+  >
+}
+
 export type ScopeBody<Eff extends ScopedStep, Ret> = (
   signal: ScopeSignal,
-) => AsyncGenerator<Eff, Ret, unknown>
+) => AsyncGenerator<Eff, Ret, unknown> | DirectFork<Eff, Ret>
 
 export async function runScoped<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret> | AsyncGenerator<Eff, Ret, unknown>,
@@ -55,95 +64,116 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       timeout = timer(scope.signal, 'deadline', ms, () =>
         scope.fail(left({ _tag: 'Timeout', ms })),
       )
-    const gen = typeof body === 'function' ? body(scope.signal) : body
-    let value: unknown
-    let hasValue = false
-    let completed = false
-
-    // oxlint-disable-next-line typescript/no-unnecessary-condition
-    while (true) {
-      const existing = scope.currentFailure()
-      if (existing !== undefined) {
-        result = existing
-        break
+    const gen =
+      typeof body === 'function'
+        ? (scope.currentFailure() ?? body(scope.signal))
+        : body
+    if (gen instanceof Left) result = gen
+    else if (!('next' in gen)) {
+      // Claim before settlement so the owner cannot report an unread child.
+      // Its observer already records late failures during cancellation.
+      const pending = gen.join()
+      scope.observe()
+      const exit = await pending
+      if (exit._tag === 'Left') result = scope.settled() ?? exit
+      else {
+        const raw = exit.value
+        const settled = await raw
+        result =
+          scope.settled() ?? (Object.is(raw, settled) ? exit : right(settled))
       }
+    } else {
+      let value: unknown
+      let hasValue = false
+      let completed = false
 
-      const pending = hasValue ? gen.next(value) : gen.next()
-      if (ownsScope) scope.observe()
-      const next = await pending
-      const interrupted = ownsScope ? scope.settled() : scope.currentFailure()
-      if (interrupted) {
-        const late = next.value
-        if (late instanceof Left && late !== interrupted)
-          scope.recordInterrupted(late)
-        result = interrupted
-        break
-      }
-
-      if (next.done) {
-        completed = true
-        result = finishEither(next.value)
-        break
-      }
-
-      const eff = next.value
-      if (eff._tag === 'Left') {
-        result = eff
-        break
-      }
-      if (eff._tag === 'Owned') {
-        let step: Result
-        // Keep the factory await in this frame, just as driveBuilder does
-        // for synchronous descriptions. Both use the same release registration.
-        if (eff instanceof Spawn) step = scope.startDependent(eff.task)
-        else if (!(eff instanceof Acquisition)) {
-          result = toRejectedLeft(new TypeError('Invalid scope step'))
+      // oxlint-disable-next-line typescript/no-unnecessary-condition
+      while (true) {
+        const existing = scope.currentFailure()
+        if (existing !== undefined) {
+          result = existing
           break
-        } else if (typeof eff.factory !== 'function')
-          step = await Acquisition.open(
-            scope,
-            eff.factory,
-            builder ?? undefined,
-          )
-        else {
-          const trace = beginOpening(scope, eff.factory)
-          if (trace instanceof Left) {
-            result = trace
+        }
+
+        const pending = hasValue ? gen.next(value) : gen.next()
+        if (ownsScope) scope.observe()
+        const next = await pending
+        const interrupted = ownsScope ? scope.settled() : scope.currentFailure()
+        if (interrupted) {
+          const late = next.value
+          if (late instanceof Left && late !== interrupted)
+            scope.recordInterrupted(late)
+          result = interrupted
+          break
+        }
+
+        if (next.done) {
+          completed = true
+          result = finishEither(next.value)
+          break
+        }
+
+        const eff = next.value
+        if (eff._tag === 'Left') {
+          result = eff
+          break
+        }
+        if (eff._tag === 'Owned') {
+          let step: Result
+          // Keep the factory await in this frame, just as driveBuilder does
+          // for synchronous descriptions. Both use the same release registration.
+          if (eff instanceof Spawn) step = scope.startDependent(eff.task)
+          else if (!(eff instanceof Acquisition)) {
+            result = toRejectedLeft(new TypeError('Invalid scope step'))
+            break
+          } else if (typeof eff.factory !== 'function')
+            step = await Acquisition.open(
+              scope,
+              eff.factory,
+              builder ?? undefined,
+            )
+          else {
+            const trace = beginOpening(scope, eff.factory)
+            if (trace instanceof Left) {
+              result = trace
+              break
+            }
+            try {
+              const raw = invoke(eff.factory, scope.signal)
+              const opening = pendingValue(raw)
+              const opened = settleAcquisition(
+                scope,
+                opening ? await opening : raw,
+                eff.release,
+                trace,
+              )
+              step =
+                opened instanceof Promise
+                  ? deliver(scope, await opened)
+                  : opened
+            } catch (cause) {
+              step = failedAcquisition(scope, cause, trace)
+            } finally {
+              endOpening(scope, trace)
+            }
+          }
+          if (!step.done) {
+            result = step.value
             break
           }
-          try {
-            const raw = invoke(eff.factory, scope.signal)
-            const opening = pendingValue(raw)
-            const opened = settleAcquisition(
-              scope,
-              opening ? await opening : raw,
-              eff.release,
-              trace,
-            )
-            step =
-              opened instanceof Promise ? deliver(scope, await opened) : opened
-          } catch (cause) {
-            step = failedAcquisition(scope, cause, trace)
-          } finally {
-            endOpening(scope, trace)
-          }
+          value = step
+        } else value = eff.value
+        hasValue = true
+      }
+      if (!completed && result._tag === 'Left') {
+        const closed = await gen.return(undefined as Ret)
+        if (!closed.done || closed.value instanceof Left) {
+          const failures = await drainAsync(gen, closed)
+          result = withSuppressed(
+            result,
+            failures.map((error) => incident(transfer(error))),
+          )
         }
-        if (!step.done) {
-          result = step.value
-          break
-        }
-        value = step
-      } else value = eff.value
-      hasValue = true
-    }
-    if (!completed && result._tag === 'Left') {
-      const closed = await gen.return(undefined as Ret)
-      if (!closed.done || closed.value instanceof Left) {
-        const failures = await drainAsync(gen, closed)
-        result = withSuppressed(
-          result,
-          failures.map((error) => incident(transfer(error))),
-        )
       }
     }
   } catch (cause) {

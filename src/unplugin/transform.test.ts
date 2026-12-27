@@ -2418,3 +2418,24 @@ it('observes pending recovery inputs and handlers in lowered flows', async () =>
     expect(simplify(optimized)).toEqual(simplify(runtime))
   }
 })
+
+it('preserves a directly joined fork and its release failure under immediate observation', async () => {
+  const { runtime, optimized, code } = await runBoth(`
+    import { scoped, acquire } from ${JSON.stringify(YEET_SOURCE)}
+    export async function run(){
+      return await scoped(s=>s.fork(async function*(){
+        yield* acquire(()=>1,{release:()=>left("jam")})
+        return yield* left("busy")
+      }))
+    }
+  `)
+  expect(runtime).toMatchObject({
+    error: {
+      _tag: 'Suppressed',
+      error: 'busy',
+      suppressed: [{ cause: 'jam' }],
+    },
+  })
+  expect(optimized).toEqual(runtime)
+  expect(code).toContain('.fork(')
+})

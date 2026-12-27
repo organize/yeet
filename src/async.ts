@@ -923,9 +923,10 @@ export interface ScopeSignal extends AbortSignal {
    *
    * @example
    * ```ts
-   * await scoped(async function* (s) {
-   *   const result = await s.forkRace([() => left("Busy"), () => right(1)]).join()
-   * })
+   * const result = await scoped(s =>
+   *   s.forkRace([() => right("east"), () => right("west")])
+   * )
+   * // result: Exit<never, "east" | "west">
    * ```
    */
   forkRace<const A, const T extends Group<T, A>>(

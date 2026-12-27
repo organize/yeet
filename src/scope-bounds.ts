@@ -37,7 +37,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * cooperative cancellation, so cleanup can take the total time past `ms`.
  *
  * @param options - Time budget in milliseconds or a `Temporal.Duration` and optional parent `signal`.
- * @param body - Async generator receiving the scope’s cancellation signal.
+ * @param body - Return a fork handle directly or delegate steps in an async generator.
  *
  * @example
  * ```ts
@@ -114,7 +114,7 @@ type RetryOptions<Eff> = {
  * and closes before the next one starts.
  *
  * @param options - Total `attempts`, retryable tags in `on`, parent `signal` and optional `backoffMs` in milliseconds or a `Temporal.Duration`.
- * @param body - Async generator factory invoked once per attempt.
+ * @param body - Return a fork handle or an async generator for each attempt.
  *
  * @example
  * ```ts
@@ -195,13 +195,13 @@ async function runRetry<Eff extends ScopedStep, Ret>(
  * Request cancellation when the time budget expires. The exit waits for cleanup.
  *
  * @param options - Budget `ms` in milliseconds or a `Temporal.Duration` and optional parent `signal`.
- * @param body - Async generator receiving the time-limited signal.
+ * @param body - Return a fork handle or an async generator using the time-limited signal.
  *
  * @example
  * ```ts
- * const result = await deadline({ ms: Temporal.Duration.from({ seconds: 1 }) }, async function* (s) {
- *   return yield* s.fork(() => right(1))
- * })
+ * const result = await deadline({ ms: Temporal.Duration.from({ seconds: 1 }) }, s =>
+ *   s.fork(() => right(1))
+ * )
  * ```
  */
 const deadlineWithObserver: typeof deadline = /* @__PURE__ */ withObserver(
@@ -213,7 +213,7 @@ export { deadlineWithObserver as deadline }
  * Repeat a scope for selected error tags. Every attempt closes before the next starts.
  *
  * @param options - Total `attempts`, tags in `on`, optional `signal` and `backoffMs` in milliseconds or a `Temporal.Duration`.
- * @param body - Generator factory run in each fresh scope.
+ * @param body - Return a fork handle or an async generator in each fresh scope.
  *
  * @example
  * ```ts

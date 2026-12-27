@@ -92,13 +92,13 @@ waits for that payload.
 
 ## Generator runners
 
-| API                                                                                        | Description                                                      |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                  |
-| `scoped([parent,] asyncFn)`                                                                | Run with a `ScopeSignal` and return `OutcomePromise<Exit<E, A>>` |
-| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`               |
-| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                         |
-| `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`    |
+| API                                                                                        | Description                                                                             |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                                         |
+| `scoped([parent,] body)`                                                                   | Return a [fork handle](concurrency.md#scoped-forks) or an async generator from the body |
+| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`                                      |
+| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                                                |
+| `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`                           |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
 The sequential entry also exports `left`, `right`, `isOutcome`, `ensure`,
@@ -201,7 +201,7 @@ A thunk can throw before it starts a promise, leaving a synchronous result.
 | `yield* description`                                   | Open in the current scope or reuse its shared instance                                                                  |
 | `all(inputs)`                                          | Keep the first failure in input order and attach later cleanup failures                                                 |
 | `collect(inputs)`                                      | Run independent inputs concurrently and partition all outcomes                                                          |
-| `signal.fork(task)`                                    | Start a [child](concurrency.md#scoped-forks). Use `yield*` or `.join()` to claim its exit                               |
+| `signal.fork(task)`                                    | Start a [child](concurrency.md#scoped-forks). Return the handle from a scope, delegate it or call `.join()`             |
 | `yield* spawn(task)`                                   | Start a child, infer its errors at launch, and optionally read its outcome with `handle.join()`                         |
 | `signal.forkAll(tasks)`                                | Run signal-aware child tasks and cancel siblings on first failure                                                       |
 | `signal.forkFirst(tasks)`                              | Return the first child `Right` or `AllFailed` with an ordered error tuple                                               |

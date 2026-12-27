@@ -110,17 +110,39 @@ busy connection released before the second lookup and a missing receipt
 
 ## Scoped forks
 
-If you need both results, give the tasks to one owner. A failure stops
-the other task and the group waits for cleanup.
+When a fork is the whole job, return its handle. The scope claims it,
+waits for the children to close and delivers the exit. For example, two
+printers race to claim the evening edition. The loser must put down its
+stapler before the winner can go to press.
 
 ```ts
-const result = await scoped(async function* (s) {
-  return yield* s.forkAll({
-    user: (signal) => fetchUser(id, signal),
-    settings: (signal) => fetchSettings(id, signal),
-  })
-})
+import { right, scoped } from '@big-time/yeet'
+
+const claim = async <Site extends string>(site: Site, signal: AbortSignal) => {
+  await Promise.resolve()
+  signal.throwIfAborted()
+  return right(site)
+}
+
+const printer = await scoped((s) =>
+  s.forkRace([
+    (worker) => claim('east', worker),
+    (worker) => claim('west', worker),
+  ]),
+)
+// printer: Exit<never, 'east' | 'west'>
 ```
+
+The outer callback is synchronous. Return a handle from `fork`, `forkAll`,
+`forkFirst`, `forkRace` or `broadcast` directly. The same form works with
+`scoped(parent, body)`, `deadline` and `retry`. Use an async generator when
+you need another step, such as opening a resource or recovering a failure.
+
+Inline tasks preserve literal results. A separately declared generator may
+already have widened `'east'` to `string` before Yeet sees it. Give the
+helper a return type or use `as const` at that return site if the distinction
+matters. Inline generator returns can also infer readonly tuples and objects.
+Use a typed local when the caller should receive a mutable collection.
 
 Use `signal.fork(task)` to start work now and decide how to handle its
 exit later. For example, start a quote before reading the order. A missing
@@ -715,14 +737,13 @@ Use a record when each child has a distinct role. Both `forkAll` and
 ```ts
 import { all, right, scoped } from '@big-time/yeet'
 
-const overview = await scoped(async function* (signal) {
-  const { account, balance } = yield* signal.forkAll({
+const overview = await scoped((signal) =>
+  signal.forkAll({
     account: (child) => right(child.aborted ? 'closed' : 'Finance'),
     balance: async () => right(1200),
-  })
-  return { account, balance }
-})
-// Exit<never, { readonly account: 'closed' | 'Finance'; readonly balance: 1200 }>
+  }),
+)
+// Exit<never, { account: 'closed' | 'Finance'; balance: 1200 }>
 
 const summary = all({ team: right('Finance'), paid: () => right(3) })
 ```

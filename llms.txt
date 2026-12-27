@@ -103,6 +103,7 @@ Register cleanup before failure. Pulling a request manually starts nothing.
 Use `const handle = yield* spawn(task)` for a child whose failure must
 cancel its owner. Read the value later with `yield* handle.join()`.
 `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast` return non-thenable handles.
+When a fork is the whole job, return its handle directly, e.g. `await scoped(s => s.forkRace(tasks))`. The same synchronous callback works in `retry` and `deadline`. Use an async generator for multiple steps.
 Unread release failures stay with the owner. Delegate with `yield* job` or inspect with `await job.join()`. Bare `await job` returns the handle.
 Use `job.join()` for a native outcome promise.
 Groups still cancel their own losing tasks. The parent joins children on exit.

@@ -146,9 +146,9 @@ assert(failures.length === 1 && failures[0] === miss)
 const flow = either(function* () {
   return yield* read()
 })
-const group = await scoped(async function* (signal) {
-  return yield* signal.forkAll([() => read(), () => right(true)])
-})
+const group = await scoped((signal) =>
+  signal.forkAll([() => read(), () => right(true)]),
+)
 async function runGroup(mode: 'forkAll' | 'forkFirst' | 'forkRace') {
   return scoped(async function* (signal) {
     return yield* signal[mode]([() => right(1), () => right('x')] as const)

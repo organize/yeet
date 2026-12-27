@@ -658,14 +658,15 @@ export class Scope {
 }
 
 /**
- * Run a generator that owns children and resources. The exit is available
+ * Run a scope that owns children and resources. The exit is available
  * after unfinished children stop, all children join and cleanup runs in
  * reverse order. Cleanup can turn success into failure.
  *
- * @param body - Async generator receiving the scope’s cancellation signal.
+ * @param body - Return a fork handle directly or delegate steps in an async generator.
  *
  * @example
  * ```ts
+ * const fastest = await scoped(s => s.forkRace([() => right("east"), () => right("west")]))
  * const exit = await scoped(async function* () {
  *   const stack = yield* acquire(() => new DisposableStack())
  *   stack.defer(() => console.log("closed"))
@@ -681,7 +682,7 @@ function scoped<Eff extends ScopedStep, const Ret>(
  * shutdown. Work that ignores cancellation can delay the exit.
  *
  * @param parent - Signal whose cancellation stops this scope.
- * @param body - Async generator receiving the scope’s cancellation signal.
+ * @param body - Return a fork handle directly or delegate steps in an async generator.
  *
  * @example
  * ```ts
@@ -707,18 +708,16 @@ function scoped<Eff extends ScopedStep, const Ret>(
 }
 
 /**
- * Own child tasks and resources for one async generator. The result includes
+ * Own child tasks and resources until the body finishes. The result includes
  * failures from the body, children and cleanup.
  *
  * @param parent - Optional first argument linking cancellation to another signal.
- * @param body - Async generator receiving the owner signal.
+ * @param body - Callback receiving the owner signal. Return a fork handle or an async generator.
  *
  * @example
  * ```ts
- * const result = await scoped(async function* () {
- *   const child = yield* spawn(() => right(3))
- *   return yield* child.join()
- * })
+ * const result = await scoped(s => s.forkAll([() => right(3), () => right("ok")]))
+ * // result: Exit<never, [3, "ok"]>
  * ```
  */
 const scopedWithObserver: typeof scoped = /* @__PURE__ */ withObserver(
@@ -734,7 +733,7 @@ function runScope<Eff extends ScopedStep, Ret>(
   const run = typeof parentOrBody === 'function' ? parentOrBody : body
   if (!run)
     return Promise.resolve(
-      toRejectedLeft(new TypeError('scoped requires an async generator')),
+      toRejectedLeft(new TypeError('scoped requires a body')),
     )
   try {
     const parent = typeof parentOrBody === 'function' ? undefined : parentOrBody

@@ -128,6 +128,11 @@ type Delivered = Check<Same<typeof result, y.Either<Rejected, number>>>
 assert.equal(original, pending)
 assert.deepEqual(result, y.right(84))
 `,
+  directScope: `
+${checked(concurrency('const printer = await scoped'), 'Printer', 'typeof printer')}
+assert.ok(resultsAPI.isRight(printer))
+assert.ok(['east','west'].includes(printer.value))
+`,
   named: `
 ${checked(concurrency('const overview ='), 'Overview', 'typeof overview')}
 assert.deepEqual(overview,y.right({account:'Finance',balance:1200}))
