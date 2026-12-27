@@ -25,6 +25,10 @@ clerk to find the van and open its door.
 
 ## Count the sacks
 
+The office returns `office.forkAll({ Harbour, Hill, Heath })` directly to
+`deadline`. A recount stops the other vans. The office still has to wait
+for every driver to unload.
+
 Each route owns its sack. The crew empties it on delivery, so anything left
 at release goes back to the office. Every fourth letter the loader pauses
 for a turn. Each printer pool can get three letters ahead. The seventh

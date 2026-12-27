@@ -42,7 +42,9 @@ const remaining = current.until(midnight)
 ```
 
 Pass that `Temporal.Duration` to `deadline` as `ms`. A fresh eleven
-milliseconds here would let the workshop run past midnight.
+milliseconds here would let the workshop run past midnight. The callback
+returns `workshop.broadcast(…)` directly, so the same deadline covers both
+the archivist and the elves.
 
 The elf accepts `row: Either<E, unknown>`. The workshop supplies `E`
 from the sack when it passes `elf` to `forkEach`. A smudged letter still

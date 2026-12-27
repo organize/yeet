@@ -185,7 +185,7 @@ async function printRun({ signal, gate }: Controls, grouped: boolean) {
   let closes = 0
   const result = await retry(
     { signal, attempts: 2, on: ['Busy'] },
-    async function* (office) {
+    (office) => {
       const printed = Promise.withResolvers<void>()
       async function check() {
         await printed.promise
@@ -204,10 +204,14 @@ async function printRun({ signal, gate }: Controls, grouped: boolean) {
         printed.resolve()
         return copies
       }
-      if (grouped) return yield* office.forkAll({ check, print })
-      const approval = office.fork(check)
-      const edition = office.fork(print)
-      return { check: yield* approval, print: yield* edition }
+
+      async function* readApprovalFirst() {
+        const approval = office.fork(check)
+        const edition = office.fork(print)
+        return { check: yield* approval, print: yield* edition }
+      }
+
+      return grouped ? office.forkAll({ check, print }) : readApprovalFirst()
     },
   )
   return { copies, closes, result }

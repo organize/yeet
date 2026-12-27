@@ -266,8 +266,8 @@ function night(grip: Grip) {
       const current = opening.add({ milliseconds: now() })
       const shift = deadline(
         { signal: northPole, ms: current.until(midnight) },
-        async function* (workshop) {
-          return yield* workshop.broadcast(
+        (workshop) =>
+          workshop.broadcast(
             (mailroom) =>
               ndjson(sack(forged), {
                 signal: mailroom,
@@ -329,8 +329,7 @@ function night(grip: Grip) {
               },
             },
             { maxLag: 2 },
-          )
-        },
+          ),
       )
 
       // Midnight is not a failure. The sleigh simply leaves.

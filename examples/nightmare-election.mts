@@ -99,13 +99,12 @@ async function shift(recount: Route | undefined, traced: boolean) {
       ms: Temporal.Duration.from({ seconds: 5 }),
       ...(trace && { signal: trace.signal }),
     },
-    async function* (office) {
-      return yield* office.forkAll({
+    (office) =>
+      office.forkAll({
         Harbour: dispatch('Harbour'),
         Hill: dispatch('Hill'),
         Heath: dispatch('Heath'),
-      })
-    },
+      }),
   )
 
   if (recount) {

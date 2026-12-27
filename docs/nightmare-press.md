@@ -97,20 +97,26 @@ publication at all.
 The paper is already printed. The wire reports `Busy` and the press jams
 while flushing. Should the editor run the job again?
 
+The editor can hand the whole group to `retry` or insist on reading the
+wire's answer first. Only the second policy needs a generator.
+
 ```ts
-const approval = office.fork(check)
-const edition = office.fork(print)
-return { check: yield * approval, print: yield * edition }
+async function* readApprovalFirst() {
+  const approval = office.fork(check)
+  const edition = office.fork(print)
+  return { check: yield* approval, print: yield* edition }
+}
+
+return grouped ? office.forkAll({ check, print }) : readApprovalFirst()
 ```
 
-The first refusal prevents the editor from reading the second result.
-Previously a fast jam could disappear before the editor heard `Busy`.
-The scheduler reproduced a second print by letting the press close first.
+If the wire refuses, the editor never reads the printer's result. The
+office still owns the failed flush, even if the press has already closed.
 
-| First event  | Read approval first        | Delegate `office.forkAll({ check, print })` |
-| ------------ | -------------------------- | ------------------------------------------- |
-| Wire refuses | Busy with the jam attached | Busy with the jam attached                  |
-| Press jams   | Busy with the jam attached | Jam                                         |
+| First event  | Read approval first        | Return `office.forkAll({ check, print })` |
+| ------------ | -------------------------- | ----------------------------------------- |
+| Wire refuses | Busy with the jam attached | Busy with the jam attached                |
+| Press jams   | Busy with the jam attached | CleanupFailed with a Jam incident         |
 
 The two approaches disagree about which failure leads. Both must print
 once and close once. The program checks both orders, then replays each
