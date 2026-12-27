@@ -1,7 +1,7 @@
 import type { AsyncSequence, TaskReturn, ScopedStep } from './iteration.ts'
 
 import {
-  type Forked,
+  type Fork,
   type ScopedExit,
   type ScopeSignal,
   type ScopeTask,
@@ -37,7 +37,7 @@ export type Broadcast = <T, const C extends Record<PropertyKey, Consumer<T>>>(
   source: (signal: AbortSignal) => AsyncSequence<T>,
   consumers: C & { [K in keyof C]: ValidConsumer<NoInfer<C[K]>> },
   options: { readonly maxLag: number },
-) => Forked<
+) => Fork<
   ScopedExit<
     TaskErrors<ReturnType<NamedMember<C>>>,
     { -readonly [K in keyof C]: Value<Awaited<ReturnType<NonNullable<C[K]>>>> }

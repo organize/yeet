@@ -47,7 +47,8 @@ export type {
   ScopeSignal,
   ScopeTask,
   SiblingSettled,
-  SpawnedTask,
+  Child,
+  Fork,
   Suppressed,
 } from './async.ts'
 export {
@@ -77,9 +78,7 @@ export {
 // Declaration emit needs public names for inferred results, requests and
 // generator yields. Keep the unique symbols behind these aliases private.
 export type {
-  Forked,
   OwnedStep,
-  TaskHandle,
   ScopedExit,
   ScopedError,
   PrimaryError,

@@ -102,8 +102,8 @@ function checkNames(cwd: string) {
     'publish: () => DelegablePromise<Exit<never, 1,',
     'open: () => OwnedStep<',
     'monitor: () => OwnedStep<ExitError<',
-    'TaskHandle<Exit<never, 1,',
-    'Promise<Forked<Exit<never, 1,',
+    'Child<Exit<never, 1,',
+    'Promise<Fork<Exit<never, 1,',
   ]) {
     if (!declarations.includes(name))
       throw new Error(`Missing ${name} in emitted library:

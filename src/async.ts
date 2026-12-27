@@ -431,43 +431,15 @@ export type ScopeTask<out E, out A, out Release = never> = (
 ) => TaskResult<E, A, Release>
 
 /**
- * A handle returned by `yield* spawn(task)`. Failure propagates
- * to the owning scope even when nobody calls `join`.
- */
-export type SpawnedTask<E, A, Release = never> = TaskHandle<Exit<E, A, Release>>
-
-/**
- * A fork whose failure becomes the caller's responsibility when joined.
- *
- * @typeParam T - Exact exit reported by the child.
- */
-export type Forked<T extends Either<unknown, unknown>> = Delegation &
-  AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>> & {
-    /**
-     * Take responsibility for the exit and return the same native promise on
-     * every call. Delegating the fork directly also claims it.
-     *
-     * @example
-     * ```ts
-     * await scoped(async function* (s) {
-     *   const child = s.fork(() => right(42))
-     *   const promise = child.join()
-     *   return yield* promise
-     * })
-     * ```
-     */
-    join(): DelegablePromise<T>
-  }
-
-/**
- * A spawned child whose failure remains the owner's responsibility.
+ * A child you can join. A spawned child's failure still interrupts its
+ * owner when you join it. A fork lets you handle the failure locally.
  *
  * @typeParam T - Exact exit observed by joining the child.
  */
-export type TaskHandle<T extends Either<unknown, unknown>> = {
+export interface Child<T extends Either<unknown, unknown>> {
   /**
-   * Wait for the child to finish and release its resources. Joining does not
-   * transfer responsibility for a failed child away from the owning scope.
+   * Wait for the child to finish and release its resources. Repeated calls
+   * return the same promise. Joining a fork claims its result.
    *
    * @example
    * ```ts
@@ -477,8 +449,28 @@ export type TaskHandle<T extends Either<unknown, unknown>> = {
    * })
    * ```
    */
-  readonly join: () => DelegablePromise<T>
+  join(): DelegablePromise<T>
 }
+
+/**
+ * A child started immediately by a scope. Delegating the fork directly
+ * claims its result just like calling `join()`.
+ *
+ * @typeParam T - Exact exit reported by the child.
+ *
+ * @example
+ * ```ts
+ * await scoped(async function* (s) {
+ *   const child = s.fork(() => right(42))
+ *   return yield* child
+ * })
+ * ```
+ */
+export interface Fork<T extends Either<unknown, unknown>>
+  extends
+    Child<T>,
+    Delegation,
+    AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>> {}
 
 /** Limits for a single {@link ScopeSignal.forkEach} iterator. */
 export type ForkEachOptions = {
@@ -706,7 +698,7 @@ type AcquisitionEffect<T, R = void> = OwnedStep<
 type Spawn<
   R,
   T extends Either<unknown, unknown> = ScopedExit<TaskErrors<R>, TaskValue<R>>,
-> = OwnedStep<InferE<T>, TaskHandle<T>>
+> = OwnedStep<InferE<T>, Child<T>>
 
 type ReleaseResult = Either<unknown, void>
 
@@ -879,7 +871,7 @@ export interface ScopeSignal extends AbortSignal {
    */
   fork<const A, F extends TaskCallback<A>>(
     task: F & TaskReturn<ReturnType<F>>,
-  ): Forked<ScopedExit<ScopeTaskError<F>, ScopeTaskValue<F>>>
+  ): Fork<ScopedExit<ScopeTaskError<F>, ScopeTaskValue<F>>>
 
   /**
    * Start a child immediately. Await `job.join()` to handle failure locally or
@@ -899,7 +891,7 @@ export interface ScopeSignal extends AbortSignal {
    * })
    * ```
    */
-  fork<E, A>(task: ScopeTask<E, A>): Forked<Exit<E, A>>
+  fork<E, A>(task: ScopeTask<E, A>): Fork<Exit<E, A>>
 
   /**
    * Start all tasks together and return their values in input order.
@@ -919,7 +911,7 @@ export interface ScopeSignal extends AbortSignal {
     tasks: NamedInputs<T> &
       (T extends Tasks ? readonly unknown[] : unknown) &
       CheckedGroup<T>,
-  ): Forked<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
+  ): Fork<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
 
   /**
    * Take the first success and cancel the remaining tasks. If every
@@ -937,7 +929,7 @@ export interface ScopeSignal extends AbortSignal {
    */
   forkFirst<const A, const T extends Group<T, A>>(
     tasks: T & readonly unknown[] & CheckedGroup<T>,
-  ): Forked<
+  ): Fork<
     Exit<
       FailedGroup<ScopeTaskErrors<Extract<T, Tasks>>>,
       ScopeTaskValue<Member<T>>
@@ -961,7 +953,7 @@ export interface ScopeSignal extends AbortSignal {
    */
   forkRace<const A, const T extends Group<T, A>>(
     tasks: T & readonly unknown[] & CheckedGroup<T>,
-  ): Forked<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValue<Member<T>>>>
+  ): Fork<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValue<Member<T>>>>
 
   /**
    * Read named sources fairly as `[name, item]` pairs. Each source

@@ -142,6 +142,19 @@ it('preserves explicitly typed tasks and ordinary outcome values', async () => {
   expect(result).toEqual(right([1, nested]))
 })
 
+it('lets both children join but only forks delegate directly', async () => {
+  const result = await scoped(async function* (signal) {
+    const fork = signal.fork(() => right(1))
+    const child = yield* spawn(() => right(1))
+    type Job = yeet.Child<Exit<never, 1>>
+    expectTypeOf(fork).toExtend<Job>()
+    expectTypeOf(child).toEqualTypeOf<Job>()
+    expectTypeOf(child).not.toExtend<yeet.Fork<Exit<never, 1>>>()
+    return [yield* fork, yield* child.join()]
+  })
+  expect(result).toEqual(right([1, 1]))
+})
+
 it('keeps the runtime entry points focused and shares constructor identities', () => {
   const names = (entry: object) => Object.keys(entry).sort().join(' ')
   expect(names(yeet)).toBe(

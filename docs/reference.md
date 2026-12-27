@@ -38,9 +38,13 @@ you handle `Busy` but leave `Suppressed<Busy, Jam>` intact. Writing
 `Exit<Busy, …>` would put a standalone `Busy` back on the menu. TypeScript
 keeps the more precise `Either` in that case.
 
+A `Child<T>` lets you call `join()` to read its result. A `Fork<T>` also
+supports `yield* job` directly. See [child ownership](concurrency.md) for
+what happens when the child fails.
+
 If you publish declarations, export the inferred helper directly. TypeScript
 can name resource and scope requests (`ResourceStep`, `OwnedStep`) and child
-handles (`Forked`, `TaskHandle`) through the package root. You don’t need
+handles (`Fork`, `Child`) through the package root. You don’t need
 to import them to preserve a [typed release](concurrency.md#return-a-failure-from-release).
 
 ## Where failures become values

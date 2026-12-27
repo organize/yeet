@@ -293,7 +293,7 @@ child's value later, keep its handle:
 ```ts
 const quote = await scoped(async function* (signal) {
   const rates = yield* spawn((child) => fetchRates(invoice.currency, child))
-  // rates: SpawnedTask<RateError, Rates>
+  // rates: Child<Exit<RateError, Rates>>
   const items = yield* await loadLineItems(invoice.id, signal)
   return price(items, yield* rates.join())
 })

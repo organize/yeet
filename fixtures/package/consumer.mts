@@ -17,6 +17,8 @@ import {
   type Either,
   type DelegablePromise,
   type Exit,
+  type Child,
+  type Fork,
   type Resource,
   type Rejected,
   type Timeout,
@@ -289,7 +291,9 @@ export type LibraryContracts = [
 // success and the typed cleanup must survive the trip through declarations.
 const forwarded = await scoped(async function* (office) {
   const job = await library.start(office)
-  const joined: DelegablePromise<Edition> = job.join()
+  const fork: Fork<Edition> = job
+  const child: Child<Edition> = fork
+  const joined: DelegablePromise<Edition> = child.join()
   assert(!('then' in job) && joined === job.join())
   return yield* job
 })

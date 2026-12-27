@@ -102,8 +102,8 @@ type Either<E, A> = Left<E> | Right<A>
 ```ts
 either(fn: () => Generator<Either<any, any>, Ret>): Either<E | Rejected, A>
 either(fn: () => AsyncGenerator<...>): Promise<Either<E | Rejected, A>>
-scoped(fn: (signal: ScopeSignal) => AsyncGenerator<...> | Forked<...>): DelegablePromise<Exit<E, A>>
-scoped(parent: AbortSignal, fn: (signal: ScopeSignal) => AsyncGenerator<...> | Forked<...>): DelegablePromise<Exit<E, A>>
+scoped(fn: (signal: ScopeSignal) => AsyncGenerator<...> | Fork<...>): DelegablePromise<Exit<E, A>>
+scoped(parent: AbortSignal, fn: (signal: ScopeSignal) => AsyncGenerator<...> | Fork<...>): DelegablePromise<Exit<E, A>>
 ```
 
 Sync:
@@ -631,7 +631,7 @@ root: left right isEither
       aborted rejected cleanupFailed suppressed
 root types: Either CleanupFailed Suppressed Incident Incidents DelegablePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
             PrimaryError CleanupCause SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
-            SpawnedTask ForkEachOptions ForkEachTask ForkEachCompletion
+            Child Fork ForkEachOptions ForkEachTask ForkEachCompletion
             ForkEachIterator Selected SelectSource Check ChecksFailed Collected AllInput AllFailed
 /result: Left Right left right isEither isLeft isRight eitherTag fromJSON isSerializedEither
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload

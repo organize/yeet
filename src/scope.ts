@@ -10,7 +10,7 @@ import {
   type Rejected,
   type ScopeSignal,
   type ScopeTask,
-  type SpawnedTask,
+  type Child,
   aborted,
   rejected,
   toRejectedLeft,
@@ -111,7 +111,7 @@ type Callback =
   | { value: unknown; release: VoidRelease; typed: false }
   | { value: unknown; release: TypedRelease; typed: true }
 
-type Child = Promise<Either<any, any>>
+type ChildPromise = Promise<Either<any, any>>
 type StopReader = (reason: unknown) => Promise<void>
 
 type Operation = Exclude<keyof ScopeSignal, keyof AbortSignal>
@@ -140,7 +140,7 @@ export class Scope {
   #stopReaders: (() => void) | undefined
   #observingStep = false
   #stepFailure: Left<any> | undefined
-  #children: Child | Set<Child> | undefined
+  #children: ChildPromise | Set<ChildPromise> | undefined
   #interrupted: Set<Incident<unknown>> | undefined
   #recordedCleanupFailures: Incident<unknown>[] | undefined
   #readers: Set<StopReader> | undefined
@@ -527,7 +527,7 @@ export class Scope {
 
   startDependent<E, A>(
     task: ScopeTask<E, A>,
-  ): IteratorResult<Left<Aborted>, SpawnedTask<E, A>> {
+  ): IteratorResult<Left<Aborted>, Child<Exit<E, A>>> {
     if (this.closing || this.signal.aborted)
       return { done: false, value: left(aborted(this.signal.reason)) }
     const trace = this.trace?.task('spawn', task)
@@ -640,14 +640,14 @@ export class Scope {
   }
 
   // Most scopes have at most one outstanding child. Promote on overlap.
-  #trackScopedTask(child: Child): void {
+  #trackScopedTask(child: ChildPromise): void {
     const current = this.#children
     if (!current) this.#children = child
     else if (current instanceof Set) current.add(child)
-    else this.#children = new Set<Child>().add(current).add(child)
+    else this.#children = new Set<ChildPromise>().add(current).add(child)
   }
 
-  #untrackScopedTask(child: Child): void {
+  #untrackScopedTask(child: ChildPromise): void {
     const current = this.#children
     if (current === child) this.#children = undefined
     else if (current instanceof Set) {
