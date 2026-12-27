@@ -17,6 +17,10 @@ plan. Import the helpers you need from `@big-time/yeet/stream`.
 Use `fatal: true` to report malformed UTF-8 as a decode failure. Pass the
 scope signal to both the source and the reader.
 
+In the examples, `ReadFailure` abbreviates
+`Exclude<StreamError, CleanupFailed | Suppressed>`. A scope already
+accounts for failures while closing the stream in its `Exit` type.
+
 ## Bounded bodies
 
 Use `bytes`, `text`, and `json` when you want one bounded result:
@@ -37,7 +41,7 @@ const result = await scoped(parent, async function* (signal) {
 
 // inferred:
 // Exit<
-//   StreamError | ExtractTextError | IndexDocumentError,
+//   ReadFailure | ExtractTextError | IndexDocumentError,
 //   IndexedDocument
 // >
 ```
@@ -93,7 +97,7 @@ const result = await scoped(parent, async function* (signal) {
   return text
 })
 
-// result: Exit<StreamError, string>
+// result: Exit<ReadFailure, string>
 ```
 
 If you do not want a final string, use `consume(source, { each, signal })`.
@@ -187,6 +191,7 @@ function readClaims(response: Response, parent: AbortSignal) {
       else cents += payment.cents
     }
     return { cents, skipped }
+    // Inferred success: { readonly cents: number; readonly skipped: number }
   })
 }
 ```
@@ -229,7 +234,7 @@ const result = await scoped(parent, async function* (signal) {
 
 // inferred:
 // Exit<
-//   StreamError | ProviderError | HandleProviderEventError,
+//   ReadFailure | ProviderError | HandleProviderEventError,
 //   "done"
 // >
 ```

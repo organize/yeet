@@ -56,13 +56,14 @@ const account = either(async function* () {
 })
 
 const observed = await account
+// observed: Either<Rejected, { team: 'Finance'; paid: 3 }>
 const label = await either(async function* () {
   const { team, paid } = yield* account
   return `${team} paid ${paid} claims`
 })
 ```
 
-An `DelegablePromise<T>` carries an asynchronous `Either` or `Exit`. It is a native `Promise<T>` with a shared async iterator
+A `DelegablePromise<T>` carries an asynchronous `Either` or `Exit`. It is a native `Promise<T>` with a shared async iterator
 method. `Promise.resolve(account)` retains identity, and each delegation
 gets its own cursor. Reusing the operation never restarts it.
 
@@ -103,11 +104,11 @@ const result = await either(async function* () {
   const b = yield* attempt(() => answer)
   return a + b
 })
+// result: Either<Rejected, number>
 // Right(84)
 ```
 
-**Migration.** Code that previously received a promise from
-`yield* attempt(() => right(pending))` now receives its resolved value.
+`yield* attempt(() => right(pending))` waits for the resolved value.
 A rejection goes to the attempt's mapper, or becomes `Rejected` by default.
 A returned `Left` still bypasses the mapper. To pass a promise as data,
 return `right({ pending })` and take responsibility for observing it.
@@ -169,7 +170,7 @@ function lookup(
 // DelegablePromise<Either<Offline | Rejected, string>>
 ```
 
-A pending input always gives an `DelegablePromise`. With a settled input
+A pending input always gives a `DelegablePromise`. With a settled input
 only a selected handler that returns a promise makes recovery asynchronous.
 A thrown handler or a rejected promise becomes `Left<Rejected>`. Pass the
 same signal to both reads when the caller owns their cancellation.
@@ -307,6 +308,7 @@ const receipt = await scoped(async function* () {
   yield* acquire(() => 'press', { release: () => left('Jam') })
   return 42
 })
+// receipt: Exit<never, 42, 'Jam'>
 const review = validate(function* (check) {
   yield* check(receipt)
   yield* check(left('Unsigned'))
@@ -534,6 +536,7 @@ const receipt = await scoped(async function* () {
   yield* acquire(() => 'press', { release: () => left('Jam') })
   return 42
 })
+// receipt: Exit<never, 42, 'Jam'>
 const cached = right(7)
 const miss = firstOf([left('Jam'), cached]) // Right(7)
 const jam = firstOf([receipt, cached]) // Left(CleanupFailed(['Jam']))
@@ -564,6 +567,7 @@ const receipt = firstOf(function* () {
   }
   yield right(7)
 })
+// Success type: 7
 // Left(Suppressed(AllFailed([CleanupFailed([Rejected('Jam')])]), [Rejected('Jam')]))
 
 const batch = all([left('Busy'), receipt])
@@ -598,6 +602,7 @@ const receipt = await scoped(async function* () {
   yield* acquire(() => 'press', { release: () => left('Jam') })
   return 42
 })
+// receipt: Exit<never, 42, 'Jam'>
 const parts = collect([right(7), left('Jam'), receipt])
 // parts.values is [7]. The failures contain 'Jam' and CleanupFailed(['Jam']).
 const decision = all([left('Busy'), ...parts.failures])

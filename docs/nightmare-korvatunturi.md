@@ -38,7 +38,7 @@ const opening = midnight.subtract({ milliseconds: 11 })
 
 // After harnessing, read the scheduler's virtual clock.
 const current = opening.add({ milliseconds: now() })
-const remaining = current.until(midnight)
+const remaining = current.until(midnight) // remaining: Temporal.Duration
 ```
 
 Pass that `Temporal.Duration` to `deadline` as `ms`. A fresh eleven
@@ -78,8 +78,11 @@ function pick(name: string) {
   )
 }
 
-// Inside the retry attempt
-const toy = yield * pick(letter.toy)
+async function* wrap() {
+  const toy = yield* pick(letter.toy)
+  // toy: { name: string; wrapped: boolean }
+  // Wait for the glue before moving the toy to the shelf.
+}
 ```
 
 Replay the same decisions with the toy acquired by the attempt. The log
@@ -134,6 +137,7 @@ const nightReport = exitSchema({
   error: z.object({ _tag: z.literal('Forgery') }),
   release: z.object({ _tag: z.literal('TangledReins'), team: z.string() }),
 })
+// nightReport: ExitSchema<{ _tag: 'Forgery' }, string[], { _tag: 'TangledReins'; team: string }>
 ```
 
 [Bounded workers](concurrency.md#bounded-workers) ·

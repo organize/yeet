@@ -13,10 +13,12 @@ Import from `@big-time/yeet` unless a section names a subpath.
 
 | Type                  | Meaning                                                                    |
 | --------------------- | -------------------------------------------------------------------------- |
-| `DelegablePromise<T>` | [Await or delegate an async outcome](composition.md#delegate-or-inspect)   |
 | `Either<E, A>`        | An ordinary refusal or success                                             |
 | `Exit<E, A>`          | `Either<ExitError<E>, A>` for scoped work                                  |
 | `ExitError<E>`        | Domain errors plus `Aborted`, `Rejected`, `CleanupFailed` and `Suppressed` |
+| `DelegablePromise<T>` | [Await or delegate an async result](composition.md#delegate-or-inspect)    |
+| `Child<T>`            | A handle with `join()`, which returns a `DelegablePromise<T>`              |
+| `Fork<T>`             | A child you can also delegate directly                                     |
 | `InferE<Result>`      | All failures a caller can observe                                          |
 | `InferA<Result>`      | The success payload                                                        |
 
@@ -67,7 +69,7 @@ Use `result._tag === 'Left'` to narrow a known result. TypeScript also
 narrows arrays in `results.filter(item => item._tag === 'Right')`.
 The root exports `Left` and `Right` as types. Import the constructors for
 `instanceof`, the two branch predicates and `eitherTag` from
-`@big-time/yeet/result`. [Migration notes and rationale](surface.md).
+`@big-time/yeet/result`. [Why the imports are split](surface.md).
 
 | API                 | Description                                           |
 | ------------------- | ----------------------------------------------------- |

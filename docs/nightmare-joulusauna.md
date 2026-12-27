@@ -24,8 +24,12 @@ accord at 7 ms and the fire goes out in an empty sauna.
 The stove can close itself, so both versions use the same object.
 
 ```ts
-await using _ = keeper === 'the sauna' ? undefined : stove()
-if (keeper === 'the sauna') yield * acquire(stove, { release: putOut })
+async function* tendStove() {
+  await using fire = keeper === 'the sauna' ? undefined : stove()
+  // fire: { [Symbol.asyncDispose](): Promise<void> } | undefined
+  if (keeper === 'the sauna') yield* acquire(stove, { release: putOut })
+  // Start Joulupukki and run the bathing rounds here.
+}
 ```
 
 `await using` ties the fire to the generator's block. When Eero's whistle

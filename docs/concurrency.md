@@ -146,11 +146,12 @@ Use a typed local when the caller should receive a mutable collection.
 
 Use `signal.fork(task)` to start work now and decide how to handle its
 exit later. For example, start a quote before reading the order. A missing
-quote is recoverable. A missing order stops the job.
+quote is recoverable. A missing order stops the job. Here `loadQuote`
+returns either a `Quote` or a refusal tagged `Unavailable`.
 
 ```ts
 const invoice = await scoped(async function* (s) {
-  const quote = s.fork(loadQuote)
+  const quote = s.fork(loadQuote) // quote: Fork<Exit<Unavailable, Quote>>
   const order = yield* loadOrder(s)
   const rate = yield* recover(quote.join(), {
     Unavailable: () => cachedQuote(order),
@@ -207,6 +208,7 @@ const edition = await retry(
     }
 
     const job = await start()
+    // job: Fork<Exit<never, number, { readonly _tag: 'Jam' }>>
     // The wire answers on the next turn, after the press has closed.
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     if (copies === 1) return yield* left({ _tag: 'Busy' })
@@ -217,14 +219,11 @@ const edition = await retry(
 ```
 
 If the wire refuses, the office still owns any unread failure to flush
-the press. In 0.15, JavaScript called the handle's `then` when the helper
-returned. That claimed the result before the caller chose to read it.
-A retry could print a second copy.
-
-**Moving from 0.15**
+the press. An async helper can safely hand the editor a running job.
+The editor chooses when to claim it.
 
 Use `yield* job` to propagate failure or `await job.join()` to inspect
-the exit. A bare `await job` now returns the handle immediately, even
+the exit. A bare `await job` returns the handle immediately, even
 if the child is still working. `Promise.all([job])` also preserves the
 handle. Pass `job.join()` to `recover`, `all` or a promise consumer
 when you want the exit.
@@ -250,10 +249,10 @@ If cleanup fails while the scope is unwinding, Yeet keeps the original cause.
 Secondary entries are `Rejected` unless a typed release contributes a failure.
 
 ```ts
-type CleanupFailure<Primary, Release = never> = {
+type Suppressed<Primary, Cause> = {
   readonly _tag: 'Suppressed'
   readonly error: Primary
-  readonly suppressed: Incidents<Release | Rejected>
+  readonly suppressed: Incidents<Cause>
 }
 ```
 
@@ -327,12 +326,11 @@ const result = await scoped(async function* () {
 // Exit<ConnectError | TransactionError | CheckoutError, Receipt>
 ```
 
-**Migration from 0.14.** Import `acquire` and `spawn` from `@big-time/yeet`.
-Replace `yield* s.acquire(description)` with `yield* description`. For
-factories and child tasks, remove the signal receiver from both calls. The scope driving `yield*`
+Import `acquire` and `spawn` from `@big-time/yeet`. Delegate an existing
+resource with `yield* description`. The scope driving `yield*`
 owns the work, even if a callback captured a different signal. To give
 a lease or monitor to the parent, delegate there before starting the child.
-A manual iterator pull now produces an inert request. Use `yield* acquire(open, close)`
+A manual iterator pull produces an inert request. Use `yield* acquire(open, close)`
 or `const child = yield* spawn(task)` to start work. Delegate each request
 once. For repeated opens, keep a resource description. For repeated joins,
 keep the task handle. Reusing an exhausted request produces `Rejected`.
@@ -352,7 +350,7 @@ An open handle stays with its original owner. Scope teardown joins any factory a
 and releases its resource even if it opened after cancellation.
 
 For a factory returning `right(pending)`, direct acquisition and a reusable
-description now both deliver the resolved value. This also holds inside
+description both deliver the resolved value. This also holds inside
 another resource builder. The release callback still receives the original
 `pending` object. The scope registers it before waiting, so a rejection
 or cancellation still runs cleanup. For a release that needs the resolved
@@ -518,8 +516,7 @@ an outcome containing one, directly or through a promise. It receives
 the owning signal and runs only on acquisition. The scope prefers
 `Symbol.asyncDispose` when both methods exist. A factory returning a generator directly, synchronous or async, describes
 a builder. To acquire the generator itself as a disposable reader, write
-`resource(() => right(rows()))`. This matters when migrating from 0.14,
-where a directly returned async generator was treated as a disposable.
+`resource(() => right(rows()))`.
 
 The transaction description uses a synchronous generator. Its open and release callbacks
 can be async. Delegate descriptions or synchronous `Either` checks with
@@ -554,7 +551,8 @@ const result = await scoped(async function* () {
   const lease = yield* openLease()
   return lease.length
 })
-// Left(CleanupFailed([{ _tag: 'Jammed' }])) after the body succeeds.
+// result: Exit<never, number, { readonly _tag: 'Jammed' }>
+// The body succeeds, then the scope reports CleanupFailed.
 ```
 
 To handle the release locally, delegate `openLease()` inside a fork,
@@ -574,6 +572,7 @@ function press(watch: (s: ScopeSignal) => Promise<Either<'Expired', void>>) {
     return yield* openLease()
   })
 }
+// press(watch) → Resource<'Expired', 'east', { readonly _tag: 'Jammed' }>
 ```
 
 Use `yield* press(watch)` like any other description.
@@ -769,6 +768,7 @@ const receipt = await retry({ attempts: 2, on: ['Busy'] }, async function* (s) {
   })
   return yield* all([left({ _tag: 'Busy' }), job.join()])
 })
+// receipt: Exit<{ readonly _tag: 'Busy' }, [never, number], { readonly _tag: 'Flush' }>
 // One write. Left(Suppressed(Busy, [Flush]))
 ```
 
@@ -1001,6 +1001,7 @@ function afterDelay(parent: AbortSignal) {
     return yield* attempt(() => sleep(1000, 42, { signal }))
   })
 }
+// afterDelay(parent) → DelegablePromise<Exit<never, number>>
 ```
 
 If shutdown itself is the event you need, [check the signal before

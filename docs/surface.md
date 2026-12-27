@@ -7,22 +7,6 @@ If the next line needs the approved amount, delegate with `yield*`. Bring in
 a scope when someone has to keep the ledger open. The rest of the API
 should explain a choice the program actually has to make.
 
-For changes to acquisition, spawn and fork handles, see [moving from 0.14](releases/v0.15.0.md#moving-from-014).
-
-## Migrating from 0.12
-
-| Previous use                                                | Use now                                                                                                                                          |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `new Left(error)`, `new Right(value)` from the root         | `left(error)`, `right(value)`. Keep `import type { Left, Right }` at the root. Import the classes from `@big-time/yeet/result` for `instanceof`. |
-| `isLeft` or `isRight` from the root or `/flow`              | Compare `item._tag`, including in `.filter()`. For a callback or a potentially throwing property read, import the predicate from `/result`.      |
-| `fromJSON`, `isSerializedEither`, `eitherTag` from the root | Import from `/result`.                                                                                                                           |
-| `signal.reason === siblingSettled()` or `forkEachStopped()` | Compare directly with `siblingSettled` or `forkEachStopped`. Both values are frozen and shared.                                                  |
-| `success.next()` or `success.done`                          | Read `success.value`. Iterator consumers can use `success[Symbol.iterator]()`.                                                                   |
-| `import { yeet } from '@big-time/yeet/unplugin'`            | Use the default import. The plugin's internal transform result type `YeetTransformResult` is no longer exported.                                 |
-
-Rebuild previously optimized code alongside the runtime. Old output may
-call the removed internal `Attempt.run()` hook.
-
 The [entry point tests](../src/public-api.test.ts) lock the runtime names.
 The [packed consumer](../fixtures/package/consumer.mts) checks narrowing,
 constructor identity and which operations TypeScript exposes.
@@ -40,7 +24,7 @@ must start now, stay owned and still allow the caller to recover locally.
   [costs more](benchmarks.md#reading-a-fork). `forkRace([read])` asks the
   reader to reason about a race with one entrant.
 
-One handle implementation now covers a single fork, a group and a
+One handle implementation covers a single fork, a group and a
 broadcast. The [press](nightmare-press.md#when-the-wire-is-busy) shows
 what the scope owes if nobody takes the result.
 

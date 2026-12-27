@@ -85,6 +85,7 @@ const sales = await scoped(async function* (s) {
   const printers = yield* entrances
   return yield* s.forkAll(printers)
 })
+// Inferred success: { east: number; west: number }
 ```
 
 Two desk opening orders times six ways to interleave two reservations

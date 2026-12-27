@@ -30,6 +30,8 @@ async function counter({ gate, signal }: Controls) {
   })
 }
 
+// counter(controls) → Promise<Exit<never, number>>
+
 const report = await checkSchedules(
   counter,
   (result) => {
@@ -151,6 +153,8 @@ async function repaired({ gate, signal }: Controls) {
   })
 }
 
+// repaired(controls) → Promise<Exit<never, number>>
+
 const comparison = await checkSchedules(
   counter,
   async (before, replay) => {
@@ -237,6 +241,8 @@ async function reserve({ signal, sleep, choose }: Controls) {
   })
 }
 
+// reserve(controls) → Promise<Exit<Timeout | { readonly _tag: 'Busy' }, 'reserved'>>
+
 const report = await checkSchedules(
   reserve,
   (result) => (result._tag === 'Left' ? result : right(undefined)),
@@ -283,7 +289,7 @@ policies and checks a monitor failure during release.
 
 ### Bound combinations of dependency answers
 
-A cloudy globe and wet glue can now happen on the same night. With two
+A cloudy globe and wet glue can happen on the same night. With two
 binary calls to `choose`, exhaustive search checks all four combinations.
 The first argument is the default. Set `maxFaults` on `checkSchedules` to
 limit how many calls per run may select any other argument. The scheduler
@@ -303,10 +309,8 @@ For the last row, set `maxRuns: 1024`. The default 1,000 runs would return
 space. A passing seeded run covers the sample only. See [the workshop](nightmare-korvatunturi.md)
 for independent weather, glue and incident choices.
 
-**Migrating from 0.13.** Set `maxFaults: 1` to restore the previous answer bound. The traversal order has changed.
-New replays store an explicit bound. For a saved 0.13 path that suppressed
-later alternatives, pass `replay: { ...oldPath, maxFaults: 1 }` to
-`schedule`. Keep the bound with the decisions when saving a path.
+Keep `maxFaults` with the decisions when saving a replay. Otherwise a
+second run can offer different answers at the same choice.
 
 ## Shrink a failing schedule
 
@@ -329,6 +333,8 @@ async function batch({ gate }: Controls, size: number) {
   )
   return order
 }
+
+// batch(controls, size) → Promise<number[]>
 
 const checked = await checkSchedules(
   batch,
@@ -534,6 +540,7 @@ const audit = reader('audit', 'ok', archive)
 const result = await scoped(signal, async function* (owner) {
   return yield* owner.forkAll([ledger, audit])
 })
+// result: Exit<never, [42, 'ok'], typeof flush | typeof archive>
 ```
 
 TypeScript infers the success tuple `[42, 'ok']` and both release tags.
@@ -545,9 +552,8 @@ releases all return typed failures.
 The smallest race needs two releases. Let the ledger fail to flush, cancel
 the parent while it waits for the audit, then let the audit fail to close.
 The parent reports `Aborted`. Both release failures must survive exactly
-once as `Rejected` causes. The group now reports the ledger failure
-first and the audit failure second. Previously the audit could report
-directly to the parent ahead of the interrupted join. If both closes
+once as `Rejected` causes. The group reports the ledger failure first
+and the audit failure second. If both closes
 finish before cancellation, the first failure stays primary.
 
 ## Check ownership across a cancellation

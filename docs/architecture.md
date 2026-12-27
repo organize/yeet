@@ -143,6 +143,7 @@ const answer = await scoped(async function* (parent) {
   }
   return yield* exit
 })
+// answer: Exit<never, 1 | 2, { readonly _tag: 'Jammed' }>
 // Right(2)
 ```
 
@@ -164,6 +165,7 @@ import { left, scoped, spawn } from '@big-time/yeet'
 const evening = await scoped(async function* () {
   yield* spawn(() => left({ _tag: 'Expired' }))
 })
+// evening: Exit<{ readonly _tag: 'Expired' }, void>
 // Left({ _tag: 'Expired' })
 ```
 
@@ -184,6 +186,7 @@ a child can outlive that block, let the scope close the press. The
 ```ts
 async function* readEdition() {
   await using file = yield* attempt(openFile)
+  // file: Awaited<ReturnType<typeof openFile>>
   return yield* attempt(() => file.read())
 }
 ```
@@ -236,7 +239,7 @@ The stack transfers its registered disposers, leaving the source spent.
 
 ```ts
 async function* assemble() {
-  await using stage = new AsyncDisposableStack()
+  await using stage = new AsyncDisposableStack() // stage: AsyncDisposableStack
   const file = stage.use(yield* attempt(openFile))
   const index = stage.use(yield* attempt(() => openIndex(file)))
   yield* acquire(() => stage.move())
@@ -292,7 +295,7 @@ and [after suspension](../src/unwind.test.ts).
 | `scoped`  | `Suppressed(offline, [Rejected(jam)])`                      |
 | `consume` | `StreamConsumerError(Suppressed(offline, [Rejected(jam)]))` |
 
-With the old `return left('offline')`, the disposer runs before JavaScript
+With `return left('offline')`, the disposer runs before JavaScript
 exposes the return value. The throw replaces it. No runner can recover
 `offline` in this case. This is why the typed generator boundary rejects
 returned outcomes even when there is no visible cleanup in the body.

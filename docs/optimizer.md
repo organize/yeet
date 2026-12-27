@@ -16,6 +16,7 @@ A single network request will mostly be waiting for the ferry.
 ```ts
 // vite.config.ts
 import yeet from '@big-time/yeet/unplugin/vite'
+// yeet: YeetPluginAdapter
 
 export default {
   plugins: [yeet()],
@@ -43,7 +44,7 @@ const result = e(function* () {
   return yield* right(42)
 })
 
-// inferred: Either<Rejected, number>
+// inferred: Either<Rejected, 42>
 ```
 
 ## What gets optimized?

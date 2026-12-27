@@ -40,7 +40,7 @@ import { acquire, resource, spawn } from '@big-time/yeet'
 
 function pressAt(site: string) {
   return resource(async function* () {
-    yield* spawn((child) => watch(site, child))
+    yield* spawn((child) => watch(site, child)) // child: ScopeSignal
     return yield* acquire(() => open(site), { release: close })
   })
 }
@@ -56,7 +56,7 @@ watcher stays with its lease until the attempt closes.
 
 ```ts
 async function* publicationKey(key: 'lease' | 'edition') {
-  const id = yield* presses
+  const id = yield* presses // id: string
   return key === 'lease' ? id : 'evening'
 }
 ```
@@ -104,6 +104,7 @@ wire's answer first. Only the second policy needs a generator.
 async function* readApprovalFirst() {
   const approval = office.fork(check)
   const edition = office.fork(print)
+  // edition: Fork<Exit<never, number, { readonly _tag: 'Jam' }>>
   return { check: yield* approval, print: yield* edition }
 }
 
