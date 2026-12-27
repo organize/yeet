@@ -108,6 +108,70 @@ function simplify(value: unknown): unknown {
 }
 
 describe('yeet unplugin transform', () => {
+  it('unwinds generated ledgers in the same order across early exits', async () => {
+    // Shrink the number of open ledgers, then the writes and exit at each
+    // level. Keep the rendered program in the assertion for easy replay.
+    const ledger = fc.record({
+      writes: fc.array(fc.integer({ min: -2, max: 2 }), { maxLength: 3 }),
+      exit: fc.constantFrom('continue', 'reject', 'return'),
+      afterChild: fc.boolean(),
+    })
+    await checkProperty(
+      'optimizer-ledgers',
+      fc.property(
+        fc.boolean(),
+        fc.array(ledger, { minLength: 1, maxLength: 5 }),
+        async (deferred, ledgers) => {
+          const block = ledgers.reduceRight(
+            (child, { writes, exit, afterChild }, depth) => {
+              const stop =
+                exit === 'continue'
+                  ? ''
+                  : exit === 'reject'
+                    ? `if (balance <= 0) { yield* left({ _tag: 'Overdrawn', depth: ${depth} }) }`
+                    : 'if (balance >= 0) return balance'
+              const entries = writes
+                .map(
+                  (amount) => `
+              events.push('write:${depth}:${amount}')
+              { const delta = yield* right(${amount}); balance += delta }
+            `,
+                )
+                .join('\n')
+              return `
+              events.push('open:${depth}')
+              try {
+                ${entries}
+                ${afterChild ? child : stop}
+                ${afterChild ? stop : child}
+                events.push('commit:${depth}')
+              } finally {
+                ${deferred ? 'await Promise.resolve()' : ''}
+                events.push('close:${depth}')
+              }
+            `
+            },
+            '',
+          )
+          const body = `
+            export async function run() {
+              const events = ['start']
+              const result = await either(${deferred ? 'async ' : ''}function* () {
+                let balance = yield* right(0)
+                ${block}
+                return balance
+              })
+              return { result, events }
+            }
+          `
+          const { runtime, optimized, code } = await runBoth(body)
+          expect(code, body).not.toContain('function*')
+          expect(optimized, body).toStrictEqual(runtime)
+        },
+      ),
+    )
+  })
+
   it('dispatches static tags with the runtime getter order and failure boundary', async () => {
     const source = `
       import { recover as handle, right } from ${JSON.stringify(YEET_SOURCE)}
