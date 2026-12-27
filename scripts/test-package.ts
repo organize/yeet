@@ -98,7 +98,7 @@ function checkNames(cwd: string) {
   for (const name of [
     'build(): Generator<Left<never> | ResourceStep<',
     'race: Exit<never,',
-    'edition: Exit<never, 1, unknown, unknown,',
+    'edition: Exit<never, 1, {',
     'publish: () => DelegablePromise<Exit<never, 1,',
     'open: () => OwnedStep<',
     'monitor: () => OwnedStep<ExitError<',

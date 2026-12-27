@@ -166,12 +166,7 @@ it.each([false, true])(
       },
     )
     expectTypeOf(result).toEqualTypeOf<
-      Exit<
-        AllFailed<
-          [ExitError<never, unknown, unknown, typeof busy>, ExitError<never>]
-        >,
-        number
-      >
+      Exit<AllFailed<[ExitError<never, typeof busy>, ExitError<never>]>, number>
     >()
     expect(result).toEqual(left(cleanupFailed([rejected(busy)])))
   },

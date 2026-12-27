@@ -135,13 +135,7 @@ it('cancels named siblings and joins typed cleanup before returning the failure'
     })
   })
   expectTypeOf(result).toEqualTypeOf<
-    Exit<
-      typeof failed,
-      { worker: 2; failing: never },
-      unknown,
-      unknown,
-      typeof flush
-    >
+    Exit<typeof failed, { worker: 2; failing: never }, typeof flush>
   >()
   expect(result).toEqual(
     left({

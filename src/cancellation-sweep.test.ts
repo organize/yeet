@@ -251,13 +251,7 @@ it.each([false, true])(
       async (outcome, { decisions }) => {
         const { result, atSettlement } = outcome
         expectTypeOf(result).toEqualTypeOf<
-          Exit<
-            never,
-            [42, 'ok'],
-            unknown,
-            unknown,
-            typeof flush | typeof archive
-          >
+          Exit<never, [42, 'ok'], typeof flush | typeof archive>
         >()
         const order = decisions.map((d) => d.selected)
         const firstClose = order.findIndex((s) => s.startsWith('close '))

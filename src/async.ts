@@ -255,18 +255,18 @@ export const aborted = <const Reason>(reason: Reason): Aborted<Reason> => ({
  * Each incident carries a typed release error or a rejected defect.
  *
  * @typeParam E - Domain failures returned or propagated by the operation.
+ * @typeParam Release - Additional errors returned by typed release callbacks.
  * @typeParam Reason - The value supplied when cancelling the operation.
  * @typeParam Cause - The value captured from a throw or rejection.
- * @typeParam Release - Additional errors returned by typed release callbacks.
  */
 export type ExitError<
   E = never,
+  Release = never,
   Reason = unknown,
   Cause = unknown,
-  Release = never,
-> = E | ScopeFailure<E, Reason, Cause, Release>
+> = E | ScopeFailure<E, Release, Reason, Cause>
 
-type ScopeFailure<E, Reason, Cause, Release> =
+type ScopeFailure<E, Release, Reason = unknown, Cause = unknown> =
   | Aborted<Reason>
   | Rejected<Cause>
   | CleanupFailed<Release | Rejected<Cause>>
@@ -280,17 +280,17 @@ type ScopeFailure<E, Reason, Cause, Release> =
  *
  * @typeParam E - Domain failures.
  * @typeParam A - Success value.
+ * @typeParam Release - Additional errors returned by typed release callbacks.
  * @typeParam Reason - Cancellation reason.
  * @typeParam Cause - Captured exception or rejection.
- * @typeParam Release - Additional errors returned by typed release callbacks.
  */
 export type Exit<
   E = never,
   A = void,
+  Release = never,
   Reason = unknown,
   Cause = unknown,
-  Release = never,
-> = Either<ExitError<E, Reason, Cause, Release>, A>
+> = Either<ExitError<E, Release, Reason, Cause>, A>
 
 /** Inspect a synchronous return without awaiting promises held as data. */
 export type DirectError<T> =
@@ -405,11 +405,7 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
 
 type TaskBody<E, A, Release, Guard> =
   | Either<E, A>
-  | (AsyncGenerator<
-      ScopedStep<ExitError<E, unknown, unknown, Release>, unknown>,
-      A,
-      unknown
-    > &
+  | (AsyncGenerator<ScopedStep<ExitError<E, Release>, unknown>, A, unknown> &
       Guard)
 
 type TaskResult<E, A, Release, Guard = PlainReturn<A>> =
@@ -438,9 +434,7 @@ export type ScopeTask<out E, out A, out Release = never> = (
  * A handle returned by `yield* spawn(task)`. Failure propagates
  * to the owning scope even when nobody calls `join`.
  */
-export type SpawnedTask<E, A, Release = never> = TaskHandle<
-  Exit<E, A, unknown, unknown, Release>
->
+export type SpawnedTask<E, A, Release = never> = TaskHandle<Exit<E, A, Release>>
 
 /**
  * A fork whose failure becomes the caller's responsibility when joined.
@@ -523,7 +517,7 @@ export type ForkEachTask<in Input, out E, out A, out Release = never> = (
 /** One worker outcome paired with the input that produced it. */
 export type ForkEachCompletion<Input, E, A, Release = never> = Completion<
   Input,
-  ExitError<E, unknown, unknown, Release>,
+  ExitError<E, Release>,
   A
 >
 type Completion<out Input, out Failure, out A> = {
@@ -546,7 +540,7 @@ type Completion<out Input, out Failure, out A> = {
  */
 export type ForkEachIterator<Input, E, A, Release = never> = WorkerCompletions<
   Input,
-  ExitError<E, unknown, unknown, Release>,
+  ExitError<E, Release>,
   A
 >
 type WorkerCompletions<Input, Failure, A> = AsyncIterableIterator<
@@ -593,8 +587,6 @@ export type ScopedError<E, Release = never> =
   | DomainError<E>
   | ScopeFailure<
       Exclude<PrimaryError<E>, Aborted | Rejected>,
-      unknown,
-      unknown,
       ReleaseError<E> | Release
     >
 
@@ -609,13 +601,13 @@ export type ScopedError<E, Release = never> =
 export type ScopedExit<E, A> = [
   Exclude<PrimaryError<E>, DomainError<E> | Aborted | Rejected>,
 ] extends [never]
-  ? Exit<DomainError<E>, A, unknown, unknown, ReleaseError<E>>
+  ? Exit<DomainError<E>, A, ReleaseError<E>>
   : Either<ScopedError<E>, A>
 
 // A description splits opening and cleanup for later composition. Keep
 // envelopes that carry more information than the ordinary exit would.
 export type ScopedResource<E, A, R = ReleaseError<E>> = Resource<
-  Exclude<E, ScopeFailure<E, unknown, unknown, R>>,
+  Exclude<E, ScopeFailure<E, R>>,
   A,
   R
 >

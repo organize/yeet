@@ -232,7 +232,7 @@ it('a native stack moves disposers but cannot propagate their returned Left', as
   const typed = await scoped(async function* () {
     return yield* acquire(() => 42, { release: () => left('jam') })
   })
-  expectTypeOf(typed).toEqualTypeOf<Exit<never, 42, unknown, unknown, 'jam'>>()
+  expectTypeOf(typed).toEqualTypeOf<Exit<never, 42, 'jam'>>()
   expect(typed).toEqual(left(cleanupFailed(['jam'])))
 })
 

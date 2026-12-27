@@ -16,6 +16,8 @@ import {
   scoped,
   suppressed,
   type Either,
+  type Exit,
+  type InferA,
   type Rejected,
 } from './index.ts'
 import { checkProperty } from './property.test-helper.ts'
@@ -26,6 +28,21 @@ import {
   serializedEitherSchema,
   serializedExitSchema,
 } from './schema.ts'
+
+it('infers release, cancellation and defect payloads in separate Exit slots', async () => {
+  const schema = exitSchema({
+    error: z.literal('Busy'),
+    value: z.number(),
+    release: z.literal('Jam'),
+    reason: z.literal('Stop'),
+    cause: z.literal('Crash'),
+  })
+  const parsed = await parse(schema, { _tag: 'Right', value: 42 })
+  expectTypeOf<InferA<typeof parsed>>().toEqualTypeOf<
+    Exit<'Busy', number, 'Jam', 'Stop', 'Crash'>
+  >()
+  expect(parsed).toEqual(right(right(42)))
+})
 
 function wire(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value))

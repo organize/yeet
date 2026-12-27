@@ -95,9 +95,7 @@ function ledger(path: 'direct' | 'builder' | 'shared') {
       events.push(`use ${id}`)
       return id
     })
-    expectTypeOf(result).toEqualTypeOf<
-      Exit<'busy', 42, unknown, unknown, 'jam'>
-    >()
+    expectTypeOf(result).toEqualTypeOf<Exit<'busy', 42, 'jam'>>()
     await cancel
     return { events, result }
   }

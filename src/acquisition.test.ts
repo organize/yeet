@@ -90,9 +90,7 @@ it.each([
             return (yield* resource([db]))[0]
         }
       }
-      expectTypeOf(result).toEqualTypeOf<
-        Exit<typeof busy, 42, unknown, unknown, typeof flush>
-      >()
+      expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, 42, typeof flush>>()
       const snapshot = trace.snapshot()
       expect(snapshot.pending).toEqual([])
       const operations = snapshot.events
@@ -240,7 +238,7 @@ it.each([false, true])(
       ? await scoped(createTrace().signal, run)
       : await scoped(run)
     expectTypeOf(outcome).toEqualTypeOf<
-      Exit<typeof busy, never, unknown, unknown, typeof flush>
+      Exit<typeof busy, never, typeof flush>
     >()
     expect(events).toEqual(['5', '4', '3', '2', '1'])
     expect(outcome).toEqual(left(suppressed(busy, [flush])))

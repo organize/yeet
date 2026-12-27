@@ -25,8 +25,10 @@ and `InferE<ReturnType<typeof load>>`. For scoped work the latter includes
 cancellation and cleanup. A `Resource<E, A, R>` describes what can fail
 while opening, the acquired value and any typed release failures, respectively.
 
-Use `Either<E, A>` for any result. For scoped work, `Exit` includes the
-scope's cancellation, defect and cleanup errors in `E`. A successful body
+Use `Exit<E, A, Release>` when a scope has typed release failures.
+For example, `Exit<Busy, Receipt, Jam>` can report `Busy` directly.
+A `Jam` appears inside a cleanup report. The optional fourth and fifth
+parameters describe cancellation reasons and rejection causes. A successful body
 with a failed release returns `Left(CleanupFailed)`. A failed body with a
 failed release returns `Left(Suppressed)`. Both carry a nonempty list of
 incidents. Read each incident's `cause` to see what failed.

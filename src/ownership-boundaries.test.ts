@@ -34,7 +34,7 @@ it.each([false, true])(
       return value
     })
     expectTypeOf(result).toEqualTypeOf<
-      Exit<typeof recall, 'lease', unknown, unknown, typeof jam>
+      Exit<typeof recall, 'lease', typeof jam>
     >()
     expect(result).toEqual(
       stop ? left(suppressed(recall, [jam])) : left(cleanupFailed([jam])),
@@ -107,9 +107,7 @@ it('owns acquisition at delegation', async () => {
       expect(yield* use()).toBe(child)
       return 1
     })
-    expectTypeOf(await job.join()).toEqualTypeOf<
-      Exit<never, 1, unknown, unknown, typeof jam>
-    >()
+    expectTypeOf(await job.join()).toEqualTypeOf<Exit<never, 1, typeof jam>>()
     const answer = await job.join()
     if (
       answer._tag === 'Left' &&
@@ -259,7 +257,7 @@ it('retains a monitor and the typed release of a shared async builder', async ()
     return pair
   })
   expectTypeOf(outcome).toEqualTypeOf<
-    Exit<typeof expired, [42, 42], unknown, unknown, typeof jam>
+    Exit<typeof expired, [42, 42], typeof jam>
   >()
   expect(outcome).toEqual(left(suppressed(expired, [jam])))
   expect(events).toEqual(['open', 'use', 'expired', 'close'])
@@ -348,9 +346,7 @@ it('carries unstarted work across a completed scope without moving its failures'
     expect(yield* prepared.value.lease).toBe(owner)
     yield* prepared.value.monitor
   })
-  expectTypeOf(result).toEqualTypeOf<
-    Exit<typeof expired, void, unknown, unknown, typeof jam>
-  >()
+  expectTypeOf(result).toEqualTypeOf<Exit<typeof expired, void, typeof jam>>()
   expect(result).toEqual(left(suppressed(expired, [jam])))
   expect(events).toEqual(['open', 'start', 'close'])
 })
@@ -375,9 +371,7 @@ it('keeps the failed child and its typed cleanup exactly once during a successfu
     await closing.promise
     return 42
   })
-  expectTypeOf(outcome).toEqualTypeOf<
-    Exit<typeof expired, 42, unknown, unknown, typeof jam>
-  >()
+  expectTypeOf(outcome).toEqualTypeOf<Exit<typeof expired, 42, typeof jam>>()
   expect(outcome).toEqual(left(suppressed(expired, [jam])))
 })
 

@@ -93,13 +93,7 @@ it('preserves primary and secondary tags through partial acquisition and guard f
   }
   const success = await run('ok')
   expectTypeOf(success).toEqualTypeOf<
-    Exit<
-      typeof busy | typeof denied,
-      number,
-      unknown,
-      unknown,
-      typeof flush | typeof rollback
-    >
+    Exit<typeof busy | typeof denied, number, typeof flush | typeof rollback>
   >()
   expect(success).toEqual(left(cleanupFailed([flush, rollback])))
   for (const mode of ['guard', 'partial'])
@@ -277,9 +271,7 @@ it('keeps a standalone leaf lazy and preserves its typed release failure', async
     expect(opened).toBe(0)
     return yield* leaf
   })
-  expectTypeOf(result).toEqualTypeOf<
-    Exit<never, number, unknown, unknown, typeof flush>
-  >()
+  expectTypeOf(result).toEqualTypeOf<Exit<never, number, typeof flush>>()
   expect(result).toEqual(left(cleanupFailed([flush])))
   expect(opened).toBe(1)
 })
@@ -485,9 +477,7 @@ it.each([false, true])(
         return yield* syncLease
       })
     })
-    expectTypeOf(result).toEqualTypeOf<
-      Exit<typeof busy, 42, unknown, unknown, typeof flush>
-    >()
+    expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, 42, typeof flush>>()
     expect(result).toEqual(
       refused
         ? left({

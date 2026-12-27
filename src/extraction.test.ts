@@ -143,7 +143,7 @@ it('uses Exit only when the primary can also escape directly', () => {
   type Jam = 'Jam'
   type Report = Suppressed<Busy, Jam>
   type Normal = ScopedExit<Busy | Report, 1>
-  expectTypeOf<Normal>().toEqualTypeOf<Exit<Busy, 1, unknown, unknown, Jam>>()
+  expectTypeOf<Normal>().toEqualTypeOf<Exit<Busy, 1, Jam>>()
   type Recovered = InferE<ScopedExit<Report, 1>>
   expectTypeOf<Extract<Recovered, Busy | Jam>>().toBeNever()
   expectTypeOf<Report>().toExtend<Recovered>()

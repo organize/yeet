@@ -780,7 +780,7 @@ it.each(['delegate', 'join'] as const)(
       if (mode === 'delegate') return yield* job
       const answer = await job.join()
       expectTypeOf(answer).toEqualTypeOf<
-        Exit<never, 42, unknown, unknown, ReturnType<typeof flush>>
+        Exit<never, 42, ReturnType<typeof flush>>
       >()
       expect(answer).toEqual(left(cleanupFailed([flush(1)])))
       expect(job.join()).toBe(job.join())

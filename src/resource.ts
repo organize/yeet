@@ -37,7 +37,7 @@ type Open<E, R> = {
   acquire(
     scope: Scope,
     parent?: Pending,
-  ): Promise<IteratorResult<Left<ExitError<E, unknown, unknown, R>>, unknown>>
+  ): Promise<IteratorResult<Left<ExitError<E, R>>, unknown>>
 }
 
 // A nested description delegates synchronously to its parent. Ask the

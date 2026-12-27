@@ -46,8 +46,6 @@ it('infers every sibling in a worker even after a nested group', async () => {
         Exit<
           AllFailed<[ExitError<'missing'>, ExitError<never>]>,
           readonly [number, 1],
-          unknown,
-          unknown,
           Jam
         >
       >()
@@ -187,13 +185,7 @@ it('specializes an extracted worker for each source and retains its own failures
     for await (const { result } of extracted) {
       expect((await inline.next()).value?.result).toEqual(result)
       expectTypeOf(result).toEqualTypeOf<
-        Exit<
-          typeof damaged | typeof blank,
-          number,
-          unknown,
-          unknown,
-          typeof jam
-        >
+        Exit<typeof damaged | typeof blank, number, typeof jam>
       >()
       if (
         result._tag === 'Left' &&
@@ -213,7 +205,7 @@ it('specializes an extracted worker for each source and retains its own failures
     expect((await inline.next()).done).toBe(true)
     for await (const { result } of s.forkEach([right(4)], options, inspect)) {
       expectTypeOf(result).toEqualTypeOf<
-        Exit<typeof blank, number, unknown, unknown, typeof jam>
+        Exit<typeof blank, number, typeof jam>
       >()
       answers.push(yield* result)
     }

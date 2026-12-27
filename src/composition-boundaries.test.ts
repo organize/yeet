@@ -210,13 +210,7 @@ it('drives generator consumers in the owning child and preserves typed cleanup',
     )
   })
   expectTypeOf(result).toEqualTypeOf<
-    Exit<
-      typeof invalid,
-      { store: never; count: number },
-      unknown,
-      unknown,
-      typeof flush
-    >
+    Exit<typeof invalid, { store: never; count: number }, typeof flush>
   >()
   expect(result).toEqual(
     left({

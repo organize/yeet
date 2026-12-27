@@ -271,7 +271,7 @@ assert(
 type Same<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Check<T extends true> = T
 type Jam = { readonly _tag: 'Jam' }
-type Edition = Exit<never, 1, unknown, unknown, Jam>
+type Edition = Exit<never, 1, Jam>
 export type LibraryContracts = [
   Check<
     Same<
@@ -376,7 +376,7 @@ const reprint = await scoped(async function* () {
   return [id, yield* library.print(), yield* job.join()] as const
 })
 export type Reprint = Check<
-  Same<typeof reprint, Exit<never, readonly [42, 1, 1], unknown, unknown, Jam>>
+  Same<typeof reprint, Exit<never, readonly [42, 1, 1], Jam>>
 >
 
 assert(
@@ -387,24 +387,13 @@ assert(isLeft(reprint))
 
 type BatchResult = Either<Rejected, number[]>
 export type Contracts = [
-  Check<
-    Same<
-      InferA<typeof direct>,
-      Exit<never, unknown, unknown, unknown, 'FlushFailed'>
-    >
-  >,
+  Check<Same<InferA<typeof direct>, Exit<never, unknown, 'FlushFailed'>>>,
   Check<Same<typeof empty, BatchResult | DelegablePromise<BatchResult>>>,
   Check<Same<InferA<typeof dynamic>, [1, 'x'] | 1 | 'x'>>,
   Check<
     Same<
       typeof flushed,
-      Exit<
-        never,
-        7,
-        unknown,
-        unknown,
-        { readonly _tag: 'FlushFailed'; readonly id: 7 }
-      >
+      Exit<never, 7, { readonly _tag: 'FlushFailed'; readonly id: 7 }>
     >
   >,
   Check<Same<typeof successes, import('@big-time/yeet').Right<42>[]>>,
@@ -465,7 +454,7 @@ const local = await scoped(async function* (s) {
     return 42
   })
   const joined: DelegablePromise<
-    Exit<never, number, unknown, unknown, { readonly _tag: 'Jammed' }>
+    Exit<never, number, { readonly _tag: 'Jammed' }>
   > = job.join()
   assert(job.join() === joined)
   assert((await Promise.resolve(job)) === job)

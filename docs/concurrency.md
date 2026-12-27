@@ -432,7 +432,7 @@ const saved = await scoped(async function* () {
   })
   return writer.id
 })
-// inferred: Exit<never, number, unknown, unknown, { readonly _tag: 'FlushFailed'; readonly id: number }>
+// inferred: Exit<never, number, { readonly _tag: 'FlushFailed'; readonly id: number }>
 ```
 
 The caller receives `Left(CleanupFailed)`. Inspect `failures[0].cause` for
@@ -468,7 +468,7 @@ const edition = await scoped(async function* () {
   const printer = yield* press
   return printer.print()
 })
-// Exit<never, 1, unknown, unknown, typeof jam>
+// Exit<never, 1, typeof jam>
 ```
 
 ### Compose reusable resources
@@ -504,7 +504,7 @@ const posted = await scoped(async function* () {
   events.push(tx.name)
   return 42
 })
-// posted: Exit<never, 42, unknown, unknown, { readonly _tag: 'RollbackFailed' }>
+// posted: Exit<never, 42, { readonly _tag: 'RollbackFailed' }>
 // events: ['ledger', 'rollback', 'disconnect']
 ```
 

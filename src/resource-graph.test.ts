@@ -96,7 +96,7 @@ it('preserves positional types, typed cleanup, and a failure while a sibling is 
     return yield* graph
   })
   expectTypeOf(result).toEqualTypeOf<
-    Exit<typeof busy, [1, 1, never], unknown, unknown, typeof close>
+    Exit<typeof busy, [1, 1, never], typeof close>
   >()
   expect(result).toEqual(
     left({ _tag: 'Suppressed', error: busy, suppressed: [{ cause: close }] }),

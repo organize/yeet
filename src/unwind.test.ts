@@ -168,7 +168,7 @@ it('orders cleanup yields, disposal and typed releases without widening ordinary
     }
   })
   expectTypeOf(result).toEqualTypeOf<
-    Exit<'primary' | 'cleanup', never, unknown, unknown, 'flush'>
+    Exit<'primary' | 'cleanup', never, 'flush'>
   >()
   expect(result).toEqual(
     left(
@@ -274,9 +274,7 @@ it('reports blocked ownership without starting work or resuming a failed caller'
       yield* lease
     }
   })
-  expectTypeOf(result).toEqualTypeOf<
-    Exit<'primary', void, unknown, unknown, 'flush'>
-  >()
+  expectTypeOf(result).toEqualTypeOf<Exit<'primary', void, 'flush'>>()
   expect(result).toEqual(
     left(suppressed('primary', [blocked, blocked, blocked, 'flush'])),
   )

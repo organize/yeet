@@ -224,8 +224,8 @@ it('infers mixed values, per-slot errors and release failures independently', as
   const db = resource.first([east, west])
   type Miss = AllFailed<
     [
-      ExitError<typeof offline, unknown, unknown, typeof flush>,
-      ExitError<typeof refused, unknown, unknown, typeof release>,
+      ExitError<typeof offline, typeof flush>,
+      ExitError<typeof refused, typeof release>,
     ]
   >
   type Cleanup = typeof flush | typeof release
@@ -233,9 +233,7 @@ it('infers mixed values, per-slot errors and release failures independently', as
   const result = await scoped(async function* () {
     return yield* db
   })
-  expectTypeOf(result).toEqualTypeOf<
-    Exit<Miss, number | string, unknown, unknown, Cleanup>
-  >()
+  expectTypeOf(result).toEqualTypeOf<Exit<Miss, number | string, Cleanup>>()
   expect(result).toEqual(
     left({ _tag: 'AllFailed', errors: [offline, refused] }),
   )
@@ -666,13 +664,8 @@ it('keeps monitor cleanup defects separate from declared resource releases', asy
   })
   expectTypeOf(result).toEqualTypeOf<
     Exit<
-      | 'primary'
-      | AllFailed<
-          [ExitError<never, unknown, unknown, typeof flush | typeof lost>]
-        >,
+      'primary' | AllFailed<[ExitError<never, typeof flush | typeof lost>]>,
       never,
-      unknown,
-      unknown,
       typeof flush | typeof lost
     >
   >()
@@ -705,12 +698,8 @@ it('keeps failure slots local through nested selection, sharing and named compos
   const workflow = resource(function* () {
     return yield* resource({ send: route, confirm: route })
   })
-  type Local = AllFailed<
-    [ExitError<typeof unavailable, unknown, unknown, typeof jam>, ExitError]
-  >
-  type Miss = AllFailed<
-    [ExitError<Local, unknown, unknown, typeof jam>, ExitError]
-  >
+  type Local = AllFailed<[ExitError<typeof unavailable, typeof jam>, ExitError]>
+  type Miss = AllFailed<[ExitError<Local, typeof jam>, ExitError]>
   type Site = number | 'west' | false
   expectTypeOf(workflow).toEqualTypeOf<
     Resource<Miss, { send: Site; confirm: Site }, typeof jam>
@@ -719,7 +708,7 @@ it('keeps failure slots local through nested selection, sharing and named compos
     return yield* workflow
   })
   expectTypeOf(outcome).toEqualTypeOf<
-    Exit<Miss, { send: Site; confirm: Site }, unknown, unknown, typeof jam>
+    Exit<Miss, { send: Site; confirm: Site }, typeof jam>
   >()
   expect(outcome).toEqual(right({ send: false, confirm: false }))
 })

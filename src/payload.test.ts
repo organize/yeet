@@ -111,9 +111,7 @@ it.each(['direct', 'leaf', 'composed'] as const)(
     expect(events).toEqual([])
     gate.reject('broken')
     const outcome = await job
-    expectTypeOf(outcome).toEqualTypeOf<
-      Exit<never, void, unknown, unknown, typeof flush>
-    >()
+    expectTypeOf(outcome).toEqualTypeOf<Exit<never, void, typeof flush>>()
     expect(outcome).toEqual(
       left(suppressed(aborted('stop'), [rejected('broken'), flush])),
     )

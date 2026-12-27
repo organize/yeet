@@ -38,9 +38,7 @@ it('infers a release error, preserves its payload and allows explicit recovery',
     })
     return id
   })
-  expectTypeOf(result).toEqualTypeOf<
-    Exit<never, 7, unknown, unknown, typeof flush>
-  >()
+  expectTypeOf(result).toEqualTypeOf<Exit<never, 7, typeof flush>>()
   expect(result).toEqual(left(cleanupFailed([flush])))
   if (result._tag !== 'Left' || result.error._tag !== 'CleanupFailed')
     expect.fail('expected cleanup')
@@ -60,13 +58,7 @@ it('keeps acquisition, body and release failures in the inferred union', async (
     })
   const failed = await run(true)
   expectTypeOf(failed).toEqualTypeOf<
-    Exit<
-      typeof unavailable | typeof invalid,
-      never,
-      unknown,
-      unknown,
-      typeof flush
-    >
+    Exit<typeof unavailable | typeof invalid, never, typeof flush>
   >()
   expect(failed).toEqual(
     left({
@@ -190,9 +182,7 @@ it('carries a joined release through a fork and completes successful releases', 
       })
     })
   })
-  expectTypeOf(result).toEqualTypeOf<
-    Exit<never, 7, unknown, unknown, typeof flush>
-  >()
+  expectTypeOf(result).toEqualTypeOf<Exit<never, 7, typeof flush>>()
   expect(result).toEqual(left(cleanupFailed([flush])))
 })
 
@@ -284,7 +274,7 @@ it('propagates only release errors into secondary positions through owned tasks'
     yield* acquire(() => 1, { release: () => left(flush) })
     return yield* left(invalid)
   }
-  type Failed = Exit<typeof invalid, never, unknown, unknown, typeof flush>
+  type Failed = Exit<typeof invalid, never, typeof flush>
   const grouped = await scoped(async function* (owner) {
     const [value] = yield* owner.forkAll([task])
     return value
@@ -304,9 +294,7 @@ it('propagates only release errors into secondary positions through owned tasks'
     }
     return 1
   })
-  expectTypeOf(workers).toEqualTypeOf<
-    Exit<typeof invalid, 1, unknown, unknown, typeof flush>
-  >()
+  expectTypeOf(workers).toEqualTypeOf<Exit<typeof invalid, 1, typeof flush>>()
   for (const outcome of [grouped, spawned, bounded, workers]) {
     expect(outcome).toEqual(
       left({
@@ -393,8 +381,6 @@ it('decodes one release schema in every failure position and keeps domain errors
       expectTypeOf(result.value).toEqualTypeOf<
         Exit<
           z.output<typeof options.error>,
-          unknown,
-          unknown,
           unknown,
           z.output<typeof options.release>
         >

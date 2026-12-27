@@ -535,7 +535,7 @@ const opened = await scoped(async function* () {
   return yield* lease
 })
 type Jam = {readonly _tag: 'Jammed'}
-type LeaseExit = Check<Same<typeof opened, Exit<'Expired', 'east', unknown, unknown, Jam>>>
+type LeaseExit = Check<Same<typeof opened, Exit<'Expired', 'east', Jam>>>
 assert.deepEqual(opened, result)
 `,
   releaseFailure: `
