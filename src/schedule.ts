@@ -4,6 +4,7 @@ import { toRejectedLeft, type Rejected } from './async.ts'
 import { bindClock, type Delay } from './clock.ts'
 import { createTrace, formatTrace, type TraceSnapshot } from './diagnostics.ts'
 import { left, right, type Either } from './either.ts'
+import { copyObservations } from './schedule-data.ts'
 import {
   ScheduleQueue,
   type Answers,
@@ -173,7 +174,10 @@ export function sameEnabled(
 
 export async function runSchedule<T>(
   scenario: Scenario<T>,
-  options: ScheduleOptions & { readonly maxFaults?: number | undefined },
+  options: ScheduleOptions & {
+    readonly maxFaults?: number | undefined
+    readonly captureObservations?: boolean
+  },
   choose?: Choose,
   prefix?: readonly Decision[],
 ): Promise<Either<ScheduleError, Run<T>>> {
@@ -225,9 +229,13 @@ export async function runSchedule<T>(
         abort: (reason) => parent.abort(reason),
       }),
     )
+    // Capture the observation as the program settles, before the next
+    // scheduler turn can run callbacks that still hold the original log.
+    let captured: Either<Rejected, T> | undefined
     // Observe rejections immediately, even when the scenario left gates pending.
     void task.then(
-      () => {
+      (value) => {
+        if (options.captureObservations) captured = copyObservations(value)
         status.finished = true
       },
       () => {
@@ -276,7 +284,8 @@ export async function runSchedule<T>(
       decisions.push({ enabled, selected })
       queue.release(selected, enabled.indexOf(selected))
     }
-    const outcome = await task
+    if (captured?._tag === 'Left') return captured
+    const outcome = captured ? captured.value : await task
     const path =
       maxFaults === undefined ? { decisions } : { decisions, maxFaults }
     if (!trace) return right({ outcome, ...path, timeline: '' })

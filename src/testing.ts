@@ -7,6 +7,7 @@ import {
 import { delegable, type DelegablePromise } from './delegable-promise.ts'
 import { isEither, left, right, type Either, type InferE } from './either.ts'
 import { mulberry32 } from './random.ts'
+import { copyData } from './schedule-data.ts'
 import {
   runSchedule,
   sameEnabled,
@@ -58,7 +59,7 @@ export function schedule<T>(
   options?: ScheduleOptions,
 ): Scheduled<T>
 /**
- * Replay a generated case with both its original input and its decisions.
+ * Replay a generated case with a fresh copy of the saved input and its decisions.
  *
  * @param scenario - Same scenario used to produce the counterexample.
  * @param options - Pass the saved counterexample as `replay`.
@@ -87,7 +88,9 @@ async function observeSchedule<P, T>(
   try {
     const saved = options.replay
     if (saved && 'replay' in saved) {
-      return runSchedule(async (controls) => scenario(controls, saved.input), {
+      const input = copyData(saved.input)
+      if (input._tag === 'Left') return input
+      return runSchedule(async (controls) => scenario(controls, input.value), {
         ...options,
         replay: saved.replay,
         limit: options.limit ?? Math.max(256, saved.replay.decisions.length),
@@ -151,7 +154,9 @@ export type GeneratedOptions<P> = CheckOptions & {
   readonly seed: number
   /**
    * Draw one input for a seeded run. Use the supplied random source so the
-   * same seed produces the same stream of inputs.
+   * same seed produces the same stream of inputs. Use plain data. Yeet
+   * copies each input for the scenario, invariant, shrinker and replay.
+   * Live handles, accessors and custom classes produce `Rejected`.
    *
    * @param random - Seeded draw in the interval from zero inclusive to one exclusive.
    *
@@ -167,7 +172,7 @@ export type GeneratedOptions<P> = CheckOptions & {
    * Offer simpler inputs for the failing invariant. Yield candidates lazily
    * so shrinking can stop at the configured budget.
    *
-   * @param input - Current failing case.
+   * @param input - A separate copy of the current failing input.
    *
    * @example
    * ```ts
@@ -335,11 +340,11 @@ async function minimize<E, T, P>(
   const original = { input, error, outcome, replay }
   let current = original
   let shrinkRuns = 0
-  function* candidates() {
+  function* candidates(input: P) {
     const { decisions } = current.replay
     if (smaller) {
       const choose = follow(priorities(decisions))
-      for (const value of smaller(current.input)) yield { value, choose }
+      for (const value of smaller(input)) yield { value, choose }
     }
     const choices = priorities(
       decisions.filter((d) => d.selected !== d.enabled[0]),
@@ -358,7 +363,13 @@ async function minimize<E, T, P>(
     }
   }
   search: for (;;) {
-    for (const candidate of candidates()) {
+    let seed = current.input
+    if (smaller) {
+      const fresh = copyData(seed)
+      if (fresh._tag === 'Left') return fresh.error
+      seed = fresh.value
+    }
+    for (const candidate of candidates(seed)) {
       if (shrinkRuns === budget)
         return {
           ...failure,
@@ -490,6 +501,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
   scenario: (controls: Controls, input: P) => Promise<T>,
   check: (outcome: T, schedule: Schedule, input: P) => Verdict<C>,
   options: CheckOptions & Partial<GeneratedOptions<P>> = {},
+  captureObservations = false,
 ): Promise<Awaited<Report<InferE<C>, T, P>>> {
   const {
     maxRuns = 1000,
@@ -523,10 +535,29 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
   const nextPrefix = random ? undefined : frontier()
   let runs = 0
   let prefix: Decision[] | undefined
-  const execute: Execute<InferE<C>, T, P> = async (input, choose, path) => {
+  const execute: Execute<InferE<C>, T, P> = async (source, choose, path) => {
+    // Own the saved input even if a generator reuses its buffer, or an
+    // iterator's finally block clears the candidate as soon as we accept it.
+    let input = source
+    let trial = source
+    let checking = source
+    if (
+      typeof source === 'function' ||
+      (source !== null && typeof source === 'object')
+    ) {
+      const saved = copyData(source)
+      if (saved._tag === 'Left') return saved
+      input = saved.value
+      const program = copyData(input)
+      if (program._tag === 'Left') return program
+      trial = program.value
+      const invariant = copyData(input)
+      if (invariant._tag === 'Left') return invariant
+      checking = invariant.value
+    }
     const run = await runSchedule(
-      async (c) => scenario(c, input),
-      { limit, maxFaults },
+      async (c) => scenario(c, trial),
+      { limit, maxFaults, captureObservations },
       choose,
       path,
     )
@@ -534,7 +565,7 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
     const { outcome, decisions } = run.value
     const replay =
       maxFaults === undefined ? { decisions } : { decisions, maxFaults }
-    const verdict = await check(outcome, replay, input)
+    const verdict = await check(outcome, replay, checking)
     if (!isEither(verdict))
       return toRejectedLeft(
         new TypeError('Expected the invariant to return an Either'),
@@ -577,11 +608,21 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
 }
 
 /**
- * Compare two programs on the same generated input and schedule.
+ * Compare two programs on independent copies of one generated input.
+ * Each program returns a plain observation record, captured on settlement.
  *
  * @param before - Creates fresh reference state for each input and schedule.
- * @param after - Replays the reference decisions on the same input. Treat it as immutable.
+ * @param after - Replays the reference decisions with its own input copy.
  * @param options - Supply a seed and generator, and optionally smaller inputs and search bounds.
+ *
+ * @example
+ * ```ts
+ * const report = await compareSchedules(
+ *   async (_, input) => ({ number: ++input.next }),
+ *   async (_, input) => ({ number: input.next }),
+ *   { seed: 1, maxRuns: 1, generate: () => ({ next: 0 }) },
+ * ) // Changed:number. The candidate still starts at zero.
+ * ```
  */
 export function compareSchedules<
   P,
@@ -594,7 +635,9 @@ export function compareSchedules<
 ): Report<Difference<U>, T, P>
 /**
  * Explore the reference and replay each path against a candidate.
- * Return plain records in priority order. A violation keeps the reference
+ * Return plain records in priority order. Each record is copied when the
+ * program settles. Project live handles to data before returning them.
+ * A violation keeps the reference
  * outcome and either a replay error or the first changed field, its first
  * differing array index when applicable, and the candidate's actual record.
  *
@@ -633,6 +676,7 @@ export function compareSchedules<
       async (expected, replay, input): Promise<Either<Difference<U>, void>> => {
         const run = await runSchedule(async (c) => after(c, input), {
           replay,
+          captureObservations: true,
           // Allow one extra decision so a longer path reports divergence.
           limit: Math.max(256, replay.decisions.length + 1),
         })
@@ -640,6 +684,7 @@ export function compareSchedules<
         return compareObservations(expected, run.value.outcome)
       },
       options,
+      true,
     ),
   )
 }
