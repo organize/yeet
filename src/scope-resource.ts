@@ -24,7 +24,7 @@ import {
 import { isCancellation, transfer, withSuppressed } from './scope-cleanup.ts'
 
 type ReleaseResult = Either<unknown, void>
-type TypedRelease = (
+export type TypedRelease = (
   resource: any,
 ) => ReleaseResult | PromiseLike<ReleaseResult>
 export type VoidRelease = (resource: any) => void | PromiseLike<void>
@@ -36,7 +36,7 @@ export type ResourceStack = AsyncDisposableStack & {
 
 // Keep the wrapper off the ordinary adopt() path. A returned Left is
 // data. Throws and rejections still follow native stack disposal rules.
-function registerTypedRelease(
+export function registerTypedRelease(
   stack: ResourceStack,
   resource: unknown,
   release: TypedRelease,
@@ -291,7 +291,7 @@ export function settleAcquisition(
   // Registration is mandatory even for a late success after cancellation.
   const wrapped = result instanceof Right
   const resource = wrapped ? result.value : result
-  if (typeof release === 'function' && !trace) owner.adopt(resource, release)
+  if (release && !trace) owner.adopt(resource, release)
   else {
     const stack = owner.resourceStack()
     if (release && typeof release !== 'function')

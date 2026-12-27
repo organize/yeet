@@ -210,22 +210,38 @@ export function leftFromCleanupFailures(
   return left({ _tag: 'CleanupFailed', failures })
 }
 
+// A retained Set belongs to this join. Consume it once, placing incidents
+// from the primary first without building another Set or copying its tail.
+function merge(prior: Entries, retained: RetainedCleanup): Entries {
+  if (!prior.length) return materialize(retained)
+  if (retained instanceof Set) {
+    for (const entry of prior) retained.delete(entry)
+    if (!retained.size) return prior
+    // oxlint-disable-next-line unicorn/no-new-array -- allocate the final length once.
+    const list = new Array<Incident<unknown>>(prior.length + retained.size)
+    let i = 0
+    for (const entry of prior) list[i++] = entry
+    for (const entry of retained) list[i++] = entry
+    return list
+  }
+  if (prior === retained) return prior
+  if (prior.length === 1 && retained.length === 1)
+    return prior[0] === retained[0] ? prior : [prior[0]!, retained[0]!]
+  const seen = new Set(prior)
+  for (const entry of retained) seen.add(entry)
+  return seen.size === prior.length ? prior : [...seen]
+}
+
 export function withSuppressed(
   primary: Left<any>,
   retained: RetainedCleanup,
 ): Left<any> {
-  const failures = materialize(retained)
-  if (!failures.length) return primary
+  if (!(retained instanceof Set) && !retained.length) return primary
   try {
     const error: unknown = primary.error
     const prior = entries(error)
-    const combined = prior.length ? append(prior, failures) : failures
-    if (
-      combined === prior ||
-      (combined instanceof Set && combined.size === prior.length)
-    )
-      return primary
-    const all = materialize(combined)
+    const all = merge(prior, retained)
+    if (all === prior) return primary
     if (
       prior.length &&
       (error as CleanupFailed | Suppressed)._tag === 'CleanupFailed'
@@ -240,7 +256,7 @@ export function withSuppressed(
     return left({
       _tag: 'Suppressed',
       error: rejected(cause),
-      suppressed: failures,
+      suppressed: materialize(retained),
     })
   }
 }

@@ -1,5 +1,4 @@
 import type { PlainReturn, ScopedStep } from './iteration.ts'
-import type { ResourceStack, VoidRelease } from './scope-resource.ts'
 
 import { incident, type Incident } from './async.ts'
 import {
@@ -18,7 +17,7 @@ import {
 } from './async.ts'
 import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
-import { type Either, type Left, left } from './either.ts'
+import { type Either, Left, left } from './either.ts'
 import {
   Cursor,
   delegable,
@@ -36,6 +35,13 @@ import {
   withSuppressed,
 } from './scope-cleanup.ts'
 import { forkGroup } from './scope-group.ts'
+import {
+  registerTypedRelease,
+  type ResourceRelease,
+  type ResourceStack,
+  type TypedRelease,
+  type VoidRelease,
+} from './scope-resource.ts'
 import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
@@ -101,7 +107,9 @@ class Fork<E, A> {
   }
 }
 
-type Callback = { value: unknown; release: VoidRelease }
+type Callback =
+  | { value: unknown; release: VoidRelease; typed: false }
+  | { value: unknown; release: TypedRelease; typed: true }
 
 type Child = Promise<Either<any, any>>
 type StopReader = (reason: unknown) => Promise<void>
@@ -349,13 +357,17 @@ export class Scope {
     if (--this.#opening === 0) this.#drained?.resolve()
   }
 
-  // Scopes with only ordinary callbacks can await them directly. The first
-  // disposable, typed release or shared cache moves all earlier entries
-  // onto the native stack in registration order. Never split the LIFO order.
-  adopt(value: unknown, release: VoidRelease): void {
+  // Keep callback-only scopes off the native disposal stack. Capture the
+  // release function at acquisition, even if its options object changes.
+  adopt(value: unknown, release: ResourceRelease): void {
     const resources = (this.#resources ??= [])
-    if (Array.isArray(resources)) resources.push({ value, release })
-    else resources.adopt(value, release)
+    if (typeof release === 'function') {
+      if (Array.isArray(resources))
+        resources.push({ value, release, typed: false })
+      else resources.adopt(value, release)
+    } else if (Array.isArray(resources))
+      resources.push({ value, release: release.release, typed: true })
+    else registerTypedRelease(resources, value, release.release)
   }
 
   resourceStack(): ResourceStack {
@@ -363,7 +375,10 @@ export class Scope {
     if (resources && !Array.isArray(resources)) return resources
     const stack = new AsyncDisposableStack()
     if (resources)
-      for (const { value, release } of resources) stack.adopt(value, release)
+      for (const { value, release, typed } of resources) {
+        if (typed) registerTypedRelease(stack, value, release)
+        else stack.adopt(value, release)
+      }
     return (this.#resources = stack)
   }
 
@@ -454,13 +469,17 @@ export class Scope {
           let failed = false
           let failure: unknown
           while (resources.length) {
-            const { value, release } = resources.pop()!
+            const { value, release, typed } = resources.pop()!
             try {
-              await release(value)
+              const outcome = await release(value)
+              if (typed && outcome instanceof Left)
+                (returned ??= []).push(incident(outcome.error))
             } catch (cause) {
               failure = failed ? new SuppressedError(cause, failure) : cause
               failed = true
             }
+            // Match the async release wrapper on a traced or promoted stack.
+            if (typed) await CLOSED
           }
           // Match the final await of disposeAsync below. Otherwise
           // turning on tracing could change the winner of a forkRace.
@@ -479,20 +498,24 @@ export class Scope {
     }
 
     if (!cleanupFailures && !returned) return this.#failure
-    return this.#finishCleanup(cleanupFailures ?? [], returned)
+    return this.#finishCleanup(cleanupFailures, returned)
   }
 
   #finishCleanup(
-    cleanupFailures: Incident<unknown>[],
+    cleanupFailures: Incident<unknown>[] | undefined,
     returned?: Incident<unknown>[],
   ): Left<any> | undefined {
     // Native stack defects take precedence. Within each set, report
     // failures in acquisition order, matching SuppressedError unwinding.
     if (returned) {
-      cleanupFailures.push(...returned.reverse())
+      returned.reverse()
+      if (cleanupFailures) cleanupFailures.push(...returned)
+      else cleanupFailures = returned
     }
-    this.#recordedCleanupFailures ??= []
-    this.#recordedCleanupFailures.push(...cleanupFailures)
+    if (!cleanupFailures) return this.#failure
+    if (this.#recordedCleanupFailures)
+      this.#recordedCleanupFailures.push(...cleanupFailures)
+    else this.#recordedCleanupFailures = cleanupFailures
     return leftFromCleanupFailures(cleanupFailures, this.#failure)
   }
 
