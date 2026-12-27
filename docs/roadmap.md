@@ -6,6 +6,43 @@ Keep the runtime dependency-free and the optimizer optional. A change to a
 public contract should come with an example, an inference check and a test
 of the failure path. For shipped changes see the [release notes](https://github.com/organize/yeet/releases).
 
+## 0.16 — Which printer jammed?
+
+Can a refactor leave the return value intact and charge a guest twice?
+Compare what the caller sees and what actually happened at the desk.
+Keep the experiments in testing and tooling. Application code should
+still run with ordinary dependencies.
+
+### P0 — Preserve the question during replay
+
+- [x] [Name dependency reads and answers](testing.md#which-printer-jammed)
+      with `choose.at`. Reorder concurrent reads without moving the jam
+      to the other desk. Check replay drift, repeated reads, shrinking
+      and bounded search.
+
+### P1 — Compare behavior
+
+- [ ] Prototype differential schedule testing from the [existing comparison
+      helper](../src/differential.test-helper.ts). Report the first changed
+      observation separately from replay drift. Keep the smallest failing
+      case and a nearby passing schedule.
+- [ ] Inject a failed acknowledgement after a successful write using a
+      test double. Compare that with a refusal before the write, delayed
+      delivery and cancellation during cleanup.
+- [ ] Generate small, well-typed programs and compare optimized and
+      unoptimized execution. Shrink differences in results, observable
+      effects and cleanup order into regression cases.
+
+### P2 — Change shifts
+
+- [ ] Investigate moving a live resource between owners. Compare builders,
+      `DisposableStack.move()` and `resource.first` first. Require one
+      release, a surviving monitor and a typed failure even when cancelled.
+- [ ] **The Hotel That Checked Out Tomorrow.** Switch reservation systems
+      at midnight. Lose the payment acknowledgement, jam the key printer
+      and let two clerks offer the last room. Check charges, bookings
+      and releases across both implementations.
+
 ## [0.11 — See what happened and reproduce it](releases/v0.11.0.md)
 
 ### Diagnostics
