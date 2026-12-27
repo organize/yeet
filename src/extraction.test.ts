@@ -13,6 +13,8 @@ import {
   suppressed,
   type AllFailed,
   type InferE,
+  type Exit,
+  type ScopedExit,
   type ScopeSignal,
   type Suppressed,
 } from './index.ts'
@@ -135,6 +137,17 @@ it.each(['found', 'missing', 'denied', 'jam', 'both', 'cancel'] as const)(
     }
   },
 )
+
+it('uses Exit only when the primary can also escape directly', () => {
+  type Busy = 'Busy'
+  type Jam = 'Jam'
+  type Report = Suppressed<Busy, Jam>
+  type Normal = ScopedExit<Busy | Report, 1>
+  expectTypeOf<Normal>().toEqualTypeOf<Exit<Busy, 1, unknown, unknown, Jam>>()
+  type Recovered = InferE<ScopedExit<Report, 1>>
+  expectTypeOf<Extract<Recovered, Busy | Jam>>().toBeNever()
+  expectTypeOf<Report>().toExtend<Recovered>()
+})
 
 it('keeps the same direct, primary and secondary tags at each boundary', () => {
   expectTypeOf<Results>().toEqualTypeOf<

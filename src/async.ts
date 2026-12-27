@@ -565,6 +565,11 @@ type ReleaseError<E> = E extends
   ? Exclude<C, Rejected>
   : never
 
+type DomainError<E> = Exclude<
+  E,
+  Aborted | Rejected | Suppressed | CleanupFailed
+>
+
 /**
  * Failures a scope can report after propagating the body's errors and
  * releasing its resources. Existing reports contribute their primary errors
@@ -574,7 +579,7 @@ type ReleaseError<E> = E extends
  * @typeParam Release - Additional errors returned by the scope's releases.
  */
 export type ScopedError<E, Release = never> =
-  | Exclude<E, Aborted | Rejected | Suppressed | CleanupFailed>
+  | DomainError<E>
   | ScopeFailure<
       Exclude<PrimaryError<E>, Aborted | Rejected>,
       unknown,
@@ -584,11 +589,17 @@ export type ScopedError<E, Release = never> =
 
 /**
  * Settled scope result inferred from the body and its delegated operations.
+ * Use Exit when every primary error can also occur on its own. A primary
+ * found only inside Suppressed must stay inside that report.
  *
  * @typeParam E - Failures propagated by the body, including cleanup reports.
  * @typeParam A - Value delivered on success.
  */
-export type ScopedExit<E, A> = Either<ScopedError<E>, A>
+export type ScopedExit<E, A> = [
+  Exclude<PrimaryError<E>, DomainError<E> | Aborted | Rejected>,
+] extends [never]
+  ? Exit<DomainError<E>, A, unknown, unknown, ReleaseError<E>>
+  : Either<ScopedError<E>, A>
 
 // A description splits opening and cleanup for later composition. Keep
 // envelopes that carry more information than the ordinary exit would.
