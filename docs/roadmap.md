@@ -22,16 +22,15 @@ still run with ordinary dependencies.
 
 ### P1 — Compare behavior
 
-- [ ] Prototype differential schedule testing from the [existing comparison
-      helper](../src/differential.test-helper.ts). Report the first changed
-      observation separately from replay drift. Keep the smallest failing
-      case and a nearby passing schedule.
-- [ ] Inject a failed acknowledgement after a successful write using a
-      test double. Compare that with a refusal before the write, delayed
-      delivery and cancellation during cleanup.
-- [ ] Generate small, well-typed programs and compare optimized and
-      unoptimized execution. Shrink differences in results, observable
-      effects and cleanup order into regression cases.
+- [x] [Compare two programs](testing.md#compare-two-programs-on-the-same-schedule)
+      on the same schedule. Distinguish changed observations from replay
+      drift, shrink failures and find a nearby passing schedule.
+- [x] [Lose the reply after a debit](../src/acknowledgement.test.ts).
+      Compare refusal before the write, delayed delivery and cancellation
+      during cleanup.
+- [x] [Generate nested ledger programs](../src/unplugin/transform.test.ts).
+      Compare optimized and ordinary results, writes and cleanup order.
+      Shrink the program on disagreement.
 
 ### P2 — Change shifts
 

@@ -102,8 +102,9 @@ configured search.
 | `Limit`     | The per-run decision limit was reached (`index`), or more schedules remained after `runs` runs. |
 | `Rejected`  | A scenario or check threw or rejected, or a budget was invalid. Inspect `cause`.                |
 
-Both calls accept `limit` (default 256 decisions). `checkSchedules` also
-accepts `maxRuns` (default 1,000). Use positive safe integers. These bounds
+Use `limit` to bound each run (default 256 decisions). Both `checkSchedules`
+and [`compareSchedules`](#compare-two-programs-on-the-same-schedule) accept
+`maxRuns` (default 1,000). Use positive safe integers. These bounds
 count choices and runs, not elapsed time. On a stopped run the scheduler
 signals cancellation and allows a bounded drain of cooperative work.
 
@@ -132,13 +133,13 @@ single change tried still failed. Other combinations may still pass.
 
 ## Compare two programs on the same schedule
 
-What did a repair change? Run one version with `checkSchedules` and
-replay each order against the other inside the check. Here is a second
-version of the [counter above](#find-and-replay-a-race). It keeps the
-same gates and increments only after the write gate opens.
+What did a repair change? Here’s the [counter above](#find-and-replay-a-race)
+with the increment moved past the write gate. Give `compareSchedules`
+the original first. It explores that version and asks the repair to play
+each order back, right down to the set of available gates.
 
 ```ts
-import { isDeepStrictEqual } from 'node:util'
+import { compareSchedules } from '@big-time/yeet/testing'
 
 async function repaired({ gate, signal }: Controls) {
   let total = 0
@@ -156,36 +157,39 @@ async function repaired({ gate, signal }: Controls) {
 
 // repaired(controls) → Promise<Exit<never, number>>
 
-const comparison = await checkSchedules(
-  counter,
-  async (before, replay) => {
-    const run = await schedule(repaired, { replay })
-    if (run._tag === 'Left') return run
-    const after = run.value.outcome
-    return ensure(isDeepStrictEqual(before, after), () => ({
-      _tag: 'ChangedTotal',
-      after,
-    }))
-  },
+const comparison = await compareSchedules(
+  async (controls) => ({ total: await counter(controls) }),
+  async (controls) => ({ total: await repaired(controls) }),
   { shrink: true, maxContrasts: 8 },
 )
 ```
 
-On the first differing order, `comparison.error.outcome` holds
-`Right(1)` and the `ChangedTotal` error holds `Right(2)`. The passing
-contrast is an order where both versions agree. A changed set of gates
-produces `Diverged` instead. A matching seed alone cannot establish
-that the same decisions were available.
+On the first differing order, `comparison.error.outcome.total` is
+`Right(1)`. The violation’s `error` has tag `Changed:total` and
+`actual.total` is `Right(2)`. The passing contrast shows an order where
+both versions agree. If the repair adds a gate, expect `Diverged`
+instead. The scheduler couldn’t ask both versions the same question.
 
-Choose observations that matter to the caller. A cancelled operation can
-return the same `Aborted` even if one version never closed the file.
-Compare the ordered opens and closes too. Give each kind of difference
-a distinct tag so shrinking keeps investigating the same observation.
-For generated cases, take `input` as the check's third argument and use
-`schedule(repaired, { replay: { input, replay } })`. Each trial runs both
-programs with fresh state. Keep gate labels and answer meanings stable.
-Ordinary `choose` records positions. Use named reads when request order
-can change.
+Return plain records with the most important observation first.
+Yeet compares enumerable string keys in `Object.keys` order, starting
+with the original, then any extra fields in the candidate. It uses
+Node’s deep strict equality for each value. For an ordered log, a
+difference also points to the first changed array `index`. Shrinking
+keeps the field fixed while the index can move.
+
+Consider a bank that takes the money and loses the reply. Both versions
+retry. Both print “paid”. Only one remembered to reuse the payment key.
+Compare `{ result, charges, closed }` and `Changed:charges` points at
+the second debit. [The bank test](../src/acknowledgement.test.ts)
+also tries a refusal before the debit, a slow reply and a shutdown
+while the connection is closing.
+
+Start both runs with fresh state. Generated cases pass the same input
+to both programs, so treat it as immutable. Keep gate labels and answer
+meanings stable. Ordinary `choose` records positions. Use named reads
+when request order can change. For a custom comparison, use
+`checkSchedules` and call `schedule(candidate, { replay })` inside the
+check.
 
 [The museum](nightmare-museum.md#move-one-line) compares all twelve orders.
 The [internal differential tests](../src/differential.test.ts) also compare

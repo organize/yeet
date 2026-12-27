@@ -551,8 +551,8 @@ assert.match(repeated.value.timeline,/choose B read#1/)
 assert.match(repeated.value.timeline,/forkAll/)
 ${checked(testing('async function repaired('), 'RepairedResult', 'ReturnType<typeof repaired>')}
 assert.ok(comparison._tag === 'Left' && comparison.error._tag === 'Violation')
-assert.deepEqual(comparison.error.outcome,y.right(1))
-assert.deepEqual(comparison.error.error,{_tag:'ChangedTotal',after:y.right(2)})
+assert.deepEqual(comparison.error.outcome.total,y.right(1))
+assert.deepEqual(comparison.error.error,{_tag:'Changed:total',actual:{total:y.right(2)}})
 assert.ok(comparison.error.contrast?.passing)
 `,
   diagnostics: `
@@ -860,7 +860,7 @@ import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, eitherTag }
 import { parse, serializedEitherSchema, eitherSchema, exitSchema, serializedExitSchema, exitErrorSchema } from '@big-time/yeet/schema'
 import { bytes, chunks, collectText, consume, json, lines, ndjson, sse, text } from '@big-time/yeet/stream'
 import { named, createTrace, formatTrace, explain } from '@big-time/yeet/diagnostics'
-import { schedule, checkSchedules } from '@big-time/yeet/testing'
+import { schedule, checkSchedules, compareSchedules } from '@big-time/yeet/testing'
 `
   let count = 0
   for (const file of readdirSync(dist, { recursive: true, encoding: 'utf8' })) {

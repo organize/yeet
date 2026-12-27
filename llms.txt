@@ -339,7 +339,10 @@ to follow primary failures and inspect failed releases per root.
 
 ## Testing
 
-Import schedule and checkSchedules from `@big-time/yeet/testing`.
+Import schedule, checkSchedules and compareSchedules from `@big-time/yeet/testing`.
+compareSchedules(before, after) replays each reference path against a fresh
+candidate. Return plain records in priority order. Changed:<field> identifies
+the first difference, Diverged identifies a replay mismatch.
 Create fresh state per run. A scenario receives gate, choose, sleep, now,
 signal and abort. Only controlled work participates. Real timers and I/O
 are outside the model. checkSchedules(scenario, check) takes a check that
