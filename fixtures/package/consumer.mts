@@ -48,7 +48,12 @@ import {
   type StandardSchemaV1,
 } from '@big-time/yeet/schema'
 import { bytes, consume, type DrainError } from '@big-time/yeet/stream'
-import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
+import {
+  checkSchedules,
+  compareSchedules,
+  schedule,
+  type Controls,
+} from '@big-time/yeet/testing'
 import plugin, { type YeetBailout } from '@big-time/yeet/unplugin'
 import bun from '@big-time/yeet/unplugin/bun'
 import esbuild from '@big-time/yeet/unplugin/esbuild'
@@ -464,6 +469,18 @@ async function race({ gate }: Controls) {
   )
   return order
 }
+const compared = await compareSchedules(
+  async (controls) => ({ order: await race(controls) }),
+  async (controls) => ({ order: (await race(controls)).reverse() }),
+)
+if (
+  compared._tag !== 'Left' ||
+  compared.error._tag !== 'Violation' ||
+  !('actual' in compared.error.error)
+)
+  throw new Error('Expected the reversed order to differ')
+compared.error.error.actual.order satisfies string[]
+assert(compared.error.error.index === 0)
 const checked = await checkSchedules(race, (order) =>
   order[0] === 'a' ? right(undefined) : left({ _tag: 'OutOfOrder', order }),
 )

@@ -1,4 +1,9 @@
 import { toRejectedLeft } from './async.ts'
+import {
+  compareObservations,
+  type Difference,
+  type Observations,
+} from './comparison.ts'
 import { delegable, type DelegablePromise } from './delegable-promise.ts'
 import { isEither, left, right, type Either, type InferE } from './either.ts'
 import { mulberry32 } from './random.ts'
@@ -15,6 +20,7 @@ import {
   type ScheduleOptions,
 } from './schedule.ts'
 
+export type { Difference } from './comparison.ts'
 export type {
   Controls,
   Decision,
@@ -568,4 +574,72 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
   } catch (cause) {
     return toRejectedLeft(cause)
   }
+}
+
+/**
+ * Compare two programs on the same generated input and schedule.
+ *
+ * @param before - Creates fresh reference state for each input and schedule.
+ * @param after - Replays the reference decisions on the same input. Treat it as immutable.
+ * @param options - Supply a seed and generator, and optionally smaller inputs and search bounds.
+ */
+export function compareSchedules<
+  P,
+  T extends Observations,
+  U extends Observations,
+>(
+  before: (controls: Controls, input: P) => Promise<T>,
+  after: (controls: Controls, input: P) => Promise<U>,
+  options: GeneratedOptions<P>,
+): Report<Difference<U>, T, P>
+/**
+ * Explore the reference and replay each path against a candidate.
+ * Return plain records in priority order. A violation keeps the reference
+ * outcome and either a replay error or the first changed field, its first
+ * differing array index when applicable, and the candidate's actual record.
+ *
+ * @param before - Creates a fresh reference run.
+ * @param after - Creates a fresh candidate run for the same decisions.
+ * @param options - Bound exploration, shrink a failure or look for a passing neighbor.
+ *
+ * @example
+ * ```ts
+ * const report = await compareSchedules(
+ *   async ({ choose }) => ({ copies: await choose(1, 2) }),
+ *   async ({ choose }) => ({ copies: Math.min(1, await choose(1, 2)) }),
+ * ) // Changed:copies on the second run.
+ * ```
+ */
+export function compareSchedules<
+  T extends Observations,
+  U extends Observations,
+>(
+  before: Scenario<T>,
+  after: Scenario<U>,
+  options?: CheckOptions,
+): Report<Difference<U>, T>
+export function compareSchedules<
+  P,
+  T extends Observations,
+  U extends Observations,
+>(
+  before: (controls: Controls, input: P) => Promise<T>,
+  after: (controls: Controls, input: P) => Promise<U>,
+  options: CheckOptions & Partial<GeneratedOptions<P>> = {},
+): Report<Difference<U>, T, P> {
+  return delegable(
+    explore(
+      before,
+      async (expected, replay, input): Promise<Either<Difference<U>, void>> => {
+        const run = await runSchedule(async (c) => after(c, input), {
+          replay,
+          // Allow one extra decision so a longer path reports divergence.
+          limit: Math.max(256, replay.decisions.length + 1),
+        })
+        if (run._tag === 'Left') return run
+        return compareObservations(expected, run.value.outcome)
+      },
+      options,
+    ),
+  )
 }

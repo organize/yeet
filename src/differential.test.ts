@@ -2,7 +2,12 @@ import { expect, expectTypeOf, it } from 'vitest'
 
 import { compare } from './differential.test-helper.ts'
 import { acquire, left, resource, right, scoped, type Exit } from './index.ts'
-import { checkSchedules, schedule, type Controls } from './testing.ts'
+import {
+  checkSchedules,
+  compareSchedules,
+  schedule,
+  type Controls,
+} from './testing.ts'
 
 // Each entrance chooses a roll. The two versions differ by one increment
 // moving across one await, as in the Museum of Unique Objects.
@@ -28,17 +33,13 @@ function museum(reserve: boolean) {
 it('shrinks both desks onto the default roll while retaining the racing reservation', async () => {
   const safe = museum(true)
   const unsafe = museum(false)
-  const report = await checkSchedules(
-    safe,
-    (outcome, replay) => compare(outcome, replay, unsafe),
-    {
-      seed: 5,
-      maxRuns: 1,
-      shrink: true,
-      maxContrasts: 8,
-      maxFaults: 2,
-    },
-  )
+  const report = await compareSchedules(safe, unsafe, {
+    seed: 5,
+    maxRuns: 1,
+    shrink: true,
+    maxContrasts: 8,
+    maxFaults: 2,
+  })
   if (report._tag !== 'Left' || report.error._tag !== 'Violation')
     throw new Error(JSON.stringify(report))
   const { original, outcome, error, replay, contrast } = report.error
@@ -112,16 +113,15 @@ it.each(['builder', 'shared'] as const)(
 )
 
 it('rejects a changed enabled set even if the selected gate still exists', async () => {
-  const report = await checkSchedules(
+  const report = await compareSchedules(
     async ({ gate }) => {
       await gate('print')
       return { copies: 1 }
     },
-    (outcome, replay) =>
-      compare(outcome, replay, async ({ gate }) => {
-        await Promise.all([gate('print'), gate('archive')])
-        return { copies: 1 }
-      }),
+    async ({ gate }) => {
+      await Promise.all([gate('print'), gate('archive')])
+      return { copies: 1 }
+    },
   )
   expect(report).toMatchObject({
     error: {
@@ -138,19 +138,18 @@ it('rejects a changed enabled set even if the selected gate still exists', async
 
 it('keeps a changed exit distinct from another observation, replay drift and a rejected candidate', async () => {
   const tried: number[] = []
-  const report = await checkSchedules(
+  const report = await compareSchedules(
     async ({ gate }, size) => {
       await gate('close')
       return { result: right(size), closed: true }
     },
-    (outcome, replay, size) =>
-      compare(outcome, replay, async ({ gate }) => {
-        tried.push(size)
-        if (size === 0) throw new Error('invalid fixture')
-        await gate(size === 1 ? 'other' : 'close')
-        if (size === 2) return { result: right(size), closed: false }
-        return { result: left('jam'), closed: true }
-      }),
+    async ({ gate }, size) => {
+      tried.push(size)
+      if (size === 0) throw new Error('invalid fixture')
+      await gate(size === 1 ? 'other' : 'close')
+      if (size === 2) return { result: right(size), closed: false }
+      return { result: left('jam'), closed: true }
+    },
     {
       seed: 1,
       generate: () => 4,
@@ -169,16 +168,12 @@ it('keeps a changed exit distinct from another observation, replay drift and a r
 })
 
 it('preserves a strict replay and the original witness when the shrink budget runs out', async () => {
-  const report = await checkSchedules(
-    museum(true),
-    (outcome, replay) => compare(outcome, replay, museum(false)),
-    {
-      seed: 5,
-      maxRuns: 1,
-      shrink: true,
-      maxShrinks: 1,
-    },
-  )
+  const report = await compareSchedules(museum(true), museum(false), {
+    seed: 5,
+    maxRuns: 1,
+    shrink: true,
+    maxShrinks: 1,
+  })
   expect(report).toMatchObject({
     error: {
       _tag: 'Violation',
@@ -187,5 +182,29 @@ it('preserves a strict replay and the original witness when the shrink budget ru
       outcome: { tickets: ['west-1', 'west-2'] },
       original: { outcome: { tickets: ['west-1', 'west-2'] } },
     },
+  })
+})
+
+it('distinguishes missing fields from undefined and respects reference order', async () => {
+  const report = await compareSchedules(
+    async () => ({ receipt: undefined, debits: [1] }),
+    async () => ({ debits: [1, 2], extra: true }),
+  )
+  expect(report).toMatchObject({
+    error: { error: { _tag: 'Changed:receipt' } },
+  })
+})
+
+it('locates an extra empty slot at the end of a log', async () => {
+  const report = await compareSchedules(
+    async () => ({ events: ['start'] }),
+    async () => {
+      const events = ['start']
+      events.length++
+      return { events }
+    },
+  )
+  expect(report).toMatchObject({
+    error: { error: { _tag: 'Changed:events', index: 1 } },
   })
 })

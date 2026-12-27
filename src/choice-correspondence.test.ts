@@ -1,8 +1,12 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
-import { compare } from './differential.test-helper.ts'
 import { left, right, scoped, type Either, type Exit } from './index.ts'
-import { checkSchedules, schedule, type Controls } from './testing.ts'
+import {
+  checkSchedules,
+  compareSchedules,
+  schedule,
+  type Controls,
+} from './testing.ts'
 
 // Two desks check their printers. West now starts first. In the faulty
 // refactor the clerk forgot to put the two answers back in desk order.
@@ -65,9 +69,7 @@ it.each([
   'compares the two desk refactors with %s answers',
   async (fixture, agrees, differs, runs) => {
     function check(candidate: typeof original) {
-      return checkSchedules(fixture(original), (before, replay) =>
-        compare(before, replay, fixture(candidate)),
-      )
+      return compareSchedules(fixture(original), fixture(candidate))
     }
     expect(await check(agrees)).toEqual(right({ runs }))
     expect(await check(differs)).toMatchObject({
@@ -87,11 +89,7 @@ it('keeps a missed jam from shrinking into a false alarm', async () => {
   const before = live(original)
   const after = live(crossed)
   const options = { seed: 2, maxRuns: 1, shrink: true, maxContrasts: 4 }
-  const broad = await checkSchedules(
-    before,
-    (outcome, replay) => compare(outcome, replay, after),
-    options,
-  )
+  const broad = await compareSchedules(before, after, options)
   if (broad._tag !== 'Left' || broad.error._tag !== 'Violation')
     throw new Error('Expected the programs to disagree')
   // Both are Changed:east. Dropping "west first" moves the second
