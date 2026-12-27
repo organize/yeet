@@ -34,13 +34,12 @@ still run with ordinary dependencies.
 
 ### P2 — Change shifts
 
-- [ ] Investigate moving a live resource between owners. Compare builders,
-      `DisposableStack.move()` and `resource.first` first. Require one
-      release, a surviving monitor and a typed failure even when cancelled.
-- [ ] **The Hotel That Checked Out Tomorrow.** Switch reservation systems
-      at midnight. Lose the payment acknowledgement, jam the key printer
-      and let two clerks offer the last room. Check charges, bookings
-      and releases across both implementations.
+- [x] [Compare three ways to hand off a lease](architecture.md#who-keeps-the-night-watch).
+      Check monitor lifetime, one release and typed lock failures across
+      cancellation. Keep the printer with reception across both shifts.
+- [x] [The Hotel That Checked Out Tomorrow](nightmare-hotel.md). Reproduce
+      a double booking and a double debit. Check the repaired midnight
+      cutover against the paper ledger across 560 nights.
 
 ## [0.11 — See what happened and reproduce it](releases/v0.11.0.md)
 

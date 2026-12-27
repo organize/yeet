@@ -563,7 +563,9 @@ processing items needs the surrounding owner.
 
 For a reusable description with a background task, pass an async generator to `resource`.
 The builder runs on acquisition. Its caller owns both the lease and the
-monitor. Returning from the builder leaves them alive.
+monitor. Returning from the builder leaves them alive. See [who keeps
+the night watch](architecture.md#who-keeps-the-night-watch) when two
+shifts use the same equipment.
 
 ```ts
 function press(watch: (s: ScopeSignal) => Promise<Either<'Expired', void>>) {

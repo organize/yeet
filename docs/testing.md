@@ -182,7 +182,8 @@ retry. Both print “paid”. Only one remembered to reuse the payment key.
 Compare `{ result, charges, closed }` and `Changed:charges` points at
 the second debit. [The bank test](../src/acknowledgement.test.ts)
 also tries a refusal before the debit, a slow reply and a shutdown
-while the connection is closing.
+while the connection is closing. For a full migration, [ring the midnight
+bell](nightmare-hotel.md) between a debit and its missing reply.
 
 Start both runs with fresh state. Generated cases pass the same input
 to both programs, so treat it as immutable. Keep gate labels and answer

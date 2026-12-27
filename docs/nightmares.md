@@ -2,9 +2,9 @@
 
 # Nightmares
 
-Six incidents, each with a question you can answer by running the code.
-Start with a race that fits on one receipt. Finish at midnight with an
-elf who needs both hands to wrap a pair of mittens.
+Seven incidents, each with a question you can answer by running the code.
+Start with a race that fits on one receipt. Finish at the Grand Yesterday,
+where two guests are unusually certain they have the last room.
 
 | When you arrive                                    | What you know                               | What you have to prove                              |
 | -------------------------------------------------- | ------------------------------------------- | --------------------------------------------------- |
@@ -14,6 +14,7 @@ elf who needs both hands to wrap a pair of mittens.
 | [After a restart](nightmare-ferry.md)              | Two refunds issued, one receipt filed       | Every passenger gets exactly one refund             |
 | [Before Christmas dinner](nightmare-joulusauna.md) | The fire went out with someone still inside | The last bather leaves before the stove closes      |
 | [At midnight](nightmare-korvatunturi.md)           | The mittens are glued to a bench            | Every toy has a place when the sleigh leaves        |
+| [At the change of shift](nightmare-hotel.md)       | Two guests have keys to room 13             | Only one guest books and the bank charges once      |
 
 ## Run them
 
@@ -89,3 +90,14 @@ A cloudy globe, wet glue and a forged letter can all arrive on one
 night. Follow the mittens through midnight and the report back home.
 
 [Read the incident](nightmare-korvatunturi.md) · [Inspect the program](../examples/nightmare-korvatunturi.mts)
+
+### The Hotel That Checked Out Tomorrow
+
+```sh
+node examples/nightmare-hotel.mts
+```
+
+The ledger retires at midnight. An offer and a bank reply are still in
+flight. Move the bell by one decision to see which guest pays twice.
+
+[Read the incident](nightmare-hotel.md) · [Inspect the program](../examples/nightmare-hotel.mts)

@@ -263,9 +263,35 @@ belong to the original scope. A native stack has no typed channel for
 a returned `Left`. TypeScript rejects that callback and JavaScript ignores
 the value if forced. Yeet's explicit `{ release }` carries it into `Exit`.
 
-Keep `resource.first` for competition between live owners. Moving a stack
-alone cannot preserve a winner's monitor. See [the retained owner](../src/resource-first.ts)
-and the [tests for nested winners](../src/resource-first.test.ts).
+### Who keeps the night watch?
+
+A departing clerk can pass a key to reception. Can the clerk pass along
+the task watching the lock? [The shift-change test](../src/shift-change.test.ts)
+records when the monitor stops relative to the guest using the room.
+
+| Arrangement                                 | Order on a completed stay | Where a failed lock goes                              |
+| ------------------------------------------- | ------------------------- | ----------------------------------------------------- |
+| Move a `DisposableStack` between two scopes | Watch, stop, use, close   | Native disposal has no channel for a returned failure |
+| Delegate a builder to reception             | Watch, use, stop, close   | Typed release on reception’s exit                     |
+| Keep the winner of `resource.first`         | Watch, use, stop, close   | Typed release through the retained owner              |
+
+The last two rows take different routes. A builder opens directly in
+the caller’s lifetime. A winning candidate keeps its own scope linked
+to the caller. The test uses a single candidate to isolate retention.
+[Competition between candidates](../src/resource-first.test.ts) also
+has to join the losing monitors before delivery.
+
+Try stopping reception during handoff, during use, during release or
+after release. In the first two cases `Suppressed` keeps cancellation
+and the failed lock together. Once the stay has succeeded, the same
+failed lock produces `CleanupFailed`. The lock closes once in all four
+orders, even when the guest never gets the key.
+
+For [the hotel](nightmare-hotel.md), reception outlives both shifts.
+Give it the printer from the start and let the clerks borrow it.
+Moving an already running monitor between independent scopes would
+also require deciding which scope can cancel it during the move.
+Neither a builder nor `resource.first` reparents an arbitrary live task.
 
 ### Can a suspended generator be the resource?
 
