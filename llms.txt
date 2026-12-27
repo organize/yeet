@@ -1,7 +1,9 @@
 # yeet
 
-Structured control flow for TypeScript. See
-docs/architecture.md for the design and native ownership experiments.
+Structured control flow for TypeScript. Learn through the train-ticket
+example in docs/README.md. Use docs/recipes.md for tasks and troubleshooting,
+docs/reference.md for signatures, docs/nightmares.md for integrated programs
+and docs/architecture.md for runtime design.
 
 TypeScript ESM library for Node 26+ and Bun 1.5.0+. Use
 `@big-time/yeet` for sequential and scoped generators. The `either` callback
@@ -11,7 +13,15 @@ isSerializedEither and eitherTag from `/result`, Standard Schema
 adapters from `/schema`, and stream helpers from `/stream` under the same
 package name. Switch on `result._tag` for narrowing. Use `eitherTag` for logs.
 
-Use `Either<E, A>` for all results. `isEither` recognizes live branches.
+Start with `Either<E, A>`. `isEither` recognizes live branches.
+Use `await pending` to inspect a Yeet result or `yield* pending` to propagate
+its failure. `DelegablePromise<T>` supports both operations. A plain promise
+of Either requires `yield* await pending`. Use `scoped` when a caller must
+wait for child work or cleanup. `Exit<E, A, Release>` is an Either with
+scope failures. Release errors stay inside cleanup reports. Reason and Cause
+are the optional fourth and fifth parameters. `ExitError<E, Release>`
+describes the failure side. The compiler can reference request types via
+the type-only `@big-time/yeet/protocol` entry. Let helpers infer them.
 A failed release after success gives `CleanupFailed { failures: [{ cause }] }`.
 After failure it gives `Suppressed { error, suppressed: [{ cause }] }`.
 Both lists are nonempty. Retry and recovery skip both outer tags, including
@@ -105,7 +115,9 @@ cancel its owner. Read the value later with `yield* handle.join()`.
 `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast` return non-thenable handles.
 When a fork is the whole job, return its handle directly, e.g. `await scoped(s => s.forkRace(tasks))`. The same synchronous callback works in `retry` and `deadline`. Use an async generator for multiple steps.
 Unread release failures stay with the owner. Delegate with `yield* job` or inspect with `await job.join()`. Bare `await job` returns the handle.
-Use `job.join()` for a native outcome promise.
+`Fork<T>` extends `Child<T>` with direct delegation. Both return the same
+`DelegablePromise<T>` on repeated calls to `join()`. Joining a spawned
+child leaves its owner responsible for failure.
 Groups still cancel their own losing tasks. The parent joins children on exit.
 If sibling teardown rejects while a scope is already unwinding, the primary
 failure remains primary and cleanup rejections are attached as `Suppressed`
@@ -207,6 +219,10 @@ const result = await scoped(async function* (signal) {
 
 ## Streams
 
+In the examples, `ReadFailure` abbreviates
+`Exclude<StreamError, CleanupFailed | Suppressed>`. A scope already
+accounts for failures while closing the stream in its `Exit` type.
+
 Stream helpers are imported from `@big-time/yeet/stream`, not the root:
 
 ```ts
@@ -222,7 +238,7 @@ const result = await scoped(parent, async function* (signal) {
   const doc = yield* await extractText(file)
   return yield* await indexDocument(doc)
 })
-// result: Exit<StreamError | ExtractTextError | IndexDocumentError, IndexedDocument>
+// result: Exit<ReadFailure | ExtractTextError | IndexDocumentError, IndexedDocument>
 ```
 
 Stream helpers also compose with the build-time optimizer in non-abortable
@@ -241,7 +257,7 @@ const result = await scoped(parent, async function* (signal) {
     signal,
   })
 })
-// result: Exit<StreamError, string>
+// result: Exit<ReadFailure, string>
 ```
 
 Use `ndjson` / `sse` when each parsed item should compose with `yield*`:
@@ -258,7 +274,7 @@ const result = await scoped(parent, async function* (signal) {
 
   return 'done' as const
 })
-// result: Exit<StreamError | string | HandleProviderEventError, 'done'>
+// result: Exit<ReadFailure | string | HandleProviderEventError, 'done'>
 ```
 
 Main stream APIs:
@@ -330,7 +346,7 @@ are outside the model. checkSchedules(scenario, check) takes a check that
 returns an Either or a promise of one. A Left reports a violation.
 Unseeded search tries default decisions, single changes, pairs and so on.
 Choices are independent. maxFaults limits non-default choose answers only.
-Set maxFaults: 1 for the 0.13 answer budget. A partial search returns Limit.
+Set maxFaults: 1 to allow one non-default answer per run. A partial search returns Limit.
 Add seed to sample schedules and shrink: true to minimize the first failure.
 With generate(random) and smaller(input), save both input and replay.
 Use schedule(scenario, { replay: violation, trace: true }) for strict replay.
