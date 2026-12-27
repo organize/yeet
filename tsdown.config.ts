@@ -2,6 +2,12 @@ import { defineConfig, type UserConfig } from 'tsdown'
 
 const runtimeConfig = {
   name: 'runtime',
+  // Let declaration emit find public names for types shared across private
+  // chunks even when the consumer imports only one subpath.
+  banner: ({ fileName }) =>
+    /^(flow|schema|stream|testing)\.d\.mts$/.test(fileName)
+      ? { dts: "import type {} from '@big-time/yeet'" }
+      : undefined,
   entry: {
     index: 'src/index.ts',
     diagnostics: 'src/diagnostics.ts',
@@ -33,6 +39,10 @@ const runtimeConfig = {
 
 const unpluginConfig = {
   name: 'unplugin',
+  banner: ({ fileName }) =>
+    fileName.startsWith('unplugin/')
+      ? { dts: "import type {} from '@big-time/yeet/unplugin'" }
+      : undefined,
   entry: [
     'src/unplugin.ts',
     'src/unplugin/vite.ts',

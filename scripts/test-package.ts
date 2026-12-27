@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -30,6 +31,84 @@ function npm(cwd: string, ...args: string[]) {
     ],
     { cwd, encoding: 'utf8' },
   )
+}
+
+// A second import in the same program can accidentally supply names for
+// shared types. Compile each entry alone, then check its emitted declaration.
+function checkEntries(cwd: string) {
+  const probes = {
+    flow: "export const decline = y.left('no'); export const ok = y.right(1); export const step = () => y.attempt(() => 42)",
+    result:
+      "export const value = y.right(1); export const failure = y.left('no')",
+    diagnostics: 'export const trace = y.createTrace()',
+    schema:
+      'export const parse = y.parse(y.eitherSchema(), {}); export const exit = y.parse(y.exitSchema(), {})',
+    stream: "export const read = () => y.text(new Response('hi'))",
+    testing: 'export const run = y.schedule(async () => 1)',
+    unplugin: 'export const plugin = y.default',
+  }
+  const dir = join(cwd, 'isolated')
+  mkdirSync(dir)
+  for (const [entry, probe] of [
+    ...Object.entries(probes),
+    ...['vite', 'rollup', 'webpack', 'rspack', 'esbuild', 'bun'].map(
+      (adapter) => [`unplugin/${adapter}`, probes.unplugin] as const,
+    ),
+  ]) {
+    const source = join(dir, 'entry.mts')
+    writeFileSync(
+      source,
+      `import * as y from '@big-time/yeet/${entry}'
+${probe}
+`,
+    )
+    const compile = (file: string, ...args: string[]) => {
+      writeFileSync(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '../tsconfig.json',
+          files: [file],
+        }),
+      )
+      execFileSync(process.execPath, [compiler, '-p', dir, ...args], {
+        cwd,
+        stdio: 'inherit',
+      })
+    }
+    compile(
+      'entry.mts',
+      '--noEmit',
+      'false',
+      '--declaration',
+      '--emitDeclarationOnly',
+    )
+    rmSync(source)
+    const emitted = readFileSync(join(dir, 'entry.d.mts'), 'utf8')
+    if (/node_modules|\/dist\//.test(emitted))
+      throw new Error(`Private path in ${entry}: ${emitted}`)
+    compile('entry.d.mts')
+  }
+}
+
+function checkNames(cwd: string) {
+  const declarations = readFileSync(
+    join(cwd, 'library.d.mts'),
+    'utf8',
+  ).replaceAll('import("@big-time/yeet").', '')
+  for (const name of [
+    'build(): Generator<Left<never> | ResourceStep<',
+    'race: Exit<never,',
+    'edition: Exit<never, 1, unknown, unknown,',
+    'publish: () => OutcomePromise<Exit<never, 1,',
+    'open: () => OwnedStep<',
+    'monitor: () => OwnedStep<ExitError<',
+    'TaskHandle<Exit<never, 1,',
+    'Promise<Forked<Exit<never, 1,',
+  ]) {
+    if (!declarations.includes(name))
+      throw new Error(`Missing ${name} in emitted library:
+${declarations}`)
+  }
 }
 
 try {
@@ -73,6 +152,7 @@ try {
       [compiler, '-p', cwd, '--noEmit', 'false', '--declaration'],
       { cwd, stdio: 'inherit' },
     )
+    checkNames(cwd)
     rmSync(library)
     copyFileSync(
       join(root, 'fixtures/package/consumer.mts'),
@@ -140,6 +220,7 @@ try {
       writeFileSync(join(cwd, 'hooks.mjs'), hooks)
       execFileSync(runtime, ['hooks.mjs'], { cwd, stdio: 'inherit' })
     }
+    checkEntries(cwd)
     console.log(`${packed} passed on ${runtime} (${module})`)
   }
 } finally {
