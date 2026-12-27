@@ -69,7 +69,7 @@ assert(
   flushed._tag === 'Left' &&
     flushed.error._tag === 'CleanupFailed' &&
     flushed.error.failures[0].cause._tag === 'FlushFailed' &&
-    flushed.error.failures[0].cause.id === 7,
+    Object.is(flushed.error.failures[0].cause.id, 7),
 )
 
 const releaseSchema: StandardSchemaV1<unknown, 'FlushFailed'> = {
@@ -135,7 +135,7 @@ for (const operation of trace.pending()) {
 const miss = capture(left('Missing'))
 const hit = capture(right(42))
 assert(isLeft(miss) && miss instanceof Left)
-assert(isRight(hit) && hit instanceof Right && hit.value === 42)
+assert(isRight(hit) && hit instanceof Right && Object.is(hit.value, 42))
 assert(fromJSON(hit.toJSON()) instanceof Right)
 const read = (ok = true) => (ok ? hit : miss)
 const branches = [miss, hit]
@@ -213,12 +213,14 @@ const namedGroup = await scoped(async function* (owner) {
 })
 assert(
   isRight(namedGroup) &&
-    namedGroup.value.name === 'ok' &&
+    Object.is(namedGroup.value.name, 'ok') &&
     namedGroup.value.value === 42,
 )
 const namedBatch = all({ id: right(42), valid: () => right(true) })
 assert(
-  isRight(namedBatch) && namedBatch.value.id === 42 && namedBatch.value.valid,
+  isRight(namedBatch) &&
+    Object.is(namedBatch.value.id, 42) &&
+    Object.is(namedBatch.value.valid, true),
 )
 assert(isRight(parsed) && parsed.value instanceof Left)
 const drain = await consume(
@@ -366,20 +368,20 @@ export type Contracts = [
     >
   >,
   Check<Same<typeof empty, BatchResult | OutcomePromise<BatchResult>>>,
-  Check<Same<InferA<typeof dynamic>, [number, string] | number | string>>,
+  Check<Same<InferA<typeof dynamic>, [1, 'x'] | 1 | 'x'>>,
   Check<
     Same<
       typeof flushed,
       Exit<
         never,
-        number,
+        7,
         unknown,
         unknown,
-        { readonly _tag: 'FlushFailed'; readonly id: number }
+        { readonly _tag: 'FlushFailed'; readonly id: 7 }
       >
     >
   >,
-  Check<Same<typeof successes, import('@big-time/yeet').Right<number>[]>>,
+  Check<Same<typeof successes, import('@big-time/yeet').Right<42>[]>>,
   Check<Same<typeof failures, import('@big-time/yeet').Left<'Missing'>[]>>,
   Check<Same<Extract<keyof typeof hit, 'done' | 'next'>, never>>,
   Check<
@@ -398,15 +400,13 @@ export type Contracts = [
     >
   >,
   Check<Same<typeof miss, Left<'Missing'>>>,
-  Check<Same<typeof hit, Right<number>>>,
-  Check<Same<typeof flow, Either<'Missing' | Rejected, number>>>,
-  Check<Same<InferA<typeof flow>, number>>,
+  Check<Same<typeof hit, Right<42>>>,
+  Check<Same<typeof flow, Either<'Missing' | Rejected, 42>>>,
+  Check<Same<InferA<typeof flow>, 42>>,
   Check<Same<InferE<typeof flow>, 'Missing' | Rejected>>,
-  Check<Same<typeof group, Exit<'Missing', [number, boolean]>>>,
-  Check<Same<typeof batch, Either<'Missing' | Rejected, [number, boolean]>>>,
-  Check<
-    Same<typeof limited, OutcomePromise<Exit<'Missing' | Timeout, number>>>
-  >,
+  Check<Same<typeof group, Exit<'Missing', [42, true]>>>,
+  Check<Same<typeof batch, Either<'Missing' | Rejected, [42, true]>>>,
+  Check<Same<typeof limited, OutcomePromise<Exit<'Missing' | Timeout, 42>>>>,
   Check<Same<typeof drain, Either<DrainError, void>>>,
 ]
 
@@ -516,8 +516,8 @@ const replica = resource.first([connection, connection]).shared()
 const connected = await scoped(async function* () {
   return yield* replica
 })
-export type Connected = Check<Same<InferA<typeof connected>, number>>
-assert(isRight(connected) && connected.value === 42)
+export type Connected = Check<Same<InferA<typeof connected>, 42>>
+assert(isRight(connected) && Object.is(connected.value, 42))
 
 const session = resource(function* () {
   const id = yield* connection
@@ -535,7 +535,7 @@ if (
 )
   throw new Error('Expected typed release failure')
 closed.error.failures[0].cause.value satisfies number
-assert(closed.error.failures[0].cause.value === 42)
+assert(Object.is(closed.error.failures[0].cause.value, 42))
 
 const sharedSession = session.shared()
 const desks = resource({ east: sharedSession, west: sharedSession })
@@ -543,7 +543,7 @@ const sold = await scoped(async function* () {
   return yield* desks
 })
 export type DeskValues = Check<
-  Same<InferA<typeof sold>, { east: number; west: number }>
+  Same<InferA<typeof sold>, { east: 42; west: 42 }>
 >
 if (
   sold._tag !== 'Left' ||
@@ -551,7 +551,7 @@ if (
   sold.error.failures[0].cause._tag !== 'CloseFailed'
 )
   throw new Error('Expected exactly one typed failure')
-assert(sold.error.failures[0].cause.value === 42)
+assert(Object.is(sold.error.failures[0].cause.value, 42))
 
 async function chooseDesk(both: boolean) {
   return scoped(async function* () {
@@ -560,7 +560,7 @@ async function chooseDesk(both: boolean) {
 }
 const chosen = await chooseDesk(false)
 export type Choice = Check<
-  Same<InferA<typeof chosen>, number | { east: number; west: number }>
+  Same<InferA<typeof chosen>, 42 | { east: 42; west: 42 }>
 >
 assert(isRight(chosen) && chosen.value === 42)
 

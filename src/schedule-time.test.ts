@@ -101,7 +101,7 @@ it('explores the product of concurrent choices in request order', async () => {
       )
       expectTypeOf(a).toEqualTypeOf<
         OutcomePromise<
-          | Right<number>
+          | Right<1>
           | Left<{ readonly _tag: 'Busy' }>
           | Left<{ readonly _tag: 'Missing' }>
         >
@@ -276,7 +276,7 @@ it('preserves ordinary, mixed and promised choices as plain native promises', as
     const data = choose({ _tag: 'Right', value: 1 })
     expectTypeOf(plain).toEqualTypeOf<Promise<'ready' | 'busy' | 0>>()
     expectTypeOf(mixed).toEqualTypeOf<Promise<Left<'no'> | 'yes'>>()
-    expectTypeOf(pending).toEqualTypeOf<Promise<Right<number> | Left<'late'>>>()
+    expectTypeOf(pending).toEqualTypeOf<Promise<Right<3> | Left<'late'>>>()
     expectTypeOf(data).toEqualTypeOf<
       Promise<{ readonly _tag: 'Right'; readonly value: 1 }>
     >()
@@ -345,7 +345,7 @@ it('rejects invalid durations before work starts and never rounds a fractional t
       )
   }
   const zero = await deadline({ ms: Temporal.Duration.from('PT0S') }, body)
-  expectTypeOf(zero).toEqualTypeOf<Exit<Timeout, number>>()
+  expectTypeOf(zero).toEqualTypeOf<Exit<Timeout, 1>>()
   expect(zero).toEqual(left({ _tag: 'Timeout', ms: 0 }))
   expect(calls).toBe(0)
 })

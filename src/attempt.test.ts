@@ -160,7 +160,7 @@ it('keeps returned domain errors distinct from mapped rejections', async () => {
         async () => issue(paid),
         () => ({ _tag: 'ReceiptLost' }),
       )
-      expectTypeOf(cents).toEqualTypeOf<number>()
+      expectTypeOf(cents).toEqualTypeOf<1201>()
       return cents + 1
     })
     expectTypeOf(result).toEqualTypeOf<
@@ -251,7 +251,7 @@ it('shares a single thenable observation and preserves a fulfilled domain error'
   const step = attempt(pending, () => 'offline' as const)
   const result = await either(async function* () {
     const n = yield* attempt(Promise.resolve(right(42)))
-    expectTypeOf(n).toEqualTypeOf<number>()
+    expectTypeOf(n).toEqualTypeOf<42>()
     return yield* step
   })
   expectTypeOf(result).toEqualTypeOf<

@@ -43,7 +43,7 @@ it('matches only the errors remaining after recovery', () => {
       Denied: ({ reason }) => reason,
       Rejected: () => null,
     })
-  expectTypeOf(read).returns.toEqualTypeOf<string | number | null>()
+  expectTypeOf(read).returns.toEqualTypeOf<string | 0 | null>()
   expect(read(left({ _tag: 'Missing', id: 1 }))).toBe(0)
 })
 

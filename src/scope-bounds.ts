@@ -47,7 +47,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * })
  * ```
  */
-function deadline<Eff extends ScopedStep, Ret>(
+function deadline<Eff extends ScopedStep, const Ret>(
   options: DeadlineOptions,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
@@ -128,7 +128,7 @@ type RetryOptions<Eff> = {
  * })
  * ```
  */
-function retry<Eff extends ScopedStep, Ret>(
+function retry<Eff extends ScopedStep, const Ret>(
   options: RetryOptions<Eff>,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>> {

@@ -83,7 +83,7 @@ it('preserves one-sided validation steps without inventing unknown errors or val
     return value
   })
   expectTypeOf(checked).toEqualTypeOf<
-    Either<import('./index.ts').ChecksFailed<'Missing' | Rejected>, number>
+    Either<import('./index.ts').ChecksFailed<'Missing' | Rejected>, 3>
   >()
   expect(checked).toEqual(left({ _tag: 'ChecksFailed', errors: ['Missing'] }))
 })
@@ -310,7 +310,7 @@ it('closes a bounded reader even when looking up return itself fails', async () 
 it('preserves one-sided wire and stream payloads', async () => {
   const ok = fromJSON(right(1).toJSON())
   const missing = fromJSON(left('Missing').toJSON())
-  expectTypeOf(ok).toEqualTypeOf<Either<Rejected, number>>()
+  expectTypeOf(ok).toEqualTypeOf<Either<Rejected, 1>>()
   expectTypeOf(missing).toEqualTypeOf<Either<Rejected | 'Missing', never>>()
   const result = await consume(
     (async function* () {
@@ -318,7 +318,7 @@ it('preserves one-sided wire and stream payloads', async () => {
     })(),
     {
       each(n) {
-        expectTypeOf(n).toEqualTypeOf<number>()
+        expectTypeOf(n).toEqualTypeOf<1>()
       },
     },
   )

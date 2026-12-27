@@ -435,7 +435,7 @@ describe('consume', () => {
     }
     const result = await consume(rows(), {
       async *each(row) {
-        expectTypeOf(row).toEqualTypeOf<number>()
+        expectTypeOf(row).toEqualTypeOf<1 | 2>()
         try {
           const value = yield* row === 1 ? right(row) : denied
           await Promise.resolve()

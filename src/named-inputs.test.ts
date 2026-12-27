@@ -18,7 +18,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
   const token = Symbol('key')
   const sync = all({ id: right(1), [token]: () => right('value') })
   expectTypeOf(sync).toEqualTypeOf<
-    Either<Rejected, { id: number; [token]: string }>
+    Either<Rejected, { id: 1; [token]: 'value' }>
   >()
   expect(sync).toEqual(right({ id: 1, [token]: 'value' }))
   expect(all({})).toEqual(right({}))
@@ -30,10 +30,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
   })
   expectTypeOf(batch).toEqualTypeOf<
     OutcomePromise<
-      Either<
-        Rejected | 'Missing',
-        { first: number; second: string; last: boolean }
-      >
+      Either<Rejected | 'Missing', { first: number; second: 'ok'; last: false }>
     >
   >()
   pending.resolve(right(1))
@@ -51,7 +48,7 @@ it('preserves independent types, symbols, and key order across named joins', asy
       },
     })
     expectTypeOf(tasks.join()).toEqualTypeOf<
-      OutcomePromise<Exit<'Missing', { id: number; [token]: string }>>
+      OutcomePromise<Exit<'Missing', { id: number; [token]: 'value' }>>
     >()
     return yield* tasks
   })
@@ -140,7 +137,7 @@ it('cancels named siblings and joins typed cleanup before returning the failure'
   expectTypeOf(result).toEqualTypeOf<
     Exit<
       typeof failed,
-      { worker: number; failing: never },
+      { worker: 2; failing: never },
       unknown,
       unknown,
       typeof flush

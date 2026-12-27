@@ -482,12 +482,12 @@ const posted = await scoped(async function* () {
   events.push(tx.name)
   return 42
 })
-// posted: Exit<never, number, unknown, unknown, { readonly _tag: 'RollbackFailed' }>
+// posted: Exit<never, 42, unknown, unknown, { readonly _tag: 'RollbackFailed' }>
 // events: ['ledger', 'rollback', 'disconnect']
 ```
 
 The example simulates a failed rollback. The caller receives
-`Left(RollbackFailed)` after disconnect. If opening the transaction fails,
+`Left(CleanupFailed)` with a `RollbackFailed` incident after disconnect. If opening the transaction fails,
 the database still closes. If the body fails too, the release follows the
 [same suppression rules](#return-a-failure-from-release) as a direct acquisition.
 
@@ -605,7 +605,7 @@ const tickets = await scoped(async function* () {
   const { east, west } = yield* entrances
   return [east.print(), west.print()]
 })
-// tickets: Exit<never, number[]>
+// tickets: Exit<never, readonly [number, number]>
 ```
 
 - `resource({ east, west })` and `resource([east, west])` start independent
@@ -659,7 +659,7 @@ const report = await scoped(async function* () {
   const db = yield* database
   return `${db.read()} (${live.size} open)`
 })
-// report: Exit<AllFailed<[ExitError, ExitError]>, string>
+// report: Exit<AllFailed<[ExitError, ExitError]>, `${string} (${number} open)`>
 ```
 
 Both opens start together. Before the caller reads, Yeet cancels and joins
@@ -722,7 +722,7 @@ const overview = await scoped(async function* (signal) {
   })
   return { account, balance }
 })
-// Exit<never, { account: string; balance: number }>
+// Exit<never, { readonly account: 'closed' | 'Finance'; readonly balance: 1200 }>
 
 const summary = all({ team: right('Finance'), paid: () => right(3) })
 ```

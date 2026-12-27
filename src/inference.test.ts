@@ -11,6 +11,7 @@ import {
   scoped,
   type Either,
   type InferE,
+  type ForkEachIterator,
   type Rejected,
   type Exit,
   type ExitError,
@@ -64,7 +65,7 @@ it('accepts dynamic group selection without losing the tuple or race results', a
       return s[mode](tasks)
     }
     const joined = yield* group('forkAll')
-    expectTypeOf(joined).toEqualTypeOf<[number, string] | number | string>()
+    expectTypeOf(joined).toEqualTypeOf<[1, 'x'] | 1 | 'x'>()
     const first = s.forkFirst([
       (child) => {
         expectTypeOf(child).toEqualTypeOf<ScopeSignal>()
@@ -73,9 +74,7 @@ it('accepts dynamic group selection without losing the tuple or race results', a
       () => right(1),
     ])
     expectTypeOf(first.join()).toEqualTypeOf<
-      OutcomePromise<
-        Exit<AllFailed<[ExitError<'empty'>, ExitError<never>]>, number>
-      >
+      OutcomePromise<Exit<AllFailed<[ExitError<'empty'>, ExitError<never>]>, 1>>
     >()
     const won = yield* first
     return { joined, won }
@@ -172,7 +171,16 @@ it('specializes an extracted worker for each source and retains its own failures
       })
     })
     const extracted = s.forkEach(feed(), options, inspect)
-    expectTypeOf(extracted).toEqualTypeOf<typeof inline>()
+    // The inline guard eliminates zero. The extracted helper explicitly
+    // accepts a number, so its successful result is correspondingly wider.
+    expectTypeOf(inline).toEqualTypeOf<
+      ForkEachIterator<
+        (typeof rows)[number],
+        typeof damaged | typeof blank,
+        1 | 3,
+        typeof jam
+      >
+    >()
     const answers: number[] = []
     for await (const { result } of extracted) {
       expect((await inline.next()).value?.result).toEqual(result)

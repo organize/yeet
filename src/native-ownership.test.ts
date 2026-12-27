@@ -226,7 +226,7 @@ it('a native stack moves disposers but cannot propagate their returned Left', as
     yield* acquire(() => stage.move())
     return 42
   })
-  expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
+  expectTypeOf(result).toEqualTypeOf<Exit<never, 42>>()
   expect(events).toEqual(['flush'])
   expect(result).toEqual(right(42))
   const typed = await scoped(async function* () {

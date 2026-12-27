@@ -270,7 +270,7 @@ it.each(['return', 'dispose', 'scope', 'abort'] as const)(
       }
       return yield* right(1)
     })
-    expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
+    expectTypeOf(result).toEqualTypeOf<Exit<never, 1>>()
     const defect = rejected(flush(1))
     expect(result).toEqual(
       left(
@@ -780,7 +780,7 @@ it.each(['delegate', 'join'] as const)(
       if (mode === 'delegate') return yield* job
       const answer = await job.join()
       expectTypeOf(answer).toEqualTypeOf<
-        Exit<never, number, unknown, unknown, ReturnType<typeof flush>>
+        Exit<never, 42, unknown, unknown, ReturnType<typeof flush>>
       >()
       expect(answer).toEqual(left(cleanupFailed([flush(1)])))
       expect(job.join()).toBe(job.join())
@@ -804,7 +804,7 @@ it('accounts for each unread child, leaves refusals local and keeps ordinary exi
     await new Promise<void>((resolve) => setImmediate(resolve))
     return yield* right(42)
   })
-  expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
+  expectTypeOf(result).toEqualTypeOf<Exit<never, 42>>()
   expect(result).toEqual(
     left(cleanupFailed([rejected(flush(1)), rejected(flush(1))])),
   )
@@ -830,7 +830,7 @@ it('retains the unread release once on either side of cancellation', async () =>
         controller.abort('stop')
         return yield* right(42)
       })
-      expectTypeOf(result).toEqualTypeOf<Exit<never, number>>()
+      expectTypeOf(result).toEqualTypeOf<Exit<never, 42>>()
       return result
     },
     (result) =>

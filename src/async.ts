@@ -403,18 +403,18 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
   return isOutcome(value) ? value : right(value)
 }
 
-type TaskBody<E, A, Release> =
+type TaskBody<E, A, Release, Guard> =
   | Either<E, A>
   | (AsyncGenerator<
       ScopedStep<ExitError<E, unknown, unknown, Release>, unknown>,
       A,
       unknown
     > &
-      PlainReturn<A>)
+      Guard)
 
-type TaskResult<E, A, Release = never> =
-  | TaskBody<E, A, Release>
-  | PromiseLike<TaskBody<E, A, Release>>
+type TaskResult<E, A, Release, Guard = PlainReturn<A>> =
+  | TaskBody<E, A, Release, Guard>
+  | PromiseLike<TaskBody<E, A, Release, Guard>>
 
 /**
  * Run one operation in a child scope. Return an outcome or use an async
@@ -637,7 +637,11 @@ export type AllFailed<Errors extends readonly unknown[]> = {
 // Give tuple siblings a contextual signal even when a preceding callback
 // needs its own context to infer the result of a nested group.
 type Tasks = readonly ScopeTask<any, unknown, any>[]
-type Group<T> = object & { [K in keyof T]: ScopeTask<any, unknown, any> }
+// Keep the generator return context generic until the callback is inferred.
+// TaskReturn then checks the actual return slot, including mixed task groups.
+type InferredTask<A> = TaskResult<unknown, A, unknown, unknown>
+type TaskCallback<A> = (signal: ScopeSignal) => InferredTask<A>
+type Group<T, A = unknown> = object & { [K in keyof T]: TaskCallback<A> }
 type Member<T> = T extends readonly unknown[] ? T[number] : NamedMember<T>
 type CheckedGroup<T extends Group<T>> = TaskReturn<ReturnType<Member<T>>>
 type ScopeTaskValues<T extends Group<T>> = {
@@ -775,9 +779,9 @@ export interface StartDependent {
    * })
    * ```
    */
-  <R extends TaskResult<unknown, unknown, unknown>>(
-    task: (signal: ScopeSignal) => R & TaskReturn<R>,
-  ): Spawn<R>
+  <const A, F extends TaskCallback<A>>(
+    task: F & TaskReturn<ReturnType<F>>,
+  ): Spawn<ReturnType<F>>
 }
 
 /**
@@ -843,9 +847,9 @@ export interface ScopeSignal extends AbortSignal {
    * })
    * ```
    */
-  fork<R extends TaskResult<unknown, unknown, unknown>>(
-    task: (signal: ScopeSignal) => R & TaskReturn<R>,
-  ): Forked<ScopedExit<TaskErrors<R>, TaskValue<R>>>
+  fork<const A, F extends TaskCallback<A>>(
+    task: F & TaskReturn<ReturnType<F>>,
+  ): Forked<ScopedExit<ScopeTaskError<F>, ScopeTaskValue<F>>>
 
   /**
    * Start a child immediately. Await `job.join()` to handle failure locally or
@@ -881,9 +885,9 @@ export interface ScopeSignal extends AbortSignal {
    * })
    * ```
    */
-  forkAll<const T extends Group<T>>(
+  forkAll<const A, const T extends Group<T, A>>(
     tasks: NamedInputs<T> &
-      (T extends Tasks ? Tasks : unknown) &
+      (T extends Tasks ? readonly unknown[] : unknown) &
       CheckedGroup<T>,
   ): Forked<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValues<T>>>
 
@@ -901,8 +905,8 @@ export interface ScopeSignal extends AbortSignal {
    * })
    * ```
    */
-  forkFirst<const T extends Group<T>>(
-    tasks: T & Tasks & CheckedGroup<T>,
+  forkFirst<const A, const T extends Group<T, A>>(
+    tasks: T & readonly unknown[] & CheckedGroup<T>,
   ): Forked<
     Exit<
       FailedGroup<ScopeTaskErrors<Extract<T, Tasks>>>,
@@ -924,8 +928,8 @@ export interface ScopeSignal extends AbortSignal {
    * })
    * ```
    */
-  forkRace<const T extends Group<T>>(
-    tasks: T & Tasks & CheckedGroup<T>,
+  forkRace<const A, const T extends Group<T, A>>(
+    tasks: T & readonly unknown[] & CheckedGroup<T>,
   ): Forked<ScopedExit<ScopeTaskError<Member<T>>, ScopeTaskValue<Member<T>>>>
 
   /**

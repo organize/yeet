@@ -44,9 +44,7 @@ it('restores a void scope result and infers omitted payloads', async () => {
   expectTypeOf(fromJSON({ _tag: 'Left' })).toEqualTypeOf<
     Either<undefined | Rejected, never>
   >()
-  expectTypeOf(fromJSON(right(1).toJSON())).toEqualTypeOf<
-    Either<Rejected, number>
-  >()
+  expectTypeOf(fromJSON(right(1).toJSON())).toEqualTypeOf<Either<Rejected, 1>>()
   expectTypeOf<typeof empty>().not.toMatchTypeOf<
     SerializedEither<never, number>
   >()

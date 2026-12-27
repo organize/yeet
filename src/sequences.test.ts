@@ -29,7 +29,7 @@ it('infers both branches across ordinary sources and keeps undefined as a win', 
     right(42),
   ] as const
   type Errors = AllFailed<('miss' | 'offline' | Rejected)[]>
-  type Search = Either<Errors, number | undefined>
+  type Search = Either<Errors, 42 | undefined>
   type Parts = Collected<(typeof rows)[number]>
   const set = new Set(rows)
   expectTypeOf(firstOf(rows)).toEqualTypeOf<Search>()
@@ -45,7 +45,7 @@ it('infers both branches across ordinary sources and keeps undefined as a win', 
     Either<
       | IteratorErrors
       | import('./index.ts').Suppressed<IteratorErrors, Rejected>,
-      number | undefined
+      42 | undefined
     >
   >()
   expectTypeOf(collect(set.values())).toEqualTypeOf<

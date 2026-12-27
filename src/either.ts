@@ -302,7 +302,22 @@ export function left<const E>(e: E): Left<E> {
 }
 
 /**
+ * Preserve the literal type of a primitive success, including in task groups.
+ *
+ * @param a - Primitive value to store.
+ *
+ * @example
+ * ```ts
+ * const result = right("east")
+ * result.value satisfies "east"
+ * ```
+ */
+export function right<A extends string | number | boolean | bigint | symbol>(
+  a: A,
+): Right<A>
+/**
  * Wrap a success without awaiting promises or flattening nested outcomes.
+ * Objects and arrays keep their existing mutability.
  *
  * @param a - Value to store.
  *
@@ -312,6 +327,7 @@ export function left<const E>(e: E): Left<E> {
  * right(pending).value === pending // true
  * ```
  */
+export function right<A>(a: A): Right<A>
 export function right<A>(a: A): Right<A> {
   return new Right(a)
 }

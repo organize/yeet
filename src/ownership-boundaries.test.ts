@@ -108,7 +108,7 @@ it('owns acquisition at delegation', async () => {
       return 1
     })
     expectTypeOf(await job.join()).toEqualTypeOf<
-      Exit<never, number, unknown, unknown, typeof jam>
+      Exit<never, 1, unknown, unknown, typeof jam>
     >()
     const answer = await job.join()
     if (
@@ -376,7 +376,7 @@ it('keeps the failed child and its typed cleanup exactly once during a successfu
     return 42
   })
   expectTypeOf(outcome).toEqualTypeOf<
-    Exit<typeof expired, number, unknown, unknown, typeof jam>
+    Exit<typeof expired, 42, unknown, unknown, typeof jam>
   >()
   expect(outcome).toEqual(left(suppressed(expired, [jam])))
 })
@@ -428,7 +428,7 @@ it('starts grouped work on the named owner before the result is delegated elsewh
       return yield* group
     })
   })
-  expectTypeOf(result).toEqualTypeOf<Exit<never, { print: number }>>()
+  expectTypeOf(result).toEqualTypeOf<Exit<never, { print: 42 }>>()
   expect(result).toEqual(right({ print: 42 }))
   expect(events).toEqual(['print', 'prepared', 'read'])
 })

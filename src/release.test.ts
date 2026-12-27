@@ -32,14 +32,14 @@ it('infers a release error, preserves its payload and allows explicit recovery',
   const result = await scoped(async function* () {
     const id = yield* acquire(() => right(7), {
       release: async (value) => {
-        expectTypeOf(value).toEqualTypeOf<number>()
+        expectTypeOf(value).toEqualTypeOf<7>()
         return left(flush)
       },
     })
     return id
   })
   expectTypeOf(result).toEqualTypeOf<
-    Exit<never, number, unknown, unknown, typeof flush>
+    Exit<never, 7, unknown, unknown, typeof flush>
   >()
   expect(result).toEqual(left(cleanupFailed([flush])))
   if (result._tag !== 'Left' || result.error._tag !== 'CleanupFailed')
@@ -177,7 +177,7 @@ it('preserves release failures from a cancelled unjoined child without widening 
     await acquired.promise
     return yield* right(2)
   })
-  expectTypeOf(outcome).toEqualTypeOf<Exit<never, number>>()
+  expectTypeOf(outcome).toEqualTypeOf<Exit<never, 2>>()
   expect(outcome).toEqual(left(cleanupFailed([rejected(flush)])))
 })
 
@@ -191,7 +191,7 @@ it('carries a joined release through a fork and completes successful releases', 
     })
   })
   expectTypeOf(result).toEqualTypeOf<
-    Exit<never, number, unknown, unknown, typeof flush>
+    Exit<never, 7, unknown, unknown, typeof flush>
   >()
   expect(result).toEqual(left(cleanupFailed([flush])))
 })
@@ -305,7 +305,7 @@ it('propagates only release errors into secondary positions through owned tasks'
     return 1
   })
   expectTypeOf(workers).toEqualTypeOf<
-    Exit<typeof invalid, number, unknown, unknown, typeof flush>
+    Exit<typeof invalid, 1, unknown, unknown, typeof flush>
   >()
   for (const outcome of [grouped, spawned, bounded, workers]) {
     expect(outcome).toEqual(

@@ -673,7 +673,7 @@ export class Scope {
  * })
  * ```
  */
-function scoped<Eff extends ScopedStep, Ret>(
+function scoped<Eff extends ScopedStep, const Ret>(
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
 /**
@@ -695,11 +695,11 @@ function scoped<Eff extends ScopedStep, Ret>(
  * const exit = await pending
  * ```
  */
-function scoped<Eff extends ScopedStep, Ret>(
+function scoped<Eff extends ScopedStep, const Ret>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
 ): OutcomePromise<ScopedExit<DirectError<Eff>, Ret>>
-function scoped<Eff extends ScopedStep, Ret>(
+function scoped<Eff extends ScopedStep, const Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
 ): Promise<Either<any, any>> {

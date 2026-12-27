@@ -95,7 +95,7 @@ it('keeps fork failures local and propagates an unjoined generator spawn', async
         return 1
       })
       .join()
-    expectTypeOf(local).toEqualTypeOf<Exit<'Local', number>>()
+    expectTypeOf(local).toEqualTypeOf<Exit<'Local', 1>>()
     expect(local).toEqual(left('Local'))
     expect(signal.aborted).toBe(false)
 
@@ -109,7 +109,7 @@ it('keeps fork failures local and propagates an unjoined generator spawn', async
     if (!signal.aborted) await once(signal, 'abort')
     return 'unreachable'
   })
-  expectTypeOf(report).toEqualTypeOf<Exit<'Fatal', string>>()
+  expectTypeOf(report).toEqualTypeOf<Exit<'Fatal', 'unreachable'>>()
   expect(report).toEqual(left('Fatal'))
 })
 
@@ -171,6 +171,7 @@ it('treats a stop during an attempt as cancellation and joins the losing worker'
       },
     ])
   })
+  expectTypeOf(report).toEqualTypeOf<Exit<never, 'winner' | 'unreachable'>>()
   expect(report).toEqual(right('winner'))
   expect(reasons).toEqual([siblingSettled])
 })

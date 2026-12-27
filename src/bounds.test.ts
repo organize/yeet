@@ -42,7 +42,7 @@ it('expires before same-tick completion and joins asynchronous cleanup', async (
       expect(signal.reason).toEqual({ _tag: 'Timeout', ms: 10 })
       return 42
     })
-    expectTypeOf(job).toEqualTypeOf<OutcomePromise<Exit<Timeout, number>>>()
+    expectTypeOf(job).toEqualTypeOf<OutcomePromise<Exit<Timeout, 42>>>()
     return job
   })
   expect(runResult.outcome).toMatchObject({
