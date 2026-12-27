@@ -1,4 +1,4 @@
-[Guide](README.md) · [API reference](reference.md)
+[Guide](README.md) · [Recipes](recipes.md) · [API reference](reference.md)
 
 # Streams and bytes
 
@@ -118,7 +118,7 @@ const result = await consume(generation.textStream, {
 
 ## Delegate work for each row
 
-[Follow a rejected row through disposal](README.md#follow-one-failure-through-an-import)
+[Follow a rejected row through disposal](recipes.md#follow-one-failure-through-an-import)
 to see the order in which the source and its ledger close.
 
 When a bad row should stop the import, delegate directly inside `each`.

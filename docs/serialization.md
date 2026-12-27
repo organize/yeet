@@ -1,4 +1,4 @@
-[Guide](README.md) · [API reference](reference.md)
+[Guide](README.md) · [Recipes](recipes.md) · [API reference](reference.md)
 
 # Serialization and schemas
 

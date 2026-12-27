@@ -1,4 +1,4 @@
-[Guide](README.md) · [Scope ownership](concurrency.md)
+[Guide](README.md) · [Recipes](recipes.md) · [Scope ownership](concurrency.md)
 
 # Diagnostics
 

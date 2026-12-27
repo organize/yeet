@@ -1,10 +1,10 @@
 # yeet
 
-**Structured control flow for TypeScript.** Use `yield*` to get a value or
-propagate a typed failure. A scope waits for its children before releasing
-the resources they use. When the order matters, you can test it and replay it.
+**Structured control flow for TypeScript.** A function can say why it
+failed. Its caller can decide what to do about it. When a job has children,
+Yeet waits for them before closing the resources they use.
 
-[Quick start](#quick-start) · [Guide](docs/README.md) · [API](docs/reference.md) · [Nightmares](docs/nightmares.md) · [Design](docs/architecture.md)
+[Guide](docs/README.md) · [Recipes](docs/recipes.md) · [API](docs/reference.md) · [Nightmares](docs/nightmares.md) · [Design](docs/architecture.md)
 
 ```sh
 npm install @big-time/yeet
@@ -12,82 +12,40 @@ npm install @big-time/yeet
 
 ESM · TypeScript declarations · zero runtime dependencies · Node 26+ or Bun 1.5.0+
 
-[What's new in 0.15](docs/releases/v0.15.0.md) · [Migrating from 0.14](docs/releases/v0.15.0.md#moving-from-014)
-
-These docs follow `main`. See the [release notes](docs/releases) for earlier versions.
-
-## Stop the Presses
-
-The evening paper is already in the tray. The wire service says `Busy`.
-The press jams while flushing. Should the editor try again?
-
-The editor starts the press and waits for the wire. A refusal ends the
-attempt before the editor reads the printer’s result. Does it matter
-which piece of bad news arrives first?
-
-Each `gate` pauses one operation so the test can try both orders.
-Save this as `press.mts` and run `node press.mts` or `bun press.mts`.
-
-```ts
-import { acquire, ensure, left, retry } from '@big-time/yeet'
-import { checkSchedules, type Controls } from '@big-time/yeet/testing'
-
-async function evening({ signal, gate }: Controls) {
-  let copies = 0
-
-  async function* print() {
-    const press = yield* acquire(() => ({ print: () => ++copies }), {
-      async release() {
-        await gate('flush')
-        return left({ _tag: 'Jam' })
-      },
-    })
-    return press.print()
-  }
-
-  const result = await retry(
-    { signal, attempts: 2, on: ['Busy'] },
-    async function* (office) {
-      const edition = office.fork(print)
-      await gate('wire')
-      if (copies === 1) return yield* left({ _tag: 'Busy' })
-      return yield* edition
-    },
-  )
-  return { copies, result }
-}
-
-const report = await checkSchedules(evening, ({ copies }) =>
-  ensure(copies === 1, () => ({ _tag: 'Reprinted', copies })),
-)
-console.log(JSON.stringify(report))
-// {"_tag":"Right","value":{"runs":2}}
-```
-
-The test passes twice. **The print job fails both times.**
-
-| First gate to open | What the editor gets         | Copies |
-| ------------------ | ---------------------------- | -----: |
-| `wire`             | `Busy` with the jam attached |      1 |
-| `flush`            | `Busy` with the jam attached |      1 |
-
-`office.fork(print)` starts immediately. Each attempt waits for its printer.
-Until the editor reads the result, the attempt keeps the printer’s cleanup
-failure, even if the child has already closed.
-That makes the result `Suppressed(Busy, [Rejected(Jam)])`. The retry
-policy only retries a plain `Busy`.
-
-A lost receipt is a different problem. The wire may have published the
-paper even when the press closed cleanly. [Run the full story](docs/nightmare-press.md)
-to see why the edition needs its own idempotency key.
-
-New to generators? [Start with one claim](#quick-start). Curious how
-Yeet found both orders? [Reproduce a ticket race](#two-desks-sold-ticket-number-one).
-
 ## Quick start
 
-One claim, one account, one payment. Inside a generator, `yield*` lets
-each step refuse the claim. If a step fails, the rest never run.
+Finance will reimburse a train ticket. A small locomotive requires approval.
+Save this as `claim.mts` and run `node claim.mts` or `bun claim.mts`.
+
+```ts
+import { either, ensure, left } from '@big-time/yeet'
+
+function submit(cents: number) {
+  return either(function* () {
+    yield* ensure(cents > 0, () => 'InvalidAmount')
+    if (cents > 50_000) return yield* left('NeedsReview')
+    return cents / 100
+  })
+}
+// submit(cents) → Either<'InvalidAmount' | 'NeedsReview' | Rejected, number>
+
+console.log(submit(1200)) // Right(12)
+console.log(submit(90_000)) // Left('NeedsReview')
+```
+
+Read `yield*` as **give me the value, or stop here**. A `Right` lets
+the next line run. A `Left` carries its error back to the caller.
+TypeScript infers both refusals. An unexpected throw in the generator
+becomes a `Left` whose error is tagged `Rejected`.
+
+[Learn to read and write a flow](docs/README.md) · [Open a shared ledger](#four-workers-one-ledger) · [Catch a double print](#stop-the-presses)
+
+## Reimburse a claim
+
+Take the claim from an unknown input to a payment receipt. If the
+amount is invalid, the bank should never hear about it. This example
+starts a fresh file and uses Zod 4. The next block supplies the bank
+and account lookup.
 
 ```ts
 import { attempt, either } from '@big-time/yeet'
@@ -126,7 +84,7 @@ or `await reimburse(input)` to [inspect the outcome](docs/composition.md#delegat
 
 Yeet accepts [Standard Schema v1](docs/composition.md#parse-with-an-existing-schema).
 This example uses Zod 4. Run `npm install zod@4`, save the reimbursement
-block and the one below as `claim.mts`, then run `node claim.mts` or `bun claim.mts`.
+block and the one below in a fresh `pay.mts` file. Run `node pay.mts` or `bun pay.mts`.
 
 ```ts
 import { ensure } from '@big-time/yeet'
@@ -148,6 +106,7 @@ const bank = {
 }
 
 const decision = await reimburse({ id: 'A17', cents: 1200 })
+// decision: Either<InvalidInput | AccountNotFound | Rejected, string>
 console.log(JSON.stringify(decision))
 // {"_tag":"Right","value":"Paid 1200 cents to Finance"}
 ```
@@ -173,12 +132,14 @@ async function receipt(input: unknown) {
     Rejected: () => 'Payment failed unexpectedly',
   })
 }
+// receipt(input) → Promise<string>
 ```
 
 ## Add a business rule
 
 The schema knows what a claim looks like. Finance decides which claims
-need review. Apply that policy to the parsed amount with `ensure`.
+need review. Here’s the spending limit from the quick start, ready for
+the batch below. Add it to `pay.mts`.
 
 ```ts
 type Claim = z.output<typeof claimSchema>
@@ -234,13 +195,13 @@ async function* postClaims(
     },
   )
   for await (const { result } of workers) {
-    // result: Exit<ReviewRequired | Rejected, void>
+    // result: Exit<ReviewRequired, void>
     yield* result
     posted++
   }
   return posted
 }
-// postBatch(…) → DelegablePromise<Exit<ReviewRequired | Rejected, number>>
+// postBatch(…) → DelegablePromise<Exit<ReviewRequired, number>>
 ```
 
 The scope running `yield* acquire(…)` owns the connection. Here that's
@@ -265,7 +226,7 @@ that also accounts for cancellation and cleanup failures. To finish the
 feed despite a refusal, inspect each `result` and record failed claim IDs
 instead of delegating every result.
 
-[Follow a rejected row through shutdown](docs/README.md#follow-one-failure-through-an-import) · [Find a stuck release](docs/diagnostics.md)
+[Follow a rejected row through shutdown](docs/recipes.md#follow-one-failure-through-an-import) · [Find a stuck release](docs/diagnostics.md)
 
 <details>
 <summary>What if two ledgers can take the job?</summary>
@@ -292,7 +253,7 @@ function postWithReplicas(
 ) {
   const available = resource.first([replica(east), replica(west)])
   return scoped(parent, async function* (s) {
-    const ledger = yield* available
+    const ledger = yield* available // ledger: Ledger
     return yield* postClaims(s, ledger, claims)
   })
 }
@@ -304,6 +265,72 @@ Use [`.shared()`](docs/concurrency.md#share-dependencies-across-parallel-acquisi
 when separate builders need to acquire the same description independently.
 
 </details>
+
+## Stop the Presses
+
+The evening paper is already in the tray. The wire service says `Busy`.
+The press jams while flushing. Should the editor try again?
+
+The editor starts the press and waits for the wire. A refusal ends the
+attempt before the editor reads the printer’s result. Does it matter
+which piece of bad news arrives first?
+
+Each `gate` pauses one operation so the test can try both orders.
+Save this as `press.mts` and run `node press.mts` or `bun press.mts`.
+
+```ts
+import { acquire, ensure, left, retry } from '@big-time/yeet'
+import { checkSchedules, type Controls } from '@big-time/yeet/testing'
+
+async function evening({ signal, gate }: Controls) {
+  let copies = 0
+
+  async function* print() {
+    const press = yield* acquire(() => ({ print: () => ++copies }), {
+      async release() {
+        await gate('flush')
+        return left({ _tag: 'Jam' })
+      },
+    })
+    return press.print()
+  }
+
+  const result = await retry(
+    { signal, attempts: 2, on: ['Busy'] },
+    async function* (office) {
+      const edition = office.fork(print)
+      // edition: Fork<Exit<never, number, { readonly _tag: 'Jam' }>>
+      await gate('wire')
+      if (copies === 1) return yield* left({ _tag: 'Busy' })
+      return yield* edition
+    },
+  )
+  return { copies, result }
+}
+
+const report = await checkSchedules(evening, ({ copies }) =>
+  ensure(copies === 1, () => ({ _tag: 'Reprinted', copies })),
+)
+console.log(JSON.stringify(report))
+// {"_tag":"Right","value":{"runs":2}}
+```
+
+The test passes twice. **The print job fails both times.**
+
+| First gate to open | What the editor gets         | Copies |
+| ------------------ | ---------------------------- | -----: |
+| `wire`             | `Busy` with the jam attached |      1 |
+| `flush`            | `Busy` with the jam attached |      1 |
+
+`office.fork(print)` starts immediately. Each attempt waits for its printer.
+Until the editor reads the result, the attempt keeps the printer’s cleanup
+failure, even if the child has already closed.
+That makes the result `Suppressed(Busy, [Rejected(Jam)])`. The retry
+policy only retries a plain `Busy`.
+
+A lost receipt is a different problem. The wire may have published the
+paper even when the press closed cleanly. [Run the full story](docs/nightmare-press.md)
+to see why the edition needs its own idempotency key.
 
 ## Two desks sold ticket number one
 
@@ -340,6 +367,8 @@ function sales({ gate, signal }: Controls) {
   })
 }
 
+// sales(controls) → DelegablePromise<Exit<never, { east: number; west: number }>>
+
 const report = await checkSchedules(
   sales,
   (result) => {
@@ -374,7 +403,7 @@ if (report._tag === 'Left' && report.error._tag === 'Violation') {
     const a = await schedule(sales, { replay: failure, trace: true })
     const b = await schedule(sales, { replay: passing, trace: true })
     if (a._tag === 'Right' && b._tag === 'Right')
-      console.log(formatTrace(a.value, b.value))
+      console.log(formatTrace(a.value, b.value)) // formatTrace(…) → string
   }
 }
 ```
@@ -419,4 +448,4 @@ traffic and arbitrary JavaScript scheduling remain outside the model.
 - [Measure the cost](docs/benchmarks.md). Compare tracing, resource ownership and schedule search.
 - [Run a Nightmare](docs/nightmares.md). Find twelve missing telegrams, recover a ferry refund or rescue a pair of mittens at midnight.
 
-[Documentation](docs/README.md) · [Testing and replay](docs/testing.md) · [MIT license](LICENSE)
+[Recipes](docs/recipes.md) · [Release notes](docs/releases) · [Testing and replay](docs/testing.md) · [MIT license](LICENSE)

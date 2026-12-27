@@ -1,4 +1,4 @@
-[Guide](README.md) · [Roadmap](roadmap.md)
+[Guide](README.md) · [API design](surface.md) · [Nightmares](nightmares.md)
 
 # What runs a Yeet program?
 

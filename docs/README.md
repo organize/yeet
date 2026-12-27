@@ -1,182 +1,215 @@
-# Guide
+[Home](../README.md) · [Recipes](recipes.md) · [API reference](reference.md) · [Nightmares](nightmares.md) · [Design](architecture.md)
 
-[Yeet](../README.md) lets a TypeScript function say what it can return,
-what can fail and which work must finish before the caller gets an answer.
-Start with [one expense claim](../README.md#quick-start). Then follow the
-same claim into a [batch](../README.md#four-workers-one-ledger) or an
-[import](#follow-one-failure-through-an-import).
+# From a train ticket to a closed ledger
 
-[What runs a Yeet program?](architecture.md)
+Ari took the train to a conference. Finance has the receipt, a spending
+limit and a ledger that occasionally jams. By the end you’ll be able to
+tell Ari whether the trip was approved **and** whether the ledger closed.
 
-## How do I read a flow?
+Run `npm install @big-time/yeet`. Paste the blocks in order into `travel.mts`.
+Run `node travel.mts` or `bun travel.mts` after any chapter. Each chapter
+adds one decision to the same program.
 
-**Read the enclosing function first.** JavaScript's `yield*` delegates to
-another iterator. The iterator decides what it yields and what it returns.
-The runner decides what to do with a yielded step.
+[1. Results](#1-results) · [2. Delegation](#2-delegation) · [3. Ownership](#3-ownership) · [4. Composition](#4-composition)
 
-| Where you are                           | What you delegate           | Who handles it                                                                                       |
-| --------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `either(function* …)`                   | `yield* approve(claim)`     | The runner returns the first failure. Success resumes the function with the amount.                  |
-| An async flow                           | `yield* parse(schema, row)` | The runner waits for a Yeet outcome promise and propagates failure.                                  |
-| `resource(function* …)`                 | `yield* database`           | A later acquisition opens the dependency in its owner's scope. Building the description does no I/O. |
-| `scoped(async function* (s) …)`         | `yield* database`           | This scope owns the handle and waits for children before releasing it.                               |
-| `consume(rows, { async *each(row) … })` | `yield* approve(row)`       | A failed step stops consumption. The next row waits for this callback to finish.                     |
+## 1. Results
 
-Use `await parse(schema, row)` to **inspect** the outcome here. Use
-`yield* parse(schema, row)` to **propagate** it. A third-party
-`Promise<Either<E, A>>` needs `yield* await read()`. To start work that
-can throw, [delegate a thunk](composition.md#map-a-rejection-with-attempt)
-with `yield* attempt(() => read())`.
-
-Calling `acquire(open, close)` or `spawn(task)` prepares a step.
-**Delegate it to start the work.** In the [ledger batch](../README.md#four-workers-one-ledger),
-`yield* acquire(connect, close)` gives the workers a ledger and
-makes the scope responsible for closing it. With `const child = yield* spawn(task)`,
-the scope owns the child from launch. Use `await child.join()` to inspect
-its outcome or `yield* child.join()` to get its value. A failed child
-stops its owner even if you never join it.
-[The scope running the generator](architecture.md#which-signal-owns-the-failure)
-owns the work. Pass its signal only when the helper needs cancellation or a bound operation such as `fork`.
-
-If a success [contains a promise](composition.md#when-a-success-contains-a-promise),
-async delegation waits for that value. Inspecting the outcome keeps the
-original promise available.
-
-A [stream](streams.md) yields **items**. Read it with `for await` or
-`consume`. A delegated step returns its success to the expression on the
-left of `yield*`. Iterating it as a feed would discard that value.
-
-In a generator helper, use `return yield* left(error)`
-for early failure. A raw generator's `return left(error)` hands a value
-back to its delegator. [Compare the two paths](architecture.md#the-extraction-test).
-
-## Follow one failure through an import
-
-Finance receives three records. The second amount is invalid. The ledger
-must close, the third record should stay unread, and the caller needs to
-know whether the first write happened. Run this with Yeet and Zod installed.
+**What can the caller get back?** The receipt drawer holds amounts in
+cents. An empty slot means the receipt is missing. Returning zero would
+make a missing ticket look suspiciously like a free ride.
 
 ```ts
-import { resource, scoped } from '@big-time/yeet'
-import { parse } from '@big-time/yeet/schema'
-import { consume } from '@big-time/yeet/stream'
-import { z } from 'zod'
+import { left, right } from '@big-time/yeet'
 
-const claim = z.object({ id: z.string(), cents: z.int().positive() })
-const events: string[] = []
+const drawer = new Map([
+  ['A17', 1200],
+  ['B42', 90_000],
+])
 
-async function* rows() {
-  try {
-    for (const [id, cents] of [
-      ['A', 50],
-      ['B', -1],
-      ['C', 30],
-    ] as const) {
-      events.push(`read ${id}`)
-      yield { id, cents }
-    }
-  } finally {
-    events.push('stop reading')
-  }
+function lookup(id: string) {
+  const cents = drawer.get(id)
+  return cents === undefined ? left({ _tag: 'Missing', id }) : right(cents)
 }
 
-const ledger = resource(() => ({
-  post(id: string) {
-    events.push(`post ${id}`)
-  },
-  [Symbol.dispose]() {
-    events.push('close ledger')
-  },
-}))
+const ticket = lookup('A17')
+// ticket: Left<{ readonly _tag: 'Missing'; readonly id: string }> | Right<number>
 
-function importClaims(parent: AbortSignal, destination = ledger) {
-  return scoped(parent, async function* (s) {
-    const db = yield* destination
-    yield* consume(rows(), {
-      signal: s,
-      async *each(row) {
-        const valid = yield* parse(claim, row)
-        db.post(valid.id)
-      },
-    })
+if (ticket._tag === 'Right') console.log(ticket.value)
+else console.log('Please attach receipt', ticket.error.id)
+```
+
+Yeet calls those two possibilities `Either<E, A>`. Read `E` as the error
+and `A` as the answer. TypeScript knows which field exists after you check
+`_tag`. Change `'A17'` to `'C99'` in the call and the second branch runs.
+
+The two tags answer different questions. `ticket._tag` tells you whether
+the lookup succeeded. On a failure, `ticket.error._tag` tells you why.
+
+## 2. Delegation
+
+**What if the next line needs the answer?** Finance can approve up to
+50,000 cents. It makes no sense to check the limit before finding the amount.
+
+```ts
+import { either } from '@big-time/yeet'
+
+function approve(id: string) {
+  return either(function* () {
+    const cents = yield* lookup(id)
+    if (cents > 50_000) return yield* left({ _tag: 'Review', id })
+    return cents
+  })
+}
+// approve(id) → Either<Missing | Review | Rejected, number>
+
+console.log(approve('A17')) // Right with 1200
+console.log(approve('B42')) // Left with Review
+console.log(approve('C99')) // Left with Missing
+```
+
+`function*` lets the function pause. At `yield* lookup(id)`, a `Right`
+resumes it with a number. A `Left` ends the flow there. Put a log after
+that line and try all three IDs. Only `C99` misses the log. The amount
+for `B42` makes it through the drawer and gets stopped at the spending limit.
+
+The `return yield*` in the review branch sends the refusal out through
+the same path as a missing ticket. `either` wraps the final number in `Right`. It also catches unexpected
+throws as `Rejected`. The type comment uses `Missing` and `Review` as
+short names for the tagged objects with an `id`. No union to maintain.
+
+### Inspect here or pass it on?
+
+The conference office offers an online copy. Its client returns a
+promise and can reject. `attempt` catches a throw or rejection from the
+client. We’ll use a local stand-in so you can run this on the train.
+
+```ts
+import { attempt } from '@big-time/yeet'
+
+async function readCopy(id: string) {
+  return lookup(id)
+}
+
+function fetchCopy(id: string) {
+  return either(async function* () {
+    const cents = yield* attempt(() => readCopy(id))
+    return cents
   })
 }
 
-const result = await importClaims(new AbortController().signal)
-// events → ['read A', 'post A', 'read B', 'stop reading', 'close ledger']
+const copy = await fetchCopy('A17')
+// copy: Either<Missing | Rejected, number>
+console.log(copy)
 ```
 
-The schema owns the amount rule. `parse` returns `InvalidInput` with the
-path `['cents']`. The row callback propagates it to `consume`, which closes
-the source. The scope then disposes the ledger. **A is still posted.**
-If the import must be atomic, put the writes inside a
-[transaction](concurrency.md#compose-reusable-resources).
+Use `await fetchCopy(id)` to **inspect** the result. Inside an async flow,
+use `yield* fetchCopy(id)` to **propagate** a failure and keep going with
+the amount. Yeet’s pending results support both. An ordinary promise from
+another library needs [one more step](composition.md#delegate-or-inspect).
 
-Try throwing from `Symbol.dispose`. The result becomes `Suppressed`.
-The original input error remains primary and the thrown cause appears in
-a secondary `Rejected`. Use a [typed release](concurrency.md#return-a-failure-from-release)
-if the caller can act on a particular close failure.
+## 3. Ownership
 
-To see the order yourself, append this block. It reruns the import with a
-fresh source and ledger. A real write needs a test double before replay.
+**When is the job finished?** Approval is cheap. Only open the ledger
+once the claim has passed. Its last duty is to flush the page as it closes.
 
 ```ts
-import { explain } from '@big-time/yeet/diagnostics'
-import { schedule } from '@big-time/yeet/testing'
+import { acquire, scoped } from '@big-time/yeet'
 
-events.length = 0
-const run = await schedule(async ({ signal }) => importClaims(signal), {
-  trace: true,
-})
-if (run._tag === 'Right' && run.value.snapshot) {
-  console.log(explain(run.value.snapshot).roots[0])
+const entries: string[] = []
+
+function post(id: string, jam = false) {
+  return scoped(async function* () {
+    const cents = yield* approve(id)
+    const page = yield* acquire(() => entries, {
+      release: () => (jam ? left('Jam') : right(undefined)),
+    })
+    page.push(id)
+    return cents
+  })
+}
+
+const posted = await post('A17', true)
+// posted: Exit<Missing | Review, number, 'Jam'>
+console.log(entries)
+if (posted._tag === 'Left' && posted.error._tag === 'CleanupFailed') {
+  console.log(posted.error.failures[0].cause)
 }
 ```
 
-The trace records ownership and release. The application events tell you
-which rows were posted. To explore different timings, [add gates or virtual
-sleeps](testing.md#race-a-retry-against-a-deadline) at the dependencies you
-control. See [the newsroom](nightmare-press.md) for a replay that changes
-one line of application code while keeping the same decisions.
+The ledger contains `A17`. The result is a `Left`. Both are true.
 
-## Choose a lifetime
+The scope waits for release before reporting the result. Here the body
+succeeded and release failed. Yeet calls that `CleanupFailed`. The second
+log shows what went wrong when the page closed, `'Jam'`. Retrying the
+write blindly could reimburse Ari twice.
 
-| You need                     | One                                            | All                                                                                          | First success                                                                                     |
-| ---------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| A value                      | [`either`](composition.md#delegate-or-inspect) | [`all`](composition.md#independent-inputs-with-all-and-collect)                              | [`firstOf`](composition.md#ordered-fallback-with-firstof) tries synchronous alternatives in order |
-| Child work with cancellation | [`s.fork`](concurrency.md#scoped-forks)        | [`s.forkAll`](concurrency.md#require-every-result)                                           | [`s.forkFirst`](concurrency.md#take-the-first-success) closes children before delivery            |
-| A handle you still need      | [`acquire`](concurrency.md#scoped-resources)   | [`resource({ east, west })`](concurrency.md#share-dependencies-across-parallel-acquisitions) | [`resource.first`](concurrency.md#keep-the-first-working-connection) keeps the winner open        |
+`Exit<E, A, Release>` is an `Either` with the scope’s extra failure cases.
+The third slot tells you what release can report. Leave it out when
+there’s no typed release error. If the body and release both fail,
+[`Suppressed` keeps both stories](concurrency.md#return-a-failure-from-release).
 
-Pass an acquired handle to workers when one caller already owns it.
-Use `.shared()` when independent builders need the same dependency in one
-scope. Put an acquisition inside a retry attempt to reopen it each time.
+Try `post('B42', true)`. Approval refuses the claim before acquisition,
+so there’s nothing to close and no jam to report.
 
-## Build a feature
+## 4. Composition
 
-| I want to…                                                   | Start here                                                          |
-| ------------------------------------------------------------ | ------------------------------------------------------------------- |
-| Check unknown input with a schema I already use              | [Parse and transform](composition.md#parse-with-an-existing-schema) |
-| Show every problem on a form                                 | [Accumulate errors](composition.md#accumulate-errors-with-validate) |
-| Fall back to a cache for one error                           | [Recover selected tags](composition.md#recover-selected-tags)       |
-| Choose between sequential and concurrent work                | [Composition](composition.md)                                       |
-| Retry a busy service within one time budget                  | [Deadlines and retries](concurrency.md#deadlines-and-retries)       |
-| Keep a shared connection open until the last worker finishes | [Resource ownership](concurrency.md#scoped-resources)               |
-| Process a large feed without starting every job at once      | [Bounded workers](concurrency.md#bounded-workers)                   |
-| Read a response, NDJSON or server-sent events                | [Streams and bytes](streams.md)                                     |
-| Validate a result received from another service              | [Serialization and schemas](serialization.md)                       |
+**Which decisions can we make independently?** Ari’s colleague Bo has
+lost receipt `C99`. Finance has already approved a signed duplicate for
+750 cents. It would be rather bold to substitute that amount for every
+missing receipt in the drawer.
 
-## Investigate a problem
+```ts
+import { all, recover } from '@big-time/yeet'
 
-- **A race is hard to reproduce.** [Shrink the input and schedule](testing.md#shrink-a-failing-schedule), then replay the failure.
-- **The request won’t finish.** [Inspect pending work](diagnostics.md) and find the child, reader or disposer still holding the door.
-- **Cleanup failed too.** [Read the primary failure and release errors](diagnostics.md#which-failure-escaped).
-- **The build left a generator in place.** [Ask the optimizer why](optimizer.md#why-a-call-stayed-on-the-runtime).
-- **A hot loop looks expensive.** [Measure it](benchmarks.md) and [configure the optimizer](optimizer.md#configuration).
+function approvedAmount(id: string) {
+  return recover(approve(id), {
+    Missing: (missing) => (missing.id === 'C99' ? right(750) : left(missing)),
+  })
+}
 
-## Look things up
+const pair = all({
+  ari: approvedAmount('A17'),
+  bo: approvedAmount('C99'),
+})
+// pair: Either<Missing | Review | Rejected, { ari: number; bo: number }>
+console.log(pair)
+```
 
-The [API reference](reference.md) groups exports by job. The [Nightmares](nightmares.md)
-are complete programs with assertions. For the full tour, board
-[The Last Ferry to Yesterday](nightmare-ferry.md). Bring your receipt.
+`recover` calls the handler only for `Missing`. For `C99` it supplies the
+approved amount. For every other missing ID it hands back the error.
+Both calls run before `all` sees their results. The keys survive in the
+answer, `{ ari: 1200, bo: 750 }`. Try `'B42'` for Bo. The `Missing` handler
+has no say over `Review`.
 
-[Testing and replay](testing.md) · [What’s new in 0.15](releases/v0.15.0.md) · [Release notes](https://github.com/organize/yeet/releases)
+For an audit, the office needs the original amounts on `A17` and `B42`.
+The lookups can run at the same time. Give `forkAll` two functions to
+start. The scope passes its signal as `s`. Since the group is the whole
+job, we can return its handle directly.
+
+```ts
+const copies = await scoped((s) =>
+  s.forkAll({
+    ari: () => fetchCopy('A17'),
+    bo: () => fetchCopy('B42'),
+  }),
+)
+// copies: Exit<Missing, { ari: number; bo: number }>
+console.log(copies)
+```
+
+The drawer actually contains `B42`. **Finding a receipt and approving
+payment are different jobs.** Here both lookups succeed. The parent
+waits for its children before you see the result.
+
+Use [`all`](composition.md#independent-inputs-with-all-and-collect) for
+results you already have. Use [`forkAll`](concurrency.md#require-every-result)
+when you want a scope to start and supervise the work. For a dependent
+step like approving the amount you just found, plain `yield*` is enough.
+
+## Where next?
+
+- **Try a real input.** [Validate a claim with an existing schema](../README.md#reimburse-a-claim).
+- **Something went wrong halfway through.** [Follow a rejected row through an import](recipes.md#follow-one-failure-through-an-import).
+- **I have a particular job in mind.** [Browse recipes](recipes.md) or [look up a signature](reference.md).
+- **I want to break it.** [Issue two museum tickets with the same number](nightmare-museum.md).
+- **I’m curious how it works.** [Follow the lifetime of a job](architecture.md#follow-the-lifetime).

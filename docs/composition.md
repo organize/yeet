@@ -1,4 +1,4 @@
-[Guide](README.md) · [API reference](reference.md)
+[Guide](README.md) · [Recipes](recipes.md) · [API reference](reference.md)
 
 # Composition helpers
 
@@ -36,7 +36,7 @@ A cleanup failure can change the outcome. Use `signal.forkEach` to
 limit concurrency and consume one completion at a time.
 
 If the answer is a live connection, the caller needs it to stay open.
-[Choose by lifetime](README.md#choose-a-lifetime) before deciding which
+[Choose by lifetime](recipes.md#choose-a-lifetime) before deciding which
 operations to run in parallel.
 
 ## Delegate or inspect

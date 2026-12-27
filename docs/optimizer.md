@@ -1,4 +1,4 @@
-[Guide](README.md) · [Benchmarks](benchmarks.md)
+[Guide](README.md) · [Recipes](recipes.md) · [Benchmarks](benchmarks.md)
 
 # Build-time optimizer
 

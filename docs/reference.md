@@ -1,4 +1,4 @@
-[Guide](README.md) · [Quick start](../README.md#quick-start)
+[Guide](README.md) · [Recipes](recipes.md) · [Quick start](../README.md#quick-start)
 
 # API reference
 

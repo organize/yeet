@@ -1,4 +1,4 @@
-[Guide](README.md) · [Testing and replay](testing.md)
+[Guide](README.md) · [Recipes](recipes.md) · [Testing and replay](testing.md)
 
 # Nightmares
 

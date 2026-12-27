@@ -100,7 +100,7 @@ using a language feature or improving inference before adding an operation.
 
 - [x] [Compare block and scope ownership](architecture.md#who-should-close-the-press).
       Exercise delegated generators, moved stacks and suspended finalizers.
-- [x] [Follow a rejected row](README.md#follow-one-failure-through-an-import)
+- [x] [Follow a rejected row](recipes.md#follow-one-failure-through-an-import)
       through parsing, stream shutdown, disposal and a traced rerun.
 - [x] Preserve the first observed failure when the first iterator close
       throws. Compare direct execution, stream callbacks and optimized code.

@@ -192,12 +192,12 @@ assert.deepEqual(result, y.right(undefined))
 assert.deepEqual(events, ['evening','close index','close file'])
 `,
   importLifetime: `
-${snippets('docs/README.md')('function importClaims')}
+${snippets('docs/recipes.md')('function importClaims')}
 const expected = ['read A', 'post A', 'read B', 'stop reading', 'close ledger']
 assert.deepEqual(events, expected)
 assert.ok(result._tag === 'Left' && result.error._tag === 'InvalidInput')
 assert.deepEqual(result.error.issues[0]?.path, ['cents'])
-${snippets('docs/README.md')('const run = await schedule')}
+${snippets('docs/recipes.md')('const run = await schedule')}
 assert.ok(run._tag === 'Right' && run.value.snapshot)
 assert.deepEqual(run.value.outcome, result)
 assert.deepEqual(events, expected)
