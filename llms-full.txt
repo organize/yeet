@@ -602,6 +602,9 @@ Choices are independent. maxFaults limits non-default choose answers only.
 Set maxFaults: 1 to allow one non-default answer per run. A partial search returns Limit.
 Add seed to sample schedules and shrink: true to minimize the first failure.
 With generate(random) and smaller(input), save both input and replay.
+Programs, checks, shrinkers and replays get separate input copies.
+compareSchedules snapshots each observation record on settlement. Use
+plain data for inputs and observations. Persist only JSON-safe cases.
 Use schedule(scenario, { replay: violation, trace: true }) for strict replay.
 Set maxContrasts to spend extra runs looking for a passing alternative.
 Replay violation.contrast?.passing when present. Pass the two traced runs

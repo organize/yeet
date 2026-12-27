@@ -534,6 +534,15 @@ const repeated = await schedule(ledger,{replay: report.error.replay})
 assert.ok(repeated._tag === 'Right')
 assert.equal(repeated.value.outcome,1)
 `,
+  separateTills: `
+${testing('const tills =')}
+assert.ok(tills._tag === 'Left' && tills.error._tag === 'Violation')
+type SavedRoll = Check<Same<typeof tills.error.input,{next:number}>>
+assert.deepEqual(roll, {next:0})
+assert.deepEqual(tills.error.input, {next:0})
+assert.deepEqual(tills.error.outcome, {number:1})
+assert.deepEqual(tills.error.error,{_tag:'Changed:number',actual:{number:0}})
+`,
   printerOrder: `
 ${testing('function inspect(westFirst')}
 assert.deepEqual(verdict, y.right({ runs: 4 }))

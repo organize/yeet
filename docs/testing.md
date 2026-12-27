@@ -185,9 +185,7 @@ also tries a refusal before the debit, a slow reply and a shutdown
 while the connection is closing. For a full migration, [ring the midnight
 bell](nightmare-hotel.md) between a debit and its missing reply.
 
-Start both runs with fresh state. Generated cases pass the same input
-to both programs, so treat it as immutable. Keep gate labels and answer
-meanings stable. Ordinary `choose` records positions. Use named reads
+Keep gate labels and answer meanings stable. Ordinary `choose` records positions. Use named reads
 when request order can change. For a custom comparison, use
 `checkSchedules` and call `schedule(candidate, { replay })` inside the
 check.
@@ -195,6 +193,45 @@ check.
 [The museum](nightmare-museum.md#move-one-line) compares all twelve orders.
 The [internal differential tests](../src/differential.test.ts) also compare
 traced resource builders against direct acquisition.
+
+### Can the first run spoil the second?
+
+Suppose the old till increments the receipt number. Its replacement
+forgets to. Give both programs the very same object and the second till
+can simply read the number the first one left behind.
+
+```ts
+import { compareSchedules } from '@big-time/yeet/testing'
+
+const roll = { next: 0 }
+const tills = await compareSchedules(
+  async (_, input) => ({ number: ++input.next }),
+  async (_, input) => ({ number: input.next }),
+  { seed: 1, maxRuns: 1, generate: () => roll },
+)
+
+if (tills._tag === 'Left' && tills.error._tag === 'Violation') {
+  const saved = tills.error.input
+  // saved: { next: number }
+  console.log(saved.next, tills.error.outcome.number) // 0, 1
+}
+```
+
+Yeet reports `Changed:number`. The second till sees zero. Each program
+gets its own copy of the input, and the saved roll still starts at zero.
+Yeet also copies each observation record when its program settles, so
+reusing a log later cannot rewrite an earlier receipt.
+
+**What can I copy?** Use primitives, plain data records and arrays.
+Nested values can include Yeet outcomes, maps, sets, dates and ordinary
+errors. Repeated references and cycles stay intact within each copy.
+Keep functions, getters, custom classes and live handles out of generated
+inputs and observations. Unsupported data produces `Rejected`. Build
+connections inside the scenario and report what they did.
+
+A closure can still share a till between programs. Set up fresh state
+inside each run. For checks that need the original live outcome,
+`checkSchedules` passes it directly to the invariant.
 
 ### Which printer jammed?
 
@@ -407,7 +444,9 @@ if (checked._tag === 'Left' && checked.error._tag === 'Violation') {
 
 `generate` receives a seeded random function. The scenario receives the
 input after its controls. The check can also read it as its third argument,
-after the outcome and schedule. Treat inputs as immutable. Pass a violation,
+after the outcome and schedule. The scenario, check, shrinker and each
+replay receive [separate copies](#can-the-first-run-spoil-the-second) of
+the input. Pass a violation,
 its `original`, or just `{ input, replay }` to restore the case. Persist that
 pair when the input is JSON-safe. Replay checks timer deadlines as well as
 enabled choices. When trying a smaller input, Yeet follows the same order
@@ -751,6 +790,9 @@ Target the single property named in the report when supplying a path. Omit
 | first-of-boundaries          | src/unplugin/transform.test.ts | preserves empty searches                |
 | nested-iterators             | src/iterator-fuzzer.test.ts    | unwinds nested iterators                |
 | ndjson                       | src/stream-fuzzer.test.ts      | matches a whole-buffer                  |
+| schedule-menus               | src/schedule-laws.test.ts      | visits exactly the binary answers       |
+| schedule-differences         | src/schedule-laws.test.ts      | compares in reference order             |
+| optimizer-ledgers            | src/unplugin/transform.test.ts | unwinds generated ledgers               |
 | select-fairness              | src/select.test.ts             | gives every ready source                |
 | select-cleanup               | src/select.test.ts             | joins interrupted pulls                 |
 | broadcast-delivery           | src/broadcast-fuzzer.test.ts   | delivers ordered prefixes               |

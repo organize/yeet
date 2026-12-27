@@ -19,6 +19,9 @@ still run with ordinary dependencies.
       with `choose.at`. Reorder concurrent reads without moving the jam
       to the other desk. Check replay drift, repeated reads, shrinking
       and bounded search.
+- [x] [Isolate generated inputs and observations](testing.md#can-the-first-run-spoil-the-second).
+      Replay original, minimized and passing cases across Node and Bun.
+      Check bounded search and first differences against [generated cases](../src/schedule-laws.test.ts).
 
 ### P1 — Compare behavior
 
