@@ -1,15 +1,101 @@
 import { execFileSync } from 'node:child_process'
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+
+// A signature on its own already shows the type. For working code, keep
+// at least one inferred result visible, including in partial recipe excerpts.
+function checkTypeComments(file: string, markdown: string) {
+  let count = 0
+  for (const block of markdown.matchAll(/^```ts\n([\s\S]*?)^```/gm)) {
+    const code = block[1]!
+    if (
+      code.startsWith('type ') &&
+      !/^(?:const |function |async |import )/m.test(code)
+    )
+      continue
+    if (
+      !/\/\/ (?:[^\n]*? → |[\w. ]+: |(?:Either|Exit|DelegablePromise)<)/.test(
+        code,
+      )
+    ) {
+      const line = markdown.slice(0, block.index).split('\n').length
+      throw new Error(`${file}:${line} add a comment showing an inferred type`)
+    }
+    count++
+  }
+  return count
+}
+
+function prose(markdown: string) {
+  return markdown.replace(/^```[^\n]*\n[\s\S]*?^```/gm, '')
+}
+
+// Follow links as a reader would, relative to the page that contains them.
+// Historical release pages retain the navigation of their own versions.
+function checkNavigation() {
+  const pages = [
+    'README.md',
+    ...readdirSync(join(root, 'docs'))
+      .filter((file) => file.endsWith('.md'))
+      .map((file) => `docs/${file}`),
+  ]
+  const anchors = new Map<string, Set<string>>()
+  const errors: string[] = []
+  let links = 0
+  let annotated = 0
+  for (const file of pages) {
+    const markdown = readFileSync(join(root, file), 'utf8')
+    annotated += checkTypeComments(file, markdown)
+    const source = prose(markdown)
+    for (const match of source
+      .replace(/`[^`\n]*`/g, 'code')
+      .matchAll(/\[[^\]\n]*\]\(([^)\s]*)\)/g)) {
+      const target = match[1]!
+      if (/^(?:[a-z]+:|\/\/)/i.test(target)) continue
+      const [path, fragment] = decodeURIComponent(target).split('#')
+      const destination = join(root, dirname(file), path || basename(file))
+      links++
+      if (!existsSync(destination)) {
+        errors.push(`${file} links to missing ${target}`)
+        continue
+      }
+      if (!fragment || !destination.endsWith('.md')) continue
+      if (!anchors.has(destination)) {
+        const ids = new Set<string>()
+        const page = prose(readFileSync(destination, 'utf8'))
+        for (const heading of page.matchAll(/^#{1,6} (.+)$/gm)) {
+          const slug = heading[1]!
+            .trim()
+            .toLowerCase()
+            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+            .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+            .replaceAll(' ', '-')
+          let id = slug
+          for (let n = 1; ids.has(id); n++) id = `${slug}-${n}`
+          ids.add(id)
+        }
+        anchors.set(destination, ids)
+      }
+      if (!anchors.get(destination)?.has(fragment))
+        errors.push(`${file} links to missing heading ${target}`)
+    }
+  }
+  if (errors.length) throw new Error(errors.join('\n'))
+  console.log(
+    `${links} local documentation links checked, ${annotated} examples with type comments`,
+  )
+}
+checkNavigation()
 
 // Compile inside the package so self-references resolve through the same
 // export map as an installed consumer. Never load src/ through a path alias.
@@ -30,18 +116,22 @@ function snippets(file: string, language: 'ts' | 'diff' = 'ts') {
 
 // Use the reader-visible comment as the expected type. A stale comment
 // must fail even when the example still compiles and runs.
+let contracts = 0
 function checked(code: string, name: string, actual: string) {
   const match =
-    /^\/\/ (?:.*? → |\w+: )?((?:Either|Exit|Promise|DelegablePromise)<.*>)$/m.exec(
+    /^\/\/ (?:.*? → |\w+: )?((?:Left|Either|Exit|Promise|DelegablePromise|Resource)<.*>)$/m.exec(
       code,
     )
   if (!match) throw new Error(`Missing result type comment for ${name}`)
+  contracts++
   return `${code}\ntype ${name} = Check<Same<${actual}, ${match[1]}>>`
 }
 
 const readme = snippets('README.md')
+const guide = snippets('docs/README.md')
 const compose = snippets('docs/composition.md')
 const stream = snippets('docs/streams.md')
+const testing = snippets('docs/testing.md')
 const schemas = snippets('docs/serialization.md')
 const concurrency = snippets('docs/concurrency.md')
 const release = snippets('docs/releases/v0.10.0.md')
@@ -77,6 +167,143 @@ const repairedFunction = repairedSales.slice(
 )
 
 const examples = {
+  parcel: `
+${checked(snippets('docs/recipes.md')('const parcel ='), 'Parcel', 'typeof parcel')}
+assert.deepEqual(parcel, y.right({ ticket: 17, label: 'FRAGILE' }))
+`,
+  reviewer: `
+import { scoped } from '@big-time/yeet'
+async function* modelTokens(_signal: AbortSignal) { yield 'Hello' }
+async function* reviewerCommands(_signal: AbortSignal) { yield { stop: false } }
+${checked(concurrency('const draft = await scoped'), 'Draft', 'typeof draft')}
+assert.deepEqual(draft, y.right('Hello'))
+`,
+  optimizerAlias: `
+import type {Either} from '@big-time/yeet'
+${checked(snippets('docs/optimizer.md')('either as e'), 'Alias', 'typeof result')}
+assert.deepEqual(result, y.right(42))
+`,
+  viteConfig: `
+${snippets('docs/optimizer.md')('// vite.config.ts')}
+`,
+  bailout: `
+${snippets('docs/optimizer.md')('onBailout(event)')}
+assert.ok(plugin)
+`,
+  wireBranches: `
+${schemas("JSON.stringify(left('Nope'))")}
+${schemas('class NotFound')}
+assert.equal(JSON.stringify(left('Nope')), '{"_tag":"Left","error":"Nope"}')
+assert.equal(JSON.stringify(right({id:'user-1'})), '{"_tag":"Right","value":{"id":"user-1"}}')
+assert.deepEqual(left(new NotFound('User not found')).toJSON(),
+  {_tag:'Left',error:{_tag:'NotFound',message:'User not found'}})
+`,
+  trustedWire: `
+const json = JSON.stringify(y.right({ id: 'user-1' }))
+${schemas('const parsed = JSON.parse(json)')}
+assert.deepEqual(fromJSON(parsed), y.right({ id: 'user-1' }))
+`,
+  exactPayment: `
+import { ndjson } from '@big-time/yeet/stream'
+const body = new Response('{"paymentId":9007199254740993}\\n')
+${stream('const payments = ndjson')}
+const rows = []
+for await (const payment of payments) rows.push(payment)
+assert.deepEqual(rows,[y.right({ paymentId: 9007199254740993n })])
+`,
+  providerEvent: `
+import type { StreamError } from '@big-time/yeet/stream'
+type ReadFailure = Exclude<StreamError, y.CleanupFailed | y.Suppressed>
+type ProviderError = { readonly _tag: 'ProviderError'; readonly data: string }
+type HandleProviderEventError = 'Closed'
+const parent = new AbortController().signal
+const url = 'data:text/event-stream,' + encodeURIComponent('event: error\\ndata: offline\\n\\n')
+async function handleProviderEvent(_event: unknown): Promise<y.Either<HandleProviderEventError,void>> {
+  return y.right(undefined)
+}
+${stream('const next of sse(')}
+type Provider = Check<Same<typeof result, Exit<ReadFailure | ProviderError | HandleProviderEventError,'done'>>>
+assert.deepEqual(result, y.left({ _tag: 'ProviderError', data: 'offline' }))
+`,
+  bodyLimit: `
+import type { StreamError } from '@big-time/yeet/stream'
+type ReadFailure = Exclude<StreamError, y.CleanupFailed | y.Suppressed>
+const parent = new AbortController().signal
+const request = new Response('receipt')
+type ExtractTextError = 'Unreadable'
+type IndexDocumentError = 'Unavailable'
+type IndexedDocument = { text: string }
+async function extractText(bytes: Uint8Array): Promise<y.Either<ExtractTextError,string>> {
+  return y.right(new TextDecoder().decode(bytes))
+}
+async function indexDocument(text: string): Promise<y.Either<IndexDocumentError,IndexedDocument>> {
+  return y.right({text})
+}
+${stream('const file = yield* bytes')}
+type Indexed = Check<Same<typeof result, Exit<ReadFailure | ExtractTextError | IndexDocumentError, IndexedDocument>>>
+assert.deepEqual(result, y.right({ text: 'receipt' }))
+`,
+  textDeltas: `
+import type { StreamError } from '@big-time/yeet/stream'
+type ReadFailure = Exclude<StreamError, y.CleanupFailed | y.Suppressed>
+const parent = new AbortController().signal
+const generation = { textStream: (async function* () {yield 'hot'; yield ' tea'})() }
+const writes: string[] = []
+const writer = { write(delta: string) { writes.push(delta) } }
+const providerError = Promise.withResolvers<never>()
+${checked(stream('const text = yield* collectText'), 'TextResult', 'typeof result')}
+assert.deepEqual(result, y.right('hot tea'))
+assert.deepEqual(writes, ['hot',' tea'])
+`,
+  quota: `
+import type { Either } from '@big-time/yeet'
+import type { DrainError } from '@big-time/yeet/stream'
+const signal = new AbortController().signal
+const generation = { textStream: (async function* () {yield 'hot'; yield ' tea'})() }
+let used = 0
+const meter = { full: () => used >= 3, add(n: number) { used += n } }
+const writes: string[] = []
+const writer = { write(delta: string) { writes.push(delta) } }
+${checked(stream('if (meter.full())'), 'Quota', 'typeof result')}
+assert.deepEqual(result,y.left('QuotaReached'))
+assert.deepEqual(writes,['hot'])
+`,
+
+  quickStart: `
+import type { Either } from '@big-time/yeet'
+${checked(readme('function submit('), 'Amount', 'ReturnType<typeof submit>')}
+assert.deepEqual(submit(0), y.left('InvalidAmount'))
+assert.deepEqual(submit(50_000), y.right(500))
+assert.deepEqual(submit(50_001), y.left('NeedsReview'))
+`,
+  travel: `
+import type { Either, Left, Right } from '@big-time/yeet'
+type Missing = { readonly _tag: 'Missing'; readonly id: string }
+type Review = { readonly _tag: 'Review'; readonly id: string }
+${checked(guide('function lookup('), 'Ticket', 'typeof ticket')}
+assert.deepEqual(ticket, y.right(1200))
+assert.deepEqual(lookup('C99'), y.left({ _tag: 'Missing', id: 'C99' }))
+${checked(guide('function approve('), 'Approval', 'ReturnType<typeof approve>')}
+assert.deepEqual(approve('A17'), y.right(1200))
+assert.deepEqual(approve('C99'), lookup('C99'))
+const review = y.left({ _tag: 'Review', id: 'B42' })
+assert.deepEqual(approve('B42'), review)
+${checked(guide('function fetchCopy('), 'Copy', 'typeof copy')}
+assert.deepEqual(copy, ticket)
+assert.deepEqual(await fetchCopy('C99'), lookup('C99'))
+${checked(guide('function post('), 'Posted', 'typeof posted')}
+assert.deepEqual(posted, y.left(y.cleanupFailed(['Jam'])))
+assert.deepEqual(await post('B42', true), review)
+assert.deepEqual(entries, ['A17'])
+assert.deepEqual(await post('A17'), ticket)
+${checked(guide('function approvedAmount('), 'Pair', 'typeof pair')}
+assert.deepEqual(pair, y.right({ ari: 1200, bo: 750 }))
+assert.deepEqual(approvedAmount('B42'), review)
+assert.deepEqual(approvedAmount('D33'), lookup('D33'))
+${checked(guide('const copies ='), 'Copies', 'typeof copies')}
+assert.deepEqual(copies, y.right({ ari: 1200, bo: 90_000 }))
+`,
+
   releasePress: `
 ${checked(concurrency('const jam ='), 'Printed', 'typeof edition')}
 assert.deepEqual(edition, y.left(y.cleanupFailed([jam])))
@@ -95,7 +322,7 @@ assert.deepEqual(audit, y.right({ runs: 2 }))
 assert.deepEqual(orders, [['flush#1','wire#1'], ['wire#1','flush#1']])
 `,
   ticketRace: `
-${ticketExample}
+${checked(ticketExample, 'Sales', 'ReturnType<typeof sales>')}
 ${readme('const passing = failure.contrast')}
 assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')
 assert.deepEqual(report.error.error, {_tag:'Duplicate',ticket:1})
@@ -116,7 +343,8 @@ ${repairedSales}
 assert.deepEqual(report, right({runs:6}))
 `,
   delegation: `
-${compose('const account = either(')}
+import type {Either} from '@big-time/yeet'
+${checked(compose('const account = either('), 'Observed', 'typeof observed')}
 assert.equal(Promise.resolve(account),account)
 assert.deepEqual(observed,y.right({team:'Finance',paid:3}))
 assert.deepEqual(label,y.right('Finance paid 3 claims'))
@@ -146,7 +374,7 @@ assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
   failedFlush: `
-${concurrency('const receipt = await retry(')}
+${checked(concurrency('const receipt = await retry('), 'RetryResult', 'typeof receipt')}
 assert.equal(writes, 1)
 assert.deepEqual(receipt, y.left(y.suppressed({_tag:'Busy'}, [{_tag:'Flush'}])))
 `,
@@ -156,12 +384,12 @@ assert.equal(copies, 1)
 assert.deepEqual(edition, y.left(y.suppressed({_tag:'Busy'}, [y.rejected({_tag:'Jam'})])))
 `,
   childOwnership: `
-${snippets('docs/architecture.md')('const job = parent.fork')}
+${checked(snippets('docs/architecture.md')('const job = parent.fork'), 'Answer', 'typeof answer')}
 type DirectJam = Check<Same<Extract<y.InferE<typeof answer>,{_tag:'Jammed'}>,never>>
 assert.deepEqual(answer,y.right(2))
 `,
   finalSpawn: `
-${snippets('docs/architecture.md')('const evening = await scoped')}
+${checked(snippets('docs/architecture.md')('const evening = await scoped'), 'Evening', 'typeof evening')}
 assert.deepEqual(evening, y.left({_tag:'Expired'}))
 `,
   nativeOwnership: `
@@ -265,7 +493,7 @@ assert.deepEqual(posted,y.left(y.cleanupFailed([{_tag:'RollbackFailed'}])))
 assert.deepEqual(events,['ledger','rollback','disconnect'])
 `,
   virtualTime: `
-${snippets('docs/testing.md')('async function reserve(')}
+${checked(testing('async function reserve('), 'ReserveResult', 'ReturnType<typeof reserve>')}
 assert.ok(report._tag==='Left' && report.error._tag==='Violation')
 assert.deepEqual(report.error.error,{_tag:'Timeout',ms:30})
 const incident = await schedule(reserve, {replay: report.error, trace:true})
@@ -274,7 +502,7 @@ assert.equal(incident.value.snapshot?.at,30)
 assert.match(incident.value.timeline,/backoff timer#1 at 20ms/)
 `,
   shrinking: `
-${snippets('docs/testing.md')('async function batch(')}
+${checked(testing('async function batch('), 'BatchResult', 'ReturnType<typeof batch>')}
 assert.ok(checked._tag==='Left' && checked.error._tag==='Violation')
 const {input,original}=checked.error
 assert.ok(original && original.input > input)
@@ -307,7 +535,7 @@ assert.ok(repeated._tag === 'Right')
 assert.equal(repeated.value.outcome,1)
 `,
   scheduling: `
-${snippets('docs/testing.md')('async function counter')}
+${checked(testing('async function counter'), 'CounterResult', 'ReturnType<typeof counter>')}
 assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')
 assert.equal(report.error.runs,2)
 assert.deepEqual(report.error.error,{_tag:'LostUpdate',total:1})
@@ -316,7 +544,7 @@ assert.ok(repeated._tag === 'Right')
 assert.deepEqual(repeated.value.outcome,y.right(1))
 assert.match(repeated.value.timeline,/choose B read#1/)
 assert.match(repeated.value.timeline,/forkAll/)
-${snippets('docs/testing.md')('async function repaired(')}
+${checked(testing('async function repaired('), 'RepairedResult', 'ReturnType<typeof repaired>')}
 assert.ok(comparison._tag === 'Left' && comparison.error._tag === 'Violation')
 assert.deepEqual(comparison.error.outcome,y.right(1))
 assert.deepEqual(comparison.error.error,{_tag:'ChangedTotal',after:y.right(2)})
@@ -347,8 +575,8 @@ import type {InvalidInput} from '@big-time/yeet/schema'
 type AccountNotFound = { readonly _tag: 'AccountNotFound'; readonly id: string }
 type ReviewRequired = { readonly _tag: 'ReviewRequired'; readonly id: string }
 ${checked(readme('function reimburse'), 'Reimbursement', 'ReturnType<typeof reimburse>')}
-${readme('function findAccount')}
-${readme('function receipt')}
+${checked(readme('function findAccount'), 'Decision', 'typeof decision')}
+${checked(readme('function receipt'), 'ReceiptText', 'ReturnType<typeof receipt>')}
 ${checked(readme('function approve'), 'Policy', 'ReturnType<typeof approve>')}
 ${checked(readme('function postBatch'), 'Batch', 'ReturnType<typeof postBatch>')}
 ${readme('function postWithReplicas')}
@@ -439,7 +667,7 @@ assert.deepEqual(authorizePayment(y.right({available:500}), false, 700),y.left({
 assert.deepEqual(authorizePayment(y.right({available:700}), true, 700), y.right(700))
 `,
   checkedRelease: `
-${compose('const review = validate')}
+${checked(compose('const review = validate'), 'Receipt', 'typeof receipt')}
 assert.deepEqual(review, left(y.suppressed({_tag:'ChecksFailed',errors:[y.cleanupFailed(['Jam']),'Unsigned']},['Jam'])))
 assert.deepEqual(decision, left(y.suppressed('Busy', ['Jam'])))
 const ordinary = validate(function* (check) {
@@ -490,14 +718,14 @@ assert.deepEqual(receipt,left(y.suppressed({_tag:'AllFailed',errors:[y.cleanupFa
 assert.deepEqual(batch, left(y.suppressed('Busy',[y.rejected('Jam')])))
 `,
   partitionRelease: `
-${compose('const parts = collect([right(7)')}
+${checked(compose('const parts = collect([right(7)'), 'Receipt', 'typeof receipt')}
 assert.deepEqual(parts.values, [7])
 assert.deepEqual(parts.failures.map(f => f.error), ['Jam',y.cleanupFailed(['Jam'])])
 assert.equal(parts.failures[1], receipt)
 assert.deepEqual(decision, left(y.suppressed('Busy', ['Jam'])))
 `,
   fallbackRelease: `
-${compose('const cached = right(7)')}
+${checked(compose('const cached = right(7)'), 'Receipt', 'typeof receipt')}
 assert.deepEqual(miss, right(7))
 assert.deepEqual(jam, left(y.cleanupFailed(['Jam'])))
 assert.deepEqual(exhausted, left(y.suppressed({_tag:'AllFailed',errors:[y.cleanupFailed(['Jam'])]},['Jam'])))
@@ -527,8 +755,9 @@ assert.deepEqual(values, [{id}])
 assert.deepEqual(errors, [])
 `,
   ownedLease: `
-${concurrency('async function* openLease')}
-${concurrency('function press(watch')}
+${checked(concurrency('async function* openLease'), 'LeaseResult', 'typeof result')}
+import type { Resource } from '@big-time/yeet'
+${checked(concurrency('function press(watch'), 'Press', 'ReturnType<typeof press>')}
 assert.deepEqual(result, y.left(y.cleanupFailed([{_tag:'Jammed'}])))
 const lease = press(async () => y.right(undefined))
 const opened = await scoped(async function* () {
@@ -557,7 +786,7 @@ assert.deepEqual(result,y.right({id:claimId}))
 assert.equal(calls,2)
 `,
   cancelWait: `
-${concurrency('function afterDelay')}
+${checked(concurrency('function afterDelay'), 'Delay', 'ReturnType<typeof afterDelay>')}
 const parent = new AbortController()
 const pending = afterDelay(parent.signal)
 parent.abort('closed')
@@ -678,7 +907,9 @@ try {
     '-p',
     cwd,
   ])
-  console.log(`${count} TSDoc examples type-checked`)
+  console.log(
+    `${count} TSDoc examples and ${contracts} displayed result types checked`,
+  )
   for (const runtime of ['node', 'bun']) {
     for (const file of Object.keys(examples)) run(runtime, [`${file}.mts`])
     console.log(
