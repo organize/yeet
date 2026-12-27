@@ -44,8 +44,26 @@ type Open<E, R> = {
 // root driver for its signal before invoking a one-argument factory.
 export const ownerSignal: unique symbol = Symbol('ownerSignal')
 type Step<E, R> = Open<E, R> | Left<E> | typeof ownerSignal | Started | Leaf
-type Errors<S> = S extends Open<infer E, any> ? E : DirectError<S>
-type Releases<S> = S extends Open<any, infer R> ? R : never
+
+// Keep the driver's private instructions out of inferred generator signatures.
+declare const request: unique symbol
+
+/**
+ * A dependency yielded by a synchronous resource builder.
+ *
+ * @typeParam E - Failures opening the dependency.
+ * @typeParam R - Failures releasing it.
+ *
+ * @example
+ * ```ts
+ * const lease = resource(() => new DisposableStack())
+ * function* build() { return yield* lease }
+ * const nested = resource(build)
+ * ```
+ */
+export type ResourceStep<out E, out R> = { readonly [request]: readonly [E, R] }
+type Errors<S> = S extends ResourceStep<infer E, any> ? E : DirectError<S>
+type Releases<S> = S extends ResourceStep<any, infer R> ? R : never
 
 export type Builder<E, A, R> = Generator<Step<E, R>, A | Either<E, A>, unknown>
 type AsyncBuilder = AsyncGenerator<ScopedStep, unknown, unknown>
@@ -160,7 +178,9 @@ export class Resource<out E, out A, out R = never> {
    * const nested = resource(function* () { return yield* lease })
    * ```
    */
-  [Symbol.iterator](): Delegation & Iterator<Step<E, R>, A, unknown> {
+  [Symbol.iterator](): Delegation &
+    Iterator<ResourceStep<E, R> | Left<E>, A, unknown>
+  [Symbol.iterator](): Iterator<Step<E, R> | ResourceStep<E, R>, A, unknown> {
     return typeof this.#source === 'function'
       ? compose(this.#source)
       : new LeafIterator(this.#source)
@@ -402,7 +422,7 @@ export type ResourceValue<D> = D extends Resource<any, infer A, any> ? A : never
  * })
  * ```
  */
-export function resource<S extends Step<any, any>, A>(
+export function resource<S extends ResourceStep<any, any> | Left<any>, A>(
   build: (signal: ScopeSignal) => Generator<S, A, unknown> & PlainReturn<A>,
 ): Resource<Errors<S>, Awaited<A>, Releases<S>>
 /**

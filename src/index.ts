@@ -23,7 +23,7 @@ export const resource: typeof describe & {
 
 export type { OutcomePromise } from './outcome-promise.ts'
 export { match } from './match.ts'
-export type { Resource } from './resource.ts'
+export type { Resource, ResourceStep } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
@@ -77,6 +77,9 @@ export {
 // Declaration emit needs public names for inferred results, requests and
 // generator yields. Keep the unique symbols behind these aliases private.
 export type {
+  Forked,
+  OwnedStep,
+  TaskHandle,
   ScopedExit,
   ScopedError,
   PrimaryError,

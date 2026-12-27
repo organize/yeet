@@ -7,6 +7,7 @@ import {
   type Either,
   acquire,
   left,
+  right,
   resource,
   scoped,
   spawn,
@@ -17,6 +18,21 @@ import {
 const press = resource(() => ({ print: () => 1 }), {
   release: () => left({ _tag: 'Jam' }),
 })
+
+export function* build() {
+  return yield* press
+}
+
+export function* mixed(available = true) {
+  if (!available) return yield* left('missing')
+  yield* resource(() => 1, { release: () => left('blocked') })
+  return yield* press
+}
+
+export const composite = resource(() => mixed(true))
+export const race = await scoped((s) =>
+  s.forkRace([() => right('east'), () => right('west')]),
+)
 
 export async function* print() {
   const printer = yield* press

@@ -31,11 +31,15 @@ with a failed release returns `Left(CleanupFailed)`. A failed body with a
 failed release returns `Left(Suppressed)`. Both carry a nonempty list of
 incidents. Read each incident's `cause` to see what failed.
 
-If you publish declarations, you can export an inferred scoped result or
-an extracted generator directly. TypeScript can name `ScopedExit`,
-`ScopedError`, `Owned` and `Delegation` through the package root. You
-don't need to import them. [The press](releases/v0.15.0.md#take-the-press-with-you)
-keeps both its literal success and its typed release across packages.
+Most scopes infer an `Exit`. There’s one wrinkle after recovery. Suppose
+you handle `Busy` but leave `Suppressed<Busy, Jam>` intact. Writing
+`Exit<Busy, …>` would put a standalone `Busy` back on the menu. TypeScript
+keeps the more precise `Either` in that case.
+
+If you publish declarations, export the inferred helper directly. TypeScript
+can name resource and scope requests (`ResourceStep`, `OwnedStep`) and child
+handles (`Forked`, `TaskHandle`) through the package root. You don’t need
+to import them to preserve a [typed release](concurrency.md#return-a-failure-from-release).
 
 ## Where failures become values
 
@@ -61,7 +65,7 @@ The root exports `Left` and `Right` as types. Import the constructors for
 
 | API                  | Description                                           |
 | -------------------- | ----------------------------------------------------- |
-| `left(error)`        | Create a fresh `Left<E, never>`                       |
+| `left(error)`        | Create a fresh `Left<E>`                              |
 | `right(value)`       | Create a `Right<A>`                                   |
 | `isOutcome(value)`   | Narrow an unknown value to `Either<unknown, unknown>` |
 | `isLeft(value)`      | Narrow to `Left`                                      |

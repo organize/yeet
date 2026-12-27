@@ -17,6 +17,7 @@ import {
   type Either,
   type OutcomePromise,
   type Exit,
+  type Resource,
   type Rejected,
   type Timeout,
 } from '@big-time/yeet'
@@ -272,6 +273,13 @@ type Check<T extends true> = T
 type Jam = { readonly _tag: 'Jam' }
 type Edition = Exit<never, 1, unknown, unknown, Jam>
 export type LibraryContracts = [
+  Check<
+    Same<
+      typeof library.composite,
+      Resource<'missing', { readonly print: () => 1 }, 'blocked' | Jam>
+    >
+  >,
+  Check<Same<typeof library.race, Exit<never, 'east' | 'west'>>>,
   Check<Same<typeof library.edition, Edition>>,
   Check<Same<ReturnType<typeof library.publish>, OutcomePromise<Edition>>>,
   Check<Same<typeof library.plain, Exit<never, 42>>>,
@@ -342,6 +350,24 @@ assert(
     selected.error._tag === 'Suppressed' &&
     selected.error.error._tag === 'Busy' &&
     selected.error.suppressed.some((e) => e.cause === jam),
+)
+
+// Compose the emitted synchronous generator again outside its package.
+const rebuilt = resource(() => library.mixed(true))
+export type Rebuilt = Check<Same<typeof rebuilt, typeof library.composite>>
+const reopened = await scoped(async function* () {
+  const printer = yield* rebuilt
+  return printer.print()
+})
+assert(
+  isLeft(reopened) &&
+    typeof reopened.error === 'object' &&
+    reopened.error._tag === 'CleanupFailed' &&
+    reopened.error.failures.length === 2 &&
+    reopened.error.failures.some(({ cause }) => cause === 'blocked') &&
+    reopened.error.failures.some(
+      ({ cause }) => typeof cause === 'object' && cause._tag === 'Jam',
+    ),
 )
 
 const reprint = await scoped(async function* () {

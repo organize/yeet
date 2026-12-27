@@ -439,9 +439,14 @@ export type ScopeTask<out E, out A, out Release = never> = (
  * to the owning scope even when nobody calls `join`.
  */
 export type SpawnedTask<E, A, Release = never> = TaskHandle<
-  ExitError<E, unknown, unknown, Release>,
-  A
+  Exit<E, A, unknown, unknown, Release>
 >
+
+/**
+ * A fork whose failure becomes the caller's responsibility when joined.
+ *
+ * @typeParam T - Exact exit reported by the child.
+ */
 export type Forked<T extends Either<unknown, unknown>> = Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>> & {
     /**
@@ -459,7 +464,13 @@ export type Forked<T extends Either<unknown, unknown>> = Delegation &
      */
     join(): OutcomePromise<T>
   }
-type TaskHandle<out Failure, out A> = {
+
+/**
+ * A spawned child whose failure remains the owner's responsibility.
+ *
+ * @typeParam T - Exact exit observed by joining the child.
+ */
+export type TaskHandle<T extends Either<unknown, unknown>> = {
   /**
    * Wait for the child to finish and release its resources. Joining does not
    * transfer responsibility for a failed child away from the owning scope.
@@ -472,7 +483,7 @@ type TaskHandle<out Failure, out A> = {
    * })
    * ```
    */
-  readonly join: () => OutcomePromise<Either<Failure, A>>
+  readonly join: () => OutcomePromise<T>
 }
 
 /** Limits for a single {@link ScopeSignal.forkEach} iterator. */
@@ -678,16 +689,32 @@ export type DisposableResult =
   | Disposable
   | AsyncDisposable
   | Either<unknown, Disposable | AsyncDisposable>
-type OwnedStep<Failure, A> = Delegation &
-  AsyncIterable<Owned<Failure>, A, unknown>
+/**
+ * A request delegated to the enclosing scope with `yield*`.
+ *
+ * @typeParam Failure - Failures the scope must account for.
+ * @typeParam A - Value returned to the generator.
+ *
+ * @example
+ * ```ts
+ * const open = () => acquire(() => new DisposableStack())
+ * const result = await scoped(async function* () {
+ *   const stack = yield* open()
+ *   return stack.disposed
+ * })
+ * ```
+ */
+export interface OwnedStep<Failure, A> extends Delegation {
+  [Symbol.asyncIterator](): AsyncIterator<Owned<Failure>, A, unknown>
+}
 type AcquisitionEffect<T, R = void> = OwnedStep<
   ScopedError<AcquisitionError<T>, AcquisitionError<R>>,
   DelegatedValue<Awaited<T>>
 >
-type Spawn<R, Failure = ScopedError<TaskErrors<R>>> = OwnedStep<
-  Failure,
-  TaskHandle<Failure, TaskValue<R>>
->
+type Spawn<
+  R,
+  T extends Either<unknown, unknown> = ScopedExit<TaskErrors<R>, TaskValue<R>>,
+> = OwnedStep<InferE<T>, TaskHandle<T>>
 
 type ReleaseResult = Either<unknown, void>
 
