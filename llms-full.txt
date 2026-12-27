@@ -591,6 +591,10 @@ signal and abort. Only controlled work participates. Real timers and I/O
 are outside the model. checkSchedules(scenario, check) takes a check that
 returns an Either or a promise of one. A Left reports a violation.
 Unseeded search tries default decisions, single changes, pairs and so on.
+For stable replay across concurrent request reordering, use
+`choose.at('east', { ready: right(1), jammed: left('Jam') })`.
+Each site numbers its own reads. The first key is the default. Keep
+answer names and meanings stable. Use gates to explore timing orders.
 Choices are independent. maxFaults limits non-default choose answers only.
 Set maxFaults: 1 to allow one non-default answer per run. A partial search returns Limit.
 Add seed to sample schedules and shrink: true to minimize the first failure.

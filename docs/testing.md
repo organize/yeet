@@ -115,7 +115,8 @@ tries changing one decision, starting at the end so the longest shared
 prefix wins. It checks the prefix strictly. After the change it prefers
 the earliest original selection still enabled, falling back to the default.
 If a detour adds a gate before a retry, the retry can still get its saved
-answer. A new call to `choose` can change the numbering of later answers.
+answer. An extra positional `choose` can renumber later positional answers.
+[Named reads](#which-printer-jammed) count separately at each site.
 
 The first passing check gives you `contrast.passing`. Its `index` marks
 the fork. Pass the whole object to `schedule` as `replay` to trace that
@@ -182,9 +183,9 @@ Compare the ordered opens and closes too. Give each kind of difference
 a distinct tag so shrinking keeps investigating the same observation.
 For generated cases, take `input` as the check's third argument and use
 `schedule(repaired, { replay: { input, replay } })`. Each trial runs both
-programs with fresh state. Keep gate labels, choice order and meanings
-stable. Replay records answer positions, so reversing the values passed
-to `choose` can silently change the experiment.
+programs with fresh state. Keep gate labels and answer meanings stable.
+Ordinary `choose` records positions. Use named reads when request order
+can change.
 
 [The museum](nightmare-museum.md#move-one-line) compares all twelve orders.
 The [internal differential tests](../src/differential.test.ts) also compare
@@ -192,31 +193,74 @@ traced resource builders against direct acquisition.
 
 ### Which printer jammed?
 
-Two desks check their printers concurrently. A refactor starts West
-first. If each read calls `choose('ready', 'jam')`, the first answer
-moves from East to West. The [desk experiment](../src/choice-correspondence.test.ts)
-found a worse surprise. A second mistake swapped the results back.
-All four replays agreed with the original while the correct refactor
-appeared to fail.
+East and West each have a printer. West starts first after a refactor.
+With `choose('ready', 'jammed')`, the first answer follows the first
+request. The jam just walked across the room.
 
-Keep the alternatives in one shared dependency. Decide when the answer
-belongs to a desk.
+That can hide a real bug. In the [desk experiment](../src/choice-correspondence.test.ts),
+a clerk also swapped the two results. The mistakes cancelled each other
+out. All four positional replays agreed with the broken version.
 
-- **Fixed for the run.** Before starting either desk, create
-  `const printers = { east: status(), west: status() }` where
-  `status = () => choose('ready', 'jam')`. Inject `desk => printers[desk]`.
-  Repeated reads share an answer. Both choices count even if one desk
-  never opens. A generated input with named fields works too.
-- **Fresh on each read.** Inject
-  `async desk => { await gate(desk); return status() }`.
-  Each gate identifies the request just before its choice. The two
-  possible gate orders double the four answer combinations to eight.
-  Use this when the order itself matters.
+When the answer belongs to a particular printer, use `choose.at`.
+Save this example in its own file. The second version asks West first
+and still owes East the right answer.
 
-Both fixtures caught the swapped results. A gate alone cannot detect
-reversed alternatives. Shrinking also needs a precise check. If East
-missed a jam, report `MissedJam` separately from `FalseAlarm`. A check
-that only reports `ChangedEast` allows one to shrink into the other.
+```ts
+import { left, right } from '@big-time/yeet'
+import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
+
+function inspect(westFirst: boolean) {
+  return async ({ choose }: Controls) => {
+    const read = (desk: string) =>
+      choose.at(desk, { ready: right(1), jammed: left('Jam') })
+
+    const [a, b] = await Promise.all(
+      westFirst ? [read('west'), read('east')] : [read('east'), read('west')],
+    )
+    return westFirst ? { east: b, west: a } : { east: a, west: b }
+  }
+}
+
+const verdict = await checkSchedules(inspect(false), async (before, replay) => {
+  const run = await schedule(inspect(true), { replay })
+  if (run._tag === 'Left') return run
+  const after = run.value.outcome
+  // after.east: Right<1> | Left<'Jam'>
+  for (const desk of ['east', 'west'] as const) {
+    if (before[desk]._tag !== after[desk]._tag)
+      return left({ _tag: 'Crossed', desk })
+  }
+  return right(undefined)
+})
+console.log(verdict) // Right with { runs: 4 }
+```
+
+Try returning `{ east: a, west: b }` unconditionally. When just one
+printer jams, the comparison catches the crossed wires. In the replay,
+`choice@"east"#1["jammed"]` means the **first read of East** jammed.
+
+- **Answer identity.** The first key in `Object.keys(answers)` is the
+  default. Use descriptive string keys. Yeet orders the other keys by
+  name. Changing the default, the site or the set of keys produces
+  `Diverged` on strict replay, even with `maxFaults: 0`. Replay records
+  names, so keep their meanings stable. It cannot tell if you quietly
+  changed what `jammed` returns.
+- **Freshness.** Each call gets a fresh answer. Two calls for East are
+  reads 1 and 2 in request order. For one status shared throughout a run,
+  call `choose.at` once and share its promise.
+- **Timing.** Named reads waiting at the same scheduling turn are queued
+  in site order after pending positional choices. A later turn cannot
+  jump the queue. To explore both timing orders, put `await gate(desk)`
+  immediately before the read. That gives eight paths for two printers.
+  A change across an `await` can still change the replay path.
+
+All answers are evaluated at the call. If every answer is a live
+`Either` you can also use `yield* choose.at(...)`. Plain and mixed
+answers use `await`, just like `choose(...)`.
+
+For shrinking, distinguish `MissedJam` from `FalseAlarm` if the direction
+matters. A check that only reports `ChangedEast` allows one to shrink
+into the other.
 
 ## Race a retry against a deadline
 
@@ -274,7 +318,7 @@ timer first. Here it finds a `Timeout` and stops at that violation.
   the failure or read the success. Plain values, promises and mixed choices
   use `await` and preserve the union of possible answers. Each call is
   independent, including repeated calls inside a retry.
-  Choices resolve in request order before the next gate or timer. Put
+  Positional choices resolve in request order before the next gate or timer. Put
   gates before calls to vary that order. Arguments are evaluated eagerly,
   so pass data or functions for deferred work. Replay records positions,
   so keep the order and meaning of alternatives stable.

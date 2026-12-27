@@ -303,6 +303,9 @@ promises of `Either`. [Find and replay a race](testing.md#find-and-replay-a-race
 | `checkSchedules(scenario, check, { maxRuns?, limit? }?)` | Explore gates, virtual timers and dependency answers until the first violation, scheduler failure or exhaustive success. |
 
 Scenario controls include `signal`, `abort`, `gate`, `sleep`, `now` and `choose`.
+Use `choose(first, ...others)` for positional answers. Use
+[`choose.at(site, answers)`](testing.md#which-printer-jammed) to replay by
+site, read number and answer name. The first key is the default.
 Pass a violation as `replay` to restore its input and decisions.
 [Race a retry against a deadline](testing.md#race-a-retry-against-a-deadline).
 

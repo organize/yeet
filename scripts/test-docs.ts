@@ -534,6 +534,11 @@ const repeated = await schedule(ledger,{replay: report.error.replay})
 assert.ok(repeated._tag === 'Right')
 assert.equal(repeated.value.outcome,1)
 `,
+  printerOrder: `
+${testing('function inspect(westFirst')}
+assert.deepEqual(verdict, y.right({ runs: 4 }))
+type Printer = Check<Same<Awaited<ReturnType<ReturnType<typeof inspect>>>['east'], y.Right<1> | y.Left<'Jam'>>>
+`,
   scheduling: `
 ${checked(testing('async function counter'), 'CounterResult', 'ReturnType<typeof counter>')}
 assert.ok(report._tag === 'Left' && report.error._tag === 'Violation')
