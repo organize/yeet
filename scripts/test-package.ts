@@ -40,6 +40,7 @@ function checkEntries(cwd: string) {
     flow: "export const decline = y.left('no'); export const ok = y.right(1); export const step = () => y.attempt(() => 42)",
     result:
       "export const value = y.right(1); export const failure = y.left('no')",
+    protocol: 'export type Step = y.OwnedStep<never, 42>',
     diagnostics: 'export const trace = y.createTrace()',
     schema:
       'export const parse = y.parse(y.eitherSchema(), {}); export const exit = y.parse(y.exitSchema(), {})',
@@ -58,7 +59,7 @@ function checkEntries(cwd: string) {
     const source = join(dir, 'entry.mts')
     writeFileSync(
       source,
-      `import * as y from '@big-time/yeet/${entry}'
+      `import ${entry === 'protocol' ? 'type ' : ''}* as y from '@big-time/yeet/${entry}'
 ${probe}
 `,
     )
@@ -91,17 +92,16 @@ ${probe}
 }
 
 function checkNames(cwd: string) {
-  const declarations = readFileSync(
-    join(cwd, 'library.d.mts'),
-    'utf8',
-  ).replaceAll('import("@big-time/yeet").', '')
+  const declarations = readFileSync(join(cwd, 'library.d.mts'), 'utf8')
+    .replaceAll('import("@big-time/yeet").', '')
+    .replaceAll('import("@big-time/yeet/protocol").', 'protocol.')
   for (const name of [
-    'build(): Generator<Left<never> | ResourceStep<',
+    'build(): Generator<Left<never> | protocol.ResourceStep<',
     'race: Exit<never,',
     'edition: Exit<never, 1, {',
     'publish: () => DelegablePromise<Exit<never, 1,',
-    'open: () => OwnedStep<',
-    'monitor: () => OwnedStep<ExitError<',
+    'open: () => protocol.OwnedStep<',
+    'monitor: () => protocol.OwnedStep<ExitError<',
     'Child<Exit<never, 1,',
     'Promise<Fork<Exit<never, 1,',
   ]) {

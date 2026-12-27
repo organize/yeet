@@ -43,9 +43,9 @@ supports `yield* job` directly. See [child ownership](concurrency.md) for
 what happens when the child fails.
 
 If you publish declarations, export the inferred helper directly. TypeScript
-can name resource and scope requests (`ResourceStep`, `OwnedStep`) and child
-handles (`Fork`, `Child`) through the package root. You don’t need
-to import them to preserve a [typed release](concurrency.md#return-a-failure-from-release).
+can reference requests such as `ResourceStep` and `OwnedStep` through the
+type-only `@big-time/yeet/protocol` entry. You don’t need to import them
+to preserve a [typed release](concurrency.md#return-a-failure-from-release).
 
 ## Where failures become values
 

@@ -630,9 +630,10 @@ root: left right isEither
       collect all ensure siblingSettled forkEachStopped
       aborted rejected cleanupFailed suppressed
 root types: Either CleanupFailed Suppressed Incident Incidents DelegablePromise Left Right InferE InferA Rejected Aborted Timeout Exit ExitError
-            PrimaryError CleanupCause SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
+            SiblingSettled ForkEachStopped ScopeSignal ScopeTask Resource
             Child Fork ForkEachOptions ForkEachTask ForkEachCompletion
             ForkEachIterator Selected SelectSource Check ChecksFailed Collected AllInput AllFailed
+/protocol (types only): ScopedError ScopedExit PrimaryError CleanupCause Delegation Owned OwnedStep ResourceStep
 /result: Left Right left right isEither isLeft isRight eitherTag fromJSON isSerializedEither
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema

@@ -105,7 +105,9 @@ The [recount](nightmare-election.md) needs a live trace. The
 
 The default `/unplugin` export and its Bun, esbuild, Rollup, Rspack,
 Vite and webpack entries adapt one [optimizer](optimizer.md) to each
-build tool. The same program must run without it. Public types name
-inferred outcomes, callbacks, options and observations so an extracted
-helper can keep its contract. The private iterator used by a successful
-outcome stays out of that contract.
+build tool. The same program must run without it.
+
+The type-only `/protocol` entry gives TypeScript names for the requests
+and yields in an extracted generator. If you publish a helper that uses
+`yield* acquire(...)`, its declaration can reference `Owned` there without
+making the caller import it.

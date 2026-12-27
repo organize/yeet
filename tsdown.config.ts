@@ -5,13 +5,16 @@ const runtimeConfig = {
   // Let declaration emit find public names for types shared across private
   // chunks even when the consumer imports only one subpath.
   banner: ({ fileName }) =>
-    /^(flow|schema|stream|testing)\.d\.mts$/.test(fileName)
-      ? { dts: "import type {} from '@big-time/yeet'" }
-      : undefined,
+    fileName === 'index.d.mts'
+      ? { dts: "import type {} from '@big-time/yeet/protocol'" }
+      : /^(flow|schema|stream|testing)\.d\.mts$/.test(fileName)
+        ? { dts: "import type {} from '@big-time/yeet'" }
+        : undefined,
   entry: {
     index: 'src/index.ts',
     diagnostics: 'src/diagnostics.ts',
     flow: 'src/flow.ts',
+    protocol: 'src/protocol.ts',
     result: 'src/either.ts',
     schema: 'src/schema.ts',
     stream: 'src/stream.ts',

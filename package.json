@@ -49,6 +49,9 @@
       "import": "./dist/flow.mjs",
       "default": "./dist/flow.mjs"
     },
+    "./protocol": {
+      "types": "./dist/protocol.d.mts"
+    },
     "./result": {
       "types": "./dist/result.d.mts",
       "import": "./dist/result.mjs",

@@ -1,5 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
+import type { ScopedExit } from './protocol.ts'
+
 import { cleanupFailed } from './async.ts'
 import {
   acquire,
@@ -14,7 +16,6 @@ import {
   type AllFailed,
   type InferE,
   type Exit,
-  type ScopedExit,
   type ScopeSignal,
   type Suppressed,
 } from './index.ts'

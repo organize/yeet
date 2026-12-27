@@ -23,7 +23,7 @@ export const resource: typeof describe & {
 
 export type { DelegablePromise } from './delegable-promise.ts'
 export { match } from './match.ts'
-export type { Resource, ResourceStep } from './resource.ts'
+export type { Resource } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'
 export type { Selected, SelectSource } from './select.ts'
@@ -74,14 +74,3 @@ export {
   all,
   ensure,
 } from './combinators.ts'
-
-// Declaration emit needs public names for inferred results, requests and
-// generator yields. Keep the unique symbols behind these aliases private.
-export type {
-  OwnedStep,
-  ScopedExit,
-  ScopedError,
-  PrimaryError,
-  CleanupCause,
-} from './async.ts'
-export type { Delegation, Owned } from './iteration.ts'
