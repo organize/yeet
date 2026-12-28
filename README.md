@@ -440,6 +440,14 @@ traffic and arbitrary JavaScript scheduling remain outside the model.
 
 </details>
 
+### Did the rewrite change anything?
+
+The Grand Yesterday still hands out one key. The bank sees two charges.
+[Compare the paper ledger with its replacement](docs/nightmare-hotel.md)
+using `compareSchedules`. Give each version the same order of events and
+the same missing bank reply. Print the first difference with
+[`formatFailure`](docs/testing.md#read-a-counterexample) without running either version again.
+
 ## Where to go next
 
 - [Choose how failures travel](docs/composition.md). Recover a missing receipt or try the next supplier.

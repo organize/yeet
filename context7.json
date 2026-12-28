@@ -46,6 +46,7 @@
     "Pass a signal and explicit size limits to stream helpers. Inspect individual ndjson rows to recover from ParseError. Delegate a row to stop on failure. Use consume or collectText for drains.",
     "Use fromJSON for trusted envelopes. Validate untrusted data with eitherSchema or exitSchema and payload schemas. A valid serialized failure parsed successfully yields Right(Left(error)).",
     "Pass createTrace({ signal: parent, capacity }).signal to a scope. Use named for labels, pending() for live work, explain(snapshot) for causes and formatTrace(snapshot) for a timeline.",
+    "Use compareSchedules in /testing to replay the first program’s decisions against a second. Return plain records of observable effects, create fresh state per run and use formatFailure on a Left error to explain differences without rerunning.",
     "Use choose.at(site, answers) in /testing to replay named dependency answers across reordered concurrent reads. The first answer is the default. Each call is fresh. Use gates to control timing.",
     "Optional build-time adapters live at @big-time/yeet/unplugin/<bundler>. onBailout reports skipped calls. Scoped operations retain their runtime driver."
   ]

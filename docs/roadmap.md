@@ -6,46 +6,6 @@ Keep the runtime dependency-free and the optimizer optional. A change to a
 public contract should come with an example, an inference check and a test
 of the failure path. For shipped changes see the [release notes](https://github.com/organize/yeet/releases).
 
-## 0.16 — Which printer jammed?
-
-Can a refactor leave the return value intact and charge a guest twice?
-Compare what the caller sees and what actually happened at the desk.
-Keep the experiments in testing and tooling. Application code should
-still run with ordinary dependencies.
-
-### P0 — Preserve the question during replay
-
-- [x] [Name dependency reads and answers](testing.md#which-printer-jammed)
-      with `choose.at`. Reorder concurrent reads without moving the jam
-      to the other desk. Check replay drift, repeated reads, shrinking
-      and bounded search.
-- [x] [Isolate generated inputs and observations](testing.md#can-the-first-run-spoil-the-second).
-      Replay original, minimized and passing cases across Node and Bun.
-      Check bounded search and first differences against [generated cases](../src/schedule-laws.test.ts).
-
-### P1 — Compare behavior
-
-- [x] [Compare two programs](testing.md#compare-two-programs-on-the-same-schedule)
-      on the same schedule. Distinguish changed observations from replay
-      drift, shrink failures and find a nearby passing schedule.
-- [x] [Lose the reply after a debit](../src/acknowledgement.test.ts).
-      Compare refusal before the write, delayed delivery and cancellation
-      during cleanup.
-- [x] [Generate nested ledger programs](../src/unplugin/transform.test.ts).
-      Compare optimized and ordinary results, writes and cleanup order.
-      Shrink the program on disagreement.
-- [x] [Read a counterexample](testing.md#read-a-counterexample) without
-      another run. Show the changed observation and the fork in the schedule.
-
-### P2 — Change shifts
-
-- [x] [Compare three ways to hand off a lease](architecture.md#who-keeps-the-night-watch).
-      Check monitor lifetime, one release and typed lock failures across
-      cancellation. Keep the printer with reception across both shifts.
-- [x] [The Hotel That Checked Out Tomorrow](nightmare-hotel.md). Reproduce
-      a double booking and a double debit. Check the repaired midnight
-      cutover against the paper ledger across 560 nights.
-
 ## [0.11 — See what happened and reproduce it](releases/v0.11.0.md)
 
 ### Diagnostics
@@ -212,5 +172,39 @@ using a language feature or improving inference before adding an operation.
       Compare disposal, an explicit join and nested scope shutdown.
 - [x] [Delegate descriptions without a wrapper](concurrency.md#compose-reusable-resources).
       Keep eager groups on their owner and claim a fork on the first pull.
-- [x] [Compare two programs on the same decisions](testing.md#compare-two-programs-on-the-same-schedule).
-      Shrink correlated choices together and distinguish changed effects from replay drift.
+
+## [0.16 — The Hotel That Checked Out Tomorrow](releases/v0.16.0.md)
+
+Can a refactor leave the return value intact and charge a guest twice?
+Compare what the caller sees and what actually happened at the desk.
+The hotel runs the same night twice, once on paper and once on the new
+terminal. Only the test controls the clocks and the bank.
+
+- [x] [Keep cleanup failures in the result](releases/v0.16.0.md#who-pays-for-the-jam).
+      Count a shared incident once across nested groups and preserve its cause over JSON.
+- [x] [Join a fork explicitly](concurrency.md#scoped-forks).
+      Return the fork directly from a scope or delegate to it inside a generator.
+- [x] [Name dependency reads and answers](testing.md#which-printer-jammed)
+      with `choose.at`. Reorder concurrent reads without moving the jam
+      to the other desk. Check replay drift, repeated reads, shrinking
+      and bounded search.
+- [x] [Isolate generated inputs and observations](testing.md#can-the-first-run-spoil-the-second).
+      Replay original, minimized and passing cases across Node and Bun.
+      Check bounded search and first differences against [generated cases](../src/schedule-laws.test.ts).
+- [x] [Compare two programs](testing.md#compare-two-programs-on-the-same-schedule)
+      on the same schedule. Distinguish changed observations from replay
+      drift, shrink failures and find a nearby passing schedule.
+- [x] [Lose the reply after a debit](../src/acknowledgement.test.ts).
+      Compare refusal before the write, delayed delivery and cancellation
+      during cleanup.
+- [x] [Generate nested ledger programs](../src/unplugin/transform.test.ts).
+      Compare optimized and ordinary results, writes and cleanup order.
+      Shrink the program on disagreement.
+- [x] [Read a counterexample](testing.md#read-a-counterexample) without
+      another run. Show the changed observation and the fork in the schedule.
+- [x] [Compare three ways to hand off a lease](architecture.md#who-keeps-the-night-watch).
+      Check monitor lifetime, one release and typed lock failures across
+      cancellation. Keep the printer with reception across both shifts.
+- [x] [The Hotel That Checked Out Tomorrow](nightmare-hotel.md). Reproduce
+      a double booking and a double debit. Check the repaired midnight
+      cutover against the paper ledger across 560 nights.

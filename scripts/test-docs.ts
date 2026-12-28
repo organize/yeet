@@ -45,6 +45,7 @@ function prose(markdown: string) {
 function checkNavigation() {
   const pages = [
     'README.md',
+    'docs/releases/v0.16.0.md',
     ...readdirSync(join(root, 'docs'))
       .filter((file) => file.endsWith('.md'))
       .map((file) => `docs/${file}`),
@@ -136,6 +137,7 @@ const schemas = snippets('docs/serialization.md')
 const concurrency = snippets('docs/concurrency.md')
 const release = snippets('docs/releases/v0.10.0.md')
 const edition = snippets('docs/releases/v0.13.0.md')
+const hotel = snippets('docs/releases/v0.16.0.md')
 
 const prelude = `
 import assert from 'node:assert/strict'
@@ -167,6 +169,15 @@ const repairedFunction = repairedSales.slice(
 )
 
 const examples = {
+  hotelRelease: `
+${hotel('function desk(')}
+assert.ok(report._tag === 'Left')
+const receipt = formatFailure(report.error)
+type Receipt = Check<Same<typeof receipt, string>>
+assert.equal(receipt, ${JSON.stringify(snippets('docs/releases/v0.16.0.md', 'text')('Changed:charges').trimEnd())})
+${checked(hotel('const deskStatus ='), 'DeskStatus', 'typeof deskStatus')}
+assert.deepEqual(deskStatus, y.right({ room: 17, key: 'ready' }))
+`,
   parcel: `
 ${checked(snippets('docs/recipes.md')('const parcel ='), 'Parcel', 'typeof parcel')}
 assert.deepEqual(parcel, y.right({ ticket: 17, label: 'FRAGILE' }))
