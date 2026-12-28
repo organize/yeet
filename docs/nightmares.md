@@ -2,19 +2,20 @@
 
 # Nightmares
 
-Seven incidents, each with a question you can answer by running the code.
-Start with a race that fits on one receipt. Finish at the Grand Yesterday,
-where two guests are unusually certain they have the last room.
+Eight incidents, each with a question you can answer by running the code.
+Start with a race that fits on one receipt. Finish at the harbour,
+where one missing line in a bank book costs a passenger 700 cents.
 
-| When you arrive                                    | What you know                               | What you have to prove                              |
-| -------------------------------------------------- | ------------------------------------------- | --------------------------------------------------- |
-| [Before the next sale](nightmare-museum.md)        | Two desks printed ticket #1                 | The same race can't issue a duplicate after the fix |
-| [During a recount](nightmare-election.md)          | Three vans stopped, two sacks came back     | Which van is stuck and what stopped the convoy      |
-| [At press time](nightmare-press.md)                | Two editions printed under separate leases  | A retry cannot publish the same edition twice       |
-| [After a restart](nightmare-ferry.md)              | Two refunds issued, one receipt filed       | Every passenger gets exactly one refund             |
-| [Before Christmas dinner](nightmare-joulusauna.md) | The fire went out with someone still inside | The last bather leaves before the stove closes      |
-| [At midnight](nightmare-korvatunturi.md)           | The mittens are glued to a bench            | Every toy has a place when the sleigh leaves        |
-| [At the change of shift](nightmare-hotel.md)       | Two guests have keys to room 13             | Only one guest books and the bank charges once      |
+| When you arrive                                    | What you know                                  | What you have to prove                              |
+| -------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------- |
+| [Before the next sale](nightmare-museum.md)        | Two desks printed ticket #1                    | The same race can't issue a duplicate after the fix |
+| [During a recount](nightmare-election.md)          | Three vans stopped, two sacks came back        | Which van is stuck and what stopped the convoy      |
+| [At press time](nightmare-press.md)                | Two editions printed under separate leases     | A retry cannot publish the same edition twice       |
+| [After a restart](nightmare-ferry.md)              | Two refunds issued, one receipt filed          | Every passenger gets exactly one refund             |
+| [Before Christmas dinner](nightmare-joulusauna.md) | The fire went out with someone still inside    | The last bather leaves before the stove closes      |
+| [At midnight](nightmare-korvatunturi.md)           | The mittens are glued to a bench               | Every toy has a place when the sleigh leaves        |
+| [At the change of shift](nightmare-hotel.md)       | Two guests have keys to room 13                | Only one guest books and the bank charges once      |
+| [At the last sailing](nightmare-manifest.md)       | The bank took payment and the receipt vanished | Every passenger gets a crossing or their money back |
 
 ## Run them
 
@@ -101,3 +102,14 @@ The ledger retires at midnight. An offer and a bank reply are still in
 flight. Move the bell by one decision to see which guest pays twice.
 
 [Read the incident](nightmare-hotel.md) · [Inspect the program](../examples/nightmare-hotel.mts)
+
+### The Last Ferry Takes No Refunds
+
+```sh
+node examples/nightmare-manifest.mts
+```
+
+The captain is closing the manifest. The passenger wants to go home.
+Follow the fare through two lost replies and a jammed refund printer.
+
+[Read the incident](nightmare-manifest.md) · [Inspect the program](../examples/nightmare-manifest.mts)
