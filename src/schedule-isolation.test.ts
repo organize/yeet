@@ -212,3 +212,41 @@ it('rejects unsupported inputs and observations without invoking their accessors
   })
   expect(reads).toBe(0)
 })
+
+it('keeps descriptor flags, symbols and inherited names in all three input copies', async () => {
+  const hidden = Symbol('audit')
+  const ticket = { number: 7 }
+  const source = Object.freeze({
+    ['__proto__']: ticket,
+    [hidden]: ticket,
+    slots: Object.freeze([ticket]),
+    receipt: right(ticket),
+  })
+  const copies = new Set<typeof ticket>([ticket])
+  function inspect(input: typeof source) {
+    expect(Object.getPrototypeOf(input)).toBe(Object.prototype)
+    expect(Object.isFrozen(input)).toBe(true)
+    expect(Object.isFrozen(input.slots)).toBe(true)
+    expect(input['__proto__']).toBe(input[hidden])
+    expect(input.slots[0]).toBe(input[hidden])
+    expect(input.receipt.value).toBe(input[hidden])
+    copies.add(input[hidden])
+    return input[hidden].number++
+  }
+
+  const report = await checkSchedules(
+    async (_, input) => inspect(input),
+    (number, _, input) => left({ number, checked: inspect(input) }),
+    { seed: 1, generate: () => source },
+  )
+  expect(report).toMatchObject({
+    error: {
+      _tag: 'Violation',
+      error: { number: 7, checked: 7 },
+    },
+  })
+  if (report._tag !== 'Left' || report.error._tag !== 'Violation') return
+  expect(inspect(report.error.input)).toBe(7)
+  expect(copies.size).toBe(4)
+  expect(ticket.number).toBe(7)
+})

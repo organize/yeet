@@ -19,21 +19,15 @@ export function compareObservations<T extends Observations>(
   expected: Observations,
   actual: T,
 ): Either<Difference<T>, void> {
-  for (const key of new Set([
-    ...Object.keys(expected),
-    ...Object.keys(actual),
-  ])) {
+  for (const key of Object.keys(expected)) {
+    if (!Object.prototype.propertyIsEnumerable.call(actual, key))
+      return left({ _tag: `Changed:${key}`, actual })
+    const a = expected[key]
+    const b = actual[key]
+    if (Object.is(a, b) || isDeepStrictEqual(a, b)) continue
     // Keep the field stable while shrinking. Removing a worker or retry
     // can move the same missing event earlier in the log.
     const _tag = `Changed:${key}` as const
-    if (
-      !Object.prototype.propertyIsEnumerable.call(expected, key) ||
-      !Object.prototype.propertyIsEnumerable.call(actual, key)
-    )
-      return left({ _tag, actual })
-    const a = expected[key]
-    const b = actual[key]
-    if (isDeepStrictEqual(a, b)) continue
     if (Array.isArray(a) && Array.isArray(b)) {
       for (let index = 0; index < Math.max(a.length, b.length); index++) {
         if (
@@ -47,5 +41,8 @@ export function compareObservations<T extends Observations>(
     }
     return left({ _tag, actual })
   }
+  for (const key of Object.keys(actual))
+    if (!Object.prototype.propertyIsEnumerable.call(expected, key))
+      return left({ _tag: `Changed:${key}`, actual })
   return right(undefined)
 }

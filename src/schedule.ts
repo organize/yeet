@@ -201,8 +201,7 @@ export async function runSchedule<T>(
         },
       })
     : undefined
-  const decisions: Decision[] = []
-  const offsets: number[] = []
+  const offsets: number[] | undefined = trace ? [] : undefined
   const status = { finished: false, failed: false }
   const limit = options.limit ?? 256
   async function stop() {
@@ -219,6 +218,10 @@ export async function runSchedule<T>(
     const replay = options.replay?.decisions
     if (options.replay !== undefined && !Array.isArray(replay))
       return toRejectedLeft(new TypeError('Expected replay decisions'))
+    // A differential candidate consumes the reference path exactly or
+    // returns a replay error. Only the reference needs a decision log.
+    const reuse = options.captureObservations && !trace ? replay : undefined
+    const recorded: Decision[] | undefined = reuse ? undefined : []
     const task = Promise.resolve(
       scenario({
         gate: queue.gate,
@@ -242,11 +245,10 @@ export async function runSchedule<T>(
         status.finished = status.failed = true
       },
     )
-    for (;;) {
+    for (let index = 0; ; index++) {
       await setImmediate()
       if (status.failed) await task
       const { finished } = status
-      const index = decisions.length
       const enabled = queue.enabled()
       const path = replay ?? prefix
       const expected = path?.[index]
@@ -255,18 +257,13 @@ export async function runSchedule<T>(
       const selected = required
         ? expected?.selected
         : (choose?.(enabled, index) ?? enabled[0])
+      const position = selected ? enabled.indexOf(selected) : -1
       const mismatch = required
         ? !expected ||
           !Array.isArray(expected.enabled) ||
           !sameEnabled(expected.enabled, enabled)
         : replay !== undefined
-      if (
-        finished ||
-        mismatch ||
-        !selected ||
-        !enabled.includes(selected) ||
-        index >= limit
-      ) {
+      if (finished || mismatch || !selected || position < 0 || index >= limit) {
         await stop()
         return left({
           _tag:
@@ -280,15 +277,16 @@ export async function runSchedule<T>(
           enabled,
         })
       }
-      offsets.push(events)
-      decisions.push({ enabled, selected })
-      queue.release(selected, enabled.indexOf(selected))
+      offsets?.push(events)
+      recorded?.push({ enabled, selected })
+      queue.release(selected, position)
     }
     if (captured?._tag === 'Left') return captured
     const outcome = captured ? captured.value : await task
+    const decisions = recorded ?? reuse!
     const path =
       maxFaults === undefined ? { decisions } : { decisions, maxFaults }
-    if (!trace) return right({ outcome, ...path, timeline: '' })
+    if (!trace || !offsets) return right({ outcome, ...path, timeline: '' })
     const snapshot = trace.snapshot()
     const lines = formatTrace(snapshot).split('\n')
     // Offsets refer to the unmodified event list, including simultaneous events.

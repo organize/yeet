@@ -90,7 +90,7 @@ async function observeSchedule<P, T>(
     if (saved && 'replay' in saved) {
       const input = copyData(saved.input)
       if (input._tag === 'Left') return input
-      return runSchedule(async (controls) => scenario(controls, input.value), {
+      return runSchedule((controls) => scenario(controls, input.value), {
         ...options,
         replay: saved.replay,
         limit: options.limit ?? Math.max(256, saved.replay.decisions.length),
@@ -192,7 +192,7 @@ export type CheckError<E, T, P = undefined> =
 // Each path has one parent: undo its last non-default decision. Only
 // branch in the parent's default suffix, including branches discovered
 // there for the first time. No visited set or duplicate runs are needed.
-type Branch = { path: Decision[]; start: number; fork?: Decision }
+type Branch = { path: Decision[]; start: number; fork?: string }
 
 function frontier() {
   let current: Branch[] = []
@@ -204,7 +204,7 @@ function frontier() {
   return (decisions: readonly Decision[], prefix: Decision[] = []) => {
     // Drop forced tails. Strict replay already verified the prefix. Both
     // suffixes pick the first option, so if their enabled sets agree, the
-    // only difference is the fork. Save just that change until expansion.
+    // only difference is the selection. Keep the parent menu until expansion.
     const start = prefix.length
     let end = decisions.length
     while (end > start && decisions[end - 1]!.enabled.length === 1) end--
@@ -225,7 +225,7 @@ function frontier() {
       }
       pending.push(
         shared
-          ? { path, start, fork: prefix[start - 1]! }
+          ? { path, start, fork: prefix[start - 1]!.selected }
           : { path: prefix, start },
       )
     }
@@ -249,7 +249,10 @@ function frontier() {
       const branch = current.pop()!
       index = branch.start
       path = branch.fork
-        ? branch.path.with(index - 1, branch.fork)
+        ? branch.path.with(index - 1, {
+            enabled: branch.path[index - 1]!.enabled,
+            selected: branch.fork,
+          })
         : branch.path
     }
   }
@@ -545,18 +548,12 @@ async function explore<P, T, C extends Either<unknown, unknown>>(
       typeof source === 'function' ||
       (source !== null && typeof source === 'object')
     ) {
-      const saved = copyData(source)
-      if (saved._tag === 'Left') return saved
-      input = saved.value
-      const program = copyData(input)
-      if (program._tag === 'Left') return program
-      trial = program.value
-      const invariant = copyData(input)
-      if (invariant._tag === 'Left') return invariant
-      checking = invariant.value
+      const copies = copyData(source, 3)
+      if (copies._tag === 'Left') return copies
+      ;[input, trial, checking] = copies.value
     }
     const run = await runSchedule(
-      async (c) => scenario(c, trial),
+      (c) => scenario(c, trial),
       { limit, maxFaults, captureObservations },
       choose,
       path,
@@ -674,7 +671,7 @@ export function compareSchedules<
     explore(
       before,
       async (expected, replay, input): Promise<Either<Difference<U>, void>> => {
-        const run = await runSchedule(async (c) => after(c, input), {
+        const run = await runSchedule((c) => after(c, input), {
           replay,
           captureObservations: true,
           // Allow one extra decision so a longer path reports divergence.
