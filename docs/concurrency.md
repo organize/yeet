@@ -41,6 +41,24 @@ a thrown or rejected operation into `Rejected`. For several dependent
 steps use an async generator and `yield*`. Returning a `Left` from inside
 a generator would put it in the success slot of a nested `yield*`.
 
+A cache hit can return immediately even when a miss needs a promise.
+The scope infers the success and failure from both branches.
+
+```ts
+import { left, right, scoped } from '@big-time/yeet'
+
+const cache = new Map([['C9', 700]])
+function readFare(id: string) {
+  const cents = cache.get(id)
+  return cents === undefined
+    ? Promise.resolve(left({ _tag: 'Missing', id }))
+    : right(cents)
+}
+
+const fare = await scoped(() => readFare('C9'))
+// fare: Exit<{ readonly _tag: 'Missing'; readonly id: string }, number>
+```
+
 The callback receives its own `ScopeSignal`. Pass it directly to I/O
 or use its methods to start child tasks. Yeet keeps the native signal
 and binds eager operations on first access, so `const { fork } = signal`

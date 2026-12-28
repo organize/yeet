@@ -160,3 +160,57 @@ it('infers unrelated return branches without taking the first as the entire resu
   expectTypeOf(failures).toEqualTypeOf<Exit<'a' | 'b', never>>()
   expect(failures).toEqual(left('b'))
 })
+
+it('infers both branches when only a cache miss suspends', async () => {
+  const miss = left({ _tag: 'Busy', delay: 0 })
+  let attempts = 0
+  const cached = await retry(
+    () => (++attempts === 1 ? Promise.resolve(miss) : right('ticket')),
+    {
+      attempts: 2,
+      on: {
+        Busy: (error) => {
+          expectTypeOf(error.delay).toEqualTypeOf<0>()
+          return error.delay
+        },
+      },
+    },
+  )
+  expectTypeOf(cached).toEqualTypeOf<Exit<typeof miss.error, 'ticket'>>()
+  expect(cached).toEqual(right('ticket'))
+
+  const later = await deadline({ ms: 1000 }, (s) =>
+    s.aborted ? miss : Promise.resolve(right(17)),
+  )
+  expectTypeOf(later).toEqualTypeOf<Exit<typeof miss.error | Timeout, 17>>()
+  expect(later).toEqual(right(17))
+})
+
+it('preserves recovered literals and the remaining retry tag across sibling forks', async () => {
+  type Held = { _tag: 'Held'; amount: 2 }
+  const lookup = (s: AbortSignal): Either<Busy | Held, 17> =>
+    s.aborted
+      ? left({ _tag: 'Busy', delay: 0 })
+      : left({ _tag: 'Held', amount: 2 })
+  const batch = await retry(
+    (owner) =>
+      scoped(owner, (child) =>
+        child.forkAll({
+          fare: (signal) =>
+            recover(lookup(signal), { Held: (e) => right(e.amount) }),
+          deck: async () => right('upper'),
+          valid: async function* () {
+            return yield* right(true)
+          },
+        }),
+      ),
+    {
+      attempts: 2,
+      on: { Busy: (error) => error.delay },
+    },
+  )
+  expectTypeOf(batch).toEqualTypeOf<
+    Exit<Busy, { fare: 2 | 17; deck: 'upper'; valid: true }>
+  >()
+  expect(batch).toEqual(right({ fare: 2, deck: 'upper', valid: true }))
+})

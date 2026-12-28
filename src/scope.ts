@@ -46,7 +46,7 @@ import {
   runScoped,
   runScopedTask,
   type ScopeBody,
-  type AnyEither,
+  type ScopeOutcome,
   type ScopeStep,
   type ScopeValue,
 } from './scope-task.ts'
@@ -682,7 +682,7 @@ export class Scope {
  * })
  * ```
  */
-function scoped<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
+function scoped<Eff extends ScopedStep, const Ret, Out extends ScopeOutcome>(
   body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
 ): DelegablePromise<
   ScopedExit<DirectError<ScopeStep<Eff, Out>>, ScopeValue<Eff, Ret, Out>>
@@ -706,7 +706,7 @@ function scoped<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
  * const exit = await pending
  * ```
  */
-function scoped<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
+function scoped<Eff extends ScopedStep, const Ret, Out extends ScopeOutcome>(
   parent: AbortSignal,
   body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
 ): DelegablePromise<

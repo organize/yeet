@@ -50,23 +50,24 @@ type DirectFork<Eff extends ScopedStep, Ret> = AsyncIterable<Eff, Ret> & {
 }
 
 export type AnyEither = Either<unknown, unknown>
+export type ScopeOutcome = AnyEither | PromiseLike<AnyEither>
 
 // Keep generator inference on the iterator slots and infer the entire
-// outcome union from an ordinary callback. In particular, two different
-// Lefts must contribute both tags to a retry policy.
+// return union before awaiting it. Inferring Out | PromiseLike<Out>
+// separately can discard a synchronous hit alongside a pending miss.
 export type ScopeBody<
   Eff extends ScopedStep,
   Ret,
-  Out extends AnyEither = AnyEither,
+  Out extends ScopeOutcome = ScopeOutcome,
 > =
   | ((
       signal: ScopeSignal,
     ) => AsyncGenerator<Eff, Ret, unknown> | DirectFork<Eff, Ret>)
-  | ((signal: ScopeSignal) => Out | PromiseLike<Out>)
+  | ((signal: ScopeSignal) => Out)
 
 // Only one callback signature contributes candidates. The other type
 // parameters stay at their constraints.
-export type ScopeStep<Eff, Out> = ScopedStep extends Eff ? Out : Eff
+export type ScopeStep<Eff, Out> = ScopedStep extends Eff ? Awaited<Out> : Eff
 export type ScopeValue<Eff, Ret, Out> = ScopedStep extends Eff
   ? Awaited<InferA<Out>>
   : Ret

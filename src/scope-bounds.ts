@@ -20,6 +20,7 @@ import {
   runScoped,
   type ScopeBody,
   type AnyEither,
+  type ScopeOutcome,
   type ScopeStep,
   type ScopeValue,
 } from './scope-task.ts'
@@ -54,7 +55,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * })
  * ```
  */
-function deadline<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
+function deadline<Eff extends ScopedStep, const Ret, Out extends ScopeOutcome>(
   options: DeadlineOptions,
   body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
 ): DelegablePromise<
@@ -192,7 +193,7 @@ function retryDelay(
  * }, { attempts: 2, on: ["Busy"] })
  * ```
  */
-function retry<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
+function retry<Eff extends ScopedStep, const Ret, Out extends ScopeOutcome>(
   body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
   options: RetryOptions<ScopeStep<Eff, Out>>,
 ): DelegablePromise<
