@@ -40,6 +40,17 @@ someone still has to decide which entries to keep.
       missing refund behind identical boarding failures. Check the repair
       across 96 sailings, including a printer jam during compensation.
 
+### P3 — Release confidence
+
+- [x] [Compare scope timings and allocations](benchmarks.md#scope-bodies-and-retry-policies)
+      with 0.16 and measure constant and per-tag retry delays.
+- [x] [Check the inferred types](benchmarks.md#recovering-a-batch-with-a-retry-policy)
+      across mixed cache hits, pending misses, recovery and heterogeneous forks.
+- [x] Fuzz recovery boundaries and compare the interpreted and optimized
+      [last ferry](nightmare-manifest.md) across all 96 schedules in CI.
+- [x] Share optimizer checks and emit each nested recovery handler once
+      across immediate and pending dispatch.
+
 Keep durable workflows and distributed transactions in the application.
 Beyond 0.17, revisit optimizer costs, simplify the public vocabulary and
 decide which contracts are ready to keep through 1.0.

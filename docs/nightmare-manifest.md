@@ -70,3 +70,8 @@ independently and let the printer jam or behave. That makes **96 sailings**.
 The audit derives the expected passenger list from the order of events,
 checks every write and printer release, then compares the repaired purser
 with the ledger model on all 96.
+
+The [optimizer test](../src/unplugin/manifest.test.ts) runs both versions
+of this program on Node and Bun. It also compares the interpreted and
+optimized purser directly on every schedule. A compiler that returned
+the same ticket but closed the printer twice would fail the audit.
