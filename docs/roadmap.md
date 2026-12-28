@@ -32,14 +32,13 @@ someone still has to decide which entries to keep.
 
 ### P2 — Can the rewrite keep its promises?
 
-- [ ] Try inlining `recover` with nested `either` and `ensure` first.
-      Measure immediate `match`, known synchronous `all` inputs and direct
-      scope callbacks before expanding the optimizer. Compare writes,
-      decisions and teardown as well as return values.
-- [ ] **The Last Ferry Takes No Refunds.** Race a waiting passenger against
-      cancellation, a lost bank reply and the captain closing the manifest.
-      Break the printer during compensation. Find the first schedule on
-      which two seemingly equivalent implementations disagree.
+- [x] [Inline guarded recovery](optimizer.md#recovering-a-payment) and
+      joins of fresh successes. [Measure](benchmarks.md#which-calls-are-worth-rewriting)
+      immediate `match`, synchronous `all` and direct scope callbacks.
+      Compare writes, decisions and teardown alongside return values.
+- [x] [The Last Ferry Takes No Refunds](nightmare-manifest.md). Find a
+      missing refund behind identical boarding failures. Check the repair
+      across 96 sailings, including a printer jam during compensation.
 
 Keep durable workflows and distributed transactions in the application.
 Beyond 0.17, revisit optimizer costs, simplify the public vocabulary and

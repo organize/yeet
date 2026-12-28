@@ -189,6 +189,11 @@ async function* reviewerCommands(_signal: AbortSignal) { yield { stop: false } }
 ${checked(concurrency('const draft = await scoped'), 'Draft', 'typeof draft')}
 assert.deepEqual(draft, y.right('Hello'))
 `,
+  optimizerTuple: `
+import type {Either} from '@big-time/yeet'
+${checked(snippets('docs/optimizer.md')('const fares = all'), 'Fares', 'typeof fares')}
+assert.deepEqual(fares, y.right([70, 90]))
+`,
   optimizerAlias: `
 import type {Either} from '@big-time/yeet'
 ${checked(snippets('docs/optimizer.md')('either as e'), 'Alias', 'typeof result')}

@@ -3,7 +3,7 @@
 # Build-time optimizer
 
 Use the optional plugin when profiling points to a hot generator. It turns
-supported inline calls to `either`, `validate`, `firstOf` and `collect` into
+supported inline calls to `either`, `validate`, `firstOf`, `collect`, `recover` and `all` into
 ordinary JavaScript branches and loops. Your source and inferred types stay
 the same. Unsupported calls keep running through Yeet.
 
@@ -224,7 +224,7 @@ return recover(issueCredit(books, ticket), {
 // Inferred return: Either<DisputedFare | Rejected, Ticket>
 ```
 
-The optimizer can simplify this in two steps.
+The optimizer can simplify this in three steps.
 
 1. **Static dispatch.** An inline object of distinct, literal keys and
    arrow handlers becomes a tag switch. The producer runs once before
@@ -242,11 +242,41 @@ The optimizer can simplify this in two steps.
    original failure. The generated handler runs outside the producer's
    local bindings. The original declaration remains available for the
    bundler to tree-shake.
+3. **Guard inlining.** If the handler takes a single name and immediately
+   returns a synchronous `either` like the one above, the amount check
+   becomes an `if` in the recovery block. A second `yield* ensure(...)`
+   adds another `if`. The first refusal wins. Its error expression runs
+   only on failure. The handler, generator and factory calls disappear.
+   A thrown check or factory still gives `Rejected`. A returned live
+   outcome keeps its identity.
+
+The third step requires a sequence of two-argument guards with inline,
+parameterless expression arrows and a final return. Local catches,
+finalizers and frame-sensitive expressions keep their own boundaries.
+[Watch the purser retry a credit](nightmare-manifest.md) to see why
+the identity of the payment matters.
 
 The inliner checks bindings and accepts a limited set of statements and
 arguments. Shadowed free names, shared producers, nested functions and
 frame-sensitive operations such as `this` or `arguments` keep the producer
 call. Static dispatch can still apply. [Benchmark and method](benchmarks.md#ferry-credit-recovery)
+
+## Joining known successes
+
+When every element of an array is a fresh `right(...)`, the plugin can
+build the result in one go.
+
+```ts
+import { all, right } from '@big-time/yeet'
+
+const fares = all([right(70), right(90)])
+// fares: Either<Rejected, [70, 90]>
+```
+
+The generated call is `right([70, 90])`. Each expression still runs once,
+left to right. A promise inside `right` stays a payload. A spread, a hole,
+a task or an existing outcome keeps the ordinary join, which can observe
+pending work and preserve cleanup failures.
 
 ## Async steps
 

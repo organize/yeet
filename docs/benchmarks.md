@@ -570,27 +570,56 @@ Open operations stay visible until they finish.
 
 The [credit fixture](../bench/recovery.mts) cycles through an exact duplicate,
 a disputed fare and a new credit. It checks all three outcomes against the
-interpreter and verifies the total. Local aliases hide selected calls from
-the optimizer to isolate [each transformation](optimizer.md#recovering-a-payment).
+interpreter and verifies the total. Local aliases hide selected calls.
+A block-bodied handler isolates the producer rewrite from the final
+[guard inlining step](optimizer.md#recovering-a-payment).
 
 ```sh
 node bench/recovery.mts
 bun bench/recovery.mts
+node bench/decisions.mts
+bun bench/decisions.mts
 ```
 
-Median nanoseconds per credit over 15 samples of 60,000 credits after four
-warmups. Lower is faster.
+Times here and in the next table are median nanoseconds per operation.
+Each of five processes reports the median of 15 samples after four warmups.
+The tables show the median of those five reports. Each credit sample
+contains 60,000 operations. Lower is faster.
 
-| Stage                      | Node 26.8.1 | Bun 1.4.5 |
-| -------------------------- | ----------: | --------: |
-| Interpreter                |       306.4 |      99.7 |
-| Generator lowering only    |        33.7 |      27.8 |
-| Add static dispatch        |        26.5 |      27.6 |
-| Inline the credit producer |        22.4 |      23.7 |
+| Stage                          | Node 26.14.0 | Bun 1.5.0 |
+| ------------------------------ | -----------: | --------: |
+| Interpreter                    |        352.2 |     131.3 |
+| Generator lowering only        |         36.1 |      30.7 |
+| Add static dispatch            |         27.5 |      28.4 |
+| Inline the credit producer     |         23.9 |      24.9 |
+| Inline the guarded handler too |         19.3 |      14.0 |
 
-Generator lowering accounts for most of the difference. This fixture isolates
-a synchronous bank operation. [The whole ferry](nightmare-ferry.md) also pays for
+Generator lowering accounts for most of the difference. Removing the
+remaining handler and guard calls saved another 4.6 ns on Node and
+10.9 ns on Bun. [The whole ferry](nightmare-ferry.md) also pays for
 streaming, scheduling, cancellation and cleanup.
+
+### Which calls are worth rewriting?
+
+The [decision fixture](../bench/decisions.mts) compares source forms
+directly, without the plugin. Each sample checks the sum of 120,000
+decisions or joins, or 5,000 sequentially awaited scopes.
+
+| Source form                              | Node 26.14.0 | Bun 1.5.0 |
+| ---------------------------------------- | -----------: | --------: |
+| `match` on alternating outcomes          |          5.0 |       3.2 |
+| Direct branch                            |          3.3 |       2.1 |
+| `all([right(i), right(i + 1)])`          |         24.2 |      22.6 |
+| `right([i, i + 1])`                      |          8.8 |       6.5 |
+| Scope with a single generator delegation |        949.4 |     440.5 |
+| Scope with a direct callback             |        454.4 |     201.4 |
+
+The [tuple rewrite](optimizer.md#joining-known-successes) removes two
+temporary successes and the input array. The small gap for `match` leaves
+little room to pay for extra generated code. For a scope doing one thing,
+[return the outcome directly](concurrency.md#start-a-scope) when possible.
+A generator introduces suspension points where cancellation can arrive,
+so the plugin keeps that choice in the caller’s hands.
 
 ## Wrapped async attempts
 
