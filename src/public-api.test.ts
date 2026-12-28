@@ -169,7 +169,9 @@ it('keeps the runtime entry points focused and shares constructor identities', (
   expect(names(schema)).toBe(
     'eitherSchema exitErrorSchema exitSchema parse serializedEitherSchema serializedExitSchema',
   )
-  expect(names(diagnostics)).toBe('createTrace explain formatTrace named')
+  expect(names(diagnostics)).toBe(
+    'createTrace explain formatTrace inspectFailure named',
+  )
   expect(names(testing)).toBe(
     'checkSchedules compareSchedules formatFailure schedule',
   )

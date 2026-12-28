@@ -1,6 +1,7 @@
 import type { ScopeSignal } from './async.ts'
 
 import { bindClock, clockOf } from './clock.ts'
+import { field } from './failure-report.ts'
 import {
   context,
   type TraceNode,
@@ -8,6 +9,12 @@ import {
   type Branch,
   type SourceState,
 } from './trace-context.ts'
+
+export {
+  inspectFailure,
+  type FailureReport,
+  type FailureSummary,
+} from './failure-report.ts'
 
 export {
   explain,
@@ -164,17 +171,6 @@ export type Trace = {
    * ```
    */
   readonly snapshot: () => TraceSnapshot
-}
-
-// Never invoke an application's error getters, toString or serialization hooks.
-function field(value: unknown, key: string): unknown {
-  try {
-    if (value !== null && typeof value === 'object')
-      return Object.getOwnPropertyDescriptor(value, key)?.value
-  } catch {
-    // Revoked proxies and opaque outcomes have no readable tag.
-  }
-  return undefined
 }
 
 function tagOf(result: unknown) {
