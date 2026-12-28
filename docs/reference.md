@@ -294,14 +294,15 @@ Import these helpers from `@big-time/yeet/diagnostics`.
 
 ## Testing
 
-Import from `@big-time/yeet/testing` on Node or Bun. All three functions return
-promises of `Either`. [Find and replay a race](testing.md#find-and-replay-a-race).
+Import from `@big-time/yeet/testing` on Node or Bun. The three runners return
+promises of `Either`. Pass a failure to `formatFailure` for a string. [Find and replay a race](testing.md#find-and-replay-a-race).
 
 | API                                                                                                 | Description                                                                                                              |
 | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `schedule(scenario, { replay?, trace?, limit? }?)`                                                  | Run once and return the outcome, decisions and timeline. Enable tracing for a snapshot and populated timeline.           |
 | `checkSchedules(scenario, check, { maxRuns?, limit? }?)`                                            | Explore gates, virtual timers and dependency answers until the first violation, scheduler failure or exhaustive success. |
 | [`compareSchedules(before, after, options?)`](testing.md#compare-two-programs-on-the-same-schedule) | Replay each reference path and report the first changed field or replay error.                                           |
+| [`formatFailure(error)`](testing.md#read-a-counterexample)                                          | Print a failure summary with the first difference and any passing alternative.                                           |
 
 Scenario controls include `signal`, `abort`, `gate`, `sleep`, `now` and `choose`.
 Use `choose(first, ...others)` for positional answers. Use

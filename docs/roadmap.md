@@ -34,6 +34,8 @@ still run with ordinary dependencies.
 - [x] [Generate nested ledger programs](../src/unplugin/transform.test.ts).
       Compare optimized and ordinary results, writes and cleanup order.
       Shrink the program on disagreement.
+- [x] [Read a counterexample](testing.md#read-a-counterexample) without
+      another run. Show the changed observation and the fork in the schedule.
 
 ### P2 — Change shifts
 

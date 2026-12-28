@@ -585,10 +585,12 @@ to follow primary failures and inspect failed releases per root.
 
 ## Testing
 
-Import schedule, checkSchedules and compareSchedules from `@big-time/yeet/testing`.
+Import schedule, checkSchedules, compareSchedules and formatFailure from `@big-time/yeet/testing`.
 compareSchedules(before, after) replays each reference path against a fresh
 candidate. Return plain records in priority order. Changed:<field> identifies
 the first difference, Diverged identifies a replay mismatch.
+On Left, formatFailure(report.error) returns a summary without rerunning.
+It can include changed values, labels and rejection messages.
 Create fresh state per run. A scenario receives gate, choose, sleep, now,
 signal and abort. Only controlled work participates. Real timers and I/O
 are outside the model. checkSchedules(scenario, check) takes a check that
@@ -666,7 +668,7 @@ root types: Either CleanupFailed Suppressed Incident Incidents DelegablePromise 
 /result types: SerializedEither SerializedLeft SerializedRight SerializedError SerializedPayload
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
 /schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema
-/testing: schedule checkSchedules compareSchedules Difference Controls Gate Decision Schedule Scenario ScheduleOptions ScheduleError Run CheckOptions GeneratedOptions CheckError Counterexample Violation
+/testing: schedule checkSchedules compareSchedules formatFailure Difference Controls Gate Decision Schedule Scenario ScheduleOptions ScheduleError Run CheckOptions GeneratedOptions CheckError Counterexample Violation
 /diagnostics: createTrace formatTrace named explain RootExplanation TraceExplanation Trace TraceSnapshot TraceEvent TraceKind PendingOperation
 /stream: bytes text json chunks consume collectText lines ndjson sse
 ```
