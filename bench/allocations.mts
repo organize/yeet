@@ -56,7 +56,12 @@ async function measure(
   )
 }
 
-const busy = left({ _tag: 'Busy' })
+const busy = left({ _tag: 'Busy', retryAfter: 0 })
+const refuse = () => busy
+const perTag = {
+  attempts: 3,
+  on: { Busy: (error: typeof busy.error) => error.retryAfter },
+}
 const policy = { attempts: 3, on: ['Busy'] } as const
 const schema = exitSchema()
 const receipt = { _tag: 'Right', value: 1 }
@@ -201,7 +206,13 @@ async function* leasedAsync() {
 }
 for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
+  ['scope-direct', () => scoped(success), 1],
+  ['scope-refused', () => scoped(blocked), -1],
+  ['scope-direct-refused', () => scoped(refuse), -1],
   ['retry', () => retry(blocked, policy), -1],
+  ['retry-tag', () => retry(blocked, perTag), -1],
+  ['retry-direct', () => retry(refuse, policy), -1],
+  ['retry-direct-tag', () => retry(refuse, perTag), -1],
   ['fork', () => scoped(forked), 1],
   ['singleton', () => scoped(singleton), 1],
   ['fork-pair', () => scoped(forkPair), 2],
@@ -246,7 +257,7 @@ for (const [name, run, expected] of [
       let n = 0
       for (let i = 0; i < iterations; i++) {
         const result = await run()
-        n += result._tag === 'Right' ? result.value : -1
+        n += result._tag === 'Right' ? result.value : result === busy ? -1 : 0
       }
       return n
     },

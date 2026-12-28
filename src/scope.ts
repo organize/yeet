@@ -302,9 +302,10 @@ export class Scope {
 
   // Order cancellation against the driver's await without allocating a
   // second promise for every yield. An abort inside next() is already known.
-  observe(): void {
+  observe<T>(pending: T): T {
     this.#observingStep = true
     if (this.#failure) this.#stepFailure = this.#failure
+    return pending
   }
   settled(): Left<any> | undefined {
     this.#observingStep = false

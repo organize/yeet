@@ -8,16 +8,17 @@ name like `lease` can refer to a different experiment. Arrows read
 **before → after** on the same runtime. A slash separates measurements
 in the order named above the table.
 
-| What are you investigating?          | Where to start                                          | What to compare                                          |
-| ------------------------------------ | ------------------------------------------------------- | -------------------------------------------------------- |
-| Joining failed releases              | [Cleanup and direct scopes](#cleanup-and-direct-scopes) | Time and allocation for joins, scopes and retries        |
-| Comparing a refactor                 | [Comparing schedules](#comparing-schedules)             | Search, replay, isolated inputs and shrinking            |
-| A search that grows with each choice | [Schedule search](#schedule-search)                     | Heap held during search and time for the same run budget |
-| A slow shutdown                      | [Reader shutdown](#reader-shutdown)                     | Before and after the shutdown change for each reader     |
-| The cost of opening a dependency     | [Resource composition](#resource-composition)           | Direct, composed and shared acquisition                  |
-| The cost of recording work           | [Diagnostics under load](#diagnostics-under-load)       | Tracing off and on for the same job and percentile       |
-| A slow dashboard                     | [Live inspection](#live-inspection)                     | Reading pending work vs. copying history                 |
-| A slow editor                        | [Consumer type checking](#consumer-type-checking)       | Same compiler, fixture and union width                   |
+| What are you investigating?          | Where to start                                                      | What to compare                                          |
+| ------------------------------------ | ------------------------------------------------------------------- | -------------------------------------------------------- |
+| Repeated refusals                    | [Scope bodies and retry policies](#scope-bodies-and-retry-policies) | Compare direct callbacks and generator bodies            |
+| Joining failed releases              | [Cleanup and direct scopes](#cleanup-and-direct-scopes)             | Time and allocation for joins, scopes and retries        |
+| Comparing a refactor                 | [Comparing schedules](#comparing-schedules)                         | Search, replay, isolated inputs and shrinking            |
+| A search that grows with each choice | [Schedule search](#schedule-search)                                 | Heap held during search and time for the same run budget |
+| A slow shutdown                      | [Reader shutdown](#reader-shutdown)                                 | Before and after the shutdown change for each reader     |
+| The cost of opening a dependency     | [Resource composition](#resource-composition)                       | Direct, composed and shared acquisition                  |
+| The cost of recording work           | [Diagnostics under load](#diagnostics-under-load)                   | Tracing off and on for the same job and percentile       |
+| A slow dashboard                     | [Live inspection](#live-inspection)                                 | Reading pending work vs. copying history                 |
+| A slow editor                        | [Consumer type checking](#consumer-type-checking)                   | Same compiler, fixture and union width                   |
 
 **Allocated bytes** count everything V8 allocated during an operation,
 including objects already collected. **Retained bytes** measure heap
@@ -104,10 +105,7 @@ row measures one item in a shared pool of eight workers.
 
 | Operation                                | Fixture      | Node 26.8.1 ns | Bun 1.4.5 ns | V8 bytes |
 | ---------------------------------------- | ------------ | -------------: | -----------: | -------: |
-| Empty scope                              | `scope`      |            517 |          332 |    1,904 |
 | Four immediate children                  | `group`      |          2,713 |        2,326 |   12,143 |
-| Acquire and release one resource         | `lease`      |            864 |          495 |    4,370 |
-| Three attempts returning Busy            | `retry`      |          1,238 |          925 |    6,203 |
 | One bounded worker                       | `worker`     |            697 |          607 |    3,487 |
 | Parse a successful exit                  | `parse`      |             73 |           57 |      692 |
 | Parse an exit with eight cleanup defects | `suppressed` |            298 |          226 |    2,662 |
@@ -126,6 +124,56 @@ node --expose-gc bench/allocations.mts retained
 To investigate retention, use the separate `retained` run. It holds weak
 references to sampled signals and reports how many remain live after GC.
 Bun does not expose the equivalent V8 allocation counter.
+
+### Scope bodies and retry policies
+
+For a single operation, [return the outcome directly](concurrency.md#start-a-scope).
+The difference is easiest to see on a busy desk. The clerk refuses the
+same request three times without sleeping. A tag list uses a fixed zero
+delay. The handler reads `retryAfter` from the same refusal and returns zero.
+
+| Fixture                | Work                             | Node ns | Bun ns | V8 bytes |
+| ---------------------- | -------------------------------- | ------: | -----: | -------: |
+| `scope`                | Empty generator returning 1      |     452 |    212 |    1,780 |
+| `scope-direct`         | Return `right(1)`                |     435 |    185 |    1,417 |
+| `scope-refused`        | Delegate one refusal             |     630 |    373 |    3,195 |
+| `scope-direct-refused` | Return the refusal               |     405 |    168 |    1,329 |
+| `retry`                | Generator, tag list              |   1,843 |  1,203 |   10,144 |
+| `retry-tag`            | Generator, handler               |   1,850 |  1,146 |   10,143 |
+| `retry-direct`         | Direct, tag list                 |   1,108 |    510 |    4,549 |
+| `retry-direct-tag`     | Direct, handler                  |   1,189 |    506 |    4,551 |
+| `lease`                | Acquire and release one resource |     729 |    369 |    3,635 |
+| `fork`                 | Delegate one child               |     986 |    561 |    4,723 |
+
+On this workload, switching a generator to a direct callback saves about
+5.6 KB per three-attempt request. Choosing a handler over a tag list
+changes allocation by at most two bytes. No network, timer or tracing
+cost is included.
+
+```sh
+node bench/allocations.mts retry-direct-tag --long
+bun bench/allocations.mts retry-direct-tag --long
+```
+
+Replace the fixture name to repeat another row. On an Apple M5, Node
+26.14.0 and Bun 1.5.0 each ran five fresh processes per fixture, alternating
+revision order. Each process discarded three warmups and reported the
+median of seven batches of 16,384 operations. The table shows medians
+across processes. Bytes count V8 allocations on Node.
+
+To compare shared paths with 0.16.0, use the same harness with
+`retry(policy, blocked)` in that checkout. Its empty scope allocated
+1,780 bytes, one refusal 3,193 and three attempts 10,152. The initial
+direct callback implementation at `6f97864` used 1,795, 3,210 and 10,188
+respectively. Keeping fewer temporary values across suspension brought
+these costs back within eight bytes of 0.16.0.
+
+The empty generator measured 422 ns on Node in 0.16.0 versus 452 ns
+here. Repeating just that comparison in 12 pairs gave medians of
+425.5 and 431.5 ns, with overlapping ranges of 419–449 and 413–453 ns.
+Three generator attempts took 1,868 ns on Node and 1,226 ns on Bun in
+0.16.0. Treat small timing differences as noise until reproduced on
+your workload.
 
 ### Reading a fork
 

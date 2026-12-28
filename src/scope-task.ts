@@ -99,15 +99,13 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       // A fork must be claimed before it settles. Its own observer already
       // records interrupted failures, unlike an ordinary outcome promise.
       const fork = 'join' in gen && !('then' in gen)
-      const pending = fork ? gen.join() : gen
-      scope.observe()
-      const exit = await pending
+      const exit = await scope.observe(fork ? gen.join() : gen)
       if (!isEither(exit))
         result = toRejectedLeft(new TypeError('Expected a scope outcome'))
       else if (exit._tag === 'Left') {
-        const interrupted = scope.settled()
-        if (interrupted && !fork) scope.recordInterrupted(exit)
-        result = interrupted ?? exit
+        result = scope.settled()
+        if (result === undefined) result = exit
+        else if (!fork) scope.recordInterrupted(exit)
       } else {
         const raw = exit.value
         const settled = await raw
@@ -128,8 +126,7 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
         }
 
         const pending = hasValue ? gen.next(value) : gen.next()
-        if (ownsScope) scope.observe()
-        const next = await pending
+        const next = await (ownsScope ? scope.observe(pending) : pending)
         const interrupted = ownsScope ? scope.settled() : scope.currentFailure()
         if (interrupted) {
           const late = next.value
