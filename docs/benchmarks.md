@@ -778,6 +778,27 @@ graph compared with `138e7d1`. Checking every child as a possible generator
 also raised the distinct-tag spawn count from 44,008 to 50,456. A separate
 signature for synchronous outcome tasks brought it back to 43,847.
 
+### Recovering a batch with a retry policy
+
+The `policy` fixture in [the consumer benchmark](../scripts/bench-types.ts)
+gives each worker its own `Busy` tag and a shared cache miss. The worker
+recovers a miss as `"empty"`. The parent joins the named workers and retries
+with one delay handler per remaining tag. Each handler must see its own
+worker ID and each successful slot must keep its literal value.
+
+At 256 workers, TypeScript 7.1.2 reported the following results using the
+same fixture against the built declarations. Times are medians of five
+checks after one warmup.
+
+| Handler lookup                                |   Types | Instantiations | Check time |
+| --------------------------------------------- | ------: | -------------: | ---------: |
+| Intersect the whole union per tag (`6f97864`) | 114,274 |        293,458 |     111 ms |
+| Index the closed union by tag                 |  47,591 |        306,065 |      65 ms |
+
+Indexing creates fewer distinct types at the cost of more generic
+instantiations. If a failure has an open `string` tag, the handler still
+has to consider that failure. Several workers can also share the same tag.
+
 ## Throughput
 
 Run the quick suite for a broader comparison of plain JavaScript,

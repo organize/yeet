@@ -239,3 +239,39 @@ it('returns invalid policies and callback defects as data', async () => {
     error: { _tag: 'Rejected', cause: expect.any(TypeError) },
   })
 })
+
+it('keeps every payload for shared tags and narrows a multi-tag refusal', async () => {
+  type Refusal =
+    | { _tag: 'Busy' | 'Later'; delay: number }
+    | { _tag: 'Busy'; resetAt: number }
+  const decline = (): Refusal => ({ _tag: 'Busy', resetAt: 0 })
+  const result = await retry(() => left(decline()), {
+    attempts: 2,
+    on: {
+      Busy: (e) => {
+        expectTypeOf(e._tag).toEqualTypeOf<'Busy'>()
+        return 'delay' in e ? e.delay : e.resetAt
+      },
+      Later: (e) => {
+        expectTypeOf(e._tag).toEqualTypeOf<'Later'>()
+        return e.delay
+      },
+    },
+  })
+  expect(result).toEqual(left(decline()))
+})
+
+it('requires narrowing when another failure has an open string tag', async () => {
+  type Failure = typeof busy.error | { _tag: string; note: string }
+  const decline = (): Failure => ({ _tag: 'Busy', note: 'manual' })
+  const result = await retry(() => left(decline()), {
+    attempts: 2,
+    on: {
+      Busy: (e) => {
+        expectTypeOf(e).not.toExtend<{ retryAfter: number }>()
+        return 'retryAfter' in e ? e.retryAfter : 0
+      },
+    },
+  })
+  expect(result).toEqual(left(decline()))
+})

@@ -110,24 +110,34 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-// Let the initial contextual pass accept tag lists. The inferred body
-// then determines which tags and handler payloads are valid.
 // Aggregates can include cancellation, defects and failed releases.
-type AggregateTag = 'AllFailed' | 'ChecksFailed'
+type Retryable<E> = Exclude<DomainTag<E>, 'AllFailed' | 'ChecksFailed'>
 type RetryTag<Eff> = AnyEither extends Eff
   ? string
-  : Exclude<DomainTag<DirectError<Eff>>, AggregateTag>
+  : Retryable<DirectError<Eff>>
 
-// Never expose the step constraint's any to a handler.
-type RetryError<Eff, K> = AnyEither extends Eff
-  ? unknown
-  : DirectError<Eff> & { readonly _tag: K }
+// Index a closed union once instead of intersecting every handler with
+// every failure. An open tag can match any key, so keep the full union.
+type Tags<E> = [E] extends [{ readonly _tag: infer K extends string }]
+  ? K
+  : string
+type RetryMap<E> =
+  string extends Tags<E>
+    ? Record<Retryable<E>, E>
+    : { [Failure in E as Retryable<Failure>]: Failure }
 
-type RetryHandlers<Eff> = [RetryTag<Eff>] extends [never]
-  ? never
-  : {
-      readonly [K in RetryTag<Eff>]?: (error: RetryError<Eff, K>) => Delay
-    }
+type RetryHandlers<
+  Eff,
+  Errors = RetryMap<DirectError<Eff>>,
+> = AnyEither extends Eff
+  ? Record<string, (error: unknown) => Delay>
+  : [keyof Errors] extends [never]
+    ? never
+    : {
+        readonly [K in keyof Errors]?: (
+          error: Errors[K] & { readonly _tag: K },
+        ) => Delay
+      }
 
 type RetryOptions<Eff> = {
   readonly attempts: number

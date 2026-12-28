@@ -14,6 +14,7 @@ const modes = [
   'spawn',
   'shared',
   'graph',
+  'policy',
   'first',
 ] as const
 type Mode = (typeof modes)[number]
@@ -57,8 +58,29 @@ if (result._tag === 'Right') {
 `
 }
 
+// Every worker has its own refusal and a shared cache miss. Check both
+// the recovered success and each delay handler's correlation with its key.
+function policy(ids: number[]): string {
+  return `import { scoped, retry, recover, right, type Either } from '@big-time/yeet'
+declare function read<I extends number>(i: I): Promise<Either<
+  { _tag: \`Busy\${I}\`; id: I } | { _tag: 'Miss' }, I
+>>
+const batch = await retry(owner => scoped(owner, child => child.forkAll({
+  ${ids.map((i) => `d${i}: () => recover(read(${i}), { Miss: () => right('empty') }),`).join('\n  ')}
+})), {
+  attempts: 2,
+  on: {
+    ${ids.map((i) => `Busy${i}: error => error.id satisfies ${i},`).join('\n    ')}
+  }
+})
+if (batch._tag === 'Right') {
+  ${ids.map((i) => `batch.value.d${i} satisfies ${i} | 'empty'`).join('\n  ')}
+}`
+}
+
 function fixture(mode: Mode, size: number): string {
   const ids = Array.from({ length: size }, (_, i) => i)
+  if (mode === 'policy') return policy(ids)
   if (mode === 'graph') return graph(ids)
   if (mode === 'first')
     return `import { resource, scoped, type Either } from '@big-time/yeet'
