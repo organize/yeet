@@ -42,7 +42,14 @@ import {
   type TypedRelease,
   type VoidRelease,
 } from './scope-resource.ts'
-import { runScoped, runScopedTask, type ScopeBody } from './scope-task.ts'
+import {
+  runScoped,
+  runScopedTask,
+  type ScopeBody,
+  type AnyEither,
+  type ScopeStep,
+  type ScopeValue,
+} from './scope-task.ts'
 import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
@@ -662,7 +669,7 @@ export class Scope {
  * after unfinished children stop, all children join and cleanup runs in
  * reverse order. Cleanup can turn success into failure.
  *
- * @param body - Return a fork handle directly or delegate steps in an async generator.
+ * @param body - Return an Either, a promise of one, a fork handle or an async generator.
  *
  * @example
  * ```ts
@@ -674,15 +681,17 @@ export class Scope {
  * })
  * ```
  */
-function scoped<Eff extends ScopedStep, const Ret>(
-  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
-): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>>
+function scoped<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
+  body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
+): DelegablePromise<
+  ScopedExit<DirectError<ScopeStep<Eff, Out>>, ScopeValue<Eff, Ret, Out>>
+>
 /**
  * Link a scope to external cancellation. Aborting the parent requests
  * shutdown. Work that ignores cancellation can delay the exit.
  *
  * @param parent - Signal whose cancellation stops this scope.
- * @param body - Return a fork handle directly or delegate steps in an async generator.
+ * @param body - Return an Either, a promise of one, a fork handle or an async generator.
  *
  * @example
  * ```ts
@@ -696,11 +705,13 @@ function scoped<Eff extends ScopedStep, const Ret>(
  * const exit = await pending
  * ```
  */
-function scoped<Eff extends ScopedStep, const Ret>(
+function scoped<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
   parent: AbortSignal,
-  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
-): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>>
-function scoped<Eff extends ScopedStep, const Ret>(
+  body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
+): DelegablePromise<
+  ScopedExit<DirectError<ScopeStep<Eff, Out>>, ScopeValue<Eff, Ret, Out>>
+>
+function scoped<Eff extends ScopedStep, Ret>(
   parentOrBody: AbortSignal | ScopeBody<Eff, Ret>,
   body?: ScopeBody<Eff, Ret>,
 ): Promise<Either<any, any>> {
@@ -712,7 +723,7 @@ function scoped<Eff extends ScopedStep, const Ret>(
  * failures from the body, children and cleanup.
  *
  * @param parent - Optional first argument linking cancellation to another signal.
- * @param body - Callback receiving the owner signal. Return a fork handle or an async generator.
+ * @param body - Callback receiving the owner signal. Return an Either, a promise of one, a fork handle or an async generator.
  *
  * @example
  * ```ts

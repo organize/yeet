@@ -631,15 +631,14 @@ async function reserve({ signal, sleep, choose }: Controls, size: number) {
   const tick = Temporal.Duration.from({ milliseconds: 1 })
   return deadline(
     { signal, ms: Temporal.Duration.from({ milliseconds: 4 }) },
-    async function* (owner) {
-      return yield* retry(
-        async function* (attempt) {
+    (owner) =>
+      retry(
+        async (attempt) => {
           await sleep(tick, attempt)
-          return yield* choose(left({ _tag: 'Busy', delay: 1 }), right(size))
+          return choose(left({ _tag: 'Busy', delay: 1 }), right(size))
         },
         { signal: owner, attempts: 2, on: { Busy: ({ delay }) => delay } },
-      )
-    },
+      ),
   )
 }
 const sampled = await checkSchedules(

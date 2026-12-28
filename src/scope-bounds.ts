@@ -14,9 +14,15 @@ import {
   withObserver,
   type DelegablePromise,
 } from './delegable-promise.ts'
-import { type Either, type Left, left } from './either.ts'
+import { type Left, left } from './either.ts'
 import { domainTag, type DomainTag } from './recover.ts'
-import { runScoped, type ScopeBody } from './scope-task.ts'
+import {
+  runScoped,
+  type ScopeBody,
+  type AnyEither,
+  type ScopeStep,
+  type ScopeValue,
+} from './scope-task.ts'
 import { Scope } from './scope.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
@@ -38,7 +44,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * cooperative cancellation, so cleanup can take the total time past `ms`.
  *
  * @param options - Time budget in milliseconds or a `Temporal.Duration` and optional parent `signal`.
- * @param body - Return a fork handle directly or delegate steps in an async generator.
+ * @param body - Return an Either, a promise of one, a fork handle or an async generator.
  *
  * @example
  * ```ts
@@ -48,9 +54,18 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * })
  * ```
  */
-function deadline<Eff extends ScopedStep, const Ret>(
+function deadline<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
   options: DeadlineOptions,
-  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
+  body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
+): DelegablePromise<
+  ScopedExit<
+    Timeout | DirectError<ScopeStep<Eff, Out>>,
+    ScopeValue<Eff, Ret, Out>
+  >
+>
+function deadline<Eff extends ScopedStep, Ret>(
+  options: DeadlineOptions,
+  body: ScopeBody<Eff, Ret>,
 ): DelegablePromise<ScopedExit<Timeout | DirectError<Eff>, Ret>> {
   return delegable(runDeadline(options, body))
 }
@@ -98,16 +113,14 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 // then determines which tags and handler payloads are valid.
 // Aggregates can include cancellation, defects and failed releases.
 type AggregateTag = 'AllFailed' | 'ChecksFailed'
-type RetryTag<Eff> =
-  Either<any, any> extends Eff
-    ? string
-    : Exclude<DomainTag<DirectError<Eff>>, AggregateTag>
+type RetryTag<Eff> = AnyEither extends Eff
+  ? string
+  : Exclude<DomainTag<DirectError<Eff>>, AggregateTag>
 
 // Never expose the step constraint's any to a handler.
-type RetryError<Eff, K> =
-  Either<any, any> extends Eff
-    ? unknown
-    : DirectError<Eff> & { readonly _tag: K }
+type RetryError<Eff, K> = AnyEither extends Eff
+  ? unknown
+  : DirectError<Eff> & { readonly _tag: K }
 
 type RetryHandlers<Eff> = [RetryTag<Eff>] extends [never]
   ? never
@@ -164,7 +177,7 @@ function retryDelay(
  * Retry selected primary domain failures. Each attempt gets a fresh scope
  * and closes before the next one starts.
  *
- * @param body - Return a fork handle or an async generator for each attempt.
+ * @param body - Return an Either, a promise of one, a fork handle or an async generator for each attempt.
  * @param options - Total `attempts`, optional parent `signal` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example
@@ -179,11 +192,13 @@ function retryDelay(
  * }, { attempts: 2, on: ["Busy"] })
  * ```
  */
-function retry<Eff extends ScopedStep, const Ret>(
-  body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
-  options: RetryOptions<Eff>,
-): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>>
-function retry<Eff extends ScopedStep, const Ret>(
+function retry<Eff extends ScopedStep, const Ret, Out extends AnyEither>(
+  body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
+  options: RetryOptions<ScopeStep<Eff, Out>>,
+): DelegablePromise<
+  ScopedExit<DirectError<ScopeStep<Eff, Out>>, ScopeValue<Eff, Ret, Out>>
+>
+function retry<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret>,
   options: RuntimeOptions,
 ): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>> {
@@ -250,7 +265,7 @@ async function runRetry<Eff extends ScopedStep, Ret>(
  * Request cancellation when the time budget expires. The exit waits for cleanup.
  *
  * @param options - Budget `ms` in milliseconds or a `Temporal.Duration` and optional parent `signal`.
- * @param body - Return a fork handle or an async generator using the time-limited signal.
+ * @param body - Return an Either, a promise of one, a fork handle or an async generator using the time-limited signal.
  *
  * @example
  * ```ts
@@ -271,7 +286,7 @@ export { deadlineWithObserver as deadline }
  * and the final attempt skip the handler. Invalid delays and handler defects
  * produce `Rejected`.
  *
- * @param body - Return a fork handle or an async generator in each fresh scope.
+ * @param body - Return an Either, a promise of one, a fork handle or an async generator in each fresh scope.
  * @param options - Total `attempts`, optional parent `signal` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example

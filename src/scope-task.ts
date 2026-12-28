@@ -14,7 +14,14 @@ import {
 } from './async.ts'
 import { cancelTimer, timer } from './clock.ts'
 import { pendingValue } from './delegable-promise.ts'
-import { type Either, Left, left, right } from './either.ts'
+import {
+  type Either,
+  type InferA,
+  isEither,
+  Left,
+  left,
+  right,
+} from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
 import { Spawn } from './request.ts'
 import { stopped, stoppedResult, type Pending } from './resource.ts'
@@ -42,9 +49,27 @@ type DirectFork<Eff extends ScopedStep, Ret> = AsyncIterable<Eff, Ret> & {
   >
 }
 
-export type ScopeBody<Eff extends ScopedStep, Ret> = (
-  signal: ScopeSignal,
-) => AsyncGenerator<Eff, Ret, unknown> | DirectFork<Eff, Ret>
+export type AnyEither = Either<unknown, unknown>
+
+// Keep generator inference on the iterator slots and infer the entire
+// outcome union from an ordinary callback. In particular, two different
+// Lefts must contribute both tags to a retry policy.
+export type ScopeBody<
+  Eff extends ScopedStep,
+  Ret,
+  Out extends AnyEither = AnyEither,
+> =
+  | ((
+      signal: ScopeSignal,
+    ) => AsyncGenerator<Eff, Ret, unknown> | DirectFork<Eff, Ret>)
+  | ((signal: ScopeSignal) => Out | PromiseLike<Out>)
+
+// Only one callback signature contributes candidates. The other type
+// parameters stay at their constraints.
+export type ScopeStep<Eff, Out> = ScopedStep extends Eff ? Out : Eff
+export type ScopeValue<Eff, Ret, Out> = ScopedStep extends Eff
+  ? Awaited<InferA<Out>>
+  : Ret
 
 export async function runScoped<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret> | AsyncGenerator<Eff, Ret, unknown>,
@@ -68,15 +93,22 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
       typeof body === 'function'
         ? (scope.currentFailure() ?? body(scope.signal))
         : body
-    if (gen instanceof Left) result = gen
-    else if (!('next' in gen)) {
-      // Claim before settlement so the owner cannot report an unread child.
-      // Its observer already records late failures during cancellation.
-      const pending = gen.join()
+    if (gen instanceof Left && gen === scope.currentFailure()) result = gen
+    // A Right provides next() too, as its own completed sync iterator.
+    else if (!('next' in gen) || !('return' in gen)) {
+      // A fork must be claimed before it settles. Its own observer already
+      // records interrupted failures, unlike an ordinary outcome promise.
+      const fork = 'join' in gen && !('then' in gen)
+      const pending = fork ? gen.join() : gen
       scope.observe()
       const exit = await pending
-      if (exit._tag === 'Left') result = scope.settled() ?? exit
-      else {
+      if (!isEither(exit))
+        result = toRejectedLeft(new TypeError('Expected a scope outcome'))
+      else if (exit._tag === 'Left') {
+        const interrupted = scope.settled()
+        if (interrupted && !fork) scope.recordInterrupted(exit)
+        result = interrupted ?? exit
+      } else {
         const raw = exit.value
         const settled = await raw
         result =
