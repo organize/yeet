@@ -55,6 +55,8 @@ Use `yield* ensure(value, guard, onFail)` to return a narrowed value or fail
 with `onFail(value)`. Use `yield* ensure(condition, onFail)` for a boolean check.
 Use `match(outcome, handlers)` for a closed tagged union. Supply Right and
 every error tag. The selected handler returns its value directly.
+Use `satisfies FailureHandlers` for the four shared scope failures or
+`satisfies FailureHandlers<E>` for another tagged union. Spread the group into match.
 Apply `recover(outcome, { Missing: error => right(cached) })` before delegating
 the outcome. Inputs and handlers can supply promises of outcomes.
 Use yield* recover(pending, handlers) directly in an async flow.
@@ -163,7 +165,9 @@ Use `deadline({ ms, signal }, body)` for a budget and
 `retry(body, { attempts: 3, on: ['Busy'], signal })` for a fresh scope per
 attempt. For per-tag delays use on: { Busy: e => e.retryAfter } instead of
 a tag list with backoffMs. An expired deadline returns Timeout. Pass the deadline signal into
-retry to bound all attempts together. Deadline `ms`, retry `backoffMs` and
+retry to bound all attempts together. Give each attempt its own budget with
+`attemptMs` and include Timeout in on to retry expiry.
+Deadline `ms`, retry `attemptMs` and `backoffMs`, and
 scheduled `sleep` accept milliseconds or a Temporal.Duration that totals
 whole milliseconds. Timeout.ms and virtual timestamps remain numbers.
 

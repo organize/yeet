@@ -404,6 +404,21 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  sharedFailures: `
+${compose('function orderStatus(')}
+type OrderStatus = Check<Same<ReturnType<typeof orderStatus>, number>>
+assert.equal(orderStatus(y.left(y.aborted('gone'))),499)
+assert.equal(orderStatus(y.left({_tag:'SoldOut'})),409)
+assert.equal(orderStatus(y.right(42)),201)
+`,
+  attemptBudget: `
+function fetch(_url: URL, options: {signal: AbortSignal}) {
+  assert.equal(options.signal.aborted, false)
+  return Promise.resolve({status:200})
+}
+${checked(concurrency('function checkMenu('), 'Menu', 'ReturnType<typeof checkMenu>')}
+assert.deepEqual(await checkMenu(new URL('https://example.org'), new AbortController().signal),y.right(200))
+`,
   retryDelays: `
 import { schedule } from '@big-time/yeet/testing'
 ${checked(concurrency('function readBalance('), 'Balance', 'ReturnType<typeof readBalance>')}

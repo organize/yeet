@@ -85,7 +85,8 @@ The root exports `Left` and `Right` as types. Import the constructors for
 otherwise. A throwing label getter or string conversion falls back to `'Left'`. For exhaustive handling of tagged errors use
 [`match(result, handlers)`](composition.md#match-every-outcome) from the root
 or `/flow`. Provide `Right` and a handler per error tag. The return type is
-the union of their results. [Worked example](../README.md#handle-the-result)
+the union of their results. Use [`satisfies FailureHandlers`](composition.md#share-the-failures-every-route-knows)
+to check a reusable set of failure handlers. [Worked example](../README.md#handle-the-result)
 
 The constructors, guards, label helper, and JSON envelope functions are also
 available from `@big-time/yeet/result`. The Standard Schema adapters are
@@ -104,13 +105,13 @@ waits for that payload.
 
 ## Generator runners
 
-| API                                                                                        | Description                                                                               |
-| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `either(fn)`                                                                               | Short-circuiting sync or async generator runner                                           |
-| `scoped([parent,] body)`                                                                   | Return an Either, promised Either, [fork](concurrency.md#scoped-forks) or async generator |
-| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`                                        |
-| [`retry(fn, { attempts, on, backoffMs?, signal? })`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                                                  |
-| `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`                             |
+| API                                                                                                    | Description                                                                               |
+| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `either(fn)`                                                                                           | Short-circuiting sync or async generator runner                                           |
+| `scoped([parent,] body)`                                                                               | Return an Either, promised Either, [fork](concurrency.md#scoped-forks) or async generator |
+| [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                                | Run a scope with a time budget and typed `Timeout`                                        |
+| [`retry(fn, { attempts, on, attemptMs?, backoffMs?, signal? })`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                                                  |
+| `validate(fn)`                                                                                         | Accumulate `yield* check(outcome)` failures in `ChecksFailed`                             |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.
 The sequential entry also exports `left`, `right`, `isEither`, `ensure`,
