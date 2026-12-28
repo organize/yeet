@@ -13,9 +13,10 @@ the room to herself, but her bank says she brought a friend.
 node examples/nightmare-hotel.mts
 ```
 
-Read the two lines beginning with `passes with`. Each gives you a
-small change to the order of events that makes the incident disappear.
-The bell is doing a surprising amount of work.
+Read the `failing` and `passing` rows of each [counterexample](testing.md#read-a-counterexample).
+The first item on each row tells you what happened next. In both
+incidents, moving the bell just one place lets the hotel get away with
+a broken migration.
 
 ## One room, two clocks
 

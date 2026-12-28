@@ -13,6 +13,7 @@ import {
 import {
   checkSchedules,
   compareSchedules,
+  formatFailure,
   schedule,
   type Controls,
 } from '../src/testing.ts'
@@ -192,19 +193,8 @@ for (const policy of ['stale offer', 'changing key'] as const) {
   const again = await schedule(candidate, { replay })
   assert.ok(again._tag === 'Right')
   assert.deepEqual(again.value.outcome, error.actual)
-  console.log(
-    policy,
-    error._tag,
-    replay.decisions.map((d) => d.selected).join(' → '),
-  )
-  console.log('  bookings', bookings, 'debits', charges)
-  const fork = contrast.passing.index
-  console.log(
-    '  passes with',
-    contrast.passing.replay.decisions[fork]?.selected,
-    'instead of',
-    replay.decisions[fork]?.selected,
-  )
+  console.log(policy)
+  console.log(formatFailure(report.error), '\n')
 }
 
 // Two ordered triples and one bell have 7! / (3! × 3!) interleavings.

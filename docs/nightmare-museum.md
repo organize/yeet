@@ -38,7 +38,8 @@ Even the closing count looks right. Two tickets used, next number three.
 The invariant has to inspect **the tickets that actually printed**.
 
 Before changing the code, ask for a passing run with `maxContrasts: 8`.
-Compare the two replays at `contrast.passing.index`. Both desks are open
+Read the [failure summary](testing.md#read-a-counterexample) at the point
+where the two schedules part. Both desks are open
 and East has read ticket one. Which gate opens next?
 
 | Next gate        | Printed tickets |

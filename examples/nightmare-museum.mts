@@ -3,7 +3,12 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { formatTrace } from '../src/diagnostics.ts'
 import { cleanupFailed, left, resource, right, scoped } from '../src/index.ts'
-import { checkSchedules, schedule, type Controls } from '../src/testing.ts'
+import {
+  checkSchedules,
+  formatFailure,
+  schedule,
+  type Controls,
+} from '../src/testing.ts'
 
 // The Museum of Unique Objects has two entrances and exactly one ticket #1.
 function museum(policy: 'separate' | 'shared' | 'reserved', jammed = false) {
@@ -103,13 +108,7 @@ const { replay, contrast } = report.error
 const passing = contrast?.passing
 assert.ok(passing)
 assert.deepEqual(passing.outcome.printed, [1, 2])
-console.log(
-  'At the fork ·',
-  replay.decisions[passing.index]!.selected,
-  'duplicates ·',
-  passing.replay.decisions[passing.index]!.selected,
-  'passes',
-)
+console.log(formatFailure(report.error))
 const failure = await schedule(broken, { replay, trace: true })
 assert.equal(failure._tag, 'Right')
 assert.deepEqual(failure.value.outcome, report.error.outcome)
