@@ -1,7 +1,7 @@
 import type { PlainReturn } from './iteration.ts'
 export type { DelegablePromise } from './delegable-promise.ts'
 import { delegable, type DelegablePromise } from './delegable-promise.ts'
-export { match } from './match.ts'
+export { match, type FailureHandlers } from './match.ts'
 export { recover } from './recover.ts'
 import type { Either } from './either.ts'
 

@@ -22,7 +22,7 @@ export const resource: typeof describe & {
 } = /* @__PURE__ */ Object.assign(describe, { first })
 
 export type { DelegablePromise } from './delegable-promise.ts'
-export { match } from './match.ts'
+export { match, type FailureHandlers } from './match.ts'
 export type { Resource } from './resource.ts'
 export { recover } from './recover.ts'
 export { attempt } from './attempt.ts'

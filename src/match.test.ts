@@ -7,6 +7,9 @@ import {
   left,
   rejected,
   type Either,
+  type Exit,
+  type FailureHandlers,
+  suppressed,
   type Rejected,
 } from './index.ts'
 
@@ -84,4 +87,47 @@ it('preserves literal decisions through recovery and leaves mutable results alon
   const box = match(right(1), { Right: (value) => ({ items: [value] }) })
   box.items.push(1)
   expect(box.items).toEqual([1, 1])
+})
+
+it('shares infrastructure handlers without hiding domain tags or release types', () => {
+  const infrastructure = {
+    Aborted: ({ reason }) => (reason === 'gone' ? 499 : 503),
+    Rejected: ({ cause }) => String(cause),
+    CleanupFailed: ({ failures }) => failures.length,
+    Suppressed: ({ error }) => String(error),
+  } satisfies FailureHandlers
+  const domain = {
+    Missing: ({ id }) => id,
+    Denied: ({ reason }) => reason,
+  } satisfies FailureHandlers<Missing | Denied, number | string>
+
+  function render(input: Exit<Missing | Denied, string, 'Jam'>) {
+    return match(input, {
+      ...infrastructure,
+      ...domain,
+      Right: (value) => value.length,
+      Suppressed: (e) => {
+        expectTypeOf(e.suppressed[0].cause).toEqualTypeOf<'Jam' | Rejected>()
+        return false
+      },
+    })
+  }
+  expectTypeOf(render).returns.toEqualTypeOf<number | string | false>()
+  expect(render(left(suppressed({ _tag: 'Missing', id: 2 }, ['Jam'])))).toBe(
+    false,
+  )
+  expect(render(left(rejected('oops')))).toBe('oops')
+  expect(render(left({ _tag: 'Missing', id: 2 }))).toBe(2)
+  function narrow(input: Either<Missing | Rejected, number>) {
+    const { Rejected } = infrastructure
+    return match(input, { Rejected, Missing: domain.Missing, Right: (n) => n })
+  }
+  expect(narrow(right(3))).toBe(3)
+  function incomplete(input: Exit<Missing, string>) {
+    // @ts-expect-error a shared group cannot swallow a new domain error
+    match(input, { ...infrastructure, Right: () => 200 })
+    // @ts-expect-error Denied is not an outcome of this operation
+    match(input, { ...infrastructure, ...domain, Right: () => 200 })
+  }
+  incomplete(right('ok'))
 })

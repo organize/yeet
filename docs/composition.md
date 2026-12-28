@@ -210,6 +210,38 @@ reserved for the success handler. Include infrastructure tags such as
 errors, narrow the outcome yourself. Like a switch, `match` lets defects
 in handler code propagate. Use `capture` for a fallible boundary.
 
+### Share the failures every route knows
+
+The menu and order routes agree about a cancelled request. Only the order
+route can run out of pie. Check the shared handlers once, then spread them
+into each call to `match`.
+
+```ts
+import * as yeet from '@big-time/yeet'
+
+const httpFailures = {
+  Aborted: () => 499,
+  Rejected: () => 500,
+  CleanupFailed: () => 500,
+  Suppressed: () => 500,
+} satisfies yeet.FailureHandlers
+
+function orderStatus(order: yeet.Exit<{ _tag: 'SoldOut' }, number>) {
+  return yeet.match(order, {
+    ...httpFailures,
+    Right: () => 201,
+    SoldOut: () => 409,
+  })
+}
+// orderStatus(…) → number
+```
+
+`satisfies` checks the keys and preserves the inferred return types. Supply
+your own tagged union with `FailureHandlers<E>` for a group of domain errors.
+A route can override a handler after the spread. For a smaller union, pick
+just the keys it needs, such as `Rejected: httpFailures.Rejected`.
+Missing and extra cases still fail at the call to `match`.
+
 ## Parse with an existing schema
 
 Use the Standard Schema your application already has. The schema owns
