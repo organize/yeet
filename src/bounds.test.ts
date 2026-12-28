@@ -266,3 +266,155 @@ it('still expires and retries with native timers outside a scheduled run', async
   )
   expect(result).toEqual(right(42))
 })
+
+it('renews the attempt budget after cleanup and backoff', async () => {
+  const events: string[] = []
+  const report = await run(async ({ signal, now, sleep }) => {
+    let calls = 0
+    const result = await retry(
+      async function* (child) {
+        events.push(`start ${now()}`)
+        yield* acquire(
+          () => ++calls,
+          async () => {
+            await sleep(2)
+            events.push(`close ${now()}`)
+          },
+        )
+        if (calls === 1) {
+          await sleep(5)
+          expect(child.reason).toEqual({ _tag: 'Timeout', ms: 5 })
+        }
+        return 42
+      },
+      {
+        signal,
+        attempts: 2,
+        attemptMs: { total: () => 5 },
+        on: {
+          Timeout: (e) => {
+            expectTypeOf(e).toMatchTypeOf<Timeout>()
+            events.push(`wait ${now()}`)
+            return 3
+          },
+        },
+      },
+    )
+    expectTypeOf(result).toEqualTypeOf<Exit<Timeout, 42>>()
+    return result
+  })
+  expect(report.outcome).toEqual(right(42))
+  expect(events).toEqual([
+    'start 0',
+    'close 7',
+    'wait 7',
+    'start 10',
+    'close 12',
+  ])
+})
+
+it('keeps the parent deadline outside attempts and backoff', async () => {
+  let starts = 0
+  const report = await run(({ signal, sleep }) =>
+    deadline({ signal, ms: 8 }, (parent) =>
+      retry(
+        async () => {
+          starts++
+          await sleep(5)
+          return right('late')
+        },
+        {
+          signal: parent,
+          attempts: 3,
+          attemptMs: 5,
+          on: ['Timeout'],
+          backoffMs: 10,
+        },
+      ),
+    ),
+  )
+  expect(report.outcome).toEqual(left({ _tag: 'Timeout', ms: 8 }))
+  expect(starts).toBe(1)
+})
+
+it('stops retry when a timed out attempt also fails to release', async () => {
+  let starts = 0
+  const report = await run(({ signal, sleep }) =>
+    retry(
+      async function* () {
+        yield* acquire(() => ++starts, { release: () => left('Jam') })
+        await sleep(4)
+        return 1
+      },
+      { signal, attempts: 2, attemptMs: 4, on: ['Timeout'] },
+    ),
+  )
+  expectTypeOf(report.outcome).toEqualTypeOf<Exit<Timeout, 1, 'Jam'>>()
+  expect(report.outcome).toEqual(
+    left(suppressed({ _tag: 'Timeout', ms: 4 }, ['Jam'])),
+  )
+  expect(starts).toBe(1)
+})
+
+it('validates attempt budgets once and never enters a zero-budget body', async () => {
+  let starts = 0
+  let waits = 0
+  let reads = 0
+  const work = () => right(++starts)
+  const result = await retry(work, {
+    attempts: 2,
+    attemptMs: {
+      total() {
+        reads++
+        return 0
+      },
+    },
+    on: {
+      Timeout: ({ ms }) => {
+        waits++
+        return ms
+      },
+    },
+  })
+  expectTypeOf(result).toEqualTypeOf<Exit<Timeout, number>>()
+  expect(result).toEqual(left({ _tag: 'Timeout', ms: 0 }))
+  expect([reads, waits]).toEqual([1, 1])
+  for (const ms of [-1, Infinity, 1.5]) {
+    expect(
+      await retry(work, { attempts: 2, attemptMs: ms, on: ['Timeout'] }),
+    ).toMatchObject({
+      error: { _tag: 'Rejected', cause: expect.any(RangeError) },
+    })
+  }
+  expect(
+    await retry(work, {
+      signal: AbortSignal.abort('stop'),
+      attempts: 2,
+      attemptMs: 0,
+      on: ['Timeout'],
+    }),
+  ).toEqual(left(aborted('stop')))
+  expect(starts).toBe(0)
+  // @ts-expect-error no attempt budget and no Timeout from the body
+  await retry(work, { attempts: 1, on: ['Timeout'] })
+})
+
+it('keeps an optional attempt budget visible and only retries listed errors', async () => {
+  let starts = 0
+  function read(attemptMs: number | undefined) {
+    return retry(
+      () => {
+        starts++
+        return left({ _tag: 'Busy' })
+      },
+      { attempts: 2, attemptMs, on: ['Busy'] },
+    )
+  }
+  expectTypeOf(read).returns.toEqualTypeOf<
+    DelegablePromise<Exit<Timeout | { readonly _tag: 'Busy' }, never>>
+  >()
+  expect(await read(0)).toEqual(left({ _tag: 'Timeout', ms: 0 }))
+  expect(starts).toBe(0)
+  expect(await read(undefined)).toEqual(left({ _tag: 'Busy' }))
+  expect(starts).toBe(2)
+})

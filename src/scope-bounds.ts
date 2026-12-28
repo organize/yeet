@@ -32,6 +32,13 @@ export type Timeout = { readonly _tag: 'Timeout'; readonly ms: number }
 
 type DeadlineOptions = { readonly ms: Delay; readonly signal?: AbortSignal }
 
+function expired(trace: TraceNode | undefined): Promise<Left<Timeout>> {
+  const result = left({ _tag: 'Timeout', ms: 0 })
+  trace?.cancel(result)
+  trace?.end(result)
+  return Promise.resolve(result)
+}
+
 function checkDelay(ms: number): Left<Rejected> | undefined {
   if (!Number.isInteger(ms) || ms < 0 || ms > 2_147_483_647)
     return toRejectedLeft(
@@ -81,15 +88,13 @@ function runDeadline<Eff extends ScopedStep, Ret>(
     const invalid = checkDelay(ms)
     if (invalid) return Promise.resolve(invalid)
     const trace = traceOf(signal)?.task('deadline', body)
-    const cancelled = signal?.aborted
-    if (cancelled || ms === 0) {
-      const failure = cancelled
-        ? left(aborted(signal.reason))
-        : left({ _tag: 'Timeout', ms })
+    if (signal?.aborted) {
+      const failure = left(aborted(signal.reason))
       trace?.cancel(failure)
       trace?.end(failure)
       return Promise.resolve(failure)
     }
+    if (ms === 0) return expired(trace)
     return runScoped(body, new Scope(signal, trace), ms)
   } catch (cause) {
     return Promise.resolve(toRejectedLeft(cause))
@@ -139,7 +144,12 @@ type RetryHandlers<
         ) => Delay
       }
 
-type RetryOptions<Eff> = {
+type TimedStep<Eff, Budget> =
+  | Eff
+  | (Budget extends Delay ? Left<Timeout> : never)
+
+type RetryOptions<Eff, Budget = Delay> = {
+  readonly attemptMs?: Budget
   readonly attempts: number
   readonly signal?: AbortSignal
 } & (
@@ -189,7 +199,7 @@ function retryDelay(
  * and closes before the next one starts.
  *
  * @param body - Return an Either, a promise of one, a fork handle or an async generator for each attempt.
- * @param options - Total `attempts`, optional parent `signal` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
+ * @param options - Total `attempts`, optional parent `signal`, optional per-attempt budget `attemptMs` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example
  * ```ts
@@ -203,11 +213,19 @@ function retryDelay(
  * }, { attempts: 2, on: ["Busy"] })
  * ```
  */
-function retry<Eff extends ScopedStep, const Ret, Out extends ScopeOutcome>(
+function retry<
+  Eff extends ScopedStep,
+  const Ret,
+  Out extends ScopeOutcome,
+  Budget extends Delay | undefined = undefined,
+>(
   body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
-  options: RetryOptions<ScopeStep<Eff, Out>>,
+  options: RetryOptions<TimedStep<ScopeStep<Eff, Out>, Budget>, Budget>,
 ): DelegablePromise<
-  ScopedExit<DirectError<ScopeStep<Eff, Out>>, ScopeValue<Eff, Ret, Out>>
+  ScopedExit<
+    DirectError<TimedStep<ScopeStep<Eff, Out>, Budget>>,
+    ScopeValue<Eff, Ret, Out>
+  >
 >
 function retry<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret>,
@@ -223,11 +241,16 @@ async function runRetry<Eff extends ScopedStep, Ret>(
   let trace: TraceNode | undefined
   let cause: number | undefined
   try {
-    const { attempts, on, backoffMs: delay, signal } = options
+    const { attempts, attemptMs, on, backoffMs: delay, signal } = options
     if (!Number.isSafeInteger(attempts) || attempts < 1)
       return toRejectedLeft(
         new RangeError('Expected a positive safe integer number of attempts'),
       )
+    const ms = attemptMs === undefined ? undefined : milliseconds(attemptMs)
+    if (ms !== undefined) {
+      const invalid = checkDelay(ms)
+      if (invalid) return invalid
+    }
     const backoffMs = delay === undefined ? 0 : milliseconds(delay)
     const invalid = checkDelay(backoffMs)
     if (invalid) return invalid
@@ -237,8 +260,10 @@ async function runRetry<Eff extends ScopedStep, Ret>(
     for (let n = 1; ; n++) {
       if (signal?.aborted) break
       const attempt = trace?.child('attempt', n, cause)
-      const scope = new Scope(signal, attempt)
-      const result = await runScoped(body, scope)
+      const result =
+        ms === 0
+          ? await expired(attempt)
+          : await runScoped(body, new Scope(signal, attempt), ms)
       cause = attempt?.ended
       if (result._tag === 'Right' || n === attempts) {
         trace?.end(result, cause)
@@ -297,8 +322,12 @@ export { deadlineWithObserver as deadline }
  * and the final attempt skip the handler. Invalid delays and handler defects
  * produce `Rejected`.
  *
+ * Each `attemptMs` budget starts with the body and excludes backoff.
+ * Include `Timeout` in `on` to retry an expired attempt. A parent deadline
+ * still covers the entire operation, including waits between attempts.
+ *
  * @param body - Return an Either, a promise of one, a fork handle or an async generator in each fresh scope.
- * @param options - Total `attempts`, optional parent `signal` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
+ * @param options - Total `attempts`, optional parent `signal`, optional per-attempt budget `attemptMs` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example
  * ```ts

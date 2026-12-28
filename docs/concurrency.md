@@ -104,6 +104,32 @@ A release that returns `left({ _tag: 'Busy' })` produces `CleanupFailed`.
 Only a bare `Busy` is retryable. Wrapping the error in a new `left` or
 [decoding it](serialization.md#scoped-results) preserves that decision.
 
+### How long does each attempt get?
+
+The kitchen gets 350 ms to answer each request. Hand the attempt signal to
+the HTTP client. If the first request times out, the courier waits 50 ms
+after cleanup, then tries once more with a fresh signal.
+
+```ts
+import { attempt, retry } from '@big-time/yeet'
+
+function checkMenu(url: URL, parent: AbortSignal) {
+  return retry(
+    async function* (signal) {
+      const response = yield* attempt(() => fetch(url, { signal }))
+      return response.status
+    },
+    { signal: parent, attempts: 2, attemptMs: 350, on: { Timeout: () => 50 } },
+  )
+}
+// checkMenu(…) → DelegablePromise<Exit<Timeout, number>>
+```
+
+`attemptMs` adds `Timeout` to the possible failures. Include it in `on` to
+retry it. The budget resets on each attempt and excludes backoff.
+For both limits, pass the signal from an outer `deadline` as the parent.
+That clock keeps ticking while the courier waits.
+
 The deadline timer starts before the body. Expiry aborts the scope with
 `{ _tag: 'Timeout', ms: 1000 }`. A parent that cancels first produces
 `Aborted` with its original reason. Zero milliseconds skips the body.
@@ -117,7 +143,7 @@ cooperates. Delays must be integer milliseconds from 0 to 2,147,483,647.
 The attempt count must be a positive safe integer. Invalid budgets return
 `Left<Rejected>` with a `RangeError` cause before the body starts.
 
-`ms`, `backoffMs` and the scheduler’s `sleep` also accept a native or
+`ms`, `attemptMs`, `backoffMs` and the scheduler’s `sleep` also accept a native or
 polyfilled `Temporal.Duration`. For example, replace `ms: 1000` above with
 `ms: Temporal.Duration.from({ seconds: 1 })`. Yeet calls
 `.total('millisecond')` once per input. A day counts as 24 hours.
