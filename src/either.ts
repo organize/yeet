@@ -301,6 +301,16 @@ export function left<const E>(e: E): Left<E> {
   return new Left(e)
 }
 
+// Constrain literal inference without making objects and arrays readonly.
+export type Primitive =
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | null
+  | undefined
+
 /**
  * Preserve the literal type of a primitive success, including in task groups.
  *
@@ -312,9 +322,7 @@ export function left<const E>(e: E): Left<E> {
  * result.value satisfies "east"
  * ```
  */
-export function right<A extends string | number | boolean | bigint | symbol>(
-  a: A,
-): Right<A>
+export function right<A extends Primitive>(a: A): Right<A>
 /**
  * Wrap a success without awaiting promises or flattening nested outcomes.
  * Objects and arrays keep their existing mutability.

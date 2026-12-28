@@ -8,7 +8,7 @@ import {
   type Rejected,
 } from './async.ts'
 import { pendingValue } from './delegable-promise.ts'
-import { isEither, type Left } from './either.ts'
+import { isEither, type Left, type Primitive } from './either.ts'
 
 type Work = (() => unknown) | PromiseLike<unknown>
 type Step = IteratorResult<Left<unknown>, unknown>
@@ -90,33 +90,31 @@ class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
 }
 
 /**
- * Delegate a fallible operation. A returned Left propagates. A Right delivers
- * its awaited payload. A throw or rejection becomes `Rejected`. Wrap an
- * outcome in `right` to deliver it as data.
+ * Preserve the literal value returned by a synchronous thunk.
  *
- * @param work - Thunk run once per delegation or a promise observed immediately and shared.
+ * @param work - Operation to run each time the step is delegated.
+ * @param onReject - Optional mapper for a thrown value.
  *
  * @example
  * ```ts
- * const result = await either(async function* () {
- *   const url = yield* attempt(() => new URL("invalid"))
- *   return url.host
+ * const result = await scoped(async function* () {
+ *   return yield* attempt(() => "ready")
  * })
+ * // result: Exit<never, "ready">
  * ```
  */
-export function attempt<T>(
-  work: (() => T) | PromiseLike<T>,
-): Delegation &
-  AsyncIterable<
-    Left<Rejected | DirectError<Awaited<T>>>,
-    DelegatedValue<Awaited<T>>
-  >
+export function attempt<T extends Primitive, const E = never>(
+  work: () => T,
+  onReject?: (cause: unknown) => E,
+): Delegation & AsyncIterable<Left<NoInfer<E> | Rejected>, NoInfer<T>>
 /**
- * Map throws and rejections, including rejected Right payloads. An existing
- * Left bypasses the mapper. A mapper that throws produces `Rejected`.
+ * Delegate a fallible operation. A returned Left propagates. A Right delivers
+ * its awaited payload. Wrap an outcome in `right` to deliver it as data.
+ * A throw or rejection becomes `Rejected` unless mapped. If the mapper
+ * itself throws, its cause is kept in `Rejected`.
  *
  * @param work - Thunk run per delegation or an existing promise observed once.
- * @param onReject - Converts an unexpected cause into a domain failure.
+ * @param onReject - Optional mapper for throws and rejections, including rejected Right payloads.
  *
  * @example
  * ```ts
@@ -125,12 +123,12 @@ export function attempt<T>(
  * })
  * ```
  */
-export function attempt<T, const E>(
+export function attempt<T, const E = never>(
   work: (() => T) | PromiseLike<T>,
-  onReject: (cause: unknown) => E,
+  onReject?: (cause: unknown) => E,
 ): Delegation &
   AsyncIterable<
-    Left<E | Rejected | DirectError<Awaited<T>>>,
+    Left<NoInfer<E> | Rejected | DirectError<Awaited<T>>>,
     DelegatedValue<Awaited<T>>
   >
 export function attempt(

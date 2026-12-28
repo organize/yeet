@@ -281,3 +281,14 @@ it('isolates overlapping cursors while sharing an eager operation', async () => 
     expect(result).toEqual({ done: true, value: 42 })
   expect(starts).toBe(2)
 })
+
+it('keeps literal thunk results without freezing mutable payloads', async () => {
+  const result = await scoped(async function* () {
+    const box = yield* attempt(() => ({ items: [1] }))
+    box.items.push(2)
+    if (box.items.length !== 2) return 'empty'
+    return yield* attempt(() => 'ready')
+  })
+  expectTypeOf(result).toEqualTypeOf<Exit<never, 'ready' | 'empty'>>()
+  expect(result).toEqual(right('ready'))
+})

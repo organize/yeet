@@ -68,3 +68,20 @@ it('uses only the selected branch even with dynamic handlers', () => {
   }
   expect(typeChecks(right('ok'), right(1), right(1))).toBe(1)
 })
+
+it('preserves literal decisions through recovery and leaves mutable results alone', () => {
+  function decide(input: Either<Missing | Denied, number>) {
+    return match(recover(input, { Missing: () => right(0) }), {
+      Right: (n) => (n ? 'print' : 'skip'),
+      Denied: () => 'stop',
+      Rejected: () => 'inspect',
+    })
+  }
+  expectTypeOf(decide).returns.toEqualTypeOf<
+    'print' | 'skip' | 'stop' | 'inspect'
+  >()
+  expect(decide(left({ _tag: 'Missing', id: 1 }))).toBe('skip')
+  const box = match(right(1), { Right: (value) => ({ items: [value] }) })
+  box.items.push(1)
+  expect(box.items).toEqual([1, 1])
+})
