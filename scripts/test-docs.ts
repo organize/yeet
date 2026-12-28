@@ -45,7 +45,7 @@ function prose(markdown: string) {
 function checkNavigation() {
   const pages = [
     'README.md',
-    'docs/releases/v0.16.0.md',
+    'docs/releases/v0.17.0.md',
     ...readdirSync(join(root, 'docs'))
       .filter((file) => file.endsWith('.md'))
       .map((file) => `docs/${file}`),
@@ -137,6 +137,7 @@ const schemas = snippets('docs/serialization.md')
 const concurrency = snippets('docs/concurrency.md')
 const release = snippets('docs/releases/v0.10.0.md')
 const edition = snippets('docs/releases/v0.13.0.md')
+const ferry = snippets('docs/releases/v0.17.0.md')
 const hotel = snippets('docs/releases/v0.16.0.md')
 
 const prelude = `
@@ -169,6 +170,15 @@ const repairedFunction = repairedSales.slice(
 )
 
 const examples = {
+  ferryRetry: `
+${checked(ferry('function readFare('), 'Fare', 'typeof fare')}
+assert.deepEqual(fare, y.right(700))
+assert.equal(calls, 2)
+`,
+  ferryManifest: `
+${checked(ferry('const manifest ='), 'Manifest', 'typeof manifest')}
+assert.deepEqual(manifest, y.right('closed'))
+`,
   hotelRelease: `
 ${hotel('function desk(')}
 assert.ok(report._tag === 'Left')

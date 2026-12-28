@@ -1,6 +1,6 @@
 {
   "name": "@big-time/yeet",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Structured control flow for TypeScript with generators, typed failures and scoped concurrency.",
   "keywords": [
     "do-notation",

@@ -6,50 +6,7 @@ Keep the runtime dependency-free and the optimizer optional. A change to a
 public contract should come with an example, an inference check and a test
 of the failure path. For shipped changes see the [release notes](https://github.com/organize/yeet/releases).
 
-## 0.17 — No Refunds After Midnight
-
-The ferry sold its last cabin. The passenger saw a timeout. Did the bank
-take payment? A scope can wait for the purser to close the books, but
-someone still has to decide which entries to keep.
-
-### P0 — What does a resource know when it closes?
-
-- [x] [Keep commit in the body](architecture.md#why-does-the-purser-commit-in-the-body).
-      A release cannot see the final exit it helps determine. Use a
-      [nested scope](recipes.md#commit-after-the-ticket-prints) for work that
-      must close successfully before commit. Test failed flushes and rollback
-      against the public API.
-
-### P1 — Let the caller use what the failure says
-
-- [x] [Prototype typed retry delays](concurrency.md#when-the-bank-tells-you-how-long-to-wait) for `Busy.retryAfter` and
-      `RateLimited.resetAt`. Preserve the constant-delay path, cancellation
-      during backoff, deterministic time and the veto on failed cleanup.
-- [x] [Return an outcome directly](concurrency.md#start-a-scope) from
-      `scoped`, `deadline` or `retry`. Check extraction through ordinary
-      async helpers and `recover`. Keep primitive decisions narrow through
-      `attempt` and `match` while leaving containers mutable.
-
-### P2 — Can the rewrite keep its promises?
-
-- [x] [Inline guarded recovery](optimizer.md#recovering-a-payment) and
-      joins of fresh successes. [Measure](benchmarks.md#which-calls-are-worth-rewriting)
-      immediate `match`, synchronous `all` and direct scope callbacks.
-      Compare writes, decisions and teardown alongside return values.
-- [x] [The Last Ferry Takes No Refunds](nightmare-manifest.md). Find a
-      missing refund behind identical boarding failures. Check the repair
-      across 96 sailings, including a printer jam during compensation.
-
-### P3 — Release confidence
-
-- [x] [Compare scope timings and allocations](benchmarks.md#scope-bodies-and-retry-policies)
-      with 0.16 and measure constant and per-tag retry delays.
-- [x] [Check the inferred types](benchmarks.md#recovering-a-batch-with-a-retry-policy)
-      across mixed cache hits, pending misses, recovery and heterogeneous forks.
-- [x] Fuzz recovery boundaries and compare the interpreted and optimized
-      [last ferry](nightmare-manifest.md) across all 96 schedules in CI.
-- [x] Share optimizer checks and emit each nested recovery handler once
-      across immediate and pending dispatch.
+## Looking ahead
 
 Keep durable workflows and distributed transactions in the application.
 Beyond 0.17, revisit optimizer costs, simplify the public vocabulary and
@@ -257,3 +214,48 @@ terminal. Only the test controls the clocks and the bank.
 - [x] [The Hotel That Checked Out Tomorrow](nightmare-hotel.md). Reproduce
       a double booking and a double debit. Check the repaired midnight
       cutover against the paper ledger across 560 nights.
+
+## [0.17 — No Refunds After Midnight](releases/v0.17.0.md)
+
+The ferry sold its last cabin. The passenger never got a receipt. Did the bank
+take payment? A scope can wait for the purser to close the books, but
+someone still has to decide which entries to keep.
+
+### P0 — What does a resource know when it closes?
+
+- [x] [Keep commit in the body](architecture.md#why-does-the-purser-commit-in-the-body).
+      A release cannot see the final exit it helps determine. Use a
+      [nested scope](recipes.md#commit-after-the-ticket-prints) for work that
+      must close successfully before commit. Test failed flushes and rollback
+      against the public API.
+
+### P1 — Let the caller use what the failure says
+
+- [x] [Infer per-tag retry delays](concurrency.md#when-the-bank-tells-you-how-long-to-wait) for `Busy.retryAfter` and
+      `RateLimited.resetAt`. Preserve the constant-delay path, cancellation
+      during backoff, deterministic time and the veto on failed cleanup.
+- [x] [Return an outcome directly](concurrency.md#start-a-scope) from
+      `scoped`, `deadline` or `retry`. Check extraction through ordinary
+      async helpers and `recover`. Keep primitive decisions narrow through
+      `attempt` and `match` while leaving containers mutable.
+
+### P2 — Can the rewrite keep its promises?
+
+- [x] [Inline guarded recovery](optimizer.md#recovering-a-payment) and
+      joins of fresh successes. [Measure](benchmarks.md#which-calls-are-worth-rewriting)
+      immediate `match`, synchronous `all` and direct scope callbacks.
+      Compare writes, decisions and teardown alongside return values.
+- [x] [The Last Ferry Takes No Refunds](nightmare-manifest.md). Find a
+      missing refund behind identical boarding failures. Check the repair
+      across 96 sailings, including a printer jam during compensation.
+
+### P3 — Release confidence
+
+- [x] [Compare scope timings and allocations](benchmarks.md#scope-bodies-and-retry-policies)
+      with 0.16 and measure constant and per-tag retry delays.
+- [x] [Check the inferred types](benchmarks.md#recovering-a-batch-with-a-retry-policy)
+      across mixed cache hits, pending misses, recovery and heterogeneous forks.
+- [x] Fuzz recovery boundaries and compare the interpreted and optimized
+      [last ferry](nightmare-manifest.md) across all 96 schedules in CI.
+- [x] Share optimizer checks and emit each nested recovery handler once
+      across immediate and pending dispatch.

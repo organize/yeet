@@ -627,6 +627,15 @@ export type Choice = Check<
 >
 assert(isRight(chosen) && chosen.value === 42)
 
+let fareReads = 0
+const busyDesk = left({ _tag: 'Busy', retryAfter: 0 })
+const fare = await retry(
+  () => (++fareReads === 1 ? busyDesk : Promise.resolve(right(700))),
+  { attempts: 3, on: { Busy: (refusal) => refusal.retryAfter } },
+)
+export type Fare = Check<Same<typeof fare, Exit<typeof busyDesk.error, 700>>>
+assert(fareReads === 2 && isRight(fare) && Object.is(fare.value, 700))
+
 async function reserve({ signal, sleep, choose }: Controls, size: number) {
   const tick = Temporal.Duration.from({ milliseconds: 1 })
   return deadline(
@@ -956,6 +965,10 @@ export function generatorReturns(s: import('@big-time/yeet').ScopeSignal) {
     yield* right(0)
     return left('missing')
   }
+  // @ts-expect-error retry takes the body before its options
+  void retry({ attempts: 2, on: [] }, async function* () {
+    return yield* right(1)
+  })
   // @ts-expect-error a generator must delegate a refusal
   void either(sync)
   // @ts-expect-error no implicit success wrapper either

@@ -332,6 +332,10 @@ A lost receipt is a different problem. The wire may have published the
 paper even when the press closed cleanly. [Run the full story](docs/nightmare-press.md)
 to see why the edition needs its own idempotency key.
 
+If the bank tells you when to try again, [let each refusal supply its delay](docs/concurrency.md#when-the-bank-tells-you-how-long-to-wait).
+A single lookup can return its outcome directly. The [last ferry](docs/nightmare-manifest.md)
+shows what happens when the bank accepts a payment and loses the reply.
+
 ## Two desks sold ticket number one
 
 One visitor wants her umbrella back. The other insists he checked a grand
