@@ -384,6 +384,19 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  transaction: `
+const tickets = new Set<number>()
+function printTicket(id: number) { tickets.add(id); return {flush: () => y.right(undefined)} }
+${checked(snippets('docs/recipes.md')('function bookCabin('), 'Booking', 'ReturnType<typeof bookCabin>')}
+let attempts = 0
+const result = await bookCabin(() => ({
+  commit: () => ++attempts === 1 ? y.left({_tag:'Busy'}) : y.right(17),
+  rollbackUnlessCommitted: () => y.right(undefined),
+}), printTicket)
+assert.deepEqual(result, y.right(17))
+assert.equal(attempts, 2)
+assert.equal(tickets.size, 1)
+`,
   failedFlush: `
 ${checked(concurrency('const receipt = await retry('), 'RetryResult', 'typeof receipt')}
 assert.equal(writes, 1)

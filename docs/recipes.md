@@ -16,6 +16,7 @@ from the feed to the ledger. If you have a failure in front of you,
 | Get a child’s answer from a fork handle                      | [Inspect or propagate](#why-did-await-give-me-a-handle)             |
 | Write a helper that stops on failure                         | [Choose between `yield` and `yield*`](#which-yield-goes-here)       |
 | Choose between sequential and concurrent work                | [Choose a lifetime](#choose-a-lifetime)                             |
+| Commit only after a ticket prints                            | [Commit and rollback](#commit-after-the-ticket-prints)              |
 | Retry a busy service within one time budget                  | [Deadlines and retries](concurrency.md#deadlines-and-retries)       |
 | Keep a shared connection open until the last worker finishes | [Resource ownership](concurrency.md#scoped-resources)               |
 | Process a large feed without starting every job at once      | [Bounded workers](concurrency.md#bounded-workers)                   |
@@ -93,6 +94,49 @@ If you write `return left(error)` in a raw generator helper, the caller
 can receive the failure as a successful return value. [Follow the two
 paths](architecture.md#the-extraction-test) if a refactor changed what
 your caller sees.
+
+## Commit after the ticket prints
+
+The purser can try again if the ledger is busy. The printer must finish
+flushing before the ledger commits. Give the printer its own scope and
+delegate the result. A jam skips the commit and the outer scope rolls back.
+
+```ts
+import { acquire, retry, scoped, type Either } from '@big-time/yeet'
+
+type Busy = { _tag: 'Busy' }
+type Jam = { _tag: 'Jam' }
+type Stuck = { _tag: 'Stuck' }
+
+type Ledger = {
+  commit(): Either<Busy, number>
+  rollbackUnlessCommitted(): Either<Stuck, void>
+}
+
+function bookCabin(
+  open: () => Ledger,
+  printTicket: (id: number) => { flush(): Either<Jam, void> },
+) {
+  return retry({ attempts: 2, on: ['Busy'] }, async function* (owner) {
+    const ledger = yield* acquire(open, {
+      release: (tx) => tx.rollbackUnlessCommitted(),
+    })
+
+    yield* scoped(owner, async function* () {
+      yield* acquire(() => printTicket(17), { release: (job) => job.flush() })
+    })
+
+    return yield* ledger.commit()
+  })
+}
+// bookCabin(…) → DelegablePromise<Exit<Busy, number, Jam | Stuck>>
+```
+
+Here `printTicket` starts a print job. The printer deduplicates tickets
+by booking number. `Busy` guarantees that no payment moved. Only a clean
+rollback permits a second attempt. A failed rollback keeps `Busy` and
+`Stuck` together in `Suppressed`. If a reply can go missing after payment,
+[keep the same payment key](nightmare-hotel.md) across attempts.
 
 ## Follow one failure through an import
 

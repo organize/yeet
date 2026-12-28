@@ -326,6 +326,23 @@ exposes the return value. The throw replaces it. No runner can recover
 `offline` in this case. This is why the typed generator boundary rejects
 returned outcomes even when there is no visible cleanup in the body.
 
+### Why does the purser commit in the body?
+
+A booking requires a printed ticket. The body returns, the printer jams
+during its last flush and the ledger closes next. A finalizer that commits
+on body success takes the passenger's money. A finalizer that checks
+earlier releases rolls back. Both return `CleanupFailed`. Reverse the
+release order and even the second policy takes the money.
+
+The final `Exit` depends on every release. No individual release can read
+it in advance. A commit inside cleanup also turns a definite refusal
+like `Busy` into a cleanup failure, which stops retry.
+
+[Make the prerequisite explicit](recipes.md#commit-after-the-ticket-prints).
+An inner scope finishes printing before the outer body commits. The
+[transaction tests](../src/transaction.test.ts) check the ledger writes
+as well as the result, including a rollback that itself fails.
+
 ## Choosing a runner
 
 Use [`either`](composition.md) for a sequence of fallible steps and

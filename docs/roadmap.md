@@ -6,6 +6,44 @@ Keep the runtime dependency-free and the optimizer optional. A change to a
 public contract should come with an example, an inference check and a test
 of the failure path. For shipped changes see the [release notes](https://github.com/organize/yeet/releases).
 
+## 0.17 — No Refunds After Midnight
+
+The ferry sold its last cabin. The passenger saw a timeout. Did the bank
+take payment? A scope can wait for the purser to close the books, but
+someone still has to decide which entries to keep.
+
+### P0 — What does a resource know when it closes?
+
+- [x] [Keep commit in the body](architecture.md#why-does-the-purser-commit-in-the-body).
+      A release cannot see the final exit it helps determine. Use a
+      [nested scope](recipes.md#commit-after-the-ticket-prints) for work that
+      must close successfully before commit. Test failed flushes and rollback
+      against the public API.
+
+### P1 — Let the caller use what the failure says
+
+- [ ] Explore typed per-tag retry decisions for `Busy.retryAfter` and
+      `RateLimited.resetAt`. Preserve the constant-delay path, cancellation
+      during backoff, deterministic time and the veto on failed cleanup.
+- [ ] Audit delegation through plain async helpers, `attempt`, scope bodies,
+      `recover` and `match`. Use the Nightmares to find avoidable
+      `yield* await`, lost literals and redundant overloads.
+
+### P2 — Can the rewrite keep its promises?
+
+- [ ] Try inlining `recover` with nested `either` and `ensure` first.
+      Measure immediate `match`, known synchronous `all` inputs and direct
+      scope callbacks before expanding the optimizer. Compare writes,
+      decisions and teardown as well as return values.
+- [ ] **The Last Ferry Takes No Refunds.** Race a waiting passenger against
+      cancellation, a lost bank reply and the captain closing the manifest.
+      Break the printer during compensation. Find the first schedule on
+      which two seemingly equivalent implementations disagree.
+
+Keep durable workflows and distributed transactions in the application.
+Beyond 0.17, revisit optimizer costs, simplify the public vocabulary and
+decide which contracts are ready to keep through 1.0.
+
 ## [0.11 — See what happened and reproduce it](releases/v0.11.0.md)
 
 ### Diagnostics
