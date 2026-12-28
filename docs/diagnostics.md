@@ -4,10 +4,57 @@
 
 | Question                                   | Tool                                                                        |
 | ------------------------------------------ | --------------------------------------------------------------------------- |
+| What can I keep from a failed job?         | [Inspect a failure](#inspect-a-failure) with `inspectFailure`               |
 | Why is the ledger still open?              | [Read a timeline](#read-a-timeline) with `formatTrace`                      |
 | Which operation failed first in the chain? | [Follow the cause](#which-failure-escaped) with `explain`                   |
 | Who is holding up the stream?              | [Inspect live queues](#watching-a-slow-consumer) with `pending()`           |
 | Can I leave this running?                  | [Bound history](#controlling-history) or [export events](#exporting-traces) |
+
+## Inspect a failure
+
+The kitchen took too long to answer. Then the courier's ledger refused to
+close. Logging just `Suppressed` leaves the next shift with a small mystery.
+Give `inspectFailure` the error inside the `Left`. It works without a trace.
+
+```ts
+import { suppressed } from '@big-time/yeet'
+import { inspectFailure } from '@big-time/yeet/diagnostics'
+
+const failure = suppressed({ _tag: 'Timeout', ms: 350 }, [
+  { _tag: 'LedgerStuck', ticket: 42 },
+])
+const report = inspectFailure(failure)
+// report: FailureReport
+const record = JSON.stringify(report)
+```
+
+```json
+{
+  "primary": { "kind": "domain", "tag": "Timeout" },
+  "cleanup": [{ "kind": "domain", "tag": "LedgerStuck" }],
+  "truncated": false
+}
+```
+
+Make retry decisions on the original failure. A bare timeout may be
+retryable, while this one carries a failed release. Store the report beside
+the decision. Add any approved details, such as a timeout in milliseconds,
+explicitly. For a round trip through a trusted schema, see
+[serializing an exit](serialization.md#scoped-results).
+
+- `primary` is null after a successful operation with failed cleanup.
+  Otherwise its kind is `domain`, `aborted`, `rejected`, `aggregate` or
+  `unknown`. Untagged values get a null tag.
+- `AllFailed` and `ChecksFailed` keep their inputs in `errors`. A null
+  slot marks a cleanup-only input. The report gathers cleanup in one
+  list, counting a shared incident once and independent releases separately.
+- Only own string tags are copied. Keep tags free of secrets. Messages,
+  stacks, rejection causes, cancellation reasons and application fields stay
+  out of the report. An unreadable tag becomes unknown.
+- The primary and cleanup each get a budget of 64 nodes. Inspection reads
+  at most 64 incident slots and eight levels of nesting. It omits tags
+  longer than 128 UTF-16 code units. Check `truncated` for exceeded limits
+  or malformed collections.
 
 ## Read a timeline
 

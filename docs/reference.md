@@ -284,14 +284,15 @@ Import these from `@big-time/yeet/stream`.
 Import these helpers from `@big-time/yeet/diagnostics`.
 [Read a trace](diagnostics.md) for a complete example.
 
-| API                                           | Use                                                               |
-| --------------------------------------------- | ----------------------------------------------------------------- |
-| `createTrace({ signal, capacity, onEvent }?)` | Create a recorder. Pass `trace.signal` as the parent of the work. |
-| `named(label, callback)`                      | Label a callback without changing its call signature.             |
-| `trace.pending()`                             | Inspect open operations, elapsed time and stream state.           |
-| `trace.snapshot()`                            | Copy retained events, pending work and the dropped event count.   |
-| `formatTrace(snapshot)`                       | Render a chronological timeline.                                  |
-| `explain(snapshot)`                           | Get a summary and per-root causes, cancellations and releases.    |
+| API                                                         | Use                                                               |
+| ----------------------------------------------------------- | ----------------------------------------------------------------- |
+| [`inspectFailure(error)`](diagnostics.md#inspect-a-failure) | Summarize primary and cleanup tags for storage.                   |
+| `createTrace({ signal, capacity, onEvent }?)`               | Create a recorder. Pass `trace.signal` as the parent of the work. |
+| `named(label, callback)`                                    | Label a callback without changing its call signature.             |
+| `trace.pending()`                                           | Inspect open operations, elapsed time and stream state.           |
+| `trace.snapshot()`                                          | Copy retained events, pending work and the dropped event count.   |
+| `formatTrace(snapshot)`                                     | Render a chronological timeline.                                  |
+| `explain(snapshot)`                                         | Get a summary and per-root causes, cancellations and releases.    |
 
 ## Testing
 

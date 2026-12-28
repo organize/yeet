@@ -100,9 +100,14 @@ checkNavigation()
 
 // Compile inside the package so self-references resolve through the same
 // export map as an installed consumer. Never load src/ through a path alias.
-function snippets(file: string, language: 'ts' | 'diff' | 'text' = 'ts') {
+function snippets(
+  file: string,
+  language: 'ts' | 'diff' | 'text' | 'json' = 'ts',
+) {
   const markdown = readFileSync(join(root, file), 'utf8')
-  const blocks = [...markdown.matchAll(/^```(ts|diff|text)\n([\s\S]*?)^```/gm)]
+  const blocks = [
+    ...markdown.matchAll(/^```(ts|diff|text|json)\n([\s\S]*?)^```/gm),
+  ]
     .filter((match) => match[1] === language)
     .map((match) => match[2]!)
   return (marker: string) => {
@@ -635,6 +640,11 @@ assert.ok(comparison.error.contrast?.passing)
 const summary = formatFailure(comparison.error)
 type Summary = Check<Same<typeof summary,string>>
 assert.equal(summary, ${JSON.stringify(snippets('docs/testing.md', 'text')('Changed:total').trimEnd())})
+`,
+  failureReport: `
+${snippets('docs/diagnostics.md')('const report = inspectFailure(')}
+type Summary = Check<Same<typeof report, import('@big-time/yeet/diagnostics').FailureReport>>
+assert.deepEqual(JSON.parse(record), ${snippets('docs/diagnostics.md', 'json')('LedgerStuck')})
 `,
   diagnostics: `
 ${checked(snippets('docs/diagnostics.md')('const trace = createTrace()'), 'Traced', 'typeof outcome')}

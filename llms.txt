@@ -334,6 +334,9 @@ omitted payloads and can still require a value.
 
 ## Diagnostics
 
+Use `inspectFailure(result.error)` from `@big-time/yeet/diagnostics` to
+record a bounded JSON summary of primary and cleanup tags. It omits raw
+payloads. Use the original failure to decide whether to retry.
 Import createTrace, named, explain and formatTrace from `@big-time/yeet/diagnostics`.
 Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
 live operations including named broadcast queues and select inputs.

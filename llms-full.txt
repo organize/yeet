@@ -580,6 +580,9 @@ omitted payloads and can still require a value.
 
 ## Diagnostics
 
+Use `inspectFailure(result.error)` from `@big-time/yeet/diagnostics` to
+record a bounded JSON summary of primary and cleanup tags. It omits raw
+payloads. Use the original failure to decide whether to retry.
 Import createTrace, named, explain and formatTrace from `@big-time/yeet/diagnostics`.
 Pass trace.signal to scoped, deadline or retry. Use trace.pending() for
 live operations including named broadcast queues and select inputs.
@@ -674,6 +677,6 @@ root types: Either CleanupFailed Suppressed Incident Incidents DelegablePromise 
 /schema: parse serializedEitherSchema eitherSchema exitErrorSchema serializedExitSchema exitSchema
 /schema types: InvalidInput StandardSchemaV1 EitherSchema ExitErrorSchema SerializedExitSchema ExitSchema
 /testing: schedule checkSchedules compareSchedules formatFailure Difference Controls Gate Decision Schedule Scenario ScheduleOptions ScheduleError Run CheckOptions GeneratedOptions CheckError Counterexample Violation
-/diagnostics: createTrace formatTrace named explain RootExplanation TraceExplanation Trace TraceSnapshot TraceEvent TraceKind PendingOperation
+/diagnostics: inspectFailure FailureReport FailureSummary createTrace formatTrace named explain RootExplanation TraceExplanation Trace TraceSnapshot TraceEvent TraceKind PendingOperation
 /stream: bytes text json chunks consume collectText lines ndjson sse
 ```
