@@ -64,7 +64,7 @@ it('delegates scoped groups, child handles and bounded retries with one join', a
   const outcome = await either(async function* () {
     const a = yield* scoped(task)
     const b = yield* deadline({ ms: 5000 }, task)
-    const c = yield* retry({ attempts: 1, on: [] }, task)
+    const c = yield* retry(task, { attempts: 1, on: [] })
     return [a, b, c]
   })
   expect(outcome).toEqual(right([19, 19, 19]))

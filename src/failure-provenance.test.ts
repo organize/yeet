@@ -69,8 +69,6 @@ it('keeps release provenance through identity-preserving operations and local jo
   ]) {
     let calls = 0
     const result = await retry(
-      // @ts-expect-error A release-only tag is ineligible even if passed by untyped code.
-      { attempts: 2, on: ['Busy'] },
       async function* (s) {
         calls++
         switch (path) {
@@ -98,6 +96,8 @@ it('keeps release provenance through identity-preserving operations and local jo
             return yield* s.fork(sale)
         }
       },
+      // @ts-expect-error A release-only tag is ineligible even if passed by untyped code.
+      { attempts: 2, on: ['Busy'] },
     )
     expect(result, path).toEqual(left(cleanupFailed([busy])))
     expect(calls, path).toBe(1)
@@ -106,10 +106,13 @@ it('keeps release provenance through identity-preserving operations and local jo
   let attempts = 0
   const body = left(busy)
   expect(
-    await retry({ attempts: 2, on: ['Busy'] }, async function* () {
-      if (++attempts === 1) return yield* body
-      return 42
-    }),
+    await retry(
+      async function* () {
+        if (++attempts === 1) return yield* body
+        return 42
+      },
+      { attempts: 2, on: ['Busy'] },
+    ),
   ).toEqual(right(42))
 })
 
@@ -135,14 +138,14 @@ it('preserves aggregate order, permits explicit recovery and excludes infrastruc
   expect(recover(broken, {})).toBe(broken)
   let calls = 0
   const result = await retry(
+    async function* () {
+      calls++
+      return yield* checks
+    },
     {
       attempts: 2,
       // @ts-expect-error a check may contain a defect
       on: ['ChecksFailed'],
-    },
-    async function* () {
-      calls++
-      return yield* checks
     },
   )
   expect(result).toBe(checks)
@@ -247,7 +250,6 @@ it('keeps a failed flush when selecting Busy under retry', async () => {
   for (const join of ['native', 'all', 'forkAll'] as const) {
     let writes = 0
     const result = await retry(
-      { attempts: 2, on: ['Busy'] },
       async function* (s) {
         const written = Promise.withResolvers<void>()
         async function refuse() {
@@ -270,6 +272,7 @@ it('keeps a failed flush when selecting Busy under retry', async () => {
         if (join === 'all') return yield* all([refuse(), s.fork(write).join()])
         return yield* s.forkAll([refuse, write])
       },
+      { attempts: 2, on: ['Busy'] },
     )
     if (join === 'native') {
       expect(result).toEqual(left(busy))
@@ -441,7 +444,6 @@ it('keeps a failed release through aggregation under retry', async () => {
   ]) {
     let writes = 0
     const result = await retry(
-      { attempts: 2, on: ['Busy'] },
       async function* (s) {
         const exit = await s
           .fork(async function* () {
@@ -466,6 +468,7 @@ it('keeps a failed release through aggregation under retry', async () => {
         })
         return yield* all([left(busy), checks])
       },
+      { attempts: 2, on: ['Busy'] },
     )
     expect(writes, path).toBe(path === 'ordinary' ? 2 : 1)
     expect(result, path).toEqual(
@@ -681,7 +684,6 @@ it('leaves the choice to report, propagate or rebuild a joined failure with the 
   for (const action of ['report', 'forward', 'rebuild']) {
     let calls = 0
     const result = await retry(
-      { attempts: 2, on: ['Busy'] },
       async function* (s) {
         if (++calls > 1) return yield* left(busy)
         const { failures } = await collect([s.fork(sale).join()])
@@ -692,6 +694,7 @@ it('leaves the choice to report, propagate or rebuild a joined failure with the 
         }
         return 42
       },
+      { attempts: 2, on: ['Busy'] },
     )
     expect(calls, action).toBe(1)
     expect(result, action).toEqual(
@@ -730,7 +733,6 @@ it('distinguishes a forced close from an identical pull defect under retry', asy
     let writes = 0
     const events: string[] = []
     const result = await retry(
-      { attempts: 2, on: ['Busy'] },
       async function* () {
         const receipt = firstOf(function* () {
           writes++
@@ -761,6 +763,7 @@ it('distinguishes a forced close from an identical pull defect under retry', asy
         )
         return yield* all([left(busy), receipt])
       },
+      { attempts: 2, on: ['Busy'] },
     )
     expect(writes, phase).toBe(phase === 'close' ? 1 : 2)
     expect(events, phase).toEqual(

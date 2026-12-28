@@ -116,7 +116,6 @@ function hotel(policy: Policy) {
 
           let attempt = 0
           return retry(
-            { signal: child, attempts: 2, on: ['LostReply'] },
             async function* () {
               const key = yield* acquire(
                 () => desk.paymentKey(guest),
@@ -136,6 +135,7 @@ function hotel(policy: Policy) {
               print(guest)
               return 'Booked'
             },
+            { signal: child, attempts: 2, on: ['LostReply'] },
           )
         }
       }

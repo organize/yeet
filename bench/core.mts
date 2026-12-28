@@ -196,14 +196,17 @@ if (process.argv.includes('--all')) {
   }
   async function* lookup(signal: ScopeSignal) {
     let calls = 0
-    return yield* await retry({ ...policy, signal }, async function* () {
-      const id = yield* acquire(
-        () => ++calls,
-        () => {},
-      )
-      if (id < 3) return yield* busy
-      return id
-    })
+    return yield* await retry(
+      async function* () {
+        const id = yield* acquire(
+          () => ++calls,
+          () => {},
+        )
+        if (id < 3) return yield* busy
+        return id
+      },
+      { ...policy, signal },
+    )
   }
   // Keep the measured promise count free of harness wrappers.
   for (const [name, run, expected] of [
@@ -211,8 +214,8 @@ if (process.argv.includes('--all')) {
     ['deadline', () => deadline({ ms: 60000 }, read), 1],
     ['deadline-resource', () => deadline({ ms: 60000 }, leased), 1],
     ['expired', () => deadline({ ms: 0 }, read), -1],
-    ['retry-success', () => retry(policy, read), 1],
-    ['retry-exhausted', () => retry(policy, blocked), -1],
+    ['retry-success', () => retry(read, policy), 1],
+    ['retry-exhausted', () => retry(blocked, policy), -1],
     ['deadline-retry-resource', () => deadline({ ms: 60000 }, lookup), 3],
   ] as const) {
     await measure(

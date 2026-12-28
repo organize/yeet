@@ -256,11 +256,14 @@ it('preserves release provenance and never retries a failed loser cleanup', asyn
     () => {},
   )
   const west = resource(() => 2, { release: () => left(busy) })
-  // @ts-expect-error Only the release can fail with Busy.
-  const result = await retry({ attempts: 2, on: ['Busy'] }, async function* () {
-    calls++
-    return yield* resource.first([east, west])
-  })
+  const result = await retry(
+    async function* () {
+      calls++
+      return yield* resource.first([east, west])
+    },
+    // @ts-expect-error Only the release can fail with Busy.
+    { attempts: 2, on: ['Busy'] },
+  )
   expect(calls).toBe(1)
   expect(result).toEqual(left(cleanupFailed([busy])))
 })

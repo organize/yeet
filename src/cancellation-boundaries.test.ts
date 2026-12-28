@@ -164,10 +164,10 @@ it('skips a retry timer if cancellation arrives while announcing the backoff', a
       },
     })
     const exit = await retry(
-      { signal: trace.signal, attempts: 2, on: ['Busy'], backoffMs: 80 },
       async function* () {
         return yield* left({ _tag: 'Busy' })
       },
+      { signal: trace.signal, attempts: 2, on: ['Busy'], backoffMs: 80 },
     )
     return { exit, time: now(), pending: trace.pending() }
   })

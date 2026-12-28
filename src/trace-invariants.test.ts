@@ -44,23 +44,26 @@ async function run(mode: Mode, plans: Job[], trace?: Trace) {
   const tasks = plans.map(({ busy, fail, broken, delay }, id) =>
     named(`task ${id}`, async (signal: ScopeSignal) => {
       let n = 0
-      return retry({ signal, attempts: 2, on: ['Busy'] }, async function* () {
-        const token = `${id}.${++n}`
-        yield* acquire(
-          () => {
-            effects.push(`open ${token}`)
-            return right(token)
-          },
-          async (resource) => {
-            effects.push(`close ${resource}`)
-            if (broken) return Promise.reject(resource)
-          },
-        )
-        for (let i = 0; i < delay; i++) await Promise.resolve()
-        if (busy && n === 1) return yield* left({ _tag: 'Busy', id })
-        if (fail) return yield* left({ _tag: 'Denied', id })
-        return id
-      })
+      return retry(
+        async function* () {
+          const token = `${id}.${++n}`
+          yield* acquire(
+            () => {
+              effects.push(`open ${token}`)
+              return right(token)
+            },
+            async (resource) => {
+              effects.push(`close ${resource}`)
+              if (broken) return Promise.reject(resource)
+            },
+          )
+          for (let i = 0; i < delay; i++) await Promise.resolve()
+          if (busy && n === 1) return yield* left({ _tag: 'Busy', id })
+          if (fail) return yield* left({ _tag: 'Denied', id })
+          return id
+        },
+        { signal, attempts: 2, on: ['Busy'] },
+      )
     }),
   )
   async function* body(owner: ScopeSignal) {

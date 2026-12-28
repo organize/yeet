@@ -633,11 +633,11 @@ async function reserve({ signal, sleep, choose }: Controls, size: number) {
     { signal, ms: Temporal.Duration.from({ milliseconds: 4 }) },
     async function* (owner) {
       return yield* retry(
-        { signal: owner, attempts: 2, on: ['Busy'], backoffMs: tick },
         async function* (attempt) {
           await sleep(tick, attempt)
-          return yield* choose(left({ _tag: 'Busy' }), right(size))
+          return yield* choose(left({ _tag: 'Busy', delay: 1 }), right(size))
         },
+        { signal: owner, attempts: 2, on: { Busy: ({ delay }) => delay } },
       )
     },
   )
@@ -974,7 +974,7 @@ export function generatorReturns(s: import('@big-time/yeet').ScopeSignal) {
   // @ts-expect-error a time budget does not change generator semantics
   void deadline({ ms: 1 }, task)
   // @ts-expect-error retries run the same generator
-  void retry({ attempts: 1, on: [] }, task)
+  void retry(task, { attempts: 1, on: [] })
   // @ts-expect-error a builder returns only a successful value
   void resource(sync)
   // @ts-expect-error an async builder must delegate its failures

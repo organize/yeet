@@ -453,10 +453,10 @@ describe('yeet unplugin transform', () => {
             Missing:()=>{trace.push('recover');return right(Promise.resolve(2))}
           })
           const x=yield* await scoped(async function*(){return n+1})
-          const y=yield* await retry({attempts:2,on:['Busy']},async function*(){
+          const y=yield* await retry(async function*(){
             trace.push('try')
             return trace.length===2?left({_tag:'Busy'}):x+1
-          })
+          },{attempts:2,on:['Busy']})
           return yield* await deadline({ms:mode==='expired'?0:60000},async function*(){
             trace.push('deadline')
             return y+1
@@ -1499,7 +1499,7 @@ either(function* () { return 1 })`
           return id
         }
         const first = await scoped(body)
-        const next = await retry({attempts:2,on:['Busy']},body)
+        const next = await retry(body,{attempts:2,on:{Busy:()=>0}})
         const last = await deadline({ms:0},body)
         return [events,first,next,last]
       }

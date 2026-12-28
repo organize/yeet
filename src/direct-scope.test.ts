@@ -98,12 +98,14 @@ it('joins the cancelled child and reports its release once', async () => {
 it('keeps direct joins inside deadline and retry ownership', async () => {
   const busy = left({ _tag: 'Busy' })
   let calls = 0
-  const exit = await retry({ attempts: 3, on: ['Busy'] }, (s) =>
-    s.fork(async function* () {
-      if (++calls === 1) return yield* busy
-      yield* acquire(() => 1, { release: () => busy })
-      return 'done'
-    }),
+  const exit = await retry(
+    (s) =>
+      s.fork(async function* () {
+        if (++calls === 1) return yield* busy
+        yield* acquire(() => 1, { release: () => busy })
+        return 'done'
+      }),
+    { attempts: 3, on: ['Busy'] },
   )
   expect(calls).toBe(2)
   expect(exit).toEqual(left(cleanupFailed([busy.error])))

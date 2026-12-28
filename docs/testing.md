@@ -362,12 +362,12 @@ import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
 async function reserve({ signal, sleep, choose }: Controls) {
   return deadline({ signal, ms: 30 }, async function* (order) {
     return yield* retry(
-      { signal: order, attempts: 2, on: ['Busy'], backoffMs: 10 },
       async function* (attempt) {
         await sleep(10, attempt)
         attempt.throwIfAborted()
         return yield* choose(right('reserved'), left({ _tag: 'Busy' }))
       },
+      { signal: order, attempts: 2, on: ['Busy'], backoffMs: 10 },
     )
   })
 }

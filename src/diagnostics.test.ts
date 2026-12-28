@@ -77,11 +77,11 @@ it('links retries, backoff and nested deadlines without crossing recordings', as
     { signal: trace.signal, ms: 5000 },
     async function* (owner) {
       return yield* await retry(
-        { signal: owner, attempts: 2, on: ['Busy'], backoffMs: 1 },
         async function* () {
           if (++n === 1) return yield* left({ _tag: 'Busy' })
           return yield* right(n)
         },
+        { signal: owner, attempts: 2, on: ['Busy'], backoffMs: 1 },
       )
     },
   )

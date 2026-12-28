@@ -168,11 +168,11 @@ it('keeps failures local to their root and ignores recovered attempts and race l
     }),
   )
   await retry(
-    { signal: trace.signal, attempts: 2, on: ['Busy'] },
     named('retry', async function* () {
       if (!count++) return yield* left({ _tag: 'Busy' })
       return yield* right(1)
     }),
+    { signal: trace.signal, attempts: 2, on: ['Busy'] },
   )
   await scoped(trace.signal, async function* (owner) {
     return yield* owner.forkRace([
@@ -270,10 +270,10 @@ it('separates normal scope closure from the release that ultimately failed', asy
 it('points at the last attempt when retries run out', async () => {
   const trace = createTrace()
   await retry(
-    { signal: trace.signal, attempts: 3, on: ['Busy'] },
     named('fetch', async function* () {
       return yield* left({ _tag: 'Busy' })
     }),
+    { signal: trace.signal, attempts: 3, on: ['Busy'] },
   )
   expect(explain(trace.snapshot()).roots[0]?.origin).toMatchObject({
     kind: 'attempt',

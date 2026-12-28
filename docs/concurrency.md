@@ -60,10 +60,10 @@ const result = await deadline(
   { ms: 1000, signal: request.signal },
   async function* (signal) {
     return yield* retry(
-      { signal, attempts: 3, on: ['Busy'], backoffMs: 50 },
       async function* (child) {
         return yield* await ledger.readReceipt(claimId, child)
       },
+      { signal, attempts: 3, on: ['Busy'], backoffMs: 50 },
     )
   },
 )
@@ -107,6 +107,56 @@ are rejected. `Timeout.ms`, traces and replay decisions stay numeric.
 [Run the receipt example](../examples/receipt-recovery.mts) to see a
 busy connection released before the second lookup and a missing receipt
 [recovered from cache](./composition.md#recover-selected-tags).
+
+### When the bank tells you how long to wait
+
+The cashier says “come back in ten milliseconds.” The rate limiter gives
+you a time instead. Let each refusal supply its own delay.
+
+```ts
+import { left, retry, right } from '@big-time/yeet'
+
+type Busy = { _tag: 'Busy'; retryAfter: number }
+type Limited = { _tag: 'Limited'; resetAt: number }
+
+function readBalance(now: () => number, signal: AbortSignal) {
+  let calls = 0
+
+  return retry(
+    async function* (attempt) {
+      calls++
+      if (calls === 1)
+        return yield* left<Busy>({ _tag: 'Busy', retryAfter: 10 })
+      if (calls === 2)
+        return yield* left<Limited>({ _tag: 'Limited', resetAt: now() + 5 })
+      return yield* attempt.fork(() => right(17))
+    },
+    {
+      attempts: 3,
+      signal,
+      on: {
+        Busy: ({ retryAfter }) => retryAfter,
+        Limited: ({ resetAt }) => Math.max(0, resetAt - now()),
+      },
+    },
+  )
+}
+// readBalance(…) → DelegablePromise<Exit<Busy | Limited, 17>>
+```
+
+Pass `Date.now` for wall time. In a [scheduled test](testing.md#race-a-retry-against-a-deadline),
+pass the scheduler's `now` and use its `signal` as the retry parent so
+the timer and the bank share a clock.
+
+Each handler runs synchronously after the attempt closes, only when
+another attempt is available. Return integer milliseconds or a
+`Temporal.Duration`. Zero retries immediately. Omit a tag to pass that
+failure through. A thrown handler or an invalid delay produces `Rejected`.
+Choose either a handler map or a list of tags with a shared `backoffMs`.
+
+Write the body first. TypeScript infers `attempt` as a `ScopeSignal`
+and learns which failures can reach the policy. Each handler receives
+its own payload, even when the body returns a fork directly.
 
 ## Scoped forks
 
@@ -198,7 +248,6 @@ import { acquire, left, retry } from '@big-time/yeet'
 
 let copies = 0
 const edition = await retry(
-  { attempts: 2, on: ['Busy'] },
   async function* (office) {
     async function start() {
       return office.fork(async function* () {
@@ -214,6 +263,7 @@ const edition = await retry(
     if (copies === 1) return yield* left({ _tag: 'Busy' })
     return yield* job
   },
+  { attempts: 2, on: ['Busy'] },
 )
 // One copy. Busy carries the jam as a suppressed failure.
 ```
@@ -763,13 +813,16 @@ printer then returns `Flush` during release. Only `Busy` is retryable.
 import { acquire, all, left, retry } from '@big-time/yeet'
 
 let writes = 0
-const receipt = await retry({ attempts: 2, on: ['Busy'] }, async function* (s) {
-  const job = s.fork(async function* () {
-    yield* acquire(() => 'press', { release: () => left({ _tag: 'Flush' }) })
-    return ++writes
-  })
-  return yield* all([left({ _tag: 'Busy' }), job.join()])
-})
+const receipt = await retry(
+  async function* (s) {
+    const job = s.fork(async function* () {
+      yield* acquire(() => 'press', { release: () => left({ _tag: 'Flush' }) })
+      return ++writes
+    })
+    return yield* all([left({ _tag: 'Busy' }), job.join()])
+  },
+  { attempts: 2, on: ['Busy'] },
+)
 // receipt: Exit<{ readonly _tag: 'Busy' }, [never, number], { readonly _tag: 'Flush' }>
 // One write. Left(Suppressed(Busy, [Flush]))
 ```

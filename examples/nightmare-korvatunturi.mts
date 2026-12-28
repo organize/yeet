@@ -243,7 +243,6 @@ function night(grip: Grip) {
 
         // Glue is safe to try twice. Each attempt gets a fresh bench.
         return yield* retry(
-          { signal: bench, attempts: 2, on: ['GlueWet'], backoffMs: tick },
           async function* (attempt) {
             const toy = yield* pick(letter.toy)
             await sleep(glueTime, attempt)
@@ -259,6 +258,7 @@ function night(grip: Grip) {
             say(`wrap ${toy.name} for ${letter.child}`)
             return { ...letter, route }
           },
+          { signal: bench, attempts: 2, on: ['GlueWet'], backoffMs: tick },
         )
       }
 

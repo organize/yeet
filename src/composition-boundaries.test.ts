@@ -104,23 +104,23 @@ it('retries a clean body failure but never repeats a sale after release failed w
       return sales
     }
     const result = await retry(
-      // @ts-expect-error Busy occurs only in cleanup. Exercise untyped policy too.
-      { attempts: 3, on: ['Busy'] },
       async function* (s) {
         if (nested) return yield* s.fork(sale)
         return yield* sale()
       },
+      // @ts-expect-error Busy occurs only in cleanup. Exercise untyped policy too.
+      { attempts: 3, on: ['Busy'] },
     )
     expect(result).toEqual(left(cleanupFailed([busy])))
     expect(sales).toBe(1)
   }
   let calls = 0
   const success = await retry(
-    { attempts: 2, on: ['Busy'] },
     async function* () {
       if (++calls === 1) return yield* left(busy)
       return calls
     },
+    { attempts: 2, on: ['Busy'] },
   )
   expect(success).toEqual(right(2))
 })
@@ -161,14 +161,11 @@ it('matches ordered failures and checks without inventing a validation schema', 
     attempts++
     return yield* s.forkFirst([() => left('a'), () => left('b')])
   }
-  const result = await retry(
-    {
-      attempts: 2,
-      // @ts-expect-error an aggregate may include defects and failed releases
-      on: ['AllFailed'],
-    },
-    lookup,
-  )
+  const result = await retry(lookup, {
+    attempts: 2,
+    // @ts-expect-error an aggregate may include defects and failed releases
+    on: ['AllFailed'],
+  })
   expectTypeOf(result).toEqualTypeOf<
     Exit<AllFailed<[ExitError<'a'>, ExitError<'b'>]>, never>
   >()

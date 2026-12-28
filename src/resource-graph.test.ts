@@ -117,7 +117,6 @@ it('keeps cache identity local to the wrapper, child scope and retry attempt', a
   const b = source.shared()
   const graph = resource([a, a, b, source, source])
   const result = await retry(
-    { attempts: 2, on: ['Busy'] },
     async function* (s) {
       const ids = yield* graph
       if (ids[0] === 1) return yield* left({ _tag: 'Busy' })
@@ -128,6 +127,7 @@ it('keeps cache identity local to the wrapper, child scope and retry attempt', a
         }),
       ]
     },
+    { attempts: 2, on: ['Busy'] },
   )
   expect(result).toEqual(right([[5, 5, 6, 7, 8], 9]))
   expect(releases).toEqual([4, 3, 2, 1, 9, 8, 7, 6, 5])

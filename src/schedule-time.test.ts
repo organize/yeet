@@ -65,11 +65,11 @@ it('interrupts nested retry backoff at the outer deadline and traces virtual tim
       deadline({ signal, ms: 12 }, async function* (s) {
         return yield* s.fork(async function* (child) {
           return yield* retry(
-            { signal: child, attempts: 3, on: ['Busy'], backoffMs: 10 },
             async function* () {
               calls++
               return yield* left({ _tag: 'Busy' })
             },
+            { signal: child, attempts: 3, on: ['Busy'], backoffMs: 10 },
           )
         })
       }),
@@ -300,7 +300,6 @@ it('replays Temporal deadlines, backoffs and sleeps as the same millisecond time
     return async ({ signal, sleep }: Controls) =>
       deadline({ signal, ms: budget }, async function* (owner) {
         return yield* retry(
-          { signal: owner, attempts: 3, on: ['Busy'], backoffMs: delay },
           async function* (child) {
             await sleep(
               temporal ? Temporal.Duration.from({ seconds: 1 }) : 1000,
@@ -308,6 +307,7 @@ it('replays Temporal deadlines, backoffs and sleeps as the same millisecond time
             )
             return yield* left({ _tag: 'Busy' })
           },
+          { signal: owner, attempts: 3, on: ['Busy'], backoffMs: delay },
         )
       })
   }
@@ -337,7 +337,7 @@ it('rejects invalid durations before work starts and never rounds a fractional t
     }
     expect(await deadline({ ms: duration }, body)).toMatchObject(expected)
     expect(
-      await retry({ attempts: 1, on: [], backoffMs: duration }, body),
+      await retry(body, { attempts: 1, on: [], backoffMs: duration }),
     ).toMatchObject(expected)
     if (iso !== 'P25D')
       expect(await schedule(({ sleep }) => sleep(duration))).toMatchObject(

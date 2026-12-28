@@ -75,7 +75,6 @@ function evening(key: 'lease' | 'edition') {
       { signal, ms: pressTime },
       async function* (job) {
         return yield* retry(
-          { signal: job, attempts: 2, on: ['NoReceipt'] },
           async function* (attempt) {
             assert.equal(live.size, 0)
             attempts++
@@ -90,6 +89,7 @@ function evening(key: 'lease' | 'edition') {
               return yield* left({ _tag: 'NoReceipt' })
             return id
           },
+          { signal: job, attempts: 2, on: ['NoReceipt'] },
         )
       },
     )
@@ -184,7 +184,6 @@ async function printRun({ signal, gate }: Controls, grouped: boolean) {
   let copies = 0
   let closes = 0
   const result = await retry(
-    { signal, attempts: 2, on: ['Busy'] },
     (office) => {
       const printed = Promise.withResolvers<void>()
       async function check() {
@@ -213,6 +212,7 @@ async function printRun({ signal, gate }: Controls, grouped: boolean) {
 
       return grouped ? office.forkAll({ check, print }) : readApprovalFirst()
     },
+    { signal, attempts: 2, on: ['Busy'] },
   )
   return { copies, closes, result }
 }

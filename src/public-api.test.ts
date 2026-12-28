@@ -42,12 +42,12 @@ it('passes the actual child signal to every scoped body', async () => {
       async function* (budget) {
         yield* observe(budget)
         return yield* await retry(
-          { signal: budget, attempts: 2, on: ['Busy'] },
           async function* (attempt) {
             yield* observe(attempt)
             if (signals.size === 3) return yield* left({ _tag: 'Busy' })
             return 'ready' as const
           },
+          { signal: budget, attempts: 2, on: ['Busy'] },
         )
       },
     )

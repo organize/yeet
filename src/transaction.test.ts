@@ -64,7 +64,6 @@ it('only retries a refused commit after a clean rollback', async () => {
     const events: string[] = []
     let busy = true
     const result = await retry(
-      { attempts: 2, on: ['Busy'] },
       async function* () {
         const ledger = yield* acquire(openLedger, {
           release(tx) {
@@ -82,6 +81,7 @@ it('only retries a refused commit after a clean rollback', async () => {
         ledger.committed = true
         return 'Booked'
       },
+      { attempts: 2, on: ['Busy'] },
     )
     if (stuck) {
       expect(result).toEqual(

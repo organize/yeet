@@ -33,7 +33,6 @@ it.each([false, true])(
         let calls = 0
         const trace = tracing ? createTrace({ signal }) : undefined
         const result = await retry(
-          { attempts: 2, on: ['Busy'], signal: trace?.signal ?? signal },
           async function* (s) {
             if (++calls > 1) return yield* left(busy)
             const ready = Promise.withResolvers<void>()
@@ -59,6 +58,7 @@ it.each([false, true])(
             }
             return yield* left(busy)
           },
+          { attempts: 2, on: ['Busy'], signal: trace?.signal ?? signal },
         )
         expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, never>>()
         if (trace) assertTraceLifetimes(trace.snapshot())
@@ -638,7 +638,6 @@ it.each([false, true])(
         const trace = tracing ? createTrace({ signal }) : undefined
         let writes = 0
         const result = await retry(
-          { signal: trace?.signal ?? signal, attempts: 2, on: ['Busy'] },
           async function* (s) {
             const print = (id: number) =>
               s.fork(async function* () {
@@ -658,6 +657,7 @@ it.each([false, true])(
             }
             return yield* all([check(), east.join(), west.join(), east.join()])
           },
+          { signal: trace?.signal ?? signal, attempts: 2, on: ['Busy'] },
         )
         if (trace) assertTraceLifetimes(trace.snapshot())
         return { result, writes }
@@ -686,7 +686,6 @@ it.each(['inline', 'helper', 'builder', 'shared', 'async helper'] as const)(
           let writes = 0
           let closes = 0
           const result = await retry(
-            { signal: trace?.signal ?? signal, attempts: 2, on: ['Busy'] },
             async function* (s) {
               const ready = Promise.withResolvers<void>()
               const open = () => 1
@@ -721,6 +720,7 @@ it.each(['inline', 'helper', 'builder', 'shared', 'async helper'] as const)(
               if (writes === 1) return yield* left(busy)
               return yield* await writer
             },
+            { signal: trace?.signal ?? signal, attempts: 2, on: ['Busy'] },
           )
           if (trace) assertTraceLifetimes(trace.snapshot())
           return { result, writes, closes }
@@ -849,7 +849,6 @@ it.each(['fork', 'forkAll', 'forkRace', 'forkFirst', 'broadcast'] as const)(
   async (kind) => {
     let writes = 0
     const result = await retry(
-      { attempts: 2, on: ['Busy'] },
       async function* (s) {
         async function* write() {
           yield* acquire(() => 1, { release: () => left(flush(1)) })
@@ -881,6 +880,7 @@ it.each(['fork', 'forkAll', 'forkRace', 'forkFirst', 'broadcast'] as const)(
         await new Promise<void>((resolve) => setImmediate(resolve))
         return yield* left(busy)
       },
+      { attempts: 2, on: ['Busy'] },
     )
     expectTypeOf(result).toEqualTypeOf<Exit<typeof busy, never>>()
     expect(writes).toBe(1)

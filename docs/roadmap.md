@@ -22,7 +22,7 @@ someone still has to decide which entries to keep.
 
 ### P1 — Let the caller use what the failure says
 
-- [ ] Explore typed per-tag retry decisions for `Busy.retryAfter` and
+- [x] [Prototype typed retry delays](concurrency.md#when-the-bank-tells-you-how-long-to-wait) for `Busy.retryAfter` and
       `RateLimited.resetAt`. Preserve the constant-delay path, cancellation
       during backoff, deterministic time and the veto on failed cleanup.
 - [ ] Audit delegation through plain async helpers, `attempt`, scope bodies,

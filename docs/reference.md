@@ -109,7 +109,7 @@ waits for that payload.
 | `either(fn)`                                                                               | Short-circuiting sync or async generator runner                                         |
 | `scoped([parent,] body)`                                                                   | Return a [fork handle](concurrency.md#scoped-forks) or an async generator from the body |
 | [`deadline({ ms, signal? }, fn)`](concurrency.md#deadlines-and-retries)                    | Run a scope with a time budget and typed `Timeout`                                      |
-| [`retry({ attempts, on, backoffMs?, signal? }, fn)`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                                                |
+| [`retry(fn, { attempts, on, backoffMs?, signal? })`](concurrency.md#deadlines-and-retries) | Repeat selected failures in fresh scopes                                                |
 | `validate(fn)`                                                                             | Accumulate `yield* check(outcome)` failures in `ChecksFailed`                           |
 
 The root and `@big-time/yeet/flow` export the same sequential `either(fn)`.

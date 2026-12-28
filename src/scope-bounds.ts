@@ -10,6 +10,7 @@ import {
 import { cancelTimer, timer, milliseconds, type Delay } from './clock.ts'
 import {
   delegable,
+  pendingValue,
   withObserver,
   type DelegablePromise,
 } from './delegable-promise.ts'
@@ -93,8 +94,8 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-// Contextual typing checks options before it infers an inline generator's
-// yields. Allow strings during that pass, then check the inferred tags.
+// Let the initial contextual pass accept tag lists. The inferred body
+// then determines which tags and handler payloads are valid.
 // Aggregates can include cancellation, defects and failed releases.
 type AggregateTag = 'AllFailed' | 'ChecksFailed'
 type RetryTag<Eff> =
@@ -102,55 +103,110 @@ type RetryTag<Eff> =
     ? string
     : Exclude<DomainTag<DirectError<Eff>>, AggregateTag>
 
+// Never expose the step constraint's any to a handler.
+type RetryError<Eff, K> =
+  Either<any, any> extends Eff
+    ? unknown
+    : DirectError<Eff> & { readonly _tag: K }
+
+type RetryHandlers<Eff> = [RetryTag<Eff>] extends [never]
+  ? never
+  : {
+      readonly [K in RetryTag<Eff>]?: (error: RetryError<Eff, K>) => Delay
+    }
+
 type RetryOptions<Eff> = {
   readonly attempts: number
-  readonly on: readonly RetryTag<Eff>[]
-  readonly backoffMs?: Delay
   readonly signal?: AbortSignal
+} & (
+  | { readonly on: readonly RetryTag<Eff>[]; readonly backoffMs?: Delay }
+  | {
+      readonly on: readonly RetryTag<Eff>[] | NoInfer<RetryHandlers<Eff>>
+      readonly backoffMs?: never
+    }
+)
+
+type RuntimeOptions = RetryOptions<ScopedStep>
+
+function isTagList(on: RuntimeOptions['on']): on is readonly string[] {
+  return Array.isArray(on)
+}
+
+// Keep dynamic policy evaluation out of the suspended retry frame.
+// Undefined preserves the original failure. Zero retries immediately.
+function retryDelay(
+  on: RuntimeOptions['on'],
+  error: unknown,
+  backoffMs: number,
+  signal: AbortSignal | undefined,
+): number | Left<Rejected> | undefined {
+  const tag = domainTag(error)
+  if (tag === undefined || tag === 'AllFailed' || tag === 'ChecksFailed') return
+  if (isTagList(on)) return on.includes(tag) ? backoffMs : undefined
+  if (!Object.hasOwn(on, tag)) return
+  if (signal?.aborted) return 0
+  const decide = on[tag]
+  if (!decide) return
+  const delay = decide(error)
+  // Untyped async handlers must not leak an unhandled rejection.
+  if (typeof delay !== 'number') {
+    const pending = pendingValue(delay)
+    if (pending) {
+      void pending.catch(() => {})
+      return toRejectedLeft(new TypeError('Expected a synchronous retry delay'))
+    }
+  }
+  const ms = milliseconds(delay)
+  return checkDelay(ms) ?? ms
 }
 
 /**
  * Retry selected primary domain failures. Each attempt gets a fresh scope
  * and closes before the next one starts.
  *
- * @param options - Total `attempts`, retryable tags in `on`, parent `signal` and optional `backoffMs` in milliseconds or a `Temporal.Duration`.
  * @param body - Return a fork handle or an async generator for each attempt.
+ * @param options - Total `attempts`, optional parent `signal` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example
  * ```ts
  * let busy = true
- * const exit = await retry({ attempts: 2, on: ["Busy"] }, async function* () {
+ * const exit = await retry(async function* () {
  *   if (busy) {
  *     busy = false
  *     yield* left({ _tag: "Busy" })
  *   }
  *   return "ready"
- * })
+ * }, { attempts: 2, on: ["Busy"] })
  * ```
  */
 function retry<Eff extends ScopedStep, const Ret>(
-  options: RetryOptions<Eff>,
   body: ScopeBody<Eff, Ret> & PlainReturn<Ret>,
+  options: RetryOptions<Eff>,
+): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>>
+function retry<Eff extends ScopedStep, const Ret>(
+  body: ScopeBody<Eff, Ret>,
+  options: RuntimeOptions,
 ): DelegablePromise<ScopedExit<DirectError<Eff>, Ret>> {
-  return delegable(runRetry(options, body))
+  return delegable(runRetry(body, options))
 }
 
 async function runRetry<Eff extends ScopedStep, Ret>(
-  options: RetryOptions<Eff>,
   body: ScopeBody<Eff, Ret>,
+  options: RuntimeOptions,
 ): Promise<ScopedExit<DirectError<Eff>, Ret>> {
   let trace: TraceNode | undefined
   let cause: number | undefined
   try {
-    const { attempts, on, backoffMs: delay = 0, signal } = options
+    const { attempts, on, backoffMs: delay, signal } = options
     if (!Number.isSafeInteger(attempts) || attempts < 1)
       return toRejectedLeft(
         new RangeError('Expected a positive safe integer number of attempts'),
       )
-    const backoffMs = milliseconds(delay)
+    const backoffMs = delay === undefined ? 0 : milliseconds(delay)
     const invalid = checkDelay(backoffMs)
     if (invalid) return invalid
-    const tags: readonly string[] = on
+    if (delay !== undefined && !isTagList(on))
+      return toRejectedLeft(new TypeError('Choose backoffMs or per-tag delays'))
     trace = traceOf(signal)?.task('retry', body)
     for (let n = 1; ; n++) {
       if (signal?.aborted) break
@@ -162,20 +218,19 @@ async function runRetry<Eff extends ScopedStep, Ret>(
         trace?.end(result, cause)
         return result
       }
-      const tag = domainTag(result.error)
-      if (
-        tag === undefined ||
-        tag === 'AllFailed' ||
-        tag === 'ChecksFailed' ||
-        !tags.includes(tag)
-      ) {
+      const waitMs = retryDelay(on, result.error, backoffMs, signal)
+      if (waitMs === undefined) {
         trace?.end(result, cause)
         return result
       }
+      if (typeof waitMs !== 'number') {
+        trace?.end(waitMs, cause)
+        return waitMs
+      }
       if (signal?.aborted) break
-      if (backoffMs) {
+      if (waitMs) {
         const wait = trace?.child('backoff', undefined, cause)
-        await pause(backoffMs, signal)
+        await pause(waitMs, signal)
         wait?.end(signal?.aborted ? left(aborted(signal.reason)) : undefined)
         cause = wait?.ended
       }
@@ -210,15 +265,23 @@ const deadlineWithObserver: typeof deadline = /* @__PURE__ */ withObserver(
 )
 export { deadlineWithObserver as deadline }
 /**
- * Repeat a scope for selected error tags. Every attempt closes before the next starts.
+ * Repeat a scope for selected error tags. Each attempt closes before a
+ * handler runs. A handler receives the matching failure and returns a delay
+ * in milliseconds or a `Temporal.Duration`. Unlisted failures, failed cleanup
+ * and the final attempt skip the handler. Invalid delays and handler defects
+ * produce `Rejected`.
  *
- * @param options - Total `attempts`, tags in `on`, optional `signal` and `backoffMs` in milliseconds or a `Temporal.Duration`.
  * @param body - Return a fork handle or an async generator in each fresh scope.
+ * @param options - Total `attempts`, optional parent `signal` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example
  * ```ts
- * const result = await retry({ attempts: 3, on: ["Busy"] }, async function* () {
- *   return yield* left({ _tag: "Busy" })
+ * async function* read() {
+ *   return yield* left({ _tag: "Busy", retryAfter: 10 })
+ * }
+ * const result = await retry(read, {
+ *   attempts: 3,
+ *   on: { Busy: error => error.retryAfter },
  * })
  * ```
  */

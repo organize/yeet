@@ -117,17 +117,20 @@ function bookCabin(
   open: () => Ledger,
   printTicket: (id: number) => { flush(): Either<Jam, void> },
 ) {
-  return retry({ attempts: 2, on: ['Busy'] }, async function* (owner) {
-    const ledger = yield* acquire(open, {
-      release: (tx) => tx.rollbackUnlessCommitted(),
-    })
+  return retry(
+    async function* (owner) {
+      const ledger = yield* acquire(open, {
+        release: (tx) => tx.rollbackUnlessCommitted(),
+      })
 
-    yield* scoped(owner, async function* () {
-      yield* acquire(() => printTicket(17), { release: (job) => job.flush() })
-    })
+      yield* scoped(owner, async function* () {
+        yield* acquire(() => printTicket(17), { release: (job) => job.flush() })
+      })
 
-    return yield* ledger.commit()
-  })
+      return yield* ledger.commit()
+    },
+    { attempts: 2, on: ['Busy'] },
+  )
 }
 // bookCabin(…) → DelegablePromise<Exit<Busy, number, Jam | Stuck>>
 ```

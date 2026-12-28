@@ -35,7 +35,6 @@ async function shift(recount: Route | undefined, traced: boolean) {
   function print(route: Route, number: number, worker: AbortSignal) {
     const address = `${route}/${number}`
     return retry(
-      { signal: worker, attempts: 2, on: ['OutOfRibbon'] },
       async function* () {
         const count = attempts.getOrInsert(address, 0) + 1
         attempts.set(address, count)
@@ -43,6 +42,7 @@ async function shift(recount: Route | undefined, traced: boolean) {
           return yield* left({ _tag: 'OutOfRibbon' })
         return address
       },
+      { signal: worker, attempts: 2, on: ['OutOfRibbon'] },
     )
   }
 

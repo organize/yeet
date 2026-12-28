@@ -12,7 +12,6 @@ function checkout(stableKey: boolean) {
     let firstReply = 'ready'
 
     const result = await retry(
-      { attempts: 2, on: ['LostReply', 'Refused'], signal },
       async function* () {
         const connection = yield* acquire(() => ++attempts, {
           async release(id) {
@@ -48,6 +47,7 @@ function checkout(stableKey: boolean) {
         if (reply === 'delayed') await sleep(10)
         return 'paid'
       },
+      { attempts: 2, on: ['LostReply', 'Refused'], signal },
     )
     return {
       result,

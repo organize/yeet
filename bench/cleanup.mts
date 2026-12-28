@@ -108,8 +108,8 @@ await sample('success', () => scoped(clean), 'Right')
 await sample('release', () => scoped(failed), 'Left')
 await sample('both', () => scoped(both), 'Left')
 await sample('nested', () => scoped(nested), 'Left')
-await sample('retry', () => retry(policy, retryBody), 'Right')
-await sample('stop', () => retry(policy, both), 'Left')
+await sample('retry', () => retry(retryBody, policy), 'Right')
+await sample('stop', () => retry(both, policy), 'Left')
 await sample(
   'generator',
   () =>

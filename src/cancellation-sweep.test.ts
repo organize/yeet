@@ -28,10 +28,13 @@ async function receipt(
     close: (id: number) => Promise<void>
   },
 ) {
-  return retry({ signal, attempts: 2, on: ['Busy'] }, async function* () {
-    const id = yield* acquire(db.open, db.close)
-    return yield* attempt(db.read(id))
-  })
+  return retry(
+    async function* () {
+      const id = yield* acquire(db.open, db.close)
+      return yield* attempt(db.read(id))
+    },
+    { signal, attempts: 2, on: ['Busy'] },
+  )
 }
 
 const reason = { _tag: 'Disconnected' }

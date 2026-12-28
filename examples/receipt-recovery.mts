@@ -8,7 +8,6 @@ let open = false
 let calls = 0
 const result = await deadline({ ms: 1000 }, async function* (signal) {
   return yield* await retry(
-    { signal, attempts: 3, on: ['Busy'], backoffMs: 5 },
     async function* () {
       const connection = yield* acquire(
         () => {
@@ -23,6 +22,7 @@ const result = await deadline({ ms: 1000 }, async function* (signal) {
       if (connection === 1) return yield* left({ _tag: 'Busy' })
       return yield* left({ _tag: 'Missing', id: 17 })
     },
+    { signal, attempts: 3, on: ['Busy'], backoffMs: 5 },
   )
 })
 

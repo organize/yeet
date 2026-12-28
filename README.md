@@ -296,7 +296,6 @@ async function evening({ signal, gate }: Controls) {
   }
 
   const result = await retry(
-    { signal, attempts: 2, on: ['Busy'] },
     async function* (office) {
       const edition = office.fork(print)
       // edition: Fork<Exit<never, number, { readonly _tag: 'Jam' }>>
@@ -304,6 +303,7 @@ async function evening({ signal, gate }: Controls) {
       if (copies === 1) return yield* left({ _tag: 'Busy' })
       return yield* edition
     },
+    { signal, attempts: 2, on: ['Busy'] },
   )
   return { copies, result }
 }

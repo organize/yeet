@@ -285,7 +285,7 @@ it('propagates only release errors into secondary positions through owned tasks'
     return yield* await handle.join()
   })
   expectTypeOf(spawned).toEqualTypeOf<Failed>()
-  const bounded = await retry({ attempts: 1, on: ['InvalidData'] }, task)
+  const bounded = await retry(task, { attempts: 1, on: ['InvalidData'] })
   expectTypeOf(bounded).toEqualTypeOf<Failed>()
   const workers = await scoped(async function* (owner) {
     for await (const worker of owner.forkEach([1], { concurrency: 1 }, task)) {

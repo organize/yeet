@@ -258,7 +258,6 @@ function pay(shift: Shift, ticket: Ticket, owner: AbortSignal) {
   let attemptNumber = 0
 
   return retry(
-    { signal: owner, attempts: 3, on: ['ReceiptLost'] },
     async function* (signal) {
       const connection = yield* bankConnection(
         shift,
@@ -280,6 +279,7 @@ function pay(shift: Shift, ticket: Ticket, owner: AbortSignal) {
           cause === 'Cable cut' ? { _tag: 'ReceiptLost' } : rejected(cause),
       )
     },
+    { signal: owner, attempts: 3, on: ['ReceiptLost'] },
   )
 }
 

@@ -201,7 +201,7 @@ async function* leasedAsync() {
 }
 for (const [name, run, expected] of [
   ['scope', () => scoped(empty), 1],
-  ['retry', () => retry(policy, blocked), -1],
+  ['retry', () => retry(blocked, policy), -1],
   ['fork', () => scoped(forked), 1],
   ['singleton', () => scoped(singleton), 1],
   ['fork-pair', () => scoped(forkPair), 2],

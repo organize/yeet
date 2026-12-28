@@ -384,6 +384,16 @@ assert.equal(status(y.left({_tag:'Missing'})),0)
 assert.equal(status(y.left(y.rejected('offline'))),'unavailable')
 assert.equal(status(y.right(9)),9)
 `,
+  retryDelays: `
+import { schedule } from '@big-time/yeet/testing'
+${checked(concurrency('function readBalance('), 'Balance', 'ReturnType<typeof readBalance>')}
+const run = await schedule(async ({ now, signal }) => {
+  const balance = await readBalance(now, signal)
+  return { balance, elapsed: now() }
+})
+assert.ok(run._tag === 'Right')
+assert.deepEqual(run.value.outcome, { balance: y.right(17), elapsed: 15 })
+`,
   transaction: `
 const tickets = new Set<number>()
 function printTicket(id: number) { tickets.add(id); return {flush: () => y.right(undefined)} }

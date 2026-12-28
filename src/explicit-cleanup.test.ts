@@ -42,10 +42,10 @@ function forward<E, A>(result: Either<E, A>) {
 async function attempts<E>(input: Either<E, unknown>) {
   let count = 0
   // Include a real retryable body branch even for release-only inputs.
-  const result = await retry(policy, async function* () {
+  const result = await retry(async function* () {
     if (++count > 1) return 'retried'
     return yield* all([input, left(busy)])
-  })
+  }, policy)
   return { count, result }
 }
 
@@ -127,7 +127,7 @@ it('keeps one occurrence through regrouping and two for distinct closes with the
 it('selects by input order in both completion orders and stops a second print', async () => {
   for (const first of ['wire', 'press']) {
     let copies = 0
-    const result = await retry(policy, async function* () {
+    const result = await retry(async function* () {
       const wire = Promise.withResolvers<ReturnType<typeof left<typeof busy>>>()
       const flush = Promise.withResolvers<void>()
       const press = scoped(async function* () {
@@ -150,7 +150,7 @@ it('selects by input order in both completion orders and stops a second print', 
         wire.resolve(left(busy))
       }
       return yield* joined
-    })
+    }, policy)
     expect(copies).toBe(1)
     expect(result).toEqual(
       left({ _tag: 'Suppressed', error: busy, suppressed: [{ cause: jam }] }),
@@ -177,12 +177,15 @@ it('infers release-only tags through an extracted generator and tuple', async ()
     P | typeof jam | CleanupFailed<C> | Suppressed<P | typeof jam, C>
   >()
   // @ts-expect-error Busy can only come from closing the press.
-  const refused = await retry(policy, print)
+  const refused = await retry(print, policy)
   expect(refused).toEqual(result)
-  // @ts-expect-error Aggregation cannot turn a release into a retryable refusal.
-  const combined = await retry(policy, async function* () {
-    return yield* pair
-  })
+  const combined = await retry(
+    async function* () {
+      return yield* pair
+    },
+    // @ts-expect-error Aggregation cannot turn a release into a retryable refusal.
+    policy,
+  )
   expect(combined).toEqual(pair)
 })
 
@@ -233,10 +236,13 @@ it('does not promote a suppressed primary back into the retryable union', async 
     suppressed: [{ cause: jam }],
   }
   const combined = all([left(report), right(1)])
-  // @ts-expect-error Busy is present only inside a report.
-  const result = await retry(policy, async function* () {
-    return yield* combined
-  })
+  const result = await retry(
+    async function* () {
+      return yield* combined
+    },
+    // @ts-expect-error Busy is present only inside a report.
+    policy,
+  )
   expect(result).toEqual(left(report))
 })
 

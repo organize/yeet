@@ -50,12 +50,12 @@ it('matches a retry state machine including failed releases and cancellation', a
     fc.property(
       fc.array(attempt, { minLength: 1, maxLength: 12 }),
       fc.integer({ min: 1, max: 12 }),
-      async (steps, attempts) => {
+      fc.boolean(),
+      async (steps, attempts, dynamic) => {
         const trace: string[] = []
         const request = new AbortController()
         let started = 0
         const result = await retry(
-          { attempts, on: ['Busy'], signal: request.signal },
           async function* (signal) {
             const id = started++
             const step = steps[id % steps.length]!
@@ -79,6 +79,18 @@ it('matches a retry state machine including failed releases and cancellation', a
               return yield* left({ _tag: 'Denied', id })
             return id
           },
+          {
+            attempts,
+            signal: request.signal,
+            on: dynamic
+              ? {
+                  Busy: ({ id }) => {
+                    trace.push(`decide ${id}`)
+                    return 0
+                  },
+                }
+              : ['Busy'],
+          },
         )
         // Only a prefix of clean Busy outcomes permits another attempt.
         const plan = Array.from(
@@ -101,7 +113,11 @@ it('matches a retry state machine including failed releases and cancellation', a
         expect(trace).toEqual(
           plan
             .slice(0, id + 1)
-            .flatMap((_, i) => [`open ${i}`, `release ${i}`]),
+            .flatMap((_, i) => [
+              `open ${i}`,
+              `release ${i}`,
+              ...(dynamic && i < id ? [`decide ${i}`] : []),
+            ]),
         )
         expect(result.toJSON()).toEqual(
           end(outcomes[last.action], last.broken ? [id] : [], id),
@@ -275,11 +291,11 @@ it('rejects invalid budgets as data without starting work', async () => {
       if (!Number.isInteger(value) || value < 0 || value > 2147483647) {
         outcomes.push(await deadline({ ms: value }, body))
         outcomes.push(
-          await retry({ attempts: 1, on: [], backoffMs: value }, body),
+          await retry(body, { attempts: 1, on: [], backoffMs: value }),
         )
       }
       if (!Number.isSafeInteger(value) || value < 1)
-        outcomes.push(await retry({ attempts: value, on: [] }, body))
+        outcomes.push(await retry(body, { attempts: value, on: [] }))
       for (const result of outcomes)
         expect(result).toMatchObject({
           _tag: 'Left',

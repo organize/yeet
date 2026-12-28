@@ -192,10 +192,10 @@ it('captures mapper defects and throwing retry options', async () => {
   expect(result).toEqual(left(rejected(cause)))
   expect(
     await retry(
-      unreadable({ attempts: 2, on: [] }, 'attempts', cause),
       async function* () {
         return yield* right(1)
       },
+      unreadable({ attempts: 2, on: [] }, 'attempts', cause),
     ),
   ).toEqual(left(rejected(cause)))
 })

@@ -90,8 +90,9 @@ callback’s signal into stream helpers and underlying I/O.
 The `scoped`, `deadline` and `retry` callbacks receive a ScopeSignal directly.
 Sequential `either` takes no context.
 Use `deadline({ ms, signal }, body)` for a budget and
-`retry({ attempts: 3, on: ['Busy'], signal }, body)` for a fresh scope per
-attempt. An expired deadline returns Timeout. Pass the deadline signal into
+`retry(body, { attempts: 3, on: ['Busy'], signal })` for a fresh scope per
+attempt. For per-tag delays use on: { Busy: e => e.retryAfter } instead of
+a tag list with backoffMs. An expired deadline returns Timeout. Pass the deadline signal into
 retry to bound all attempts together. Deadline `ms`, retry `backoffMs` and
 scheduled `sleep` accept milliseconds or a Temporal.Duration that totals
 whole milliseconds. Timeout.ms and virtual timestamps remain numbers.

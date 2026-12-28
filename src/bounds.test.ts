@@ -82,18 +82,21 @@ const busy = left({ _tag: 'Busy' })
 it('releases each attempt before opening a fresh scope', async () => {
   const owners = new Set<AbortSignal>()
   const events: string[] = []
-  const job = retry({ attempts: 3, on: ['Busy'] }, async function* (signal) {
-    owners.add(signal)
-    yield* acquire(
-      () => events.push('open'),
-      async () => {
-        await Promise.resolve()
-        events.push('close')
-      },
-    )
-    if (owners.size < 3) return yield* busy
-    return 42 as const
-  })
+  const job = retry(
+    async function* (signal) {
+      owners.add(signal)
+      yield* acquire(
+        () => events.push('open'),
+        async () => {
+          await Promise.resolve()
+          events.push('close')
+        },
+      )
+      if (owners.size < 3) return yield* busy
+      return 42 as const
+    },
+    { attempts: 3, on: ['Busy'] },
+  )
   expectTypeOf(job).toEqualTypeOf<
     DelegablePromise<Exit<typeof busy.error, 42>>
   >()
@@ -104,20 +107,26 @@ it('releases each attempt before opening a fresh scope', async () => {
 it('keeps the last failure and never retries through a failed release', async () => {
   let calls = 0
   expect(
-    await retry({ attempts: 2, on: ['Busy'] }, async function* () {
-      return yield* left({ _tag: 'Busy', attempt: ++calls })
-    }),
-  ).toMatchObject({ error: { _tag: 'Busy', attempt: 2 } })
-  const result = await retry({ attempts: 3, on: ['Busy'] }, async function* () {
-    calls++
-    yield* acquire(
-      () => 1,
-      () => {
-        throw 'broken'
+    await retry(
+      async function* () {
+        return yield* left({ _tag: 'Busy', attempt: ++calls })
       },
-    )
-    return yield* busy
-  })
+      { attempts: 2, on: ['Busy'] },
+    ),
+  ).toMatchObject({ error: { _tag: 'Busy', attempt: 2 } })
+  const result = await retry(
+    async function* () {
+      calls++
+      yield* acquire(
+        () => 1,
+        () => {
+          throw 'broken'
+        },
+      )
+      return yield* busy
+    },
+    { attempts: 3, on: ['Busy'] },
+  )
   expect(result).toMatchObject({
     error: suppressed(busy.error, [rejected('broken')]),
   })
@@ -128,11 +137,11 @@ it('cancels the backoff without another launch', async () => {
   let calls = 0
   const { outcome, decisions } = await run(async ({ signal, sleep, abort }) => {
     const job = retry(
-      { attempts: 3, on: ['Busy'], backoffMs: 100, signal },
       async function* () {
         calls++
         return yield* busy
       },
+      { attempts: 3, on: ['Busy'], backoffMs: 100, signal },
     )
     await sleep(10)
     abort('stop')
@@ -146,13 +155,13 @@ it('cancels the backoff without another launch', async () => {
 it('ignores unselected errors and rejects unknown tags at compile time', async () => {
   let calls = 0
   const job = retry(
-    // @ts-expect-error Busy is the only domain tag
-    { attempts: 3, on: ['Other'] },
     async function* (signal) {
       signal.throwIfAborted()
       calls++
       return yield* busy
     },
+    // @ts-expect-error Busy is the only domain tag
+    { attempts: 3, on: ['Other'] },
   )
   expect(await job).toBe(busy)
   expect(calls).toBe(1)
@@ -169,7 +178,6 @@ it('bounds all attempts with one deadline and joins the active attempt', async (
         },
       )
       return yield* await retry(
-        { signal, attempts: 3, on: ['Busy'], backoffMs: 10 },
         async function* (child) {
           yield* acquire(
             () => events.push('open'),
@@ -181,6 +189,7 @@ it('bounds all attempts with one deadline and joins the active attempt', async (
           if (events.length > 1) await once(child, 'abort')
           return yield* busy
         },
+        { signal, attempts: 3, on: ['Busy'], backoffMs: 10 },
       )
     }),
   )
@@ -200,8 +209,8 @@ it('validates budgets before starting work', async () => {
   }
   for (const outcome of [
     await deadline({ ms: -1 }, body),
-    await retry({ attempts: 0, on: [] }, body),
-    await retry({ attempts: 2, on: [], backoffMs: Infinity }, body),
+    await retry(body, { attempts: 0, on: [] }),
+    await retry(body, { attempts: 2, on: [], backoffMs: Infinity }),
   ]) {
     expect(outcome).toMatchObject({
       _tag: 'Left',
@@ -249,11 +258,11 @@ it('still expires and retries with native timers outside a scheduled run', async
   expect(expired).toEqual(left({ _tag: 'Timeout', ms: 1 }))
   let attempts = 0
   const result = await retry(
-    { attempts: 2, on: ['Busy'], backoffMs: 1 },
     async function* () {
       if (++attempts === 1) return yield* busy
       return 42
     },
+    { attempts: 2, on: ['Busy'], backoffMs: 1 },
   )
   expect(result).toEqual(right(42))
 })
