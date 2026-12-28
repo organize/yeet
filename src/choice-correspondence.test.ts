@@ -286,3 +286,28 @@ it('separates site numbering from gates and positional choices and snapshots ans
     },
   })
 })
+
+it('appends fresh reads behind queued ones and drains the queue on a decision limit', async () => {
+  const completed: string[] = []
+  const run = await schedule(
+    async ({ choose }) => {
+      const read = (site: string) =>
+        choose.at(site, { ready: site, jam: 'jam' })
+      const last = read('west')
+      const first = read('east')
+      completed.push(await first)
+      const spare = choose('spare', 'none')
+      const next = read('attic')
+      completed.push(await last, await spare, await next)
+    },
+    { limit: 1 },
+  )
+  expect(run).toMatchObject({
+    error: {
+      _tag: 'Limit',
+      index: 1,
+      enabled: ['choice@"west"#1["ready"]', 'choice@"west"#1["jam"]'],
+    },
+  })
+  expect(completed).toEqual(['east', 'west', 'spare', 'attic'])
+})

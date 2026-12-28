@@ -14,6 +14,8 @@ export type Answers<A> = A &
 
 type Timer = { at: number; fire: () => void }
 type Choice = {
+  id: number | string
+  next?: Choice
   count: number
   resolve: (index: number) => void
   keys?: readonly string[]
@@ -33,10 +35,11 @@ type NamedChoice = Choice & ReadSite
  */
 export class ScheduleQueue implements Clock {
   now = 0
-  #timers = new Map<string, Timer>()
-  #counts = new Map<string, number>()
-  #gates = new Map<string, () => void>()
-  #choices = new Map<number | string, Choice>()
+  #timers?: Map<string, Timer>
+  #counts?: Map<string, number>
+  #gates?: Map<string, () => void>
+  #head: Choice | undefined
+  #tail: Choice | undefined
   #pendingNamed?: NamedChoice[]
   #reads?: Map<string, number>
   #choiceId = 0
@@ -48,15 +51,16 @@ export class ScheduleQueue implements Clock {
   }
 
   #name(label: string) {
-    const n = (this.#counts.get(label) ?? 0) + 1
-    this.#counts.set(label, n)
+    const counts = (this.#counts ??= new Map())
+    const n = (counts.get(label) ?? 0) + 1
+    counts.set(label, n)
     return `${label}#${n}`
   }
 
-  gate: Controls['gate'] = async (label) => {
-    if (this.#drain !== undefined && this.#drain-- > 0) return
+  gate: Controls['gate'] = (label) => {
+    if (this.#drain !== undefined && this.#drain-- > 0) return Promise.resolve()
     return new Promise<void>((resolve) =>
-      this.#gates.set(this.#name(label), resolve),
+      (this.#gates ??= new Map()).set(this.#name(label), resolve),
     )
   }
 
@@ -73,14 +77,15 @@ export class ScheduleQueue implements Clock {
       return () => {}
     }
     const key = `${this.#name(`${kind} timer`)} at ${at}ms`
-    this.#timers.set(key, { at, fire })
+    const timers = (this.#timers ??= new Map())
+    timers.set(key, { at, fire })
     return () => {
-      this.#timers.delete(key)
+      timers.delete(key)
     }
   }
 
-  sleep: Controls['sleep'] = async (ms, signal) => {
-    if (signal?.aborted) return
+  sleep: Controls['sleep'] = (ms, signal) => {
+    if (signal?.aborted) return Promise.resolve()
     return new Promise<void>((resolve) => {
       const cancel = this.set('sleep', milliseconds(ms), finish)
       function finish() {
@@ -121,26 +126,47 @@ export class ScheduleQueue implements Clock {
     ) as Selection<V[number]>
   }
 
-  async #pick<T>(values: readonly T[], named?: ReadSite): Promise<T> {
-    if (!values.length) throw new RangeError('Expected at least one choice')
-    if (this.#drain !== undefined && this.#drain-- > 0) return values[0]!
-    const index = await new Promise<number>((resolve) => {
-      const count = values.length
-      if (named) (this.#pendingNamed ??= []).push({ ...named, count, resolve })
-      else this.#choices.set(++this.#choiceId, { count, resolve })
+  #pick<T>(values: readonly T[], named?: ReadSite): Promise<T> {
+    const count = values.length
+    if (!count)
+      return Promise.reject(new RangeError('Expected at least one choice'))
+    return new Promise<T>((settle) => {
+      if (this.#drain !== undefined && this.#drain-- > 0) {
+        settle(values[0]!)
+        return
+      }
+      const resolve = (index: number) => settle(values[index]!)
+      if (named)
+        (this.#pendingNamed ??= []).push({
+          site: named.site,
+          keys: named.keys,
+          id: 0,
+          count,
+          resolve,
+        })
+      else this.#append({ id: ++this.#choiceId, count, resolve })
     })
-    return values[index]!
+  }
+
+  // Choices only ever leave in arrival order. Keep the queue on the
+  // existing requests so releasing one needs no lookup or iterator.
+  #append(choice: Choice) {
+    if (this.#tail) this.#tail.next = choice
+    else this.#head = choice
+    this.#tail = choice
   }
 
   // Sort just the new reads. A later request cannot overtake one already
   // queued. Stable sorting preserves request order within a single site.
   #enqueueNamed(pending: NamedChoice[]) {
-    pending.sort((a, b) => (a.site < b.site ? -1 : a.site > b.site ? 1 : 0))
+    if (pending.length > 1)
+      pending.sort((a, b) => (a.site < b.site ? -1 : a.site > b.site ? 1 : 0))
     const reads = (this.#reads ??= new Map<string, number>())
     for (const choice of pending) {
       const n = (reads.get(choice.site) ?? 0) + 1
       reads.set(choice.site, n)
-      this.#choices.set(`choice@${JSON.stringify(choice.site)}#${n}`, choice)
+      choice.id = `choice@${JSON.stringify(choice.site)}#${n}`
+      this.#append(choice)
     }
     pending.length = 0
   }
@@ -148,7 +174,9 @@ export class ScheduleQueue implements Clock {
   // Positional reads retain request order. Gates control timing.
   enabled(): string[] {
     if (this.#pendingNamed?.length) this.#enqueueNamed(this.#pendingNamed)
-    for (const [id, choice] of this.#choices) {
+    const choice = this.#head
+    if (choice) {
+      const { id } = choice
       if (choice.keys) {
         // At the fault bound only the default can run. Keep the menu in
         // the decision so a changed alternative still invalidates replay.
@@ -158,12 +186,13 @@ export class ScheduleQueue implements Clock {
           ]
         return choice.keys.map((key) => `${id}[${JSON.stringify(key)}]`)
       }
-      return Array.from(
-        { length: this.#remaining === 0 ? 1 : choice.count },
-        (_, i) => `choice#${id}[${i}]`,
-      )
+      const count = this.#remaining === 0 ? 1 : choice.count
+      const names: string[] = []
+      for (let i = 0; i < count; i++) names.push(`choice#${id}[${i}]`)
+      return names
     }
-    const names = [...this.#gates.keys()].sort()
+    const names = this.#gates ? [...this.#gates.keys()].sort() : []
+    if (!this.#timers?.size) return names
     let next = Infinity
     for (const { at } of this.#timers.values()) next = Math.min(next, at)
     for (const [name, timer] of this.#timers)
@@ -172,35 +201,43 @@ export class ScheduleQueue implements Clock {
   }
 
   release(name: string, index: number): void {
-    for (const [id, choice] of this.#choices) {
-      this.#choices.delete(id)
+    const choice = this.#head
+    if (choice) {
+      this.#head = choice.next
+      if (!this.#head) this.#tail = undefined
       if (index) this.#remaining--
       choice.resolve(index)
       return
     }
-    const timer = this.#timers.get(name)
+    const timer = this.#timers?.get(name)
     if (timer) {
-      this.#timers.delete(name)
+      this.#timers!.delete(name)
       this.now = timer.at
       timer.fire()
     } else {
-      const release = this.#gates.get(name)!
-      this.#gates.delete(name)
+      const gates = this.#gates!
+      const release = gates.get(name)!
+      gates.delete(name)
       release()
     }
   }
 
   stop(limit: number): void {
     this.#drain = limit
-    for (const release of this.#gates.values()) release()
-    for (const choice of this.#choices.values()) choice.resolve(0)
+    if (this.#gates) {
+      for (const release of this.#gates.values()) release()
+      this.#gates.clear()
+    }
+    for (let choice = this.#head; choice; choice = choice.next)
+      choice.resolve(0)
+    this.#head = this.#tail = undefined
     if (this.#pendingNamed) {
       for (const choice of this.#pendingNamed) choice.resolve(0)
       this.#pendingNamed.length = 0
     }
-    for (const timer of this.#timers.values()) timer.fire()
-    this.#gates.clear()
-    this.#choices.clear()
-    this.#timers.clear()
+    if (this.#timers) {
+      for (const timer of this.#timers.values()) timer.fire()
+      this.#timers.clear()
+    }
   }
 }
