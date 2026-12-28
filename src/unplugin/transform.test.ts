@@ -172,6 +172,47 @@ describe('yeet unplugin transform', () => {
     )
   })
 
+  it('joins fresh Rights without awaiting payloads or changing argument evaluation', async () => {
+    const { runtime, optimized, code } = await runBoth(`
+      import {all as join, right as ok} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run() {
+        const events = []
+        const note = x => (events.push(x), x)
+        const pending = Promise.resolve(7)
+        const held = left('held')
+        const result = join([ok(note(1)), right(await note(2)), ok(pending), ok(held)])
+        try {
+          join([right(note(3)), ok((() => { throw 'stop' })()), right(note(4))])
+        } catch (reason) { events.push(reason) }
+        return [events, result.value[2] === pending, result.value[3] === held]
+      }
+    `)
+    expect(code).not.toContain('join(')
+    expect(optimized).toEqual([[1, 2, 3, 'stop'], true, true])
+    expect(optimized).toStrictEqual(runtime)
+  })
+
+  it('keeps joins with possible failures, unknown inputs or shadowed constructors', () => {
+    for (const entries of [
+      'ok(1), left(2)',
+      'ok(1), input',
+      'ok(1), ...input',
+      'ok(...input)',
+      'ok(1), , ok(2)',
+      'right(1)',
+    ]) {
+      expect(
+        transformYeet(
+          `
+        import {all, right as ok, left} from 'yeet'
+        export function run(input, right) { return all([${entries}]) }
+      `,
+          'join.js',
+        ),
+      ).toBeNull()
+    }
+  })
+
   it('dispatches static tags with the runtime getter order and failure boundary', async () => {
     const source = `
       import { recover as handle, right } from ${JSON.stringify(YEET_SOURCE)}

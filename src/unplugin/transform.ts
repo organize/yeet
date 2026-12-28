@@ -137,7 +137,7 @@ const HELPER_IMPORTS = {
 } satisfies Record<HelperKey, string>
 const DRAINS = new Set(['bytes', 'text', 'json', 'consume', 'collectText'])
 const MAYBE_COMBINATOR =
-  /\b(?:either|validate|firstOf|collect|recover|parse|scoped|deadline|retry|bytes|text|json|consume|collectText)\b/
+  /\b(?:all|either|validate|firstOf|collect|recover|parse|scoped|deadline|retry|bytes|text|json|consume|collectText)\b/
 
 export function transformYeet(
   code: string,
@@ -173,6 +173,10 @@ export function transformYeet(
       if (!target) return
       const { name, source } = target
       const root = state.moduleNames.includes(source)
+      if (root && name === 'all') {
+        if (lowerRightTuple(path, source)) state.optimized++
+        return
+      }
       if (!root || !isCombinatorName(name)) {
         const observed =
           (name === 'parse' && state.schemaModuleNames.includes(source)) ||
@@ -373,6 +377,34 @@ function getImportedName(
   )
     return name
   return undefined
+}
+
+// Fresh Rights cannot contribute cleanup, a refusal or a pending task.
+// Keep their payloads in the original array evaluation context, including
+// await, spreads inside expressions and abrupt exits during construction.
+function lowerRightTuple(path: NodePath<t.CallExpression>, source: string) {
+  const inputs = path.get('arguments')[0]
+  if (path.node.arguments.length !== 1 || !inputs?.isArrayExpression())
+    return false
+  let right: t.Identifier | undefined
+  const values: t.Expression[] = []
+  for (const item of inputs.get('elements')) {
+    if (!item.isCallExpression() || item.node.arguments.length !== 1)
+      return false
+    const callee = item.get('callee')
+    const value = item.node.arguments[0]
+    if (
+      !callee.isIdentifier() ||
+      getImportedName(callee, source) !== 'right' ||
+      !t.isExpression(value)
+    )
+      return false
+    right ??= callee.node
+    values.push(value)
+  }
+  if (!right) return false
+  path.replaceWith(t.callExpression(right, [t.arrayExpression(values)]))
+  return true
 }
 
 function lowerCombinatorCall(
