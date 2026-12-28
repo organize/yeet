@@ -83,9 +83,9 @@ function evening(keeper: Keeper) {
     // nothing, so try again. Each attempt starts with a clean hearth.
     function light(sauna: AbortSignal) {
       return retry(
-        async function* (hearth) {
+        async (hearth) => {
           await sleep(strike, hearth)
-          return yield* choose(right('crackle'), left({ _tag: 'WetWood' }))
+          return choose(right('crackle'), left({ _tag: 'WetWood' }))
         },
         { signal: sauna, attempts: 3, on: ['WetWood'], backoffMs: strike },
       )

@@ -173,8 +173,8 @@ const trace = createTrace({ capacity: 64 })
 const resume = Promise.withResolvers<void>()
 const full = Promise.withResolvers<void>()
 
-const job = scoped(trace.signal, async function* (scope) {
-  return yield* await scope.broadcast(
+const job = scoped(trace.signal, (scope) =>
+  scope.broadcast(
     async function* () {
       yield 'first'
       yield 'second'
@@ -195,8 +195,8 @@ const job = scoped(trace.signal, async function* (scope) {
       },
     },
     { maxLag: 2 },
-  )
-})
+  ),
+)
 
 await full.promise
 const live = trace.pending()

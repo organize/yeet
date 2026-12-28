@@ -29,11 +29,17 @@ ledger client returns `Promise<Either<LedgerError, Receipt>>`.
 ```ts
 import { scoped } from '@big-time/yeet'
 
-const result = await scoped(request.signal, async function* (signal) {
-  return yield* await ledger.readReceipt(claimId, signal)
-})
+const result = await scoped(request.signal, (signal) =>
+  ledger.readReceipt(claimId, signal),
+)
 // Exit<LedgerError, Receipt>
 ```
+
+For one operation, return its `Either`, a promise of one, or a fork
+handle directly. The scope awaits a promised success value and turns
+a thrown or rejected operation into `Rejected`. For several dependent
+steps use an async generator and `yield*`. Returning a `Left` from inside
+a generator would put it in the success slot of a nested `yield*`.
 
 The callback receives its own `ScopeSignal`. Pass it directly to I/O
 or use its methods to start child tasks. Yeet keeps the native signal
@@ -56,16 +62,13 @@ into the ledger. Here `readReceipt` can return `Busy` or `Missing`.
 ```ts
 import { deadline, retry } from '@big-time/yeet'
 
-const result = await deadline(
-  { ms: 1000, signal: request.signal },
-  async function* (signal) {
-    return yield* retry(
-      async function* (child) {
-        return yield* await ledger.readReceipt(claimId, child)
-      },
-      { signal, attempts: 3, on: ['Busy'], backoffMs: 50 },
-    )
-  },
+const result = await deadline({ ms: 1000, signal: request.signal }, (signal) =>
+  retry((child) => ledger.readReceipt(claimId, child), {
+    signal,
+    attempts: 3,
+    on: ['Busy'],
+    backoffMs: 50,
+  }),
 )
 // result: Exit<Busy | Missing | Timeout, Receipt>
 ```

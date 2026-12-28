@@ -25,9 +25,10 @@ someone still has to decide which entries to keep.
 - [x] [Prototype typed retry delays](concurrency.md#when-the-bank-tells-you-how-long-to-wait) for `Busy.retryAfter` and
       `RateLimited.resetAt`. Preserve the constant-delay path, cancellation
       during backoff, deterministic time and the veto on failed cleanup.
-- [ ] Audit delegation through plain async helpers, `attempt`, scope bodies,
-      `recover` and `match`. Use the Nightmares to find avoidable
-      `yield* await`, lost literals and redundant overloads.
+- [x] [Return an outcome directly](concurrency.md#start-a-scope) from
+      `scoped`, `deadline` or `retry`. Check extraction through ordinary
+      async helpers and `recover`. Keep primitive decisions narrow through
+      `attempt` and `match` while leaving containers mutable.
 
 ### P2 — Can the rewrite keep its promises?
 

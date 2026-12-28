@@ -61,6 +61,12 @@ Can the caller still use exactly that line? Inspect the return channel.
 | Function returning a resource description               | A resource builder or scoped async generator opens it on delegation. Each use gets a fresh request.                                   |
 | Async generator yielding rows                           | The caller wants items. Iterate with `for await` or `consume`.                                                                        |
 
+If the lookup is the whole job, pass it to [a scope](concurrency.md#start-a-scope).
+An ordinary callback can return an `Either` directly or through a promise.
+The scope can see the settled branch in either case. Within a generator,
+JavaScript still needs an iterable at `yield*`. Delegate a Yeet operation
+directly or use `yield* await` for an ordinary promise of an `Either`.
+
 The runner checks the generator it receives. JavaScript handles every
 inner `yield*` before the runner can inspect a helper's return slot. If a
 caller discards that slot, the outer type loses the evidence too. For a

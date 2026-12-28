@@ -71,27 +71,24 @@ function evening(key: 'lease' | 'edition') {
     }
 
     const lease = resource.first([press('east'), press('west')])
-    const result = await deadline(
-      { signal, ms: pressTime },
-      async function* (job) {
-        return yield* retry(
-          async function* (attempt) {
-            assert.equal(live.size, 0)
-            attempts++
-            const id = yield* lease
-            assert.deepEqual([...live], [id])
-            const token = key === 'lease' ? id : 'evening'
-            log((sent.has(token) ? 'duplicate ignored ' : 'publish ') + id)
-            sent.add(token)
-            await sleep(receiptDelay, attempt)
-            attempt.throwIfAborted()
-            if (incident === 'lost receipt' && attempts === 1)
-              return yield* left({ _tag: 'NoReceipt' })
-            return id
-          },
-          { signal: job, attempts: 2, on: ['NoReceipt'] },
-        )
-      },
+    const result = await deadline({ signal, ms: pressTime }, (job) =>
+      retry(
+        async function* (attempt) {
+          assert.equal(live.size, 0)
+          attempts++
+          const id = yield* lease
+          assert.deepEqual([...live], [id])
+          const token = key === 'lease' ? id : 'evening'
+          log((sent.has(token) ? 'duplicate ignored ' : 'publish ') + id)
+          sent.add(token)
+          await sleep(receiptDelay, attempt)
+          attempt.throwIfAborted()
+          if (incident === 'lost receipt' && attempts === 1)
+            return yield* left({ _tag: 'NoReceipt' })
+          return id
+        },
+        { signal: job, attempts: 2, on: ['NoReceipt'] },
+      ),
     )
     assert.equal(live.size, 0)
     return { incident, events, copies: sent.size, attempts, result }
