@@ -51,6 +51,7 @@ import { bytes, consume, type DrainError } from '@big-time/yeet/stream'
 import {
   checkSchedules,
   compareSchedules,
+  formatFailure,
   schedule,
   type Controls,
 } from '@big-time/yeet/testing'
@@ -481,6 +482,7 @@ if (
   throw new Error('Expected the reversed order to differ')
 compared.error.error.actual.order satisfies string[]
 assert(compared.error.error.index === 0)
+assert(formatFailure(compared.error).includes('Changed:order'))
 const checked = await checkSchedules(race, (order) =>
   order[0] === 'a' ? right(undefined) : left({ _tag: 'OutOfOrder', order }),
 )

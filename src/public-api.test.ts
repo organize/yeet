@@ -170,7 +170,9 @@ it('keeps the runtime entry points focused and shares constructor identities', (
     'eitherSchema exitErrorSchema exitSchema parse serializedEitherSchema serializedExitSchema',
   )
   expect(names(diagnostics)).toBe('createTrace explain formatTrace named')
-  expect(names(testing)).toBe('checkSchedules compareSchedules schedule')
+  expect(names(testing)).toBe(
+    'checkSchedules compareSchedules formatFailure schedule',
+  )
   expect(names(stream)).toBe(
     'bytes chunks collectText consume json lines ndjson sse text',
   )

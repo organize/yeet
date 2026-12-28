@@ -99,9 +99,9 @@ checkNavigation()
 
 // Compile inside the package so self-references resolve through the same
 // export map as an installed consumer. Never load src/ through a path alias.
-function snippets(file: string, language: 'ts' | 'diff' = 'ts') {
+function snippets(file: string, language: 'ts' | 'diff' | 'text' = 'ts') {
   const markdown = readFileSync(join(root, file), 'utf8')
-  const blocks = [...markdown.matchAll(/^```(ts|diff)\n([\s\S]*?)^```/gm)]
+  const blocks = [...markdown.matchAll(/^```(ts|diff|text)\n([\s\S]*?)^```/gm)]
     .filter((match) => match[1] === language)
     .map((match) => match[2]!)
   return (marker: string) => {
@@ -563,6 +563,9 @@ assert.ok(comparison._tag === 'Left' && comparison.error._tag === 'Violation')
 assert.deepEqual(comparison.error.outcome.total,y.right(1))
 assert.deepEqual(comparison.error.error,{_tag:'Changed:total',actual:{total:y.right(2)}})
 assert.ok(comparison.error.contrast?.passing)
+const summary = formatFailure(comparison.error)
+type Summary = Check<Same<typeof summary,string>>
+assert.equal(summary, ${JSON.stringify(snippets('docs/testing.md', 'text')('Changed:total').trimEnd())})
 `,
   diagnostics: `
 ${checked(snippets('docs/diagnostics.md')('const trace = createTrace()'), 'Traced', 'typeof outcome')}
@@ -869,7 +872,7 @@ import { Left, Right, fromJSON, isLeft, isRight, isSerializedEither, eitherTag }
 import { parse, serializedEitherSchema, eitherSchema, exitSchema, serializedExitSchema, exitErrorSchema } from '@big-time/yeet/schema'
 import { bytes, chunks, collectText, consume, json, lines, ndjson, sse, text } from '@big-time/yeet/stream'
 import { named, createTrace, formatTrace, explain } from '@big-time/yeet/diagnostics'
-import { schedule, checkSchedules, compareSchedules } from '@big-time/yeet/testing'
+import { schedule, checkSchedules, compareSchedules, formatFailure } from '@big-time/yeet/testing'
 `
   let count = 0
   for (const file of readdirSync(dist, { recursive: true, encoding: 'utf8' })) {

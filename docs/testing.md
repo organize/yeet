@@ -12,7 +12,12 @@ and run `node counter.mts` or `bun counter.mts`.
 ```ts
 import { ensure, right, scoped } from '@big-time/yeet'
 import { formatTrace } from '@big-time/yeet/diagnostics'
-import { checkSchedules, schedule, type Controls } from '@big-time/yeet/testing'
+import {
+  checkSchedules,
+  formatFailure,
+  schedule,
+  type Controls,
+} from '@big-time/yeet/testing'
 
 async function counter({ gate, signal }: Controls) {
   let total = 0
@@ -44,9 +49,10 @@ const report = await checkSchedules(
   { maxContrasts: 8 },
 )
 
+if (report._tag === 'Left') console.log(formatFailure(report.error))
+
 if (report._tag === 'Left' && report.error._tag === 'Violation') {
   const failure = report.error
-  console.log(failure.error)
   const passing = failure.contrast?.passing
   if (passing) {
     const a = await schedule(counter, { replay: failure, trace: true })
@@ -162,13 +168,51 @@ const comparison = await compareSchedules(
   async (controls) => ({ total: await repaired(controls) }),
   { shrink: true, maxContrasts: 8 },
 )
+
+if (comparison._tag === 'Left') {
+  const summary = formatFailure(comparison.error)
+  // summary: string
+  console.log(summary)
+}
 ```
 
-On the first differing order, `comparison.error.outcome.total` is
-`Right(1)`. The violation’s `error` has tag `Changed:total` and
-`actual.total` is `Right(2)`. The passing contrast shows an order where
-both versions agree. If the repair adds a gate, expect `Diverged`
-instead. The scheduler couldn’t ask both versions the same question.
+### Read a counterexample
+
+`formatFailure(comparison.error)` prints the evidence Yeet already
+collected. No tracing or second trip to the bank required.
+
+```text
+Changed:total
+  reference  Right(1)
+  candidate  Right(2)
+
+Decision 2
+  shared     B read#1
+  failing    A read#1 → A write#1 → B write#1
+  passing    B write#1 → A read#1 → A write#1
+
+run 2 · 4 decisions · 1 shrink trial · 2 contrasts
+```
+
+Read across the two rows starting at **decision 2**. In the failing
+order, A reads while B still has its pencil in the air. In the passing
+order, B writes first. Both versions agree on that schedule. Here a
+difference is good news. The repair saved an increment.
+
+The header names the first changed observation. For a log, `index 1`
+means the second entry. Long logs show just the entry at that index.
+Decision numbers count from one. The footer separates the original
+search from the extra trials spent shrinking and looking for a passing
+neighbor. `Diverged` means the scheduler couldn’t ask both programs
+the same question. Compare the expected and enabled decisions first.
+
+You can also pass the error from `schedule` or `checkSchedules` directly
+to `formatFailure`. The summary can include changed values, labels and
+rejection messages. Use synthetic data for shared logs. Keep the
+[replay](#shrink-a-failing-schedule) for a regression test and use
+[`formatTrace`](diagnostics.md#read-a-timeline) for the full timeline.
+
+### Choose what to compare
 
 Return plain records with the most important observation first.
 Yeet compares enumerable string keys in `Object.keys` order, starting

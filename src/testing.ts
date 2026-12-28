@@ -21,6 +21,7 @@ import {
   type ScheduleOptions,
 } from './schedule.ts'
 
+export { formatFailure } from './format-failure.ts'
 export type { Difference } from './comparison.ts'
 export type {
   Controls,
