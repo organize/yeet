@@ -3,6 +3,10 @@ import { expect, expectTypeOf, it } from 'vitest'
 import { attempt, either, left, right, capture, type Either } from './flow.ts'
 import {
   acquire,
+  deadline,
+  resource,
+  retry,
+  type Timeout,
   attempt as rootAttempt,
   scoped,
   type Rejected,
@@ -291,4 +295,71 @@ it('keeps literal thunk results without freezing mutable payloads', async () => 
   })
   expectTypeOf(result).toEqualTypeOf<Exit<never, 'ready' | 'empty'>>()
   expect(result).toEqual(right('ready'))
+})
+
+// DOM Body.json() has this signature even in a strict application.
+const readJson = (): Promise<any> => Promise.resolve({ retryAfter: 20 })
+const unreadable = () => ({ _tag: 'Unreadable' }) as const
+
+it('contains untyped JSON before it reaches deadline and retry inference', async () => {
+  function send(signal: AbortSignal) {
+    return deadline({ signal, ms: 500 }, async function* () {
+      const body = yield* attempt(readJson, unreadable)
+      expectTypeOf(body).toBeUnknown()
+      if (!body) return yield* left({ _tag: 'Backlogged', retryAfter: 20 })
+      return 'OK'
+    })
+  }
+  const result = await retry(send, {
+    attempts: 2,
+    on: {
+      Backlogged: (e) => {
+        expectTypeOf(e.retryAfter).toEqualTypeOf<20>()
+        return e.retryAfter
+      },
+      Timeout: () => 10,
+    },
+  })
+  expectTypeOf(result).toEqualTypeOf<
+    Exit<
+      | ReturnType<typeof unreadable>
+      | Timeout
+      | { readonly _tag: 'Backlogged'; readonly retryAfter: 20 },
+      'OK'
+    >
+  >()
+  expect(result).toEqual(right('OK'))
+})
+
+it('treats untyped data consistently across eager and lazy operations', async () => {
+  type Result = Either<Rejected | ReturnType<typeof unreadable>, unknown>
+  const promise = readJson()
+  expectTypeOf(await capture(promise, unreadable)).toEqualTypeOf<Result>()
+  expectTypeOf(await capture(readJson, unreadable)).toEqualTypeOf<Result>()
+  const readSync: () => any = () => 1
+  expectTypeOf(await capture(readSync, unreadable)).toEqualTypeOf<Result>()
+  const result = await either(async function* () {
+    const raw = yield* attempt(readSync, unreadable)
+    expectTypeOf(raw).toBeUnknown()
+    return yield* attempt(promise, unreadable)
+  })
+  expectTypeOf(result).toEqualTypeOf<Result>()
+  expect(result).toEqual(right({ retryAfter: 20 }))
+})
+
+it('keeps acquisition and release data unknown and retains typed failures', async () => {
+  const lease = resource(readJson, (value) => {
+    expectTypeOf(value).toBeUnknown()
+  })
+  const result = await scoped(async function* () {
+    const a = yield* lease
+    const b = yield* acquire(readJson, (value) => {
+      expectTypeOf(value).toBeUnknown()
+    })
+    expectTypeOf(a).toBeUnknown()
+    expectTypeOf(b).toBeUnknown()
+    return yield* attempt(async () => left({ _tag: 'Denied' }))
+  })
+  expectTypeOf(result).toEqualTypeOf<Exit<{ readonly _tag: 'Denied' }, never>>()
+  expect(result).toEqual(left({ _tag: 'Denied' }))
 })

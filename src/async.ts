@@ -292,6 +292,11 @@ export type Exit<
   Cause = unknown,
 > = Either<ExitError<E, Release, Reason, Cause>, A>
 
+// Treat an untyped operation result like unknown before looking for a live
+// outcome. Applying this to the whole input preserves explicit Left<any>
+// and Right<any> payloads, and keeps typed unions distributive.
+export type InputValue<T> = 0 extends 1 & T ? unknown : T
+
 /** Inspect a synchronous return without awaiting promises held as data. */
 export type DirectError<T> =
   T extends Left<any> ? T['error'] : T extends Owned<infer E> ? E : never
@@ -304,7 +309,10 @@ type OutcomeValue<T> =
  * Inspect a result locally before deciding whether to propagate it.
  * A thrown value or rejected promise becomes `Left<Rejected>`.
  */
-type Captured<T, E> = Either<InferE<T> | E | Rejected, OutcomeValue<T>>
+type Captured<T, E> = Either<
+  InferE<InputValue<T>> | E | Rejected,
+  OutcomeValue<InputValue<T>>
+>
 type CapturedWork<T, E> = [Extract<T, PromiseLike<unknown>>] extends [never]
   ? Captured<T, E>
   : // A promise-returning function can throw before producing its promise.
@@ -664,10 +672,11 @@ type ScopeTaskErrors<T extends readonly ScopeTask<any, unknown, any>[]> = {
 
 // A release owns the raw handle. An async delegator receives its settled
 // value. T has already crossed the factory's await before unwrapping.
-export type AcquiredValue<T> = OutcomeValue<Awaited<T>>
-export type DelegatedValue<T> =
+export type AcquiredValue<T> = OutcomeValue<InputValue<Awaited<T>>>
+export type DelegatedValue<T> = UnwrapDelegated<InputValue<T>>
+type UnwrapDelegated<T> =
   T extends Left<any> ? never : T extends Right<infer A> ? Awaited<A> : T
-export type AcquisitionError<T> = DirectError<Awaited<T>>
+export type AcquisitionError<T> = DirectError<InputValue<Awaited<T>>>
 
 export type DisposableResult =
   | Disposable

@@ -4,7 +4,8 @@ import {
   failureFrom,
   rejected,
   type DelegatedValue,
-  type DirectError,
+  type AcquisitionError,
+  type InputValue,
   type Rejected,
 } from './async.ts'
 import { pendingValue } from './delegable-promise.ts'
@@ -106,12 +107,17 @@ class AttemptCursor implements AsyncIterator<Left<unknown>, unknown> {
 export function attempt<T extends Primitive, const E = never>(
   work: () => T,
   onReject?: (cause: unknown) => E,
-): Delegation & AsyncIterable<Left<NoInfer<E> | Rejected>, NoInfer<T>>
+): Delegation &
+  AsyncIterable<Left<NoInfer<E> | Rejected>, InputValue<NoInfer<T>>>
 /**
  * Delegate a fallible operation. A returned Left propagates. A Right delivers
  * its awaited payload. Wrap an outcome in `right` to deliver it as data.
  * A throw or rejection becomes `Rejected` unless mapped. If the mapper
  * itself throws, its cause is kept in `Rejected`.
+ *
+ * An untyped result such as DOM `response.json()` delivers `unknown`.
+ * Validate it before use. If a function can return a live Yeet outcome,
+ * declare that outcome so its failures appear in the inferred union.
  *
  * @param work - Thunk run per delegation or an existing promise observed once.
  * @param onReject - Optional mapper for throws and rejections, including rejected Right payloads.
@@ -128,7 +134,7 @@ export function attempt<T, const E = never>(
   onReject?: (cause: unknown) => E,
 ): Delegation &
   AsyncIterable<
-    Left<NoInfer<E> | Rejected | DirectError<Awaited<T>>>,
+    Left<NoInfer<E> | Rejected | AcquisitionError<T>>,
     DelegatedValue<Awaited<T>>
   >
 export function attempt(
