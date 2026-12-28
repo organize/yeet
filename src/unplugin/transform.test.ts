@@ -422,7 +422,11 @@ describe('yeet unplugin transform', () => {
     expect(lowered?.code.split('function reconcile')[1]).not.toContain(
       'issueCredit(',
     )
-    expect(lowered?.code).not.toContain('switch (')
+    const branch = lowered?.code
+      .split('function reconcile')[1]
+      ?.split('export function')[0]
+    expect(branch).not.toMatch(/switch |=>|function\*/)
+    expect(branch?.match(/catch \(/g)).toHaveLength(1)
     expect(lowered?.code).not.toMatch(/\b(?:recover|either|ensure)\(/)
     const runtime = await importCode(source)
     const optimized = await importCode(lowered!.code)
@@ -441,6 +445,81 @@ describe('yeet unplugin transform', () => {
         },
       ),
     )
+  })
+
+  it('shares a defect boundary across guards and keeps the receipt alive through teardown', async () => {
+    const source = `
+      import {recover, ensure as requireFare, either as flow, acquire, scoped} from ${JSON.stringify(YEET_SOURCE)}
+      function issue(book) {
+        const paid = book.read()
+        if (paid) return left({_tag:'Paid', paid})
+        book.write()
+        return right(0)
+      }
+      function reconcile(book, note, receipt) {
+        return recover(issue(book), {
+          Paid: prior => flow(function* () {
+            yield* requireFare(note('first', prior.paid), () => note('refusal', 'no'))
+            yield* requireFare(note('second', true), () => note('dispute', 'wrong'))
+            return note('receipt', receipt)
+          })
+        })
+      }
+      export async function run() {
+        const cases = []
+        for (const mode of ['new', 'read', 'first', 'second', 'refusal', 'dispute', 'receipt', 'live', 'plain']) {
+          const events = []
+          function note(key, value) {
+            events.push(key)
+            if (mode === key) throw key
+            if (key === 'first' && mode === 'refusal' || key === 'second' && mode === 'dispute') return false
+            return value
+          }
+          const book = {read: () => note('read', mode !== 'new'), write: () => note('write')}
+          const receipt = mode === 'live' ? left('held') : null
+          const exit = await scoped(async function* () {
+            yield* acquire(() => book, () => { events.push('close') })
+            const result = reconcile(book, note, receipt)
+            events.push(result === receipt ? 'same' : result._tag)
+            return yield* result
+          })
+          cases.push({events, exit})
+        }
+        return cases
+      }
+    `
+    const { runtime, optimized, code } = await runBoth(source)
+    expect(
+      code.split('function reconcile')[1]?.split('export async')[0],
+    ).not.toMatch(/=>|function\*|requireFare\(|flow\(/)
+    expect(optimized).toStrictEqual(runtime)
+  })
+
+  it('keeps the call frame for shadowed guards, generator arguments and local catches', async () => {
+    for (const body of [
+      'yield* ensure(false, () => arguments.length)',
+      'try { yield* ensure(fail(), () => 1) } catch { return 2 }',
+      'yield* ensure(false, () => 3)',
+    ]) {
+      const shadow = body.endsWith('3)')
+      const { runtime, optimized, code } = await runBoth(`
+        import {recover, ensure} from ${JSON.stringify(YEET_SOURCE)}
+        function issue() {
+          if (true) return left({_tag:'Paid'})
+          return right(1)
+        }
+        function fail() { throw 'oops' }
+        export function run() {
+          ${shadow ? 'const ensure = () => right(4)' : ''}
+          return recover(issue(), {Paid: e => either(function* () {
+            ${body}
+            return 5
+          })})
+        }
+      `)
+      expect(code).toContain('e =>')
+      expect(optimized).toStrictEqual(runtime)
+    }
   })
 
   it('skips lazy dispatch for imported recovery and awaited scope results', async () => {

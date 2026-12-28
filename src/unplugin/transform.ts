@@ -12,7 +12,7 @@ const reasons = {
   parameters:
     'Use a parameterless generator or a single check identifier for validate.',
   frame:
-    'The generator observes this, arguments, new.target or a captured or reassigned parameter.',
+    'The generator observes this, arguments, eval, new.target or a captured or reassigned parameter.',
   finally: 'Control flow in finally can override a short circuit.',
   delegation: 'Delegate with yield* in either.',
   operand:
@@ -389,7 +389,10 @@ function lowerCombinatorCall(
       (callee) => getImportedName(callee, source),
       (key) => getHelper(ensureHelpers(program, source, state, [key]), key),
     )
-    return lowered ? undefined : 'handlers'
+    if (!lowered) return 'handlers'
+    // The visitor counts recover. A fused either no longer has a call to visit.
+    state.optimized += lowered - 1
+    return undefined
   }
   const args = callPath.get('arguments')
   const fn = args[0]
@@ -476,7 +479,7 @@ function generatorFrameReason(
       path.stop()
     },
     ReferencedIdentifier(path) {
-      if (path.node.name === 'arguments') {
+      if (path.node.name === 'arguments' || path.node.name === 'eval') {
         needed = 'frame'
         path.stop()
       }

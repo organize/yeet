@@ -5,8 +5,9 @@ import type { Either } from '../src/either.ts'
 import { cleanupBenchFixtures, importBenchPair } from './bench-fixture.ts'
 
 const moduleName = new URL('../src/index.ts', import.meta.url).href
-// A local alias hides one binding at a time without changing the work.
-function fixture(hidden?: 'issueCredit' | 'recover') {
+// A local alias hides a binding. A block-bodied arrow keeps the handler
+// call while allowing the producer and generator to lower independently.
+function fixture(hidden?: 'issueCredit' | 'recover' | 'handler') {
   const recover = hidden === 'recover' ? 'alias' : 'recover'
   const credit = hidden === 'issueCredit' ? 'alias' : 'issueCredit'
   return `
@@ -19,15 +20,15 @@ function fixture(hidden?: 'issueCredit' | 'recover') {
     books.statement.push(ticket)
     return right(ticket)
   }
-  ${hidden ? `const alias = ${hidden}` : ''}
+  ${hidden && hidden !== 'handler' ? `const alias = ${hidden}` : ''}
   function reconcile(books, ticket) {
     return ${recover}(${credit}(books, ticket), {
-      AlreadyPaid: prior => either(function* () {
+      AlreadyPaid: prior => ${hidden === 'handler' ? '{ return' : ''} either(function* () {
         yield* ensure(prior.cents === ticket.cents, () => ({
           _tag: 'DisputedFare', id: prior.id, paid: prior.cents, due: ticket.cents
         }))
         return ticket
-      })
+      })${hidden === 'handler' ? ' }' : ''}
     })
   }
   const tickets = [{ id: 1, cents: 100 }, { id: 1, cents: 101 }, { id: 2, cents: 120 }]
@@ -69,10 +70,15 @@ try {
     fixture('issueCredit'),
     'dispatch',
   )
+  const producer = await importBenchPair<Fixture>(
+    fixture('handler'),
+    'producer',
+  )
   const cases = {
     runtime,
     generator: generator.lowered,
     dispatch: dispatch.lowered,
+    producer: producer.lowered,
     fused: lowered,
   }
   for (const [name, { run }] of Object.entries(cases)) {
