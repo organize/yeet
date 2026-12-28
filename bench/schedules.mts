@@ -8,6 +8,9 @@ const choices =
   async ({ choose }: Controls) => {
     for (let i = 0; i < n; i++) await choose(0, 1)
   }
+async function named({ choose }: Controls) {
+  for (let i = 0; i < 64; i++) await choose.at('press', { ready: 0, jam: 1 })
+}
 const gates = async ({ gate }: Controls) => {
   await Promise.all(Array.from({ length: 8 }, (_, i) => gate(String(i))))
 }
@@ -24,6 +27,7 @@ function heap() {
 for (const [name, scenario, maxRuns, checkpoint] of [
   ['binary', choices(12), 4096, 2048],
   ['deep', choices(64), 1000, 1000],
+  ['named', named, 1000, 1000],
   ['gates', gates, 1000, 1000],
 ] as const) {
   async function run(measure: boolean) {

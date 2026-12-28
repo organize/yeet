@@ -220,7 +220,8 @@ if (tills._tag === 'Left' && tills.error._tag === 'Violation') {
 Yeet reports `Changed:number`. The second till sees zero. Each program
 gets its own copy of the input, and the saved roll still starts at zero.
 Yeet also copies each observation record when its program settles, so
-reusing a log later cannot rewrite an earlier receipt.
+reusing a log later cannot rewrite an earlier receipt. [Measure the cost
+of isolation](benchmarks.md#comparing-schedules) with a 32-ticket roll.
 
 **What can I copy?** Use primitives, plain data records and arrays.
 Nested values can include Yeet outcomes, maps, sets, dates and ordinary

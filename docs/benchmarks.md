@@ -11,6 +11,7 @@ in the order named above the table.
 | What are you investigating?          | Where to start                                          | What to compare                                          |
 | ------------------------------------ | ------------------------------------------------------- | -------------------------------------------------------- |
 | Joining failed releases              | [Cleanup and direct scopes](#cleanup-and-direct-scopes) | Time and allocation for joins, scopes and retries        |
+| Comparing a refactor                 | [Comparing schedules](#comparing-schedules)             | Search, replay, isolated inputs and shrinking            |
 | A search that grows with each choice | [Schedule search](#schedule-search)                     | Heap held during search and time for the same run budget |
 | A slow shutdown                      | [Reader shutdown](#reader-shutdown)                     | Before and after the shutdown change for each reader     |
 | The cost of opening a dependency     | [Resource composition](#resource-composition)           | Direct, composed and shared acquisition                  |
@@ -426,31 +427,68 @@ went from 423 to 478 ns and 1,884 to 1,897 bytes. The four-task `group`
 went from 2,585 to 2,723 ns and 11,921 to 11,930 bytes. The allocation
 ranges overlapped for both fixtures.
 
+## Comparing schedules
+
+Run `node bench/replay.mts` or `bun bench/replay.mts`. Each row covers a
+whole batch, including both programs for a differential check. The
+[fixture](../bench/replay.mts) checks the results, warms up once and
+times a second batch. These are medians of seven fresh process pairs
+per runtime, alternating order against `64e11f0` with the same fixture.
+Allocation is cumulative V8 allocation in decimal MB. Bun reports time
+only.
+
+| Workload                                            | Node 26.14.0 ms | Node allocated MB |  Bun 1.5.0 ms |
+| --------------------------------------------------- | --------------: | ----------------: | ------------: |
+| 512 schedules with nine named reads                 |   73.04 → 67.72 |     25.48 → 18.14 |   5.66 → 5.10 |
+| Replay each of those schedules on a second program  | 143.87 → 137.85 |     48.75 → 36.43 |  11.11 → 8.71 |
+| Compare 512 generated plans of 32 tickets           |   62.51 → 44.59 |    123.44 → 75.01 | 20.11 → 14.47 |
+| Shrink 24 failures and find their passing neighbors |  101.78 → 97.43 |     28.76 → 21.40 |   9.71 → 7.49 |
+
+The ticket case spends most of its work handling data. Each program
+consumes the ticket array and returns the paid tickets twice, once in a
+receipt. Yeet walks the input graph once to make three independent
+copies for the saved case, the program and the check. A shared ticket
+stays shared inside each copy. [The tills](testing.md#can-the-first-run-spoil-the-second)
+show why the copies matter.
+
+The other rows spend more time waiting for scheduler turns. A named
+read now settles its own promise. Strict comparison still checks the
+entire enabled menu at every decision, but it can reuse the verified
+reference path. The smaller Node timing differences vary between runs.
+The allocation savings are more consistent.
+
 ## Schedule search
 
 Run `node --expose-gc bench/schedules.mts` or `bun bench/schedules.mts`.
 The [fixture](../bench/schedules.mts) warms up once, measures retained
 heap during a search, then times a separate search without forced GC.
-These are medians from seven fresh process pairs per runtime, alternating
-order against `f09f102` with the same fixture.
+These are medians from three fresh process pairs per runtime, alternating
+order against `64e11f0` with the same fixture.
 
 | Runtime      | Workload           | Retained bytes before → after | Search ms before → after |
 | ------------ | ------------------ | ----------------------------: | -----------------------: |
-| Node 26.14.0 | 12 binary answers  |            1,287,072 → 33,312 |          677.51 → 634.65 |
-| Node 26.14.0 | 64 binary answers  |          11,304,704 → 130,872 |          786.45 → 770.82 |
-| Node 26.14.0 | 8 concurrent gates |           1,104,896 → 478,840 |          114.57 → 110.27 |
-| Bun 1.5.0    | 12 binary answers  |           1,317,549 → 136,323 |            39.19 → 33.32 |
-| Bun 1.5.0    | 64 binary answers  |          12,538,449 → 163,031 |            39.21 → 37.62 |
-| Bun 1.5.0    | 8 concurrent gates |           1,152,146 → 414,986 |              7.60 → 7.38 |
+| Node 26.14.0 | 12 binary answers  |             144,744 → 137,784 |          651.34 → 660.98 |
+| Node 26.14.0 | 64 binary answers  |             131,208 → 108,176 |          858.77 → 782.24 |
+| Node 26.14.0 | 64 named reads     |              117,792 → 74,368 |          784.48 → 780.37 |
+| Node 26.14.0 | 8 concurrent gates |             478,088 → 478,040 |          115.27 → 111.03 |
+| Bun 1.5.0    | 12 binary answers  |             142,899 → 174,687 |            32.91 → 28.50 |
+| Bun 1.5.0    | 64 binary answers  |             156,276 → 154,009 |            37.09 → 33.20 |
+| Bun 1.5.0    | 64 named reads     |              138,879 → 86,595 |            45.83 → 39.41 |
+| Bun 1.5.0    | 8 concurrent gates |             409,973 → 412,253 |              7.42 → 6.96 |
 
 Retained bytes measure growth in process heap after collection between
 the first check and a later check while pending branches are still live.
 The 12-answer search samples at run 2,048 and finishes all 4,096 runs.
-The other two sample at run 1,000 and verify that the search returns
+The other searches sample at run 1,000 and verify that the search returns
 `Limit`. These snapshots include runtime noise and can miss the peak.
 
+The named search retained about 37% less on both runtimes. The shorter
+binary search on Bun finished sooner but retained about 31 KiB more.
+Node's short binary heap samples varied enough that one baseline delta
+was negative. Treat that row as inconclusive.
+
 When changing one answer leaves all subsequent options intact, Yeet can
-keep the parent path and the one changed decision. Releasing a gate often
+keep the parent path and just the selected label. Releasing a gate often
 changes which gates remain, so fewer decisions can be shared. The
 [reference search](../src/schedule-search.test.ts) checks complete paths
 and enabled sets against an independent depth-first traversal.
