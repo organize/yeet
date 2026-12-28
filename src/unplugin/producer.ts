@@ -2,6 +2,8 @@ import type { NodePath } from '@babel/traverse'
 
 import * as t from '@babel/types'
 
+import { constDeclaration, readsFrame } from './syntax.ts'
+
 // Only move a small, single-use producer whose free names keep their bindings.
 // A nested frame, mutation or direct eval needs a more general inliner.
 function canMove(
@@ -14,8 +16,7 @@ function canMove(
       if (
         path.isFunction() ||
         path.isClass() ||
-        path.isThisExpression() ||
-        path.isMetaProperty() ||
+        readsFrame(path.node) ||
         path.isTaggedTemplateExpression() ||
         path.isAssignmentExpression() ||
         path.isUpdateExpression()
@@ -28,9 +29,8 @@ function canMove(
       const name = path.node.name
       const binding = path.scope.getBinding(name)
       if (
-        name === 'arguments' ||
-        name === 'eval' ||
-        (binding?.scope !== fn.scope && binding !== site.scope.getBinding(name))
+        binding?.scope !== fn.scope &&
+        binding !== site.scope.getBinding(name)
       ) {
         safe = false
         path.stop()
@@ -153,13 +153,9 @@ export function inlineProducer(
     )
       return
     const local = site.scope.generateUidIdentifier(parameter.name)
-    args.push(
-      t.variableDeclaration('const', [t.variableDeclarator(local, arg)]),
-    )
+    args.push(constDeclaration(local, arg))
     params.push(
-      t.variableDeclaration('const', [
-        t.variableDeclarator(t.identifier(parameter.name), t.cloneNode(local)),
-      ]),
+      constDeclaration(t.identifier(parameter.name), t.cloneNode(local)),
     )
   }
 

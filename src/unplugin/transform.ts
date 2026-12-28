@@ -4,6 +4,7 @@ import traverse, { type NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 
 import { lowerRecovery } from './recovery.ts'
+import { constDeclaration, readsFrame, rejectedObject } from './syntax.ts'
 
 const reasons = {
   generator: 'Pass one inline anonymous generator.',
@@ -500,18 +501,11 @@ function generatorFrameReason(
     Function(path) {
       if (!path.isArrowFunctionExpression()) path.skip()
     },
-    MetaProperty(path) {
-      if (path.node.meta.name === 'new') {
-        needed = 'frame'
-        path.stop()
-      }
-    },
-    ThisExpression(path) {
-      needed = 'frame'
-      path.stop()
-    },
-    ReferencedIdentifier(path) {
-      if (path.node.name === 'arguments' || path.node.name === 'eval') {
+    enter(path) {
+      if (
+        readsFrame(path.node) &&
+        (!path.isIdentifier() || path.isReferencedIdentifier())
+      ) {
         needed = 'frame'
         path.stop()
       }
@@ -564,10 +558,7 @@ function captureDefects(
   },
 ): void {
   const cause = path.scope.generateUidIdentifier('cause')
-  const defect = t.objectExpression([
-    t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
-    t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
-  ])
+  const defect = rejectedObject(cause)
   // The driver has already seen a delegated Left before native cleanup.
   // Preserve the very same defect shape if the generated return throws.
   const failure = primary
@@ -1473,17 +1464,7 @@ function mappedFailure(
     t.blockStatement([
       condition ? t.ifStatement(condition, fail(expression)) : fail(expression),
     ]),
-    t.catchClause(
-      cause,
-      t.blockStatement([
-        fail(
-          t.objectExpression([
-            t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
-            t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
-          ]),
-        ),
-      ]),
-    ),
+    t.catchClause(cause, t.blockStatement([fail(rejectedObject(cause))])),
   )
 }
 
@@ -1708,15 +1689,6 @@ function buildEitherYieldRewrite(
       !asyncHelper && conditionOnly && isDirectYieldExpressionStatement(path),
     prelude: [...bindings, fail],
   }
-}
-
-function constDeclaration(
-  id: t.Identifier,
-  value: t.Expression,
-): t.VariableDeclaration {
-  return t.variableDeclaration('const', [
-    t.variableDeclarator(t.cloneNode(id), value),
-  ])
 }
 
 function rewriteValidateYields(

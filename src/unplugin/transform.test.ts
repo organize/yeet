@@ -426,6 +426,109 @@ describe('yeet unplugin transform', () => {
     }
   })
 
+  it('emits one handler per recovery even when any input may be pending', async () => {
+    const depth = 6
+    let body = 'right(note("finished"))'
+    for (let i = depth - 1; i >= 0; i--)
+      body = `recover(input(${i}), { Missing: _handler => ${body} })`
+    const source = `
+      import {recover, left, right} from ${JSON.stringify(YEET_SOURCE)}
+      export async function run(mask) {
+        const events = []
+        const note = x => (events.push(x), x)
+        const input = index => {
+          const refusal = left({_tag:'Missing', index:note(index)})
+          return mask & (1 << index) ? Promise.resolve(refusal) : refusal
+        }
+        const result = await (${body})
+        return {result, events}
+      }
+    `
+    const transformed = transformYeet(source, 'nested.js', {
+      moduleNames: [YEET_SOURCE],
+    })
+    expect(transformed?.optimized).toBe(depth)
+    expect(transformed?.code.match(/finished/g)).toHaveLength(1)
+    const runtime = await importCode(source)
+    const compiled = await importCode(transformed!.code)
+    for (let mask = 0; mask < 2 ** depth; mask++) {
+      expect(await compiled.run(mask)).toStrictEqual(await runtime.run(mask))
+    }
+  })
+
+  it('fuzzes lexical capture, getter order, nested recovery and failed teardown', async () => {
+    await checkProperty(
+      'recovery-boundaries',
+      fc.property(
+        fc.constantFrom('prior', '_error', '_value', '_handler', '_yeetLeft'),
+        fc.record({
+          paid: fc.boolean(),
+          same: fc.boolean(),
+          jam: fc.boolean(),
+          stop: fc.constantFrom(
+            'none',
+            'read',
+            'post',
+            'amount',
+            'due',
+            'refuse',
+            'tag',
+            'repair',
+          ),
+        }),
+        async (name, scenario) => {
+          const body = `
+          import {recover, ensure, acquire, scoped} from ${JSON.stringify(YEET_SOURCE)}
+          function issue(book, ticket) {
+            const prior = book.read()
+            if (prior) return left({_tag:'Paid', amount:prior.amount})
+            book.post(ticket)
+            return right(ticket)
+          }
+          function settle(book, ticket, note) {
+            const prior = 'outer'
+            return recover(issue(book, ticket), {
+              Paid: ${name} => either(function* () {
+                yield* ensure(${name}.amount === ticket.due, () => note('refuse', 'wrong'))
+                return recover(left({ get _tag() { return note('tag', 'Held') } }), {
+                  Held: () => right(note('repair', [prior, ${name}.amount]))
+                })
+              })
+            })
+          }
+          export async function run(mode) {
+            const events = []
+            const note = (key, value) => {
+              events.push(key)
+              if (key === mode.stop) throw key
+              return value
+            }
+            const ticket = {get due() {return note('due', mode.same ? 7 : 8)}}
+            const book = {
+              read: () => note('read', mode.paid && {get amount() {return note('amount', 7)}}),
+              post: () => note('post')
+            }
+            const result = await scoped(async function* () {
+              yield* acquire(() => book, {release() {
+                events.push('close')
+                return mode.jam ? left('Jam') : right(undefined)
+              }})
+              const receipt = yield* settle(book, ticket, note)
+              return receipt === ticket ? 'posted' : receipt
+            })
+            return {result,events}
+          }
+        `
+          const { code, runtime, optimized } = await runBoth(body, [scenario])
+          expect(
+            code.split('function settle')[1]?.split('export async')[0],
+          ).not.toMatch(/issue\(|ensure\(|function\*/)
+          expect(optimized).toStrictEqual(runtime)
+        },
+      ),
+    )
+  })
+
   it('replays ferry credits, duplicates and disputed fares against the interpreter', async () => {
     const source = `
       import { either, ensure, left, right, recover } from ${JSON.stringify(YEET_SOURCE)}

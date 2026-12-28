@@ -318,6 +318,8 @@ a serialized envelope remains ordinary data. The `scoped` runner always retains 
 Recovery accepts pending inputs and handlers. The static switch handles
 settled inputs and falls back to runtime dispatch for promises. It observes
 a returned promise even if the handler lacks an `async` keyword.
+Both paths use the same handler. Nesting six recoveries emits six dispatch
+sites, one for each decision in the source.
 
 For `yield* await` of `recover`, `deadline`, `retry` or
 `scoped`, a known import guarantees a settled outcome. The optimizer

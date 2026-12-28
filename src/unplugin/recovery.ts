@@ -3,6 +3,7 @@ import type { NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 
 import { inlineProducer } from './producer.ts'
+import { constDeclaration, readsFrame, rejectedObject } from './syntax.ts'
 
 const excluded = new Set([
   'Rejected',
@@ -60,6 +61,7 @@ export function lowerRecovery(
   const [input] = path.node.arguments
   const object = path.get('arguments')[1]
   if (
+    !t.isIdentifier(path.node.callee) ||
     path.node.arguments.length !== 2 ||
     !t.isExpression(input) ||
     !object?.isObjectExpression()
@@ -70,9 +72,11 @@ export function lowerRecovery(
 
   // A handler may return a pending outcome even without an async keyword.
   const observe = (value: t.Expression) => {
-    const result = path.scope.generateUidIdentifier('result')
+    const result = t.isIdentifier(value)
+      ? value
+      : path.scope.generateUidIdentifier('result')
     return t.blockStatement([
-      t.variableDeclaration('const', [t.variableDeclarator(result, value)]),
+      ...(result === value ? [] : [constDeclaration(result, value)]),
       t.returnStatement(
         t.conditionalExpression(
           t.binaryExpression(
@@ -95,12 +99,7 @@ export function lowerRecovery(
     cause,
     t.blockStatement([
       t.returnStatement(
-        t.callExpression(t.cloneNode(helper('left')), [
-          t.objectExpression([
-            t.objectProperty(t.identifier('_tag'), t.stringLiteral('Rejected')),
-            t.objectProperty(t.identifier('cause'), t.cloneNode(cause)),
-          ]),
-        ]),
+        t.callExpression(t.cloneNode(helper('left')), [rejectedObject(cause)]),
       ),
     ]),
   )
@@ -141,46 +140,62 @@ export function lowerRecovery(
   const field = (name: string) =>
     t.memberExpression(t.cloneNode(outcome), t.identifier(name))
   const pass = () => t.returnStatement(t.cloneNode(outcome))
-  const cases = handlers.map(([tag, handler]) =>
-    t.switchCase(t.stringLiteral(tag), [
-      // Re-read the error for the call, as the runtime does after dispatch.
+  // The pending path and the switch must share each handler. Cloning the
+  // map doubles every nested recovery at each level of the call tree.
+  const bindings: t.VariableDeclaration[] = []
+  const pending: t.ObjectProperty[] = []
+  const cases = handlers.map(([tag, handler]) => {
+    const local = path.scope.generateUidIdentifier('handler')
+    bindings.push(constDeclaration(local, handler.node))
+    pending.push(t.objectProperty(t.stringLiteral(tag), t.cloneNode(local)))
+    return t.switchCase(t.stringLiteral(tag), [
+      // Dispatch reads the error again for the selected handler.
       observe(
         t.logicalExpression(
           '??',
-          t.callExpression(handler.node, [field('error')]),
+          t.callExpression(t.cloneNode(local), [field('error')]),
           t.cloneNode(outcome),
         ),
       ),
-    ]),
-  )
+    ])
+  })
+  const isPending = path.scope.generateUidIdentifier('pending')
   const dispatch = [
     t.tryStatement(
       t.blockStatement([
-        // Pending inputs use runtime dispatch after settlement. Indirect
-        // invocation prevents the generated fallback being lowered again.
-        t.ifStatement(
+        // Test the protocol once. A settled success can leave before we
+        // allocate the handlers, and a pending input has no tag to inspect.
+        constDeclaration(
+          isPending,
           t.binaryExpression(
             'in',
             t.stringLiteral('then'),
             t.cloneNode(outcome),
           ),
+        ),
+        t.ifStatement(
+          t.logicalExpression(
+            '&&',
+            t.unaryExpression('!', t.cloneNode(isPending)),
+            t.binaryExpression('===', field('_tag'), t.stringLiteral('Right')),
+          ),
+          pass(),
+        ),
+        ...bindings,
+        // Indirect invocation prevents lowering the fallback again.
+        t.ifStatement(
+          t.cloneNode(isPending),
           t.returnStatement(
             t.callExpression(
               t.sequenceExpression([
                 t.numericLiteral(0),
-                t.cloneNode(path.node.callee as t.Identifier),
+                t.cloneNode(path.node.callee),
               ]),
-              [t.cloneNode(outcome), t.cloneNode(object.node, true)],
+              [t.cloneNode(outcome), t.objectExpression(pending)],
             ),
           ),
         ),
-        t.ifStatement(
-          t.binaryExpression('===', field('_tag'), t.stringLiteral('Right')),
-          pass(),
-        ),
-        t.variableDeclaration('const', [
-          t.variableDeclarator(error, field('error')),
-        ]),
+        constDeclaration(error, field('error')),
         t.ifStatement(
           hasTag(error),
           t.switchStatement(
@@ -197,11 +212,9 @@ export function lowerRecovery(
   // Argument evaluation precedes recover. All outcome reads, including
   // the branch tag, belong inside its defect boundary.
   if (path.parentPath.isReturnStatement()) {
+    path.skip()
     path.parentPath.replaceWith(
-      t.blockStatement([
-        t.variableDeclaration('const', [t.variableDeclarator(outcome, input)]),
-        ...dispatch,
-      ]),
+      t.blockStatement([constDeclaration(outcome, input), ...dispatch]),
     )
   } else {
     path.replaceWith(
@@ -254,14 +267,7 @@ function guardedHandler(
   const movable = (value: t.Expression) => {
     let safe = true
     t.traverseFast(value, (node) => {
-      if (
-        t.isYieldExpression(node) ||
-        t.isThisExpression(node) ||
-        t.isMetaProperty(node) ||
-        t.isIdentifier(node, { name: 'arguments' }) ||
-        t.isIdentifier(node, { name: 'eval' })
-      )
-        safe = false
+      if (t.isYieldExpression(node) || readsFrame(node)) safe = false
     })
     return safe
   }
@@ -303,13 +309,11 @@ function guardedHandler(
       t.variableDeclarator(t.identifier(param.name), t.cloneNode(error)),
     ]),
     ...guards,
-    t.variableDeclaration('const', [
-      t.variableDeclarator(
-        value,
-        // A bare returned function must keep its anonymous name.
-        t.sequenceExpression([t.numericLiteral(0), last.node.argument]),
-      ),
-    ]),
+    // A bare returned function must keep its anonymous name.
+    constDeclaration(
+      value,
+      t.sequenceExpression([t.numericLiteral(0), last.node.argument]),
+    ),
     t.ifStatement(
       t.callExpression(t.cloneNode(helper('isEither')), [t.cloneNode(value)]),
       observe(t.cloneNode(value)),
