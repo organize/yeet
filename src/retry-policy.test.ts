@@ -10,6 +10,8 @@ import {
   right,
   suppressed,
   type Exit,
+  type Either,
+  type Timeout,
   type ScopeSignal,
 } from './index.ts'
 import { schedule, type Controls } from './testing.ts'
@@ -274,4 +276,67 @@ it('requires narrowing when another failure has an open string tag', async () =>
     },
   })
   expect(result).toEqual(left(decline()))
+})
+
+it('checks extracted handlers against the inferred worker, including a timed attempt', async () => {
+  const on = {
+    Busy: (error: { retryAfter: number }) => error.retryAfter,
+    Timeout: () => 0,
+  }
+  let calls = 0
+  const result = await retry(
+    async function* (signal) {
+      expectTypeOf(signal).toEqualTypeOf<ScopeSignal>()
+      if (++calls === 1) return yield* busy
+      return 'ready'
+    },
+    { attempts: 2, attemptMs: 1000, on },
+  )
+  expectTypeOf(result).toEqualTypeOf<
+    Exit<typeof busy.error | Timeout, 'ready'>
+  >()
+  expect(result).toEqual(right('ready'))
+  expect(calls).toBe(2)
+})
+
+it('preserves direct and fork results with the same extracted policy', async () => {
+  interface Policy {
+    Busy: (error: { retryAfter: number }) => number
+  }
+  const on: Policy = { Busy: (error) => error.retryAfter }
+  const direct = await retry((signal) => (signal.aborted ? busy : right(42)), {
+    attempts: 2,
+    on,
+  })
+  const fork = await retry((signal) => signal.fork(() => busy), {
+    attempts: 1,
+    on,
+  })
+  expectTypeOf(direct).toEqualTypeOf<Exit<typeof busy.error, 42>>()
+  expectTypeOf(fork).toEqualTypeOf<Exit<typeof busy.error, never>>()
+  expect(direct).toEqual(right(42))
+  expect(fork).toEqual(busy)
+})
+
+it('rejects policies that require fields the worker cannot guarantee', async () => {
+  const on = { Busy: (error: { delay: number }) => error.delay }
+  async function check(opaque: Either<unknown, unknown>) {
+    const result = await retry(
+      async function* (signal) {
+        if (signal.aborted) return yield* busy
+        return 42
+      },
+      // @ts-expect-error Busy carries retryAfter, not delay
+      { attempts: 2, on },
+    )
+    await retry((signal) => (signal.aborted ? busy : opaque), {
+      attempts: 1,
+      // @ts-expect-error an unknown failure cannot promise a delay
+      on,
+    })
+    // @ts-expect-error a fork has the same payload constraints as its body
+    await retry((signal) => signal.fork(() => busy), { attempts: 1, on })
+    return result
+  }
+  expect(await check(right(1))).toEqual(right(42))
 })

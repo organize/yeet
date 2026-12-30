@@ -148,17 +148,24 @@ type TimedStep<Eff, Budget> =
   | Eff
   | (Budget extends Delay ? Left<Timeout> : never)
 
-type RetryOptions<Eff, Budget = Delay> = {
+type RetryOptions<Eff, Budget = Delay, Handlers = RetryHandlers<Eff>> = {
   readonly attemptMs?: Budget
   readonly attempts: number
   readonly signal?: AbortSignal
 } & (
   | { readonly on: readonly RetryTag<Eff>[]; readonly backoffMs?: Delay }
   | {
-      readonly on: readonly RetryTag<Eff>[] | NoInfer<RetryHandlers<Eff>>
+      readonly on: readonly RetryTag<Eff>[] | NoInfer<Handlers>
       readonly backoffMs?: never
     }
 )
+
+// TypeScript checks an extracted policy before it has contextualized an
+// inline worker's signal. Defer the payload check until the iterator or
+// direct outcome supplies a candidate. An explicit unknown stays unknown.
+type WorkerOptions<Eff, Out, Budget> = [ScopedStep, Out] extends [Eff, never]
+  ? RetryOptions<AnyEither, Budget, object>
+  : RetryOptions<TimedStep<ScopeStep<Eff, Out>, Budget>, Budget>
 
 type RuntimeOptions = RetryOptions<ScopedStep>
 
@@ -216,11 +223,11 @@ function retryDelay(
 function retry<
   Eff extends ScopedStep,
   const Ret,
-  Out extends ScopeOutcome,
+  Out extends ScopeOutcome = never,
   Budget extends Delay | undefined = undefined,
 >(
   body: ScopeBody<Eff, Ret, Out> & PlainReturn<Ret>,
-  options: RetryOptions<TimedStep<ScopeStep<Eff, Out>, Budget>, Budget>,
+  options: WorkerOptions<Eff, Out, Budget>,
 ): DelegablePromise<
   ScopedExit<
     DirectError<TimedStep<ScopeStep<Eff, Out>, Budget>>,

@@ -161,10 +161,17 @@ The cashier says “come back in ten milliseconds.” The rate limiter gives
 you a time instead. Let each refusal supply its own delay.
 
 ```ts
-import { left, retry, right } from '@big-time/yeet'
+import { left, retry, right, type FailureHandlers } from '@big-time/yeet'
 
 type Busy = { _tag: 'Busy'; retryAfter: number }
 type Limited = { _tag: 'Limited'; resetAt: number }
+
+function bankDelays(now: () => number) {
+  return {
+    Busy: ({ retryAfter }) => retryAfter,
+    Limited: ({ resetAt }) => Math.max(0, resetAt - now()),
+  } satisfies FailureHandlers<Busy | Limited, number>
+}
 
 function readBalance(now: () => number, signal: AbortSignal) {
   let calls = 0
@@ -181,10 +188,7 @@ function readBalance(now: () => number, signal: AbortSignal) {
     {
       attempts: 3,
       signal,
-      on: {
-        Busy: ({ retryAfter }) => retryAfter,
-        Limited: ({ resetAt }) => Math.max(0, resetAt - now()),
-      },
+      on: bankDelays(now),
     },
   )
 }
@@ -201,9 +205,11 @@ another attempt is available. Return integer milliseconds or a
 failure through. A thrown handler or an invalid delay produces `Rejected`.
 Choose either a handler map or a list of tags with a shared `backoffMs`.
 
-Write the body first. TypeScript infers `attempt` as a `ScopeSignal`
-and learns which failures can reach the policy. Each handler receives
-its own payload, even when the body returns a fork directly.
+Inline handlers infer their payloads from the worker. To share the policy
+between workers, give the extracted handlers their input types once.
+Here `satisfies FailureHandlers<Busy | Limited, number>` does that for both
+delays. TypeScript still infers `attempt` as a `ScopeSignal` and checks
+each worker's payloads against the policy, including direct forks.
 
 ## Scoped forks
 
