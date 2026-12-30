@@ -239,6 +239,21 @@ const json = JSON.stringify(y.right({ id: 'user-1' }))
 ${schemas('const parsed = JSON.parse(json)')}
 assert.deepEqual(fromJSON(parsed), y.right({ id: 'user-1' }))
 `,
+  telegram: `
+import { scoped, right } from '@big-time/yeet'
+${checked(snippets('docs/nightmare-telegram.md')('function scan<T>'), 'TelegramExit', 'typeof result')}
+assert.deepEqual(result, right(0))
+`,
+  passport: `
+type Stamp = { serial: number }
+type Receipt = { paid: number }
+type Manifest = { stamp: Stamp; receipt: Receipt }
+${snippets('docs/nightmare-passport.md')('async function* counter()')}
+type Both = Check<Same<ReturnType<typeof counter>, AsyncGenerator<'passport' | 'invoice', Manifest, Stamp & Receipt>>>
+${stream('async function* desk()')}
+assert.equal(question.value, 'passport')
+assert.deepEqual(end, { done: true, value: 7 })
+`,
   exactPayment: `
 import { ndjson } from '@big-time/yeet/stream'
 const body = new Response('{"paymentId":9007199254740993}\\n')

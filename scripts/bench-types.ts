@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -166,9 +166,64 @@ function sample(project: string): Sample {
   }
 }
 
-const cases = sizes.flatMap((size) =>
-  modes.map((mode) => ({ mode, size, samples: [] as Sample[] })),
-)
+// Isolate each implementation of the same two questions. Compile the actual
+// Nightmare code against the built declarations, excluding the test driver.
+function passportCases() {
+  const source = readFileSync(
+    join(root, 'examples/nightmare-passport.mts'),
+    'utf8',
+  )
+  function region(name: string) {
+    const parts = source.split(`// #region ${name}\n`)
+    if (parts.length !== 2)
+      throw new Error(`Expected one passport region: ${name}`)
+    return parts[1]!.split('// #endregion')[0]!
+  }
+  return ['native', 'direct', 'syncReplies', 'replies'].map((route) => {
+    const yeet = route !== 'native'
+    const program = `
+${yeet ? "import { acquire, left, right, scoped } from '@big-time/yeet'" : ''}
+${region('visit')}
+${yeet ? region('tasks') : ''}
+${yeet && route !== 'direct' ? region('questions') : ''}
+${region(route)}
+declare const visit: Visit
+const result = await ${route}(visit)
+if (result._tag === 'Right') {
+  result.value.stamp.serial satisfies number
+  result.value.receipt.paid satisfies number
+} else {
+  const error = result.error
+  switch (error._tag) {
+    case 'Busy': case 'Declined': case 'Aborted': break
+    ${yeet ? "case 'Rejected': break" : ''}
+    case 'CleanupFailed':
+      error.failures[0].cause._tag satisfies 'Jam' | 'Rejected'
+      break
+    case 'Suppressed':
+      error.suppressed[0].cause._tag satisfies 'Jam' | 'Rejected'
+      break
+    default: error satisfies never
+  }
+}
+`
+    return {
+      mode: `passport-${route}`,
+      size: 2,
+      program,
+      samples: [] as Sample[],
+    }
+  })
+}
+
+const passportOnly = process.argv.includes('--passport')
+const cases = passportCases()
+if (!passportOnly) {
+  for (const size of sizes) {
+    for (const mode of modes)
+      cases.push({ mode, size, program: fixture(mode, size), samples: [] })
+  }
+}
 const version = tsc('--version').trim()
 console.log(version)
 // Inside the package so NodeNext resolves self-references through package exports.
@@ -195,7 +250,7 @@ try {
   // One discarded pass then five independent compiler processes per fixture.
   for (let pass = 0; pass <= 5; pass++) {
     for (const entry of pass % 2 ? cases : cases.toReversed()) {
-      writeFileSync(join(dir, 'consumer.mts'), fixture(entry.mode, entry.size))
+      writeFileSync(join(dir, 'consumer.mts'), entry.program)
       try {
         const result = sample(project)
         if (pass) entry.samples.push(result)
@@ -224,7 +279,12 @@ const results = cases.map(({ mode, size, samples }) => {
 })
 console.table(results)
 writeFileSync(
-  join(root, 'bench-results.types.json'),
+  join(
+    root,
+    passportOnly
+      ? 'bench-results.passport.types.json'
+      : 'bench-results.types.json',
+  ),
   JSON.stringify(
     {
       version,
