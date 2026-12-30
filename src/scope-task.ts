@@ -13,7 +13,7 @@ import {
   toRejectedLeft,
 } from './async.ts'
 import { cancelTimer, timer } from './clock.ts'
-import { pendingValue } from './delegable-promise.ts'
+import { isPrimitive, pendingValue, RESUME } from './delegable-promise.ts'
 import {
   type Either,
   type InferA,
@@ -72,6 +72,13 @@ export type ScopeValue<Eff, Ret, Out> = ScopedStep extends Eff
   ? Awaited<InferA<Out>>
   : Ret
 
+// Keep the timer callback's captured state out of untimed scope frames.
+function scopeTimer(scope: Scope, ms: number) {
+  return timer(scope.signal, 'deadline', ms, () =>
+    scope.fail(left({ _tag: 'Timeout', ms })),
+  )
+}
+
 export async function runScoped<Eff extends ScopedStep, Ret>(
   body: ScopeBody<Eff, Ret> | AsyncGenerator<Eff, Ret, unknown>,
   scope: Scope,
@@ -86,10 +93,7 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
   let closeFailure: Left<any> | undefined
   let timeout: ReturnType<typeof timer> | undefined
   try {
-    if (ms !== undefined)
-      timeout = timer(scope.signal, 'deadline', ms, () =>
-        scope.fail(left({ _tag: 'Timeout', ms })),
-      )
+    if (ms !== undefined) timeout = scopeTimer(scope, ms)
     const gen =
       typeof body === 'function'
         ? (scope.currentFailure() ?? body(scope.signal))
@@ -109,9 +113,14 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
         else if (!fork) scope.recordInterrupted(exit)
       } else {
         const raw = exit.value
-        const settled = await raw
-        result =
-          scope.settled() ?? (Object.is(raw, settled) ? exit : right(settled))
+        if (isPrimitive(raw)) {
+          await RESUME
+          result = scope.settled() ?? exit
+        } else {
+          const settled = await raw
+          result =
+            scope.settled() ?? (Object.is(raw, settled) ? exit : right(settled))
+        }
       }
     } else {
       let value: unknown

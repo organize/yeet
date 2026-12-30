@@ -18,6 +18,32 @@ export type DelegablePromise<T extends Either<unknown, unknown>> = Promise<T> &
   Delegation &
   AsyncIterable<Left<InferE<T>>, Awaited<InferA<T>>>
 
+// Reuse only the suspension. Results, cursors and ownership stay per call.
+export const RESUME: Promise<undefined> =
+  /* @__PURE__ */ Promise.resolve(undefined)
+
+// Only primitives can skip promise resolution without inspecting a user's
+// thenable. Use positive checks so even document.all goes through await.
+export function isPrimitive(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    typeof value === 'number' ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint' ||
+    typeof value === 'symbol'
+  )
+}
+
+function closed(): IteratorReturnResult<never> {
+  return { done: true, value: undefined as never }
+}
+
+async function finish<A>(value: Awaited<A> | PromiseLike<Awaited<A>>) {
+  return { done: true, value: await value } as const
+}
+
 // Only pulling the cursor transfers cleanup responsibility to the reader.
 type Pending<E, A> = Promise<Either<E, A>> | { take(): Promise<Either<E, A>> }
 
@@ -40,24 +66,31 @@ export class Cursor<E, A> {
   constructor(pending: Pending<E, A>) {
     this.#pending = pending
   }
-  async return(
+  return(
     value?: Awaited<A> | PromiseLike<Awaited<A>>,
   ): Promise<IteratorReturnResult<Awaited<A>>> {
     this.#pending = undefined
-    return { done: true, value: (await value) as Awaited<A> }
+    // An empty return still takes one turn. The reaction itself supplies
+    // the promise, and each reader gets a fresh iterator result.
+    return value === undefined ? RESUME.then(closed) : finish<A>(value)
   }
   async next(): Promise<IteratorResult<Left<E>, Awaited<A>>> {
     const pending = this.#pending
-    if (!pending) return { done: true, value: undefined as never }
+    if (!pending) return closed()
     this.#pending = undefined
     const outcome = await (pending instanceof Promise
       ? pending
       : pending.take())
     if (outcome._tag === 'Left') {
-      await Promise.resolve()
+      await RESUME
       return { done: false, value: outcome }
     }
-    return { done: true, value: await outcome.value }
+    const value = outcome.value
+    if (isPrimitive(value)) {
+      await RESUME
+      return { done: true, value: value as Awaited<A> }
+    }
+    return { done: true, value: await value }
   }
 }
 

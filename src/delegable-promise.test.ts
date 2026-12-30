@@ -1,6 +1,9 @@
 import { expect, expectTypeOf, it } from 'vitest'
 
 import {
+  acquire,
+  cleanupFailed,
+  rejected,
   spawn,
   all,
   capture,
@@ -69,6 +72,123 @@ it('delegates scoped groups, child handles and bounded retries with one join', a
   })
   expect(outcome).toEqual(right([19, 19, 19]))
   expect(calls).toBe(3)
+})
+
+it('keeps the same race winner when delegating a fork or its awaited exit', async () => {
+  async function winners(direct: boolean) {
+    const results = []
+    for (let delay = 0; delay <= 16; delay++) {
+      const result = await scoped((s) =>
+        s.forkRace([
+          async function* (child) {
+            const job = child.fork(() => right('fork'))
+            if (direct) return yield* job
+            return yield* await job.join()
+          },
+          async () => {
+            for (let i = 0; i < delay; i++) await Promise.resolve()
+            return right('sibling')
+          },
+        ]),
+      )
+      results.push(result)
+    }
+    return results
+  }
+  const baseline = await winners(false)
+  expect(baseline).toContainEqual(right('sibling'))
+  expect(baseline).toContainEqual(right('fork'))
+  expect(await winners(true)).toEqual(baseline)
+})
+
+it('closes unused fork cursors on the next turn without claiming cleanup', async () => {
+  const events: string[] = []
+  const result = await scoped(async (s) => {
+    const job = s.fork(async function* () {
+      yield* acquire(() => 1, { release: () => left('jam') })
+      return 42
+    })
+    const a = job[Symbol.asyncIterator]()
+    const b = job[Symbol.asyncIterator]()
+    const first = a.return!().then((step) => {
+      events.push('closed')
+      return step
+    })
+    queueMicrotask(() => events.push('tick'))
+    const second = b.return!()
+    const [x, y] = await Promise.all([first, second])
+    expect(x).toEqual({ done: true, value: undefined })
+    expect(y).toEqual(x)
+    expect(y).not.toBe(x)
+    expect(await a.next()).toEqual(x)
+    expect(await b.return!(Promise.resolve(42))).toEqual({
+      done: true,
+      value: 42,
+    })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    return right(1)
+  })
+  expect(events).toEqual(['tick', 'closed'])
+  expect(result).toEqual(left(cleanupFailed([rejected('jam')])))
+})
+
+it('preserves primitive payloads and assimilates a callable thenable just once', async () => {
+  for (const value of [
+    undefined,
+    null,
+    0,
+    -0,
+    Number.NaN,
+    1n,
+    false,
+    '',
+    Symbol('token'),
+  ]) {
+    const direct = await scoped((s) => s.fork(() => right(value)))
+    const delegated = await scoped(async function* (s) {
+      return yield* s.fork(() => right(value))
+    })
+    for (const result of [direct, delegated]) {
+      expect(result._tag).toBe('Right')
+      if (result._tag === 'Right') expect(result.value).toBe(value)
+    }
+  }
+  for (const direct of [false, true]) {
+    let reads = 0
+    // oxlint-disable-next-line unicorn/no-thenable -- the function is also a thenable
+    const input = Object.defineProperty(() => {}, 'then', {
+      get() {
+        reads++
+        return (resolve: (value: number) => void) => resolve(7)
+      },
+    })
+    const task = () => right(input)
+    const result = direct
+      ? await scoped((s) => s.fork(task))
+      : await scoped(async function* (s) {
+          return yield* s.fork(task)
+        })
+    expect(result).toEqual(right(7))
+    expect(reads).toBe(1)
+  }
+})
+
+it('delivers parent aborts in registration order across two forks', async () => {
+  const parent = new AbortController()
+  const events: string[] = []
+  const job = (name: string) => (child: ScopeSignal) => {
+    child.addEventListener('abort', () => events.push(name))
+    return right(1)
+  }
+  const exit = await scoped(parent.signal, (s) => {
+    void s.fork(job('first'))
+    s.addEventListener('abort', () => events.push('observer'))
+    const last = s.fork(job('last'))
+    parent.abort('stop')
+    return last
+  })
+  expect(exit).toEqual(left({ _tag: 'Aborted', reason: 'stop' }))
+  expect(events).toEqual(['first', 'observer', 'last'])
 })
 
 it('shares a failure by identity and runs finally on each delegation', async () => {

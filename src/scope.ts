@@ -19,6 +19,7 @@ import { broadcast } from './broadcast.ts'
 import { bindClock, clockOf } from './clock.ts'
 import {
   Cursor,
+  RESUME,
   delegable,
   withObserver,
   type DelegablePromise,
@@ -54,7 +55,6 @@ import { forkEach } from './scope-workers.ts'
 import { selectSources } from './select.ts'
 import { traceOf, type TraceNode } from './trace-context.ts'
 
-const CLOSED = /* @__PURE__ */ Promise.resolve(undefined)
 export type ScopedTaskHandle<E, A> = {
   readonly promise: Promise<Exit<E, A>>
   readonly scope: Scope | undefined
@@ -122,7 +122,9 @@ type ChildPromise = Promise<Either<any, any>>
 type StopReader = (reason: unknown) => Promise<void>
 
 type Operation = Exclude<keyof ScopeSignal, keyof AbortSignal>
-type BoundOperations = Record<Operation, unknown> & {
+type BoundOperations = {
+  fork: unknown
+  others: Record<Exclude<Operation, 'fork'>, unknown> | undefined
   unread: Set<Ticket> | undefined
 }
 
@@ -180,7 +182,7 @@ export class Scope {
       if (parent.aborted) this.#abortFrom(parent)
       else {
         this.#parent = parent
-        this.#onParentAbort = this.#abortFrom.bind(this, parent)
+        this.#onParentAbort = this.#abortFromParent.bind(this)
         parent.addEventListener('abort', this.#onParentAbort, { once: true })
       }
     }
@@ -189,6 +191,10 @@ export class Scope {
       this.signal,
       (Scope.#signalPrototype ??= Scope.#createPrototype()),
     )
+  }
+
+  #abortFromParent() {
+    if (this.#parent) this.#abortFrom(this.#parent)
   }
 
   #abortFrom(parent: AbortSignal) {
@@ -213,15 +219,20 @@ export class Scope {
   #operation(key: Operation) {
     const operations = (this.#operations ??= {
       fork: undefined,
+      others: undefined,
+      unread: undefined,
+    })
+    // A single fork needs neither the group bindings nor an unread set.
+    if (key === 'fork') return (operations.fork ??= Scope.#bind.fork(this))
+    const others = (operations.others ??= {
       forkAll: undefined,
       forkFirst: undefined,
       forkRace: undefined,
       forkEach: undefined,
       broadcast: undefined,
       select: undefined,
-      unread: undefined,
     })
-    return (operations[key] ??= Scope.#bind[key](this))
+    return (others[key] ??= Scope.#bind[key](this))
   }
 
   static #createPrototype(): object {
@@ -350,7 +361,7 @@ export class Scope {
       !this.#lateFailures &&
       !this.#failure
     )
-      return CLOSED
+      return RESUME
     this.#closePromise = this.#closeScope()
     return this.#closePromise
   }
@@ -479,7 +490,8 @@ export class Scope {
           while (resources.length) {
             const { value, release, typed } = resources.pop()!
             try {
-              const outcome = await release(value)
+              const released = release(value)
+              const outcome = await (released === undefined ? RESUME : released)
               if (typed && outcome instanceof Left)
                 (returned ??= []).push(incident(outcome.error))
             } catch (cause) {
@@ -487,11 +499,11 @@ export class Scope {
               failed = true
             }
             // Match the async release wrapper on a traced or promoted stack.
-            if (typed) await CLOSED
+            if (typed) await RESUME
           }
           // Match the final await of disposeAsync below. Otherwise
           // turning on tracing could change the winner of a forkRace.
-          await CLOSED
+          await RESUME
           if (failed) throw failure
         } else {
           resources.shared?.clear()
