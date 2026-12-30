@@ -6,11 +6,16 @@ import type { Either, Left, Right } from './either.ts'
 declare const delegation: unique symbol
 export type Delegation = { readonly [delegation]?: true }
 type Sequence<T> = T & { readonly [delegation]?: never }
+
+// Pulling with next() resumes a suspended yield with undefined. A function
+// property checks the input strictly even when two required replies
+// intersect to never (iterator methods are bivariant).
+type Pull<I> = Sequence<I> & { next: (value: undefined) => unknown }
 export type AsyncSequence<T> = Sequence<{
-  [Symbol.asyncIterator](): Sequence<AsyncIterator<T>>
+  [Symbol.asyncIterator](): Pull<AsyncIterator<T, unknown>>
 }>
 export type SyncSequence<T, R = unknown> = {
-  [Symbol.iterator](): Sequence<Iterator<T, R>>
+  [Symbol.iterator](): Pull<Iterator<T, R>>
 }
 export type ItemSource<T> = AsyncSequence<T> | SyncSequence<T>
 

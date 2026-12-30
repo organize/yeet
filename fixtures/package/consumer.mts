@@ -47,7 +47,12 @@ import {
   exitSchema,
   type StandardSchemaV1,
 } from '@big-time/yeet/schema'
-import { bytes, consume, type DrainError } from '@big-time/yeet/stream'
+import {
+  bytes,
+  collectText,
+  consume,
+  type DrainError,
+} from '@big-time/yeet/stream'
 import {
   checkSchedules,
   compareSchedules,
@@ -910,6 +915,51 @@ export async function invalidConsumer(
 }
 
 export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
+  type Stamp = { serial: number }
+  async function* desk() {
+    const stamp: Stamp = yield 'passport'
+    return stamp
+  }
+  async function* office() {
+    return yield* desk()
+  }
+  function* pages() {
+    const stamp: Stamp = yield right(1)
+    yield right(stamp.serial)
+  }
+  // @ts-expect-error a callback success does not resume the desk with a stamp
+  void consume(office(), { each: () => right({ serial: 7 }) })
+  // @ts-expect-error a text reader cannot supply a stamp
+  void collectText(office())
+  // @ts-expect-error byte readers do not reply to the source
+  void bytes(office())
+  // @ts-expect-error worker results go to the caller
+  s.forkEach(office(), { concurrency: 1 }, () => right({ serial: 7 }))
+  // @ts-expect-error the same holds for synchronous sources
+  s.forkEach(pages(), { concurrency: 1 }, () => right({ serial: 7 }))
+  // @ts-expect-error selection pulls without replying
+  s.select({ book: office })
+  // @ts-expect-error a broadcast source cannot require a reply
+  void s.broadcast(office, { read: () => 1 }, { maxLag: 1 })
+  // @ts-expect-error a partition does not reply
+  collect(pages())
+  // @ts-expect-error a lazy search does not reply
+  firstOf(pages)
+
+  async function* twoDesks() {
+    const serial: number = yield 'passport'
+    const currency: string = yield 'invoice'
+    return { serial, currency }
+  }
+  // @ts-expect-error even when the inferred intersection is never
+  void consume(twoDesks(), { each() {} })
+
+  async function* optional() {
+    const stamp: Stamp | undefined = yield 'passport'
+    return stamp
+  }
+  void consume(optional(), { each() {} })
+
   const child = s.fork(() => right(42))
   // @ts-expect-error a fork is a step, not a source of items
   void consume(child, { each() {} })

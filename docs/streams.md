@@ -243,6 +243,33 @@ Cancellation follows the same cooperative rule as `scoped(signal, ...)`: pass
 the signal to the driver and to the stream helper. If the source ignores the
 signal and leaves a pull pending, joining that source during cleanup can still take time.
 
+## When the producer expects a reply
+
+A sequence reader calls `next()`. Returning `right(stamp)` from `each`
+lets `consume` continue. The producer receives `undefined`. Likewise,
+`forkEach` delivers each worker result to the loop.
+
+If the generator requires a stamp, drive it explicitly.
+
+```ts
+async function* desk() {
+  const stamp: { serial: number } = yield 'passport'
+  return stamp.serial
+}
+
+const source = desk()
+const question = await source.next()
+if (question.done) throw new Error('Desk closed')
+const end = await source.next({ serial: 7 })
+if (end.done) console.log(end.value) // end.value: number
+```
+
+TypeScript now rejects `consume(desk(), …)` and other sequence reads that
+would skip a required answer. Optional answers still work. Keep the
+generator's inferred type visible. Widening it to `AsyncIterable<string>`
+can erase the reply requirement. [The passport office](nightmare-passport.md)
+handles two different answers, early shutdown and a failed printer flush.
+
 ## Closing a stream
 
 A failed close after a successful drain returns `CleanupFailed`. A failed
