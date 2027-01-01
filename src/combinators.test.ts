@@ -2390,7 +2390,7 @@ describe('acquire', () => {
     })
   })
 
-  it('keeps concurrent manual pulls inert', async () => {
+  it('rejects a second manual pull without starting the acquisition', async () => {
     let calls = 0
 
     const result = await scoped(
@@ -2401,13 +2401,13 @@ describe('acquire', () => {
           await Promise.resolve()
           return disposable('shared', [])
         })[Symbol.asyncIterator]()
-        const [first, second] = await Promise.all([
-          acquisition.next(),
-          acquisition.next(),
-        ])
-
-        expect(first).toMatchObject({ done: false, value: { _tag: 'Owned' } })
-        expect(second).toEqual({ done: true, value: undefined })
+        const first = acquisition.next()
+        const second = acquisition.next()
+        await expect(second).rejects.toThrow(TypeError)
+        expect(await first).toMatchObject({
+          done: false,
+          value: { _tag: 'Owned' },
+        })
         return calls
       },
     )

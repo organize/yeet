@@ -4,6 +4,7 @@ import type { Scope } from './scope.ts'
 import type { TraceNode } from './trace-context.ts'
 
 import { rejected, type Rejected, toRejectedLeft } from './async.ts'
+import { Suspension } from './request.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { drainSource, StreamCloseFailure } from './stream-close.ts'
 
@@ -88,6 +89,7 @@ export function selectSources<S extends { [K in keyof S]: SelectSource }>(
         if (closing) return
         const value = step.value
         if (closing) return
+        Suspension.checkItem(value)
         reader.value = value
         if (tail) tail.nextReady = reader
         else head = reader

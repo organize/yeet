@@ -960,6 +960,37 @@ export function invalidSequences(s: import('@big-time/yeet').ScopeSignal) {
   }
   void consume(optional(), { each() {} })
 
+  // Native yield* forwards owned requests even through an extracted helper.
+  async function* lease() {
+    return yield* acquire(
+      () => 42,
+      () => {},
+    )
+  }
+  async function* mixed() {
+    yield 1
+    yield* spawn(() => right(2))
+  }
+  void scoped(lease)
+  // @ts-expect-error a drain cannot resume an acquisition
+  void consume<unknown>(lease(), { each() {} })
+  // @ts-expect-error publishing an ordinary item does not make spawn safe
+  void consume(mixed(), { each() {} })
+  // @ts-expect-error selection cannot supply an acquired handle
+  s.select({ lease })
+  // @ts-expect-error worker results cannot resume a suspended source
+  s.forkEach(lease(), { concurrency: 1 }, () => right(1))
+  function readRows<T, R, N>(rows: AsyncGenerator<T, R, N | undefined>) {
+    return consume(rows, { each() {} })
+  }
+  void readRows(optional())
+  void consume(
+    (async function* () {
+      yield { _tag: 'Owned' }
+    })(),
+    { each() {} },
+  )
+
   const child = s.fork(() => right(42))
   // @ts-expect-error a fork is a step, not a source of items
   void consume(child, { each() {} })

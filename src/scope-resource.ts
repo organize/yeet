@@ -12,12 +12,11 @@ import {
 import { pendingValue } from './delegable-promise.ts'
 import { isEither, type Either, Left, Right, left } from './either.ts'
 import { blockedStep } from './generator.ts'
-import { Request, type Result } from './request.ts'
+import { Request, Suspension, reply, type Result } from './request.ts'
 import {
   Resource,
   type Pending,
   type Builder,
-  ownerSignal,
   stopped,
   stoppedResult,
 } from './resource.ts'
@@ -137,15 +136,20 @@ export async function driveBuilder(
   try {
     let step = iterator.next()
     while (!step.done) {
-      const input = step.value
-      if (input instanceof Left) {
-        return closeBuilder(iterator, input)
+      const request = step.value
+      if (request instanceof Left) {
+        return closeBuilder(iterator, request)
       }
-      if (input === ownerSignal) {
+      if (!Suspension.claim(request))
+        throw new TypeError('Invalid resource step')
+      const input = request.input
+      if (input === undefined) {
         if (stopped(scope)) {
           return closeBuilder(iterator, stoppedResult(scope).value)
         }
-        step = iterator.next(scope.signal)
+        step = iterator.next(
+          reply(request, { done: true, value: scope.signal }),
+        )
         continue
       }
       let result: Result | Promise<unknown>
@@ -176,7 +180,7 @@ export async function driveBuilder(
       if (stopped(scope)) {
         return closeBuilder(iterator, stoppedResult(scope).value)
       }
-      step = iterator.next(result.value)
+      step = iterator.next(reply(request, result))
     }
     let value = step.value
     if (isEither(value)) {

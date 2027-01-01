@@ -11,8 +11,20 @@ type Sequence<T> = T & { readonly [delegation]?: never }
 // property checks the input strictly even when two required replies
 // intersect to never (iterator methods are bivariant).
 type Pull<I> = Sequence<I> & { next: (value: undefined) => unknown }
+
+// Infer the actual result from next().then even when the reader accepts
+// unknown. Only yielded requests need an owner. Ignore the return value.
+type Published<R> = R extends IteratorYieldResult<infer T> ? T : never
+type DataOnly<T> = unknown extends T
+  ? unknown
+  : [Extract<T, Owned<unknown>>] extends [never]
+    ? unknown
+    : { readonly 'Delegate owned requests inside scoped': never }
+type OnPull = <R>(result: R & NoInfer<DataOnly<Published<R>>>) => void
+type CheckedPull = { next(): { then: (each: OnPull) => unknown } }
+
 export type AsyncSequence<T> = Sequence<{
-  [Symbol.asyncIterator](): Pull<AsyncIterator<T, unknown>>
+  [Symbol.asyncIterator](): Pull<AsyncIterator<T, unknown>> & CheckedPull
 }>
 export type SyncSequence<T, R = unknown> = {
   [Symbol.iterator](): Pull<Iterator<T, R>>

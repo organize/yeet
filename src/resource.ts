@@ -21,6 +21,7 @@ import {
   type NamedInputs,
   type NamedMember,
 } from './named-inputs.ts'
+import { Suspension } from './request.ts'
 import {
   type Leaf,
   Acquisition,
@@ -42,8 +43,7 @@ type Open<E, R> = {
 
 // A nested description delegates synchronously to its parent. Ask the
 // root driver for its signal before invoking a one-argument factory.
-export const ownerSignal: unique symbol = Symbol('ownerSignal')
-type Step<E, R> = Open<E, R> | Left<E> | typeof ownerSignal | Started | Leaf
+type Step<E, R> = LeafIterator<E, unknown, R> | Left<E>
 
 // Keep the driver's private instructions out of inferred generator signatures.
 declare const request: unique symbol
@@ -105,7 +105,7 @@ function start<E, A, R>(
 /**
  * Suspend a resource builder once while its owner opens a dependency.
  *
- * @param open - Pending acquisition for this delegation.
+ * @param input - Pending acquisition, or absent to request the owner signal.
  *
  * @example
  * ```ts
@@ -113,16 +113,19 @@ function start<E, A, R>(
  * const nested = resource(function* () { return yield* lease })
  * ```
  */
-class LeafIterator<E, A, R> implements Iterator<Open<E, R> | Leaf, A, unknown> {
-  #pending: Open<E, R> | Leaf | undefined
-  constructor(open: Open<E, R> | Leaf) {
-    this.#pending = open
+class LeafIterator<E, A, R> extends Suspension {
+  readonly input: Open<E, R> | Leaf | Started | undefined
+  constructor(input?: Open<E, R> | Leaf | Started) {
+    super()
+    this.input = input
   }
-  next(value?: unknown): IteratorResult<Open<E, R> | Leaf, A> {
-    const open = this.#pending
-    if (!open) return { done: true, value: value as A }
-    this.#pending = undefined
-    return { done: false, value: open }
+
+  [Symbol.iterator](): this {
+    return this
+  }
+
+  next(value?: unknown): IteratorResult<this, A> {
+    return this.pull(value, arguments.length === 0) as IteratorResult<this, A>
   }
 }
 
@@ -183,7 +186,7 @@ export class Resource<out E, out A, out R = never> {
   [Symbol.iterator](): Iterator<Step<E, R> | ResourceStep<E, R>, A, unknown> {
     return typeof this.#source === 'function'
       ? compose(this.#source)
-      : new LeafIterator(this.#source)
+      : new LeafIterator<E, A, R>(this.#source)
   }
 
   /**
@@ -264,14 +267,17 @@ export function stopped(scope: Scope): boolean {
 function* compose<E, A, R>(
   build: Build<E, A, R>,
 ): Generator<Step<E, R>, A, unknown> {
-  const iterator = start(build, (yield ownerSignal) as ScopeSignal)
-  if (!('next' in iterator)) return (yield iterator) as A
+  const signal = yield* new LeafIterator<E, ScopeSignal, R>()
+  const iterator = start(build, signal)
+  if (!('next' in iterator)) return yield* new LeafIterator<E, A, R>(iterator)
   if (Symbol.asyncIterator in iterator)
-    return (yield nestedBuilder<E, R>(iterator)) as A
+    return yield* new LeafIterator<E, A, R>(nestedBuilder<E, R>(iterator))
   let value = yield* iterator
   if (isEither(value)) value = yield* value
   const pending = pendingValue(value)
-  return pending ? ((yield resolveBuilder(pending)) as A) : value
+  return pending
+    ? yield* new LeafIterator<E, A, R>(resolveBuilder(pending))
+    : value
 }
 
 // Only crossing from a sync builder to an async one needs a handoff.

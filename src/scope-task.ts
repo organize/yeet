@@ -23,7 +23,7 @@ import {
   right,
 } from './either.ts'
 import { drainAsync, finishEither } from './generator.ts'
-import { Spawn } from './request.ts'
+import { Suspension, Spawn, reply } from './request.ts'
 import { stopped, stoppedResult, type Pending } from './resource.ts'
 import {
   cleanupFailuresFromOutcome,
@@ -158,14 +158,19 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
           break
         }
         if (eff._tag === 'Owned') {
-          let step: Result
-          // Keep the factory await in this frame, just as driveBuilder does
-          // for synchronous descriptions. Both use the same release registration.
-          if (eff instanceof Spawn) step = scope.startDependent(eff.task)
-          else if (!(eff instanceof Acquisition)) {
+          const spawn = eff instanceof Spawn
+          if (
+            !(spawn || eff instanceof Acquisition) ||
+            !Suspension.claim(eff)
+          ) {
             result = toRejectedLeft(new TypeError('Invalid scope step'))
             break
-          } else if (typeof eff.factory !== 'function')
+          }
+          // Keep the factory await in this frame, just as driveBuilder does
+          // for synchronous descriptions. Both use the same release registration.
+          let step: Result
+          if (spawn) step = scope.startDependent(eff.task)
+          else if (typeof eff.factory !== 'function')
             step = await Acquisition.open(
               scope,
               eff.factory,
@@ -200,7 +205,7 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
             result = step.value
             break
           }
-          value = step
+          value = reply(eff, step)
         } else value = eff.value
         hasValue = true
       }

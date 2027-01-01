@@ -19,6 +19,7 @@ import {
 } from './delegable-promise.ts'
 import { type Either, Left, Right, left, right } from './either.ts'
 import { runAsync, runSync } from './generator.ts'
+import { Suspension } from './request.ts'
 import { isCancellation, withSuppressed } from './scope-cleanup.ts'
 import { drainSource, StreamCloseFailure } from './stream-close.ts'
 
@@ -223,7 +224,7 @@ type StopState = {
   current: Aborted | StreamError | undefined
   readonly cleanup: () => StreamCloseFailure | undefined
 }
-type CloseMode = 'cancel' | 'release'
+type CloseMode = 'cancel' | 'release' | 'misuse'
 type ReturnReason = { value: unknown; requested?: boolean }
 type MapLinesBehavior = { readonly continueOnMappedLeft?: boolean }
 type ReleasableAsyncIterator<T> = AsyncIterator<T> & {
@@ -303,9 +304,11 @@ async function readBytes(
 
       if (result.done === true) return right(concatBytes(parts, total))
 
-      const chunk = asBytes(result.value)
+      const item = result.value
+      const chunk = asBytes(item)
       if (chunk === undefined) {
-        const error = invalidChunk(result.value)
+        Suspension.checkItem(item)
+        const error = invalidChunk(item)
         close = 'cancel'
         closeReason = error
         return left(error)
@@ -321,9 +324,10 @@ async function readBytes(
       parts.push(chunk)
     }
   } catch (cause) {
-    const error = streamReadError(cause)
-    close = 'cancel'
     closeReason = cause
+    close = Suspension.isMisuse(cause) ? 'misuse' : 'cancel'
+    if (close === 'misuse') throw cause
+    const error = streamReadError(cause)
     return left(error)
   } finally {
     const failure = await closeIterator(iterator, close, closeReason, stop)
@@ -479,7 +483,9 @@ async function* chunksGenerator(
         return
       }
 
-      const chunk = asByteChunk(result.value)
+      const item = result.value
+      Suspension.checkItem(item)
+      const chunk = asByteChunk(item)
       if (chunk._tag === 'Left') {
         close = 'cancel'
         closeReason = chunk.error
@@ -499,9 +505,10 @@ async function* chunksGenerator(
       yield chunk
     }
   } catch (cause) {
-    const error = streamReadError(cause)
-    close = 'cancel'
     closeReason = cause
+    close = Suspension.isMisuse(cause) ? 'misuse' : 'cancel'
+    if (close === 'misuse') throw cause
+    const error = streamReadError(cause)
     yield left(error)
   } finally {
     if (close === 'release' && !completed) {
@@ -614,6 +621,7 @@ async function readConsume<T, E, E2 = never>(
       if (result.done === true) return RIGHT_VOID
 
       const item = result.value
+      Suspension.checkItem(item)
       if (item instanceof Left) {
         close = 'cancel'
         closeReason = item.error
@@ -648,8 +656,9 @@ async function readConsume<T, E, E2 = never>(
       }
     }
   } catch (cause) {
-    close = 'cancel'
     closeReason = cause
+    close = Suspension.isMisuse(cause) ? 'misuse' : 'cancel'
+    if (close === 'misuse') throw cause
     primary = left(streamReadError(cause))
     return primary
   } finally {
@@ -717,6 +726,7 @@ async function readCollectText<E = never>(
       if (result.done === true) return right(parts.join(''))
 
       const item = result.value
+      Suspension.checkItem(item)
       if (item instanceof Left) {
         close = 'cancel'
         closeReason = item.error
@@ -749,8 +759,9 @@ async function readCollectText<E = never>(
       parts.push(chunk)
     }
   } catch (cause) {
-    close = 'cancel'
     closeReason = cause
+    close = Suspension.isMisuse(cause) ? 'misuse' : 'cancel'
+    if (close === 'misuse') throw cause
     primary = left(streamReadError(cause))
     return primary
   } finally {
@@ -992,9 +1003,11 @@ async function* mapLinesGenerator<A>(
 
       if (result.done === true) break
 
-      const chunk = asBytes(result.value)
+      const item = result.value
+      const chunk = asBytes(item)
       if (chunk === undefined) {
-        const error = invalidChunk(result.value)
+        Suspension.checkItem(item)
+        const error = invalidChunk(item)
         close = 'cancel'
         closeReason = error
         yield left(error)
@@ -1120,9 +1133,10 @@ async function* mapLinesGenerator<A>(
     }
     completed = true
   } catch (cause) {
-    const error = streamReadError(cause)
-    close = 'cancel'
     closeReason = cause
+    close = Suspension.isMisuse(cause) ? 'misuse' : 'cancel'
+    if (close === 'misuse') throw cause
+    const error = streamReadError(cause)
     yield left(error)
   } finally {
     if (close === 'release' && !completed) {
@@ -1448,6 +1462,7 @@ async function closeIterator<T>(
   reason: unknown,
   stop: StopState,
 ): Promise<StreamCloseFailure | undefined> {
+  if (mode === 'misuse') return closeUnowned(iterator, reason, stop)
   const detached = stop.cleanup()
   try {
     if (mode === 'release' && isReadableIterator(iterator)) iterator.release()
@@ -1465,6 +1480,33 @@ async function closeIterator<T>(
       stop.current,
     )
   }
+}
+
+// A Left returned from a reader's finally would mask the protocol defect.
+// Join every suspended finalizer and preserve failures in native disposal
+// order. Never pull past an unowned instruction, including during cleanup.
+async function closeUnowned<T>(
+  iterator: AsyncIterator<T>,
+  reason: unknown,
+  stop: StopState,
+): Promise<never> {
+  const detached = stop.cleanup()
+  let failure = detached ? Suspension.suppress(reason, detached.cause) : reason
+  try {
+    let end
+    do {
+      end = await iterator.return?.(reason)
+      const value = end?.value
+      if (value instanceof Left)
+        failure = Suspension.suppress(
+          failure,
+          value instanceof StreamCloseFailure ? value.cause : value.error,
+        )
+    } while (end && !end.done)
+  } catch (cause) {
+    failure = Suspension.suppress(failure, cause)
+  }
+  throw failure
 }
 
 function closeDefect(

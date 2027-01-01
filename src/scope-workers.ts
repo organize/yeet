@@ -13,6 +13,7 @@ import {
   toRejectedLeft,
   rejected,
 } from './async.ts'
+import { Suspension } from './request.ts'
 import {
   appendChildCleanup,
   appendSettledCleanup,
@@ -106,6 +107,7 @@ export function forkEach<Input, E, A>(
     }
     const item = next.value
     if (isClosed()) return
+    Suspension.checkItem(item)
     const index = nextIndex++
     const operation = trace?.task('forkEach', task, index)
     if (operation && isClosed()) {

@@ -11,6 +11,7 @@ import {
 } from './async.ts'
 import { type Either, type InferA, Left, Right, right } from './either.ts'
 import { inputKeys, namedValues, type NamedMember } from './named-inputs.ts'
+import { Suspension } from './request.ts'
 import { isCancellation } from './scope-cleanup.ts'
 import { acquire } from './scope-resource.ts'
 import { drainSource, StreamCloseFailure } from './stream-close.ts'
@@ -200,6 +201,7 @@ export async function* broadcast<T>(
         // Iterator results may expose a getter. All consumers own the same item.
         if (!running()) break
         const item = step.value
+        Suspension.checkItem(item)
         for (const branch of branches) {
           if (!branch.active) continue
           branch.queue.push(item)
