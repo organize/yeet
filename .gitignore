@@ -8,4 +8,5 @@ bench-results.*.csv
 coverage/
 fuzz-results/
 
+/lab/
 /CONSTITUTION.md

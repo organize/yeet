@@ -36,5 +36,5 @@
     "allowUnusedLabels": false,
     "allowUnreachableCode": false
   },
-  "include": ["src/**/*", "bench", "scripts", "examples", "lab"]
+  "include": ["src/**/*", "bench", "scripts", "examples"]
 }

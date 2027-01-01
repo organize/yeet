@@ -7,11 +7,10 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const withLab = process.argv.includes('--lab')
 
 // A signature on its own already shows the type. For working code, keep
 // at least one inferred result visible, including in partial recipe excerpts.
@@ -51,11 +50,6 @@ function checkNavigation() {
       .filter((file) => file.endsWith('.md'))
       .map((file) => `docs/${file}`),
   ]
-  if (withLab) {
-    for (const file of readdirSync(join(root, 'lab'))) {
-      if (file.endsWith('.md')) pages.push(`lab/${file}`)
-    }
-  }
   const anchors = new Map<string, Set<string>>()
   const errors: string[] = []
   let links = 0
@@ -72,13 +66,6 @@ function checkNavigation() {
       const [path, fragment] = decodeURIComponent(target).split('#')
       const destination = join(root, dirname(file), path || basename(file))
       links++
-      if (
-        !file.startsWith('lab/') &&
-        relative(root, destination).split(sep)[0] === 'lab'
-      ) {
-        errors.push(`${file} links to lab material: ${target}`)
-        continue
-      }
       if (!existsSync(destination)) {
         errors.push(`${file} links to missing ${target}`)
         continue
@@ -187,75 +174,7 @@ const repairedFunction = repairedSales.slice(
   repairedSales.indexOf('const report ='),
 )
 
-function labExamples() {
-  const recipes = snippets('lab/recipes.md')
-  return {
-    telegram: `
-import { scoped, right } from '@big-time/yeet'
-${checked(snippets('lab/nightmare-telegram.md')('function scan<T>'), 'TelegramExit', 'typeof result')}
-assert.deepEqual(result, right(0))
-`,
-    passport: `
-type Stamp = { serial: number }
-type Receipt = { paid: number }
-type Manifest = { stamp: Stamp; receipt: Receipt }
-${snippets('lab/nightmare-passport.md')('async function* counter()')}
-type Both = Check<Same<ReturnType<typeof counter>, AsyncGenerator<'passport' | 'invoice', Manifest, Stamp & Receipt>>>
-`,
-    sameTurnReceipt: `
-${checked(recipes('function printAccepted('), 'Receipt', 'ReturnType<typeof printAccepted>')}
-for (const mode of ['ok', 'refuse', 'stop', 'queued']) {
-  const parent = new AbortController()
-  const events: string[] = []
-  const stop = () => {
-    events.push('stop')
-    parent.abort('closed')
-  }
-  const exit = await printAccepted(parent.signal, () => {
-    if (mode === 'refuse') return y.left('WrongFrame')
-    if (mode === 'stop') stop()
-    if (mode === 'queued') queueMicrotask(stop)
-    return y.right(42)
-  }, (frame) => { events.push('print ' + frame) })
-  assert.deepEqual(events, mode === 'ok' ? ['print 42'] : mode === 'refuse' ? [] :
-    mode === 'stop' ? ['stop'] : ['print 42','stop'])
-  assert.deepEqual(exit, mode === 'ok' ? y.right(42) : mode === 'refuse' ?
-    y.left('WrongFrame') : y.left(y.aborted('closed')))
-}
-`,
-    paletteLoan: `
-${checked(recipes('function colourTile('), 'Palette', 'ReturnType<typeof colourTile>')}
-for (const mode of ['ok', 'missing', 'cancel', 'defect']) {
-  const parent = new AbortController()
-  const tile = new Uint8Array([1, 2])
-  const calls: number[] = []
-  let borrowed: Uint8Array | undefined
-  const exit = await colourTile(parent.signal, () => tile, async (slot, signal) => {
-    borrowed = slot
-    calls.push(slot[0]!)
-    if (mode === 'cancel') parent.abort('closed')
-    await Promise.resolve()
-    assert.equal(signal.aborted, mode === 'cancel')
-    assert.equal(tile.byteLength, 2)
-    assert.equal(slot.byteLength, 2)
-    if (mode === 'defect') throw 'offline'
-    if (mode === 'missing') return y.left('Missing')
-    slot[1] = slot[0]! * 10
-    return y.right(undefined)
-  })
-  assert.equal(tile.byteLength, 0)
-  assert.equal(borrowed?.byteLength, 0)
-  assert.deepEqual(calls, mode === 'ok' ? [1,2] : [1])
-  assert.deepEqual(exit, mode === 'ok' ? y.right([10,20]) : mode === 'missing' ?
-    y.left('Missing') : mode === 'cancel' ? y.left(y.aborted('closed')) : y.left(y.rejected('offline')))
-}
-`,
-  }
-}
-
 const examples = {
-  ...(withLab ? labExamples() : {}),
-
   ferryRetry: `
 ${checked(ferry('function readFare('), 'Fare', 'typeof fare')}
 assert.deepEqual(fare, y.right(700))

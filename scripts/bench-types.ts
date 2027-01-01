@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -166,127 +166,9 @@ function sample(project: string): Sample {
   }
 }
 
-// Compile the actual examples against the built declarations, leaving
-// out the test driver and all the competing implementations.
-function regions(file: string) {
-  const source = readFileSync(join(root, 'lab', file), 'utf8')
-  return function region(name: string) {
-    const parts = source.split(`// #region ${name}\n`)
-    if (parts.length !== 2)
-      throw new Error(`Expected one ${file} region: ${name}`)
-    return parts[1]!.split('// #endregion')[0]!
-  }
-}
-
-function passportCases() {
-  const region = regions('nightmare-passport.mts')
-  return ['native', 'direct', 'syncReplies', 'replies'].map((route) => {
-    const yeet = route !== 'native'
-    const program = `
-${yeet ? "import { acquire, left, right, scoped } from '@big-time/yeet'" : ''}
-${region('visit')}
-${yeet ? region('tasks') : ''}
-${yeet && route !== 'direct' ? region('questions') : ''}
-${region(route)}
-declare const visit: Visit
-const result = await ${route}(visit)
-if (result._tag === 'Right') {
-  result.value.stamp.serial satisfies number
-  result.value.receipt.paid satisfies number
-} else {
-  const error = result.error
-  switch (error._tag) {
-    case 'Busy': case 'Declined': case 'Aborted': break
-    ${yeet ? "case 'Rejected': break" : ''}
-    case 'CleanupFailed':
-      error.failures[0].cause._tag satisfies 'Jam' | 'Rejected'
-      break
-    case 'Suppressed':
-      error.suppressed[0].cause._tag satisfies 'Jam' | 'Rejected'
-      break
-    default: error satisfies never
-  }
-}
-`
-    return {
-      mode: `passport-${route}`,
-      size: 2,
-      program,
-      samples: [] as Sample[],
-    }
-  })
-}
-
-function exchangeCases() {
-  const region = regions('rendezvous.mts')
-  const routes = [
-    'callbacks',
-    'iterator',
-    'rendezvous',
-    'compact',
-    'promises',
-    'asyncIterator',
-    'forks',
-    'oneFork',
-  ]
-  return routes.map((route) => {
-    const yeet = route === 'forks' || route === 'oneFork'
-    const example = route === 'compact' ? 'rendezvous' : route
-    // Choose a single factory before checking the peers. A union of
-    // both implementations would charge each row for its competitor.
-    const factory = route === 'compact' ? 'compact' : 'generator'
-    const driver =
-      example === 'rendezvous'
-        ? [
-            region('ports'),
-            region('matching'),
-            region(factory),
-            `const port = ${factory}Port`,
-            region('channels'),
-            region('client'),
-            region('hybrid'),
-          ].join('\n')
-        : ''
-    const program = `
-${yeet ? "import { scoped, right, type Exit } from '@big-time/yeet'" : ''}
-${driver}
-${region('workload')}
-${route === 'oneFork' ? region('callbacks') : ''}
-${region(example)}
-declare const load: Load
-const result = await ${example}(32, 32, load)
-type Totals = readonly [number, number]
-type Expected = ${yeet ? 'Exit<never, Totals>' : 'Totals'}
-type Actual = typeof result
-const exact: 0 extends 1 & Actual ? false :
-  [Actual, Expected] extends [Expected, Actual] ? true : false = true
-`
-    return {
-      mode: `exchange-${route}`,
-      size: 32,
-      program,
-      samples: [] as Sample[],
-    }
-  })
-}
-
-const focus = process.argv.includes('--passport')
-  ? 'passport'
-  : process.argv.includes('--exchange')
-    ? 'exchange'
-    : undefined
-const cases =
-  focus === 'exchange'
-    ? exchangeCases()
-    : focus === 'passport'
-      ? passportCases()
-      : []
-if (!focus) {
-  for (const size of sizes) {
-    for (const mode of modes)
-      cases.push({ mode, size, program: fixture(mode, size), samples: [] })
-  }
-}
+const cases = sizes.flatMap((size) =>
+  modes.map((mode) => ({ mode, size, samples: [] as Sample[] })),
+)
 const version = tsc('--version').trim()
 console.log(version)
 // Inside the package so NodeNext resolves self-references through package exports.
@@ -313,7 +195,7 @@ try {
   // One discarded pass then five independent compiler processes per fixture.
   for (let pass = 0; pass <= 5; pass++) {
     for (const entry of pass % 2 ? cases : cases.toReversed()) {
-      writeFileSync(join(dir, 'consumer.mts'), entry.program)
+      writeFileSync(join(dir, 'consumer.mts'), fixture(entry.mode, entry.size))
       try {
         const result = sample(project)
         if (pass) entry.samples.push(result)
@@ -342,10 +224,7 @@ const results = cases.map(({ mode, size, samples }) => {
 })
 console.table(results)
 writeFileSync(
-  join(
-    root,
-    focus ? `bench-results.${focus}.types.json` : 'bench-results.types.json',
-  ),
+  join(root, 'bench-results.types.json'),
   JSON.stringify(
     {
       version,

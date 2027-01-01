@@ -4,15 +4,13 @@
     "src/unplugin/{vite,rollup,webpack,rspack,esbuild,bun}.ts",
     "bench/*.bench.ts",
     "scripts/*.ts",
-    "examples/*.mts",
-    "lab/*.mts"
+    "examples/*.mts"
   ],
   "project": [
     "src/**/*.ts",
     "bench/**/*.ts",
     "scripts/**/*.ts",
     "examples/**/*.mts",
-    "lab/**/*.{ts,mts}",
     "*.config.ts"
   ],
   "tags": ["-lintignore"],
