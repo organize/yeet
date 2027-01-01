@@ -1,4 +1,4 @@
-[Guide](README.md) · [Nightmares](nightmares.md) · [Source](../examples/nightmare-telegram.mts)
+[Lab](README.md) · [Nightmares](nightmares.md) · [Source](nightmare-telegram.mts)
 
 # The Telegram That Said NO
 
@@ -9,8 +9,8 @@ Both versions of the office report the same cancellation. Only one still
 has the telegram.
 
 ```sh
-node examples/nightmare-telegram.mts
-bun examples/nightmare-telegram.mts
+node lab/nightmare-telegram.mts
+bun lab/nightmare-telegram.mts
 ```
 
 ## Whose turn is it?
@@ -113,7 +113,7 @@ also passes by carrying the unsent suffix and explicitly releasing the
 line on completion or close. Both versions need the same check at the
 point where an external acknowledgement enters the program.
 
-The [executable comparison](../examples/nightmare-telegram.mts) replays
+The [executable comparison](nightmare-telegram.mts) replays
 the broken case against callbacks, then compares exits, printed text and
 events across **48 schedules**. It varies paper supply, flush failure and
 the order of duplicate delivery, cancellation, transmission and flush.

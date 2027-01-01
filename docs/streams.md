@@ -267,8 +267,7 @@ if (end.done) console.log(end.value) // end.value: number
 TypeScript now rejects `consume(desk(), …)` and other sequence reads that
 would skip a required answer. Optional answers still work. Keep the
 generator's inferred type visible. Widening it to `AsyncIterable<string>`
-can erase the reply requirement. [The passport office](nightmare-passport.md)
-handles two different answers, early shutdown and a failed printer flush.
+can erase the reply requirement.
 
 ## Closing a stream
 

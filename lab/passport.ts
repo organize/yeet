@@ -10,7 +10,7 @@ type Run = (log: string[]) => Promise<
   | { _tag: 'Left'; error: { _tag: string } }
 >
 
-// Invoked by examples/nightmare-passport.mts after comparing exits and logs.
+// Invoked by lab/nightmare-passport.mts after comparing exits and logs.
 export async function measure(
   name: string,
   path: 'success' | 'busy+jam',

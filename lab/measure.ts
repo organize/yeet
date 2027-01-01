@@ -4,9 +4,13 @@ import { getHeapStatistics } from 'node:v8'
 
 const iterations = 4096
 
+// An immediate pair needs no caller await. Wrapping it in an async thunk
+// would charge a promise and a microtask to the synchronous driver.
+type Run = () => Promise<unknown> | readonly unknown[]
+
 // Count the opportunities for another queued microtask to run while the
 // caller waits. This includes the caller's own await. Only use resolved gates.
-async function turns(run: () => Promise<unknown>) {
+async function turns(run: Run) {
   let active = true
   let count = 0
   function tick() {
@@ -14,7 +18,8 @@ async function turns(run: () => Promise<unknown>) {
   }
   queueMicrotask(tick)
   try {
-    await run()
+    const result = run()
+    if (!Array.isArray(result)) await result
   } finally {
     active = false
   }
@@ -35,7 +40,7 @@ function median(values: number[]) {
 export async function measure(
   name: string,
   path: string,
-  run: () => Promise<unknown>,
+  run: Run,
   batch: (iterations: number) => Promise<void>,
 ): Promise<void> {
   for (let i = 0; i < 3; i++) await batch(iterations)

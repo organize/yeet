@@ -260,38 +260,9 @@ someone still has to decide which entries to keep.
 - [x] Share optimizer checks and emit each nested recovery handler once
       across immediate and pending dispatch.
 
-## [0.18 — The Passport Office of Nowhere](nightmare-passport.md)
+## 0.18
 
-The clerk hands over a passport and waits for a stamp. The cashier needs
-a payment receipt. Can each desk get the right answer after its work
-closes, even if the office shuts during the last flush? Start with native
-generators and existing scopes. Keep the experiment out of the public API.
-
-- [x] **P0** [Reject sources](streams.md#when-the-producer-expects-a-reply) that need a
-      reply when a sequence reader only calls `next()`. Check synchronous
-      and asynchronous helpers, optional
-      replies and [installed declarations](../fixtures/package/consumer.mts).
-- [x] **P1** Return a manifest through an extracted generator. Compare
-      native `next(reply)` with a scoped child that can refuse or fail to
-      flush. Keep the stamp out of a cancelled office.
-- [x] **P2** [Ask for a stamp](nightmare-passport.md#let-each-question-check-its-own-answer) and a payment
-      receipt in one program. Preserve question and reply types through
-      extraction and reject crossed answers. Compare with ordinary calls.
-- [x] **P3** [Replay cancellation and failed releases](../examples/nightmare-passport.mts)
-      across 26 schedules. Compare issued documents and final exits, then
-      force a finalizer to suspend during shutdown.
-- [x] **P4** [Measure allocations, suspension and type checking](benchmarks.md#passport-office)
-      against handwritten JavaScript and direct forks. Compare synchronous
-      and asynchronous producers. [Keep the driver local](nightmare-passport.md#is-a-new-operation-worth-it)
-      and retain the sequence type check.
-- [x] **P5** [Give the host control](nightmare-telegram.md) of each
-      turn. Borrow a page, handle short writes and replay a duplicate
-      acknowledgement. Compare callbacks and synchronous generators on
-      48 schedules. Keep command identity in the adapter.
-- [x] **P6** [Count fork promises and ticks](benchmarks.md#fork-suspension).
-      Exercise direct returns, local inspection and delegation. Race a
-      shorter cursor against a sibling before changing the runtime.
-- [x] **P7** [Reduce fork allocations](benchmarks.md#keeping-the-same-turns)
-      while preserving suspension. Compare exits, ticks and release order
-      against the previous runtime in [9,504 cases](../bench/fork-order.mts)
-      per engine. Keep the ordinary cleanup observer.
+- [x] [Reject generators that require replies](streams.md#when-the-producer-expects-a-reply)
+      when a sequence reader can only pull the next item.
+- [x] Reduce allocations in scoped forks. Check suspension, race winners
+      and cleanup order against the previous implementation.

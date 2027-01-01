@@ -166,19 +166,20 @@ function sample(project: string): Sample {
   }
 }
 
-// Isolate each implementation of the same two questions. Compile the actual
-// Nightmare code against the built declarations, excluding the test driver.
-function passportCases() {
-  const source = readFileSync(
-    join(root, 'examples/nightmare-passport.mts'),
-    'utf8',
-  )
-  function region(name: string) {
+// Compile the actual examples against the built declarations, leaving
+// out the test driver and all the competing implementations.
+function regions(file: string) {
+  const source = readFileSync(join(root, 'lab', file), 'utf8')
+  return function region(name: string) {
     const parts = source.split(`// #region ${name}\n`)
     if (parts.length !== 2)
-      throw new Error(`Expected one passport region: ${name}`)
+      throw new Error(`Expected one ${file} region: ${name}`)
     return parts[1]!.split('// #endregion')[0]!
   }
+}
+
+function passportCases() {
+  const region = regions('nightmare-passport.mts')
   return ['native', 'direct', 'syncReplies', 'replies'].map((route) => {
     const yeet = route !== 'native'
     const program = `
@@ -216,9 +217,71 @@ if (result._tag === 'Right') {
   })
 }
 
-const passportOnly = process.argv.includes('--passport')
-const cases = passportCases()
-if (!passportOnly) {
+function exchangeCases() {
+  const region = regions('rendezvous.mts')
+  const routes = [
+    'callbacks',
+    'iterator',
+    'rendezvous',
+    'compact',
+    'promises',
+    'asyncIterator',
+    'forks',
+    'oneFork',
+  ]
+  return routes.map((route) => {
+    const yeet = route === 'forks' || route === 'oneFork'
+    const example = route === 'compact' ? 'rendezvous' : route
+    // Choose a single factory before checking the peers. A union of
+    // both implementations would charge each row for its competitor.
+    const factory = route === 'compact' ? 'compact' : 'generator'
+    const driver =
+      example === 'rendezvous'
+        ? [
+            region('ports'),
+            region('matching'),
+            region(factory),
+            `const port = ${factory}Port`,
+            region('channels'),
+            region('client'),
+            region('hybrid'),
+          ].join('\n')
+        : ''
+    const program = `
+${yeet ? "import { scoped, right, type Exit } from '@big-time/yeet'" : ''}
+${driver}
+${region('workload')}
+${route === 'oneFork' ? region('callbacks') : ''}
+${region(example)}
+declare const load: Load
+const result = await ${example}(32, 32, load)
+type Totals = readonly [number, number]
+type Expected = ${yeet ? 'Exit<never, Totals>' : 'Totals'}
+type Actual = typeof result
+const exact: 0 extends 1 & Actual ? false :
+  [Actual, Expected] extends [Expected, Actual] ? true : false = true
+`
+    return {
+      mode: `exchange-${route}`,
+      size: 32,
+      program,
+      samples: [] as Sample[],
+    }
+  })
+}
+
+const focus = process.argv.includes('--passport')
+  ? 'passport'
+  : process.argv.includes('--exchange')
+    ? 'exchange'
+    : undefined
+const cases =
+  focus === 'exchange'
+    ? exchangeCases()
+    : focus === 'passport'
+      ? passportCases()
+      : []
+if (!focus) {
   for (const size of sizes) {
     for (const mode of modes)
       cases.push({ mode, size, program: fixture(mode, size), samples: [] })
@@ -281,9 +344,7 @@ console.table(results)
 writeFileSync(
   join(
     root,
-    passportOnly
-      ? 'bench-results.passport.types.json'
-      : 'bench-results.types.json',
+    focus ? `bench-results.${focus}.types.json` : 'bench-results.types.json',
   ),
   JSON.stringify(
     {

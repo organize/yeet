@@ -464,7 +464,7 @@ for (const route of ['direct', 'native', 'syncReplies'] as const) {
 console.log(audit.value.runs, 'schedules agreed across all four routes')
 
 if (process.argv.includes('--bench')) {
-  const { measure } = await import('../bench/passport.ts')
+  const { measure } = await import('./passport.ts')
   const signal = new AbortController().signal
   const gate = async () => {}
   for (const [path, plan] of [

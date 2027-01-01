@@ -44,6 +44,9 @@ jobs:
       - name: Bun unit tests
         run: bun test ./src/
 
+      - name: Replay the lab on Node and Bun
+        run: node lab/check.ts
+
       - name: Run all Nightmares on Node and Bun
         run: |
           for example in examples/nightmare-*.mts; do
@@ -54,8 +57,8 @@ jobs:
       - name: Smoke test the packed package on Node and Bun
         run: node scripts/test-package.ts
 
-      - name: Compile and run documentation examples against the build
-        run: node scripts/test-docs.ts
+      - name: Compile and run documentation and lab examples against the build
+        run: node scripts/test-docs.ts --lab
 
       - name: Measure consumer type checking
         run: node scripts/bench-types.ts

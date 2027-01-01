@@ -2,9 +2,9 @@
 
 # Nightmares
 
-Ten incidents, each with a question you can answer by running the code.
-Start with a race that fits on one receipt. Finish at the telegraph
-office, where a message that said NOW comes out NO.
+Eight incidents, each with a question you can answer by running the code.
+Start with a race that fits on one receipt. Finish at the harbour,
+where one missing line in a bank book costs a passenger 700 cents.
 
 | When you arrive                                    | What you know                                  | What you have to prove                              |
 | -------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------- |
@@ -16,8 +16,6 @@ office, where a message that said NOW comes out NO.
 | [At midnight](nightmare-korvatunturi.md)           | The mittens are glued to a bench               | Every toy has a place when the sleigh leaves        |
 | [At the change of shift](nightmare-hotel.md)       | Two guests have keys to room 13                | Only one guest books and the bank charges once      |
 | [At the last sailing](nightmare-manifest.md)       | The bank took payment and the receipt vanished | Every passenger gets a crossing or their money back |
-| [After closing time](nightmare-passport.md)        | The office closed before the printer finished  | Which reply reached the clerk after closing         |
-| [On the last line](nightmare-telegram.md)          | The printer stopped one letter early           | Which acknowledgement erased the telegram           |
 
 ## Run them
 
@@ -115,25 +113,3 @@ The captain is closing the manifest. The passenger wants to go home.
 Follow the fare through two lost replies and a jammed refund printer.
 
 [Read the incident](nightmare-manifest.md) · [Inspect the program](../examples/nightmare-manifest.mts)
-
-### The Passport Office of Nowhere
-
-```sh
-node examples/nightmare-passport.mts
-```
-
-Ask for a stamp and a payment receipt. Compare the stamps issued when
-the office closes during a printer flush.
-
-[Read the incident](nightmare-passport.md) · [Inspect the program](../examples/nightmare-passport.mts)
-
-### The Telegram That Said NO
-
-```sh
-node examples/nightmare-telegram.mts
-```
-
-The scanner wants its page back. The printer wants one letter at a time.
-Replay an old acknowledgement against the last letter.
-
-[Read the incident](nightmare-telegram.md) · [Inspect the program](../examples/nightmare-telegram.mts)

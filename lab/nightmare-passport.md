@@ -1,4 +1,4 @@
-[Guide](README.md) · [Nightmares](nightmares.md) · [Source](../examples/nightmare-passport.mts)
+[Lab](README.md) · [Nightmares](nightmares.md) · [Source](nightmare-passport.mts)
 
 # The Passport Office of Nowhere
 
@@ -7,11 +7,11 @@ Ada has a stamp dated five past five. The clerk has a report saying her
 application was cancelled. Both are telling the truth.
 
 ```sh
-node examples/nightmare-passport.mts
-bun examples/nightmare-passport.mts
+node lab/nightmare-passport.mts
+bun lab/nightmare-passport.mts
 ```
 
-The [experiment](../examples/nightmare-passport.mts) runs an ordinary
+The [experiment](nightmare-passport.mts) runs an ordinary
 generator, checks the answers at both desks, then compares four ways to
 run the office. All the machinery for asking questions lives in the example.
 
@@ -105,7 +105,7 @@ success. Both parent exits say `Aborted`. Only the log shows the difference.
 
 The guard protects the call to `next(reply)`. It cannot revoke a reply
 already sent or interrupt arbitrary code inside the producer. On early
-exit the driver [keeps calling return](streams.md#closing-a-stream) if the
+exit the driver [keeps calling return](../docs/streams.md#closing-a-stream) if the
 night clerk asks another question in a finalizer. The outer door closes
 without giving the night clerk another stamp.
 
@@ -113,7 +113,7 @@ without giving the night clerk another stamp.
 
 **Keep the sequence check. Keep the reply driver local to the example.**
 A reader such as `consume` can report success after sending `undefined`
-where the producer required a stamp. [Rejecting that call](streams.md#when-the-producer-expects-a-reply)
+where the producer required a stamp. [Rejecting that call](../docs/streams.md#when-the-producer-expects-a-reply)
 prevents a silent mistake at an existing boundary.
 
 Now delete the two questions. The caller can give each child its input
