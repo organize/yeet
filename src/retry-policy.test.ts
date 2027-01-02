@@ -336,6 +336,8 @@ it('rejects policies that require fields the worker cannot guarantee', async () 
     })
     // @ts-expect-error a fork has the same payload constraints as its body
     await retry((signal) => signal.fork(() => busy), { attempts: 1, on })
+    // @ts-expect-error The async handoff preserves the same Busy payload.
+    await retry(async (signal) => signal.fork(() => busy), { attempts: 1, on })
     return result
   }
   expect(await check(right(1))).toEqual(right(42))

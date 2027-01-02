@@ -67,6 +67,7 @@ const parcel = await scoped(async function* (office) {
 
 | You have                       | You want                           | Write                  |
 | ------------------------------ | ---------------------------------- | ---------------------- |
+| A fork in a sync or async task | Its exit as the task result        | `return job`           |
 | A fork                         | Its value, propagating failure     | `yield* job`           |
 | A fork                         | Its entire result, to inspect here | `await job.join()`     |
 | A spawned child                | Its value, propagating failure     | `yield* child.join()`  |

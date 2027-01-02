@@ -397,6 +397,10 @@ type Delivered = Check<Same<typeof result, y.Either<Rejected, number>>>
 assert.equal(original, pending)
 assert.deepEqual(result, y.right(84))
 `,
+  returnedFork: `
+${checked(concurrency('async function start(desk:'), 'Fare', 'typeof fare')}
+assert.deepEqual(fare, y.right(700))
+`,
   nestedFork: `
 import type { AllFailed, ExitError } from '@big-time/yeet'
 ${checked(concurrency('const boarding = await scoped'), 'Boarding', 'typeof boarding')}

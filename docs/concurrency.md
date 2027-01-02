@@ -35,8 +35,8 @@ const result = await scoped(request.signal, (signal) =>
 // Exit<LedgerError, Receipt>
 ```
 
-For one operation, return its `Either`, a promise of one, or a fork
-handle directly. The scope awaits a promised success value and turns
+For one operation, return an `Either` or a fork handle from a synchronous
+or async callback. The scope awaits a promised success value and turns
 a thrown or rejected operation into `Rejected`. For several dependent
 steps use an async generator and `yield*`. Returning a `Left` from inside
 a generator would put it in the success slot of a nested `yield*`.
@@ -236,7 +236,7 @@ const printer = await scoped((s) =>
 // printer: Exit<never, 'east' | 'west'>
 ```
 
-A synchronous callback can return a handle from `fork`, `forkAll`,
+A sync or async callback can return a handle from `fork`, `forkAll`,
 `forkFirst`, `forkRace` or `broadcast` directly. This works in `scoped`,
 `deadline`, `retry` and child tasks passed to `fork`, `spawn`, `forkAll`,
 `forkFirst`, `forkRace` and `forkEach`. Use an async generator when
@@ -258,10 +258,9 @@ const boarding = await scoped((worker) =>
 // boarding: Exit<AllFailed<[ExitError<'Submerged'>, ExitError]>, [700, 'stamped']>
 ```
 
-The child claims the returned fork before its first suspension, just as
-if it had returned `desk.forkFirst([quay, national]).join()`. An `async`
-task that wants to pass on the exit must return `job.join()` explicitly.
-An async helper can still pass a live handle to its caller.
+The worker claims a synchronous return immediately. For an async task it
+waits for the callback to finish, then claims the returned fork. Both
+forms preserve the race order of `return job.join()` in the same callback.
 
 Inline tasks preserve literal results. A separately declared generator may
 already have widened `'east'` to `string` before Yeet sees it. Give the
@@ -316,7 +315,29 @@ is useful when a resource must close partway through a longer task.
 ### Passing a fork through an async helper
 
 `fork`, `forkAll`, `forkFirst`, `forkRace` and `broadcast` return handles.
-An async helper can return a handle while the child is still running.
+An ordinary async helper can pass a live handle to its caller. Only the
+final return from a scope or child task tells Yeet to join it.
+
+```ts
+import { right, scoped, type ScopeSignal } from '@big-time/yeet'
+
+async function start(desk: ScopeSignal) {
+  return desk.fork(() => right(700))
+}
+
+const fare = await scoped(async (desk) => {
+  const job = await start(desk) // job: Fork<Exit<never, 700>>
+  return job
+})
+// fare: Exit<never, 700>
+```
+
+Here `await start(desk)` gives the caller the handle. Returning it from
+the callback gives the scope the exit. Use `right(job)` to return the
+handle as data. The owner still closes its children before it exits.
+
+The following press can finish before the editor decides whether to
+use its result.
 
 ```ts
 import { acquire, left, retry } from '@big-time/yeet'

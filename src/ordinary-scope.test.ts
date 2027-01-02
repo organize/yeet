@@ -15,6 +15,8 @@ import {
   type Exit,
   type Either,
   type Timeout,
+  type ScopeSignal,
+  type Fork,
 } from './index.ts'
 import { schedule } from './testing.ts'
 
@@ -137,17 +139,15 @@ it('does not retry a release-only tag when a helper returns a cleanup report', a
   expect(calls).toBe(1)
 })
 
-it('requires a live outcome or direct fork and rejects accidental data', async () => {
+it('accepts a promised fork and rejects accidental data', async () => {
   // @ts-expect-error A serialized refusal has no delegation protocol.
   const data = await scoped(() => ({ _tag: 'Left', error: 'busy' }))
   expect(data).toMatchObject({
     error: { _tag: 'Rejected', cause: expect.any(TypeError) },
   })
-  // @ts-expect-error An async wrapper around a fork must join the handle.
   const nested = await scoped(async (s) => s.fork(() => right(17)))
-  expect(nested).toMatchObject({
-    error: { _tag: 'Rejected', cause: expect.any(TypeError) },
-  })
+  expectTypeOf(nested).toEqualTypeOf<Exit<never, 17>>()
+  expect(nested).toEqual(right(17))
 })
 it('infers unrelated return branches without taking the first as the entire result', async () => {
   const values = await scoped((s) => (s.aborted ? right('no') : right(1)))
@@ -213,4 +213,55 @@ it('preserves recovered literals and the remaining retry tag across sibling fork
     Exit<Busy, { fare: 2 | 17; deck: 'upper'; valid: true }>
   >()
   expect(batch).toEqual(right({ fare: 2, deck: 'upper', valid: true }))
+})
+
+it('hands a live job to a helper and joins only the final return of the scope', async () => {
+  const answer = Promise.withResolvers<void>()
+  let finished = false
+  async function start(s: ScopeSignal) {
+    return s.fork(async () => {
+      await answer.promise
+      finished = true
+      return right(17)
+    })
+  }
+  const exit = await scoped(async (s) => {
+    const job = await start(s)
+    expectTypeOf(job).toEqualTypeOf<Fork<Exit<never, 17>>>()
+    expect(finished).toBe(false)
+    expect(await Promise.resolve(job)).toBe(job)
+    answer.resolve()
+    return job
+  })
+  expectTypeOf(exit).toEqualTypeOf<Exit<never, 17>>()
+  expect(exit).toEqual(right(17))
+  expect(finished).toBe(true)
+})
+
+it('infers both async branches and retries only a primary fork refusal', async () => {
+  const busy = left({ _tag: 'Busy', delay: 0 })
+  const jam = left({ _tag: 'Jam' })
+  let tries = 0
+  const exit = await retry(
+    async (s) => {
+      if (s.aborted) return right('cached')
+      return s.fork(async function* () {
+        if (++tries === 1) return yield* busy
+        yield* acquire(() => 'printer', { release: () => jam })
+        return 17 as const
+      })
+    },
+    { attempts: 3, on: { Busy: (e) => e.delay } },
+  )
+  expectTypeOf(exit).toEqualTypeOf<
+    Exit<typeof busy.error, 'cached' | 17, typeof jam.error>
+  >()
+  expect(exit).toEqual(left(cleanupFailed([jam.error])))
+  expect(tries).toBe(2)
+
+  const timed = await deadline({ ms: 1000 }, async (s) =>
+    s.fork(() => right(Promise.resolve(42 as const))),
+  )
+  expectTypeOf(timed).toEqualTypeOf<Exit<Timeout, 42>>()
+  expect(timed).toEqual(right(42))
 })

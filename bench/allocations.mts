@@ -109,6 +109,9 @@ async function* local(signal: ScopeSignal) {
 async function start(signal: ScopeSignal) {
   return signal.fork(success)
 }
+async function join(signal: ScopeSignal) {
+  return signal.fork(success).join()
+}
 async function* extracted(signal: ScopeSignal) {
   const job = await start(signal)
   return yield* job
@@ -217,6 +220,8 @@ for (const [name, run, expected] of [
   ['singleton', () => scoped(singleton), 1],
   ['fork-pair', () => scoped(forkPair), 2],
   ['fork-native', () => scoped(local), 1],
+  ['fork-async-return', () => scoped(start), 1],
+  ['fork-async-join', () => scoped(join), 1],
   ['fork-helper', () => scoped(extracted), 1],
   ['spawn', () => scoped(spawned), 1],
   ['lease', () => scoped(leased), 1],

@@ -412,21 +412,19 @@ function finishCaptured(value: unknown): Either<unknown, unknown> {
 }
 
 type TaskBody<E, A, Release, Guard> =
+  | Fork<Exit<E, A, Release>>
   | Either<E, A>
   | (AsyncGenerator<ScopedStep<ExitError<E, Release>, unknown>, A, unknown> &
       Guard)
 
-// Claim a direct handle before the task's first await. Promise assimilation
-// must still leave a handle returned by an async helper unread.
 type TaskResult<E, A, Release, Guard = PlainReturn<A>> =
-  | Fork<Exit<E, A, Release>>
   | TaskBody<E, A, Release, Guard>
   | PromiseLike<TaskBody<E, A, Release, Guard>>
 
 /**
- * Run one operation in a child scope. Return an outcome, return a fork
- * directly or delegate steps in an async generator. The parent joins the
- * child before releasing resources.
+ * Run one operation in a child scope. A sync or async task can return an
+ * outcome or fork handle. An async generator can delegate several steps.
+ * The parent joins the child before releasing resources.
  *
  * @param signal - Child signal to pass to cancellable work.
  *
@@ -636,7 +634,7 @@ type SettledTaskValue<R> =
 
 // Read the actual join result, including a promise held as success data.
 // Broadcast consumers can return arbitrary data and skip this conversion.
-type Joined<T> = T extends Fork<infer R> ? R : T
+type Joined<T, Body = Awaited<T>> = Body extends Fork<infer R> ? R : Body
 
 // Groups infer a tuple of callbacks. Reuse the same outcome inference as
 // fork, spawn and forkEach for each callback's return type.

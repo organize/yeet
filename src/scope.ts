@@ -157,7 +157,7 @@ export class Scope {
   #observingStep = false
   #stepFailure: Left<any> | undefined
   #children: ChildPromise | Set<ChildPromise> | undefined
-  #interrupted: Set<Incident<unknown>> | undefined
+  #interrupted: Set<Incident<unknown> | Left<unknown>> | undefined
   #recordedCleanupFailures: Incident<unknown>[] | undefined
   #readers: Set<StopReader> | undefined
   #opening = 0
@@ -328,6 +328,12 @@ export class Scope {
     return pending
   }
 
+  // An ordinary async helper can transport a live fork. Only inspect the
+  // final callback result, leaving handles in Right or other data alone.
+  isFork(value: unknown): value is ForkHandle<Either<unknown, unknown>> {
+    return Fork.is(value)
+  }
+
   // Order cancellation against the driver's await without allocating a
   // second promise for every yield. An abort inside next() is already known.
   observe<T>(pending: T): T {
@@ -438,14 +444,18 @@ export class Scope {
 
   // The same child failure can arrive via its observer and a delegated
   // step. Keep each cleanup once, even through a resource builder.
-  recordInterrupted(outcome: Left<unknown>): void {
+  recordInterrupted(outcome: Left<unknown>, fromChild = false): void {
     if (outcome === this.#failure) return
-    const failures = cleanupFailuresFromOutcome(
-      outcome,
-      this.signal,
-      (this.#interrupted ??= new Set()),
-    )
-    if (failures.length) this.appendCleanupFailures(failures)
+    // An async callback can return a fork after its observer already ran.
+    // A bare Rejected has no incident identity until transfer. Remember
+    // its exit for the callback, but count independent children separately.
+    const seen = (this.#interrupted ??= new Set())
+    if (!fromChild && seen.has(outcome)) return
+    const failures = cleanupFailuresFromOutcome(outcome, this.signal, seen)
+    if (failures.length) {
+      if (fromChild) seen.add(outcome)
+      this.appendCleanupFailures(failures)
+    }
   }
 
   currentFailure(): Left<any> | undefined {
@@ -671,7 +681,7 @@ export class Scope {
     if (currentFailure === undefined) return
 
     try {
-      if (result._tag === 'Left') this.recordInterrupted(result)
+      if (result._tag === 'Left') this.recordInterrupted(result, true)
     } catch (cause) {
       this.appendCleanupFailures([incident(rejected(cause))])
     }
@@ -700,7 +710,7 @@ export class Scope {
  * after unfinished children stop, all children join and cleanup runs in
  * reverse order. Cleanup can turn success into failure.
  *
- * @param body - Return an Either, a promise of one, a fork handle or an async generator.
+ * @param body - Return an Either or fork handle directly or asynchronously, or use an async generator.
  *
  * @example
  * ```ts
@@ -722,7 +732,7 @@ function scoped<Eff extends ScopedStep, const Ret, Out extends ScopeOutcome>(
  * shutdown. Work that ignores cancellation can delay the exit.
  *
  * @param parent - Signal whose cancellation stops this scope.
- * @param body - Return an Either, a promise of one, a fork handle or an async generator.
+ * @param body - Return an Either or fork handle directly or asynchronously, or use an async generator.
  *
  * @example
  * ```ts
@@ -754,7 +764,7 @@ function scoped<Eff extends ScopedStep, Ret>(
  * failures from the body, children and cleanup.
  *
  * @param parent - Optional first argument linking cancellation to another signal.
- * @param body - Callback receiving the owner signal. Return an Either, a promise of one, a fork handle or an async generator.
+ * @param body - Callback receiving the owner signal. Return an Either or fork handle directly or asynchronously, or use an async generator.
  *
  * @example
  * ```ts

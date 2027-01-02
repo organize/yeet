@@ -6,6 +6,7 @@ import {
   incident,
   type DirectError,
   type Exit,
+  type Fork,
   type ForkEachTask,
   type ScopeSignal,
   type ScopeTask,
@@ -17,6 +18,7 @@ import { isPrimitive, pendingValue, RESUME } from './delegable-promise.ts'
 import {
   type Either,
   type InferA,
+  Right,
   isEither,
   Left,
   left,
@@ -50,7 +52,9 @@ type DirectFork<Eff extends ScopedStep, Ret> = AsyncIterable<Eff, Ret> & {
 }
 
 export type AnyEither = Either<unknown, unknown>
-export type ScopeOutcome = AnyEither | PromiseLike<AnyEither>
+export type ScopeOutcome = AnyEither | PromiseLike<AnyEither | Fork<AnyEither>>
+type CallbackExit<Out, Body = Awaited<Out>> =
+  Body extends Fork<infer R> ? R : Body
 
 // Keep generator inference on the iterator slots and infer the entire
 // return union before awaiting it. Inferring Out | PromiseLike<Out>
@@ -67,9 +71,11 @@ export type ScopeBody<
 
 // Only one callback signature contributes candidates. The other type
 // parameters stay at their constraints.
-export type ScopeStep<Eff, Out> = ScopedStep extends Eff ? Awaited<Out> : Eff
+export type ScopeStep<Eff, Out> = ScopedStep extends Eff
+  ? CallbackExit<Out>
+  : Eff
 export type ScopeValue<Eff, Ret, Out> = ScopedStep extends Eff
-  ? Awaited<InferA<Out>>
+  ? Awaited<InferA<CallbackExit<Out>>>
   : Ret
 
 // Keep the timer callback's captured state out of untimed scope frames.
@@ -102,7 +108,13 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
     // A Right provides next() too, as its own completed sync iterator.
     else if (!('next' in gen) || !('return' in gen)) {
       const fork = 'join' in gen && !('then' in gen)
-      const exit = await scope.observe(scope.forward(fork ? gen.join() : gen))
+      let exit = await scope.observe(scope.forward(fork ? gen.join() : gen))
+      if (scope.isFork(exit)) {
+        // With `return job.join()` the async function adopts the exit
+        // promise, then wakes its caller in a separate reaction.
+        exit = await scope.forward(exit)
+        await RESUME
+      }
       if (!isEither(exit))
         result = toRejectedLeft(new TypeError('Expected a scope outcome'))
       else if (exit._tag === 'Left') {
@@ -285,16 +297,52 @@ function invokeTask<E, A>(
   }
 }
 
+// A proxy can observe "then" even when it is absent. Native promises
+// also have their own await path. Without both brand checks leave the
+// whole operation to await, including the single read of a thenable.
+const host: {
+  process?: { getBuiltinModule?: typeof process.getBuiltinModule }
+} = globalThis
+const brands =
+  /* @__PURE__ */ host.process?.getBuiltinModule?.('node:util/types')
+
+function immediate(value: unknown): value is AnyEither {
+  if (
+    !brands ||
+    typeof value !== 'object' ||
+    value === null ||
+    brands.isPromise(value) ||
+    brands.isProxy(value)
+  )
+    return false
+  const proto: unknown = Object.getPrototypeOf(value)
+  return (
+    (proto === Right.prototype || proto === Left.prototype) &&
+    !('then' in value)
+  )
+}
+
 export async function runScopedTask<E, A>(
   childScope: Scope,
   task: ScopeTask<E, A> | ForkEachTask<any, E, A>,
-  item?: unknown,
-  index = -1,
+  item: unknown,
+  index: number,
 ): Promise<Exit<E, A>> {
   let result: Exit<E, A>
 
   try {
-    const taskResult = await invokeTask(task, childScope, item, index)
+    const started = invokeTask(task, childScope, item, index)
+    // Reuse the suspension, never the child result.
+    let taskResult
+    if (immediate(started)) {
+      await RESUME
+      taskResult = started
+    } else taskResult = await started
+    if (childScope.isFork(taskResult)) {
+      // Preserve the same adoption turn as runScoped, including in races.
+      taskResult = await childScope.forward(taskResult)
+      await RESUME
+    }
     // The generator driver owns teardown. Returning here avoids closing
     // the same worker again through the ordinary callback path below.
     if (Symbol.asyncIterator in taskResult)

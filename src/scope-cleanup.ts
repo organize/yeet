@@ -171,7 +171,7 @@ export function retainCleanup(
 export function cleanupFailuresFromOutcome(
   outcome: Left<unknown>,
   mode?: 'cleanup' | AbortSignal,
-  seen?: Set<Incident<unknown>>,
+  seen?: Set<Incident<unknown> | Left<unknown>>,
 ): readonly Incident<Rejected>[] {
   try {
     const error = outcome.error

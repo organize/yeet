@@ -52,7 +52,7 @@ function checkDelay(ms: number): Left<Rejected> | undefined {
  * cooperative cancellation, so cleanup can take the total time past `ms`.
  *
  * @param options - Time budget in milliseconds or a `Temporal.Duration` and optional parent `signal`.
- * @param body - Return an Either, a promise of one, a fork handle or an async generator.
+ * @param body - Return an Either or fork handle directly or asynchronously, or use an async generator.
  *
  * @example
  * ```ts
@@ -205,7 +205,7 @@ function retryDelay(
  * Retry selected primary domain failures. Each attempt gets a fresh scope
  * and closes before the next one starts.
  *
- * @param body - Return an Either, a promise of one, a fork handle or an async generator for each attempt.
+ * @param body - Return an Either or fork handle directly or asynchronously, or use an async generator for each attempt.
  * @param options - Total `attempts`, optional parent `signal`, optional per-attempt budget `attemptMs` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example
@@ -308,7 +308,7 @@ async function runRetry<Eff extends ScopedStep, Ret>(
  * Request cancellation when the time budget expires. The exit waits for cleanup.
  *
  * @param options - Budget `ms` in milliseconds or a `Temporal.Duration` and optional parent `signal`.
- * @param body - Return an Either, a promise of one, a fork handle or an async generator using the time-limited signal.
+ * @param body - Return an Either or fork handle directly or asynchronously, or use an async generator using the time-limited signal.
  *
  * @example
  * ```ts
@@ -333,7 +333,7 @@ export { deadlineWithObserver as deadline }
  * Include `Timeout` in `on` to retry an expired attempt. A parent deadline
  * still covers the entire operation, including waits between attempts.
  *
- * @param body - Return an Either, a promise of one, a fork handle or an async generator in each fresh scope.
+ * @param body - Return an Either or fork handle directly or asynchronously, or use an async generator in each fresh scope.
  * @param options - Total `attempts`, optional parent `signal`, optional per-attempt budget `attemptMs` and `on`. Pass tags with a shared `backoffMs` or map each tag to a delay function.
  *
  * @example

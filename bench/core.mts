@@ -209,8 +209,13 @@ if (process.argv.includes('--all')) {
     )
   }
   // Keep the measured promise count free of harness wrappers.
+  const success = () => right(1)
+  const start = async (s: ScopeSignal) => s.fork(success)
+  const join = async (s: ScopeSignal) => s.fork(success).join()
   for (const [name, run, expected] of [
     ['scoped', () => scoped(read), 1],
+    ['fork-async-return', () => scoped(start), 1],
+    ['fork-async-join', () => scoped(join), 1],
     ['deadline', () => deadline({ ms: 60000 }, read), 1],
     ['deadline-resource', () => deadline({ ms: 60000 }, leased), 1],
     ['expired', () => deadline({ ms: 0 }, read), -1],
