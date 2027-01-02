@@ -3,8 +3,6 @@ import assert from 'node:assert/strict'
 import {
   acquire,
   cleanupFailed,
-  either,
-  ensure,
   left,
   recover,
   retry,
@@ -33,15 +31,10 @@ function issueCredit(writes: number[], ticket: typeof fare) {
 
 function refund(writes: number[], ticket: typeof fare) {
   return recover(issueCredit(writes, ticket), {
-    AlreadyPaid: (prior) =>
-      either(function* () {
-        yield* ensure(prior.cents === ticket.cents, () => ({
-          _tag: 'DisputedFare',
-          paid: prior.cents,
-          due: ticket.cents,
-        }))
-        return ticket
-      }),
+    AlreadyPaid: ({ cents }) =>
+      cents === ticket.cents
+        ? right(ticket)
+        : left({ _tag: 'DisputedFare', paid: cents, due: ticket.cents }),
   })
 }
 

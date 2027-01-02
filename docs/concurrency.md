@@ -236,10 +236,32 @@ const printer = await scoped((s) =>
 // printer: Exit<never, 'east' | 'west'>
 ```
 
-The outer callback is synchronous. Return a handle from `fork`, `forkAll`,
-`forkFirst`, `forkRace` or `broadcast` directly. The same form works with
-`scoped(parent, body)`, `deadline` and `retry`. Use an async generator when
+A synchronous callback can return a handle from `fork`, `forkAll`,
+`forkFirst`, `forkRace` or `broadcast` directly. This works in `scoped`,
+`deadline`, `retry` and child tasks passed to `fork`, `spawn`, `forkAll`,
+`forkFirst`, `forkRace` and `forkEach`. Use an async generator when
 you need another step, such as opening a resource or recovering a failure.
+
+In [the ferry](nightmare-ferry.md#the-archivist-has-gone-for-a-stamp),
+one child looks for a working register while another waits for a stamp.
+
+```ts
+import { left, right, scoped } from '@big-time/yeet'
+
+const quay = () => left('Submerged')
+const national = () => right(700)
+const waitForStamp = async () => right('stamped')
+
+const boarding = await scoped((worker) =>
+  worker.forkAll([(desk) => desk.forkFirst([quay, national]), waitForStamp]),
+)
+// boarding: Exit<AllFailed<[ExitError<'Submerged'>, ExitError]>, [700, 'stamped']>
+```
+
+The child claims the returned fork before its first suspension, just as
+if it had returned `desk.forkFirst([quay, national]).join()`. An `async`
+task that wants to pass on the exit must return `job.join()` explicitly.
+An async helper can still pass a live handle to its caller.
 
 Inline tasks preserve literal results. A separately declared generator may
 already have widened `'east'` to `string` before Yeet sees it. Give the

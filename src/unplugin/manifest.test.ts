@@ -25,13 +25,19 @@ it('replays the interpreted ferry against the optimized purser on both sides of 
   try {
     writeFileSync(
       join(dir, 'reference.mts'),
-      `${source}\nexport { repaired }\n`,
+      `${source}\nexport { repaired, refund }\n`,
     )
     const candidate = join(dir, 'optimized.mts')
     writeFileSync(
       candidate,
       `${code}
-      import { repaired as original } from './reference.mts'
+      import { repaired as original, refund as interpreted } from './reference.mts'
+      // The 96 sailings all have matching fares. A stale amount must still be refused.
+      for (const credit of [interpreted, refund]) {
+        const writes = [fare.cents, -1]
+        assert.deepEqual(credit(writes, fare), left({ _tag: 'DisputedFare', paid: 1, due: fare.cents }))
+        assert.deepEqual(writes, [fare.cents, -1])
+      }
       assert.deepEqual(await compareSchedules(original, repaired), right({ runs: 96 }))
     `,
     )

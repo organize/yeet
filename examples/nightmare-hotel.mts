@@ -4,7 +4,6 @@ import {
   acquire,
   cleanupFailed,
   left,
-  resource,
   retry,
   right,
   scoped,
@@ -79,7 +78,8 @@ function hotel(policy: Policy) {
     const releases: string[] = []
     const accepted = new Set<string>()
 
-    const printer = resource(async function* () {
+    const result = await scoped(signal, async function* (owner) {
+      // Reception owns the printer across both shifts and every retry.
       const print = yield* acquire(
         () => (guest: Guest) => {
           keys.push(guest)
@@ -96,12 +96,6 @@ function hotel(policy: Policy) {
         releases.push('monitor')
         return right(undefined)
       })
-      return print
-    })
-
-    const result = await scoped(signal, async function* (owner) {
-      // Reception owns the printer across both shifts and every retry.
-      const print = yield* printer
 
       function clerk(guest: Guest) {
         return async (child: AbortSignal) => {

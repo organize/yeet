@@ -106,7 +106,7 @@ function evening(keeper: Keeper) {
 
     // An elf sits for two minutes and leaves in one of three moods. Too hot
     // is fine: there is snow outside. Whistling is not fine.
-    async function* bathe(elf: string, seat: AbortSignal) {
+    async function bathe(elf: string, seat: AbortSignal) {
       bench.add(elf)
       try {
         await sleep(turn, seat)
@@ -114,10 +114,10 @@ function evening(keeper: Keeper) {
         const mood = await choose('content', 'too hot', 'whistling')
         if (mood === 'whistling') {
           say(`${elf} whistles`)
-          return yield* left({ _tag: 'Whistled', elf })
+          return left({ _tag: 'Whistled', elf })
         }
-        if (mood === 'too hot') return yield* left({ _tag: 'TooHot', elf })
-        return elf
+        if (mood === 'too hot') return left({ _tag: 'TooHot', elf })
+        return right(elf)
       } finally {
         bench.delete(elf)
       }

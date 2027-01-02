@@ -7,6 +7,7 @@ import {
   type ScopedExit,
   type Exit,
   type ForkEachTask,
+  type Fork as ForkHandle,
   type Rejected,
   type ScopeSignal,
   type ScopeTask,
@@ -85,6 +86,11 @@ class Fork<E, A> {
     this.#outcome = outcome
   }
 
+  // Private membership leaves unrelated proxies and thenables untouched.
+  static is(value: unknown): value is ForkHandle<Either<unknown, unknown>> {
+    return typeof value === 'object' && value !== null && #outcome in value
+  }
+
   static settle<E, A>(
     handle: Fork<E, A>,
     operations: BoundOperations,
@@ -126,6 +132,7 @@ type BoundOperations = {
   fork: unknown
   others: Record<Exclude<Operation, 'fork'>, unknown> | undefined
   unread: Set<Ticket> | undefined
+  returned: unknown
 }
 
 const operation = /* @__PURE__ */ Symbol('scope operation')
@@ -221,6 +228,7 @@ export class Scope {
       fork: undefined,
       others: undefined,
       unread: undefined,
+      returned: undefined,
     })
     // A single fork needs neither the group bindings nor an unread set.
     if (key === 'fork') return (operations.fork ??= Scope.#bind.fork(this))
@@ -311,6 +319,15 @@ export class Scope {
       (this.#lateFailures ??= []).push(...errors.map(incident))
   }
 
+  // A callback returning a fork (or its join promise) already delivers
+  // its exit. Let that await account for interruption, not the observer too.
+  forward<T>(result: T): T extends ForkHandle<infer R> ? Promise<R> : T
+  forward(result: unknown): unknown {
+    const pending = Fork.is(result) ? result.join() : result
+    if (this.#operations && this.#children) this.#operations.returned = pending
+    return pending
+  }
+
   // Order cancellation against the driver's await without allocating a
   // second promise for every yield. An abort inside next() is already known.
   observe<T>(pending: T): T {
@@ -345,6 +362,7 @@ export class Scope {
     }
     this.#parent = undefined
     this.#onParentAbort = undefined
+    if (this.#operations) this.#operations.returned = undefined
     const pending = this.#operations?.unread
     if (pending) {
       for (const ticket of pending)
@@ -634,7 +652,7 @@ export class Scope {
         this.#untrackScopedTask(promise)
         // Close snapshots active children before awaiting any of them.
         // A group reports its own members through this single handoff.
-        if (this.closing) return
+        if (this.closing || this.#operations!.returned === promise) return
         if (this.#failure) this.#recordLateCleanupFailures(result)
         else Fork.settle(handle, this.#operations!, result)
       },

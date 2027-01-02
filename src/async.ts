@@ -416,13 +416,17 @@ type TaskBody<E, A, Release, Guard> =
   | (AsyncGenerator<ScopedStep<ExitError<E, Release>, unknown>, A, unknown> &
       Guard)
 
+// Claim a direct handle before the task's first await. Promise assimilation
+// must still leave a handle returned by an async helper unread.
 type TaskResult<E, A, Release, Guard = PlainReturn<A>> =
+  | Fork<Exit<E, A, Release>>
   | TaskBody<E, A, Release, Guard>
   | PromiseLike<TaskBody<E, A, Release, Guard>>
 
 /**
- * Run one operation in a child scope. Return an outcome or use an async
- * generator to delegate steps. The parent joins the child before releasing resources.
+ * Run one operation in a child scope. Return an outcome, return a fork
+ * directly or delegate steps in an async generator. The parent joins the
+ * child before releasing resources.
  *
  * @param signal - Child signal to pass to cancellable work.
  *
@@ -630,13 +634,17 @@ type SettledTaskValue<R> =
       ? A
       : never
 
+// Read the actual join result, including a promise held as success data.
+// Broadcast consumers can return arbitrary data and skip this conversion.
+type Joined<T> = T extends Fork<infer R> ? R : T
+
 // Groups infer a tuple of callbacks. Reuse the same outcome inference as
 // fork, spawn and forkEach for each callback's return type.
 type ScopeTaskError<T extends ScopeTask<any, unknown, any>> = TaskErrors<
-  ReturnType<T>
+  Joined<ReturnType<T>>
 >
 type ScopeTaskValue<T extends ScopeTask<any, unknown, any>> = TaskValue<
-  ReturnType<T>
+  Joined<ReturnType<T>>
 >
 
 // A mapped tuple through a filtered generic is only known to be an array
@@ -706,7 +714,10 @@ type AcquisitionEffect<T, R = void> = OwnedStep<
 >
 type Spawn<
   R,
-  T extends Either<unknown, unknown> = ScopedExit<TaskErrors<R>, TaskValue<R>>,
+  T extends Either<unknown, unknown> = ScopedExit<
+    TaskErrors<Joined<R>>,
+    TaskValue<Joined<R>>
+  >,
 > = OwnedStep<InferE<T>, Child<T>>
 
 type ReleaseResult = Either<unknown, void>
@@ -1010,7 +1021,11 @@ export interface ScopeSignal extends AbortSignal {
       signal: ScopeSignal,
       index: number,
     ) => R & TaskReturn<R>,
-  ): WorkerCompletions<Input, ScopedError<TaskErrors<R>>, TaskValue<R>>
+  ): WorkerCompletions<
+    Input,
+    ScopedError<TaskErrors<Joined<R>>>,
+    TaskValue<Joined<R>>
+  >
 
   /**
    * Read lazily and deliver each worker’s exit after its child scope closes.

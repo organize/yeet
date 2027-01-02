@@ -25,7 +25,7 @@ const runtimeConfig = {
   sourcemap: true,
   minify: true,
   platform: 'neutral',
-  target: 'es2025',
+  target: 'es2026',
   fixedExtension: true,
   deps: {
     neverBundle: [
@@ -60,7 +60,7 @@ const unpluginConfig = {
   sourcemap: true,
   minify: true,
   platform: 'node',
-  target: 'es2025',
+  target: 'es2026',
   fixedExtension: true,
   deps: {
     onlyBundle: false,

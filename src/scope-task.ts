@@ -101,16 +101,14 @@ export async function runScoped<Eff extends ScopedStep, Ret>(
     if (gen instanceof Left && gen === scope.currentFailure()) result = gen
     // A Right provides next() too, as its own completed sync iterator.
     else if (!('next' in gen) || !('return' in gen)) {
-      // A fork must be claimed before it settles. Its own observer already
-      // records interrupted failures, unlike an ordinary outcome promise.
       const fork = 'join' in gen && !('then' in gen)
-      const exit = await scope.observe(fork ? gen.join() : gen)
+      const exit = await scope.observe(scope.forward(fork ? gen.join() : gen))
       if (!isEither(exit))
         result = toRejectedLeft(new TypeError('Expected a scope outcome'))
       else if (exit._tag === 'Left') {
         result = scope.settled()
         if (result === undefined) result = exit
-        else if (!fork) scope.recordInterrupted(exit)
+        else scope.recordInterrupted(exit)
       } else {
         const raw = exit.value
         if (isPrimitive(raw)) {
@@ -271,14 +269,17 @@ export async function driveAsyncBuilder(
 // Otherwise a throwing sibling can jump ahead of an earlier forkRace winner.
 function invokeTask<E, A>(
   task: ScopeTask<E, A> | ForkEachTask<any, E, A>,
-  signal: ScopeSignal,
+  scope: Scope,
   item: unknown,
   index: number,
 ) {
   try {
-    return index === -1
-      ? (task as ScopeTask<E, A>)(signal)
-      : (task as ForkEachTask<unknown, E, A>)(item, signal, index)
+    const result =
+      index === -1
+        ? (task as ScopeTask<E, A>)(scope.signal)
+        : (task as ForkEachTask<unknown, E, A>)(item, scope.signal, index)
+    // Claim a direct fork before the first await to preserve race winners.
+    return scope.forward(result)
   } catch (cause) {
     return toRejectedLeft(cause)
   }
@@ -293,7 +294,7 @@ export async function runScopedTask<E, A>(
   let result: Exit<E, A>
 
   try {
-    const taskResult = await invokeTask(task, childScope.signal, item, index)
+    const taskResult = await invokeTask(task, childScope, item, index)
     // The generator driver owns teardown. Returning here avoids closing
     // the same worker again through the ordinary callback path below.
     if (Symbol.asyncIterator in taskResult)
@@ -341,12 +342,9 @@ function finishScopedTaskResult<E, A>(
   result: Exit<E, A>,
 ): Exit<E, A> {
   const failure = childScope.currentFailure()
-  if (failure === undefined) return result
-  if (failure === result) return result
-  if (result._tag === 'Right') return failure as Exit<E, A>
-
-  const cleanupFailures = cleanupFailuresFromOutcome(result, childScope.signal)
-  return cleanupFailures.length === 0
-    ? (failure as Exit<E, A>)
-    : (withSuppressed(failure, cleanupFailures) as Exit<E, A>)
+  if (failure === undefined || result === failure) return result
+  // The fork observer can deliver the same incidents before the task
+  // resumes. Deduplicate them before transferring typed release causes.
+  if (result._tag === 'Left') childScope.recordInterrupted(result)
+  return childScope.currentFailure() as Exit<E, A>
 }

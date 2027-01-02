@@ -183,10 +183,6 @@ function night(grip: Grip) {
       ])
       return { nice, harness }
     })
-    const archiveDesk = resource(function* () {
-      const nice = yield* theBook
-      return { nice }
-    })
 
     // Two ways to find a chimney. Any route will do, so take the first.
     const snowGlobe = async (s: AbortSignal) => {
@@ -203,7 +199,7 @@ function night(grip: Grip) {
     const result = await scoped(signal, async function* (northPole) {
       const { sleigh, archive } = yield* resource({
         sleigh: sleighDesk,
-        archive: archiveDesk,
+        archive: theBook,
       })
       flying = true
       say(`${sleigh.harness} waits at the door`)
@@ -295,7 +291,7 @@ function night(grip: Grip) {
                     return yield* left({ _tag: 'Forgery' })
                   }
                 }
-                return archive.nice.naughty.size
+                return archive.naughty.size
               },
 
               // Gifts are loaded as they are handed over, in whatever order

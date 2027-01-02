@@ -367,12 +367,10 @@ async function* refundDesk(
         // The quay office is underwater. The other register still needs a stamped copy.
         const [quote] = yield* worker.forkAll([
           (registers) =>
-            registers
-              .forkFirst([
-                () => left({ _tag: 'OfficeSubmerged' }),
-                () => right(expectedRefunds.get(ticket.id)),
-              ])
-              .join(),
+            registers.forkFirst([
+              () => left({ _tag: 'OfficeSubmerged' }),
+              () => right(expectedRefunds.get(ticket.id)),
+            ]),
           (owner) =>
             index < shift.linesArchived
               ? stamped
@@ -464,9 +462,9 @@ async function* watchHarbour(shift: Shift, signal: ScopeSignal, stop: Stop) {
       // A real timer against a peer that can only wake on cancellation.
       return yield* deadline(
         { signal, ms: Temporal.Duration.from({ milliseconds: 1 }) },
-        async function* (clock) {
+        async (clock) => {
           await untilAborted(clock)
-          return yield* right(undefined)
+          return right(undefined)
         },
       )
     }

@@ -397,6 +397,11 @@ type Delivered = Check<Same<typeof result, y.Either<Rejected, number>>>
 assert.equal(original, pending)
 assert.deepEqual(result, y.right(84))
 `,
+  nestedFork: `
+import type { AllFailed, ExitError } from '@big-time/yeet'
+${checked(concurrency('const boarding = await scoped'), 'Boarding', 'typeof boarding')}
+assert.deepEqual(boarding, y.right([700, 'stamped']))
+`,
   directScope: `
 ${checked(concurrency('const printer = await scoped'), 'Printer', 'typeof printer')}
 assert.ok(resultsAPI.isRight(printer))

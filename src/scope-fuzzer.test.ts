@@ -132,8 +132,12 @@ describe('scoped signal fuzzer', () => {
     for (let seed = 1; seed <= 120; seed++) {
       const scenario = createNestedScenario(seed)
       try {
-        const plain = await runNestedScenario(scenario, false)
-        expect(await runNestedScenario(scenario, true)).toEqual(plain)
+        const explicit = await runNestedScenario(scenario, false, false)
+        for (const traced of [false, true]) {
+          expect(await runNestedScenario(scenario, traced, true)).toEqual(
+            explicit,
+          )
+        }
       } catch (cause) {
         throw new Error(formatNestedScenario(scenario), { cause })
       }
@@ -197,7 +201,11 @@ async function runScenario(scenario: Scenario, traced: boolean) {
   return { result, reasons: tasks.map((task) => task.abortReasons) }
 }
 
-async function runNestedScenario(scenario: NestedScenario, traced: boolean) {
+async function runNestedScenario(
+  scenario: NestedScenario,
+  traced: boolean,
+  direct: boolean,
+) {
   const leaf = createFuzzTask(0)
   const records = Array.from({ length: scenario.depth }, (_, level) => ({
     level,
@@ -211,7 +219,7 @@ async function runNestedScenario(scenario: NestedScenario, traced: boolean) {
     trace?.signal ?? controller.signal,
     async function* (signal) {
       return yield* signal.fork(
-        createNestedTask(records, leaf, 0, scenario.depth),
+        createNestedTask(records, leaf, 0, scenario.depth, direct),
       )
     },
   )
@@ -259,8 +267,9 @@ function createNestedTask(
   leaf: FuzzTask,
   level: number,
   depth: number,
+  direct: boolean,
 ): ScopeTask<unknown, unknown> {
-  return async (signal) => {
+  return (signal) => {
     const record = records[level]
     if (record !== undefined) {
       record.startCount++
@@ -276,9 +285,10 @@ function createNestedTask(
     }
 
     if (level === depth - 1) return leaf.task(signal)
-    return await signal
-      .fork(createNestedTask(records, leaf, level + 1, depth))
-      .join()
+    const job = signal.fork(
+      createNestedTask(records, leaf, level + 1, depth, direct),
+    )
+    return direct ? job : job.join()
   }
 }
 
